@@ -8,7 +8,7 @@
         that:
           - ansible_play_hosts_all | length == 1
           - inventory_hostname == router_baseline_box ~ '-router'
-    - name: Recheck active controller authority
+    - name: Recheck controller authority
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
       become: false

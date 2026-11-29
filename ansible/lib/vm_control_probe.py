@@ -65,18 +65,21 @@ else:
  with P('/var/lib/klokast/updates/discovery/build.lock').open('a') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  guard=json.loads(run(['/usr/local/sbin/klokast-controller-guard','--status','--json']))
- if not guard.get('configured') or guard.get('role')!='standby':raise RuntimeError('controller target is not the configured standby')
+ if not guard.get('configured') or guard.get('schema_version')!=2:raise RuntimeError('controller target is not a configured controller: '+str(guard.get('error','')))
  identity['instance_read_key']=sha('/home/smith/.ssh/github-klokast-instance.pub')
  # Only a controller that was created with an OpenSSH server has this file.
  identity['recovery_keys']=sha('/home/smith/.ssh/authorized_keys') if P('/home/smith/.ssh/authorized_keys').exists() else None
  cron=subprocess.run(['crontab','-u','smith','-l'],capture_output=True,text=True,timeout=30)
  if cron.returncode not in (0,1):raise RuntimeError('cannot inspect the controller nightly schedule')
- jobs=[v for v in cron.stdout.splitlines() if '/usr/local/sbin/ops-controller-nightly' in v]
- if len(jobs)>1:raise RuntimeError('controller has multiple nightly schedules')
+ lines=[v for v in cron.stdout.splitlines() if '/usr/local/sbin/ops-controller-nightly' in v]
+ # One owner run and at most one guardian run; see doc/architecture.md#controller.
+ jobs=[v for v in lines if '--guardian' not in v];guardian=[v for v in lines if '--guardian' in v]
+ if len(jobs)>1 or len(guardian)>1:raise RuntimeError('controller has multiple nightly schedules of one kind')
  words=shlex.split(jobs[0]) if jobs else []
  roles=[words[i+1] for i,v in enumerate(words) if v=='--service-role' and i+1<len(words)]
  if any(v not in ('bak','dmz','iot','vpn-egress','router','air') for v in roles):raise RuntimeError('nightly role selection differs')
- nightly={'roles':roles,'all':'--services' in words,'enabled':bool(jobs) and not jobs[0].lstrip().startswith('#')}
+ nightly={'roles':roles,'all':'--services' in words,'enabled':bool(jobs) and not jobs[0].lstrip().startswith('#'),
+          'dom0':any('--dom0' in shlex.split(v) for v in lines)}
 for name in names:
  if (len([u for u in pwd.getpwall() if u.pw_uid==accounts[name][0]])!=1 or
      len([g for g in grp.getgrall() if g.gr_gid==accounts[name][1]])!=1 or
@@ -128,8 +131,8 @@ def verify(before, after, state, *, unfinished=True):
             after['persistent_storage']!=expected or after['retained_uuid']!=state['data_uuid'] or
             after['xen_uuid']!=state['new_uuid']):
         raise RuntimeError('infrastructure identity, accounts or retained data changed')
-    if state['role']=='ops' and after['guard']['active_box']!=config['active_box']:
-        raise RuntimeError('controller authority changed during replacement')
+    if state['role']=='ops' and after['guard'].get('guardians',{}).get(state['box'])!=config['guardian']:
+        raise RuntimeError('controller authority changed during replacement: '+state['box']+'-ops names another guardian')
     if state['role']=='ops' and 'credentials' in before and after.get('credentials')!=before['credentials']:
         raise RuntimeError('same-controller credential content, ownership or permissions changed')
     image=config['image_evidence']

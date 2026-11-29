@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-/usr/local/sbin/klokast-controller-guard --require-active
+# The Tailnet policy is Platform-scope state; see doc/architecture.md#controller.
+/usr/local/sbin/klokast-controller-guard --require-platform
 
 operation=${1:-}
 work_id=${2:-}

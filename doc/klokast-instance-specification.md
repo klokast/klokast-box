@@ -14,14 +14,14 @@ run.
 
 The public [Instance schema](../schemas/klokast-instance-v1.schema.json) defines
 the accepted fields. Public application manifests define available features
-and placement modes. A deployment can have one box and no standby controller.
+and placement modes. A deployment can have one box and one controller.
 
-`controllers` lists one or two distinct box IDs, for example
-`["boxa", "boxb"]`. These boxes can hold controller authority. The list does
-not select the active controller; local HA markers do. See the
-[controller authority model](architecture.md#controller).
+`controllers` lists one to five distinct box IDs, for example
+`["boxa", "boxb"]`. Each of these boxes has a controller that owns its box. In
+sorted order, each controller guards the next box. The required
 `platform-owner` names the controller box that runs the Platform-scope
-operations. It must be in `controllers`.
+operations and owns the boxes without a controller. It must be in
+`controllers`. See the [controller authority model](architecture.md#controller).
 Applications can be present. Application-owned deployment code consumes the
 resources and app-scoped inputs supplied by the Platform. A missing supported
 implementation is an error; it does not permit arbitrary privileged code.
@@ -85,7 +85,7 @@ not enable a gateway. See [VPN egress architecture](architecture.md#box-vpn-egre
 runner placement registry. `<box>-air` declares an optional Platform Xen guest
 on a known box, including a box without a controller. Supported `<cloud>-ops`
 runner names remain valid. During migration, `<box>-ops-airunner` is also valid
-on the active or standby controller. The legacy and VM names can coexist.
+on a declared controller. The legacy and VM names can coexist.
 Inventory and resource projections sort membership names. All declared
 runners are required for checks. The list order selects nothing; `kk air`
 selects the [preferred runner](airunner.md#preferred-runner).
@@ -142,7 +142,7 @@ disk deletion.
 `vpn-egress.subscription-ref` selects a protected controller subscription
 record by name, for example `openclaw-vpn`. The name contains only lowercase
 letters, digits and hyphens. It resolves to
-`~/private/klokast/<name>.yml` on the active controller. Instance stores the
+`~/private/klokast/<name>.yml` on the owner of the box. Instance stores the
 reference; the record stores the credential-bearing subscription URL and API
 secret. The existing `openclaw-vpn` reference is the compatibility default when
 the field is absent. Declare the reference explicitly for new deployments.
@@ -166,12 +166,13 @@ Access authority is defined in [RG LAN printing](architecture.md#rg-lan-printing
 ## Nightly update time
 
 `nightly-update-time` is an optional daily UTC time in `HH:MM` format, from
-`00:00` through `23:59`. Omission selects `03:00`. All declared controllers
-use this time; only the active controller runs updates.
+`00:00` through `23:59`. Omission selects `03:00`. Each controller runs its
+owner run at this time. The guardian runs start later; see
+[schedule and locks](architecture.md#schedule-and-locks).
 
 Use `kk setup --update-time 04:30` to save, commit, push and apply the time.
 Use `kk status --update-time` to read the saved time. These commands select
 the local Instance with `KLOKAST_INSTANCE` or global `--instance PATH` and
-contact the active controller. The setter does not run MacBook installation.
+contact the platform owner. The setter does not run MacBook installation.
 Do not combine it with setup's repository URL option. Status accepts no target
 with `--update-time`. Synchronize the MacBook checkout with ordinary Git.

@@ -2,8 +2,14 @@
 
 This procedure checks the resource ownership ledger and keyed nftables rules
 against an authorized development deployment. It removes and restores application
-network claims. Run Platform commands as `smith` on the active controller.
+network claims. Run Platform commands as `smith` on the
+[owner](doc/architecture.md#authority) of the boxes of the tested applications.
+For a multi-box application, this is the owner of its active-master box.
 Desired-state changes use the normal private Instance Git workflow.
+
+A full resource apply, without `--app`, changes every box. Only a controller
+that owns every box can run it. On a Platform with two or more controllers,
+apply each application with `--app APP` on its owner instead.
 
 ## Preparation
 
@@ -15,7 +21,7 @@ Desired-state changes use the normal private Instance Git workflow.
 - Keep private evidence on the controller. Record progress and unresolved work
   in the [operations journal](doc/operations-journal.md).
 
-From the active controller's public source checkout:
+From the public source checkout of that owner:
 
 ```sh
 umask 077
@@ -35,8 +41,8 @@ health from a client command that only prints a URL.
 ## Desired-state transitions
 
 Prepare each transition in the private Instance repository. Validate, commit,
-and publish it through the ordinary Git workflow. Synchronize the active
-controller with `ansible/bin/platform-instance sync` before each apply.
+and publish it through the ordinary Git workflow. Synchronize each controller
+that applies with `ansible/bin/platform-instance sync` before each apply.
 See [Instance desired state](doc/klokast-instance-specification.md).
 
 Choose applications with overlapping shareable claims for these phases:
@@ -52,13 +58,14 @@ When no retained data requires an application entry, remove its declaration.
 Do not edit generated resource views. Do not install application runtimes as
 part of this network-resource test.
 
-For each synchronized transition, preview and apply from the active controller:
+For each synchronized transition, preview and apply on the owner. Repeat
+`--app` for each tested application that this controller owns:
 
 ```sh
 ansible/bin/platform-resources lint
 ansible/bin/platform-resources diff
-ansible/bin/platform-resources --approved-commit "$(git rev-parse HEAD)" apply
-ansible/bin/platform-resources verify
+ansible/bin/platform-resources --approved-commit "$(git rev-parse HEAD)" apply --app APP
+ansible/bin/platform-resources verify --app APP
 ```
 
 ## Checks after each phase
@@ -74,13 +81,14 @@ provenance, and endpoint reachability under the private test directory.
 - Persisted snippets and live nftables rules agree with the synchronized Instance.
 - The target-local verifier passes on the declared routers and application hosts.
 
-Use app-scoped verification where useful. A full apply reconciles the complete
-Instance resource view and supplies the final check of unrelated resources.
+A full verify, without `--app`, reads every box and changes nothing; run it
+on any controller as the final check of unrelated resources.
 
 ## Completion
 
 Restore the baseline desired declarations through the private Instance Git
-workflow, synchronize the controller, and run full resource apply and verify.
+workflow, synchronize each controller, and apply each tested application on
+its owner. Then run a full verify.
 Confirm the expected application endpoints and target provenance. Check that no
 resource apply or Ansible process is still running. Record completion and private
 evidence paths in the operations journal.

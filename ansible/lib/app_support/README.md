@@ -21,7 +21,7 @@ Sources: [`platform-tailscale-ssh`](../../bin/platform-tailscale-ssh) and
 [`app_support.tailscale_ssh`](tailscale_ssh.py). The executable is also listed
 in the [CLI index](../../../doc/cli-tools.md#platform-and-controller-wrappers).
 
-Run on the active controller as `smith`, with the caller's existing Tailnet
+Run on the controller that owns the target box as `smith`, with the caller's existing Tailnet
 access. The adapter requires POSIX `sh` and `tailscale` on `PATH`. The Python
 function requires only Python's standard library; its consumers also require
 Ansible. Neither interface selects an application, inventory, or target, or
@@ -109,7 +109,7 @@ They use stub commands and isolated application copies without network access.
 ### Ansible invocation
 
 Sources: [`platform-ansible`](../../bin/platform-ansible) and
-[`app_support.ansible`](ansible.py). Run on the active controller as `smith`,
+[`app_support.ansible`](ansible.py). Run on the controller that owns the target box as `smith`,
 with the caller's existing Ansible and target access. Dependencies are Python's
 standard library, Ansible, and the selected repository's existing
 `ansible/bin/render-node-inventory`. The Python interface runs on the main

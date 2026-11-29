@@ -391,7 +391,7 @@ class VPNEgressTests(ResourceTestCase):
             'registry_sha256': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
         with contextlib.ExitStack() as stack:
             for target, attribute, value in (
-                (cli.source, 'require_controller', None), (cli.runtime, 'require_active_controller', None),
+                (cli.source, 'require_controller', None), (cli.runtime, 'require_box_owner', None),
                 (cli.source, 'snapshot', snapshot),
                 (cli.model, 'registry_box_configs', {'boxa': config}),
                 (cli.vpn_routing_runtime, 'select', (PROFILE, {'state': 'ready'})),

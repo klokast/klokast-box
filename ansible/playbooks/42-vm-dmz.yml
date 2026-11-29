@@ -3,7 +3,7 @@
   hosts: vm_dom0
   gather_facts: false
   tasks:
-    - name: Run DMZ provisioning on the active controller
+    - name: Run DMZ provisioning on the controller
       ansible.builtin.command:
         argv: ['{{ playbook_dir }}/../bin/platform-update', provision, --box, '{{ node_name }}', --role, dmz]
       delegate_to: localhost

@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Attach the fixed ops uplink and publish its protected boot revision.
 
-The active controller stages this helper under the existing installation lock.
+The controller of the box stages this helper under the existing installation lock.
 Dom0 never reads a guest filesystem or receives controller credentials.
 """
 import argparse

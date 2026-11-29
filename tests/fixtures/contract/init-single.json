@@ -28,6 +28,7 @@
   "controllers": [
     "boxa"
   ],
+  "platform-owner": "boxa",
   "schema-version": 1,
   "tailscale": {
     "members": {

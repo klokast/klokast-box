@@ -5,11 +5,11 @@
   become: false
   changed_when: false
   register: ops_step_authority
-- name: Refuse a former standby or changed active controller
+- name: Refuse a controller that is not the current guardian of the box
   ansible.builtin.assert:
     that:
-      - (ops_step_authority.stdout | from_json).controllers.active.box == ops_replace_active_box
-      - (ops_step_authority.stdout | from_json).controllers.standby.box == ops_replace_box
+      - (ops_step_authority.stdout | from_json).controllers.local == ops_replace_guardian_box
+      - (ops_step_authority.stdout | from_json).controllers.guardians[ops_replace_box] == ops_replace_guardian_box
 - name: Execute the protected controller disk operation
   ansible.builtin.command:
     argv: >-

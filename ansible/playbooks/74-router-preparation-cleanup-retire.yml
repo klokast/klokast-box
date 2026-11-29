@@ -15,9 +15,9 @@
           - router_cleanup_result_dir == '/var/lib/klokast/updates/discovery/router/' ~ router_cleanup_operation
           - router_cleanup_grant.kind == 'klokast.router-preparation-cleanup-authorization.v1'
 
-    - name: Require the active controller before granting unused cleanup
+    - name: Require the controller before granting unused cleanup
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false

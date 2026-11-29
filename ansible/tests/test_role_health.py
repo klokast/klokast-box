@@ -159,7 +159,7 @@ class HealthStop(unittest.TestCase):
 
     def test_the_stop_reason_is_bounded_before_any_controller_action(self):
         import appliance_build
-        with patch.object(appliance_build.platform_resource_runtime,'require_active_controller') as guard:
+        with patch.object(appliance_build.platform_resource_runtime,'require_box_owner') as guard:
             for reason in (None,{'check':'x'},dict(check='x',detail='y\n',restart_requires='z'),
                            dict(check='x',detail='y'*401,restart_requires='z')):
                 with self.subTest(reason=str(reason)[:30]),self.assertRaises(RuntimeError):appliance_build.power('print','k002','stop',reason)
@@ -185,7 +185,7 @@ class Nightly(unittest.TestCase):
             if target=='k001-vpn-egress':raise RuntimeError('no answer')
             return rows[target]
         with patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')), \
-                patch.object(machine_status.platform_source,'snapshot',return_value={'instance':{}}), \
+                patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k001',('k001',))), \
                 patch.object(machine_status,'resource_plan',return_value={}), \
                 patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
                 patch.object(machine_status,'report',side_effect=report):
@@ -195,9 +195,19 @@ class Nightly(unittest.TestCase):
         self.assertEqual((air['failed'],air['warnings']),(['Workspace: tmux is missing'],['Disk /: 91% used']))
         self.assertEqual((vpn['state'],vpn['error']),('unknown','no answer'))
         self.assertEqual(printer['health_stop']['restart_requires'],'power on the printer')
-        with patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'','standby')), \
-                patch.object(machine_status,'report') as called:
-            self.assertEqual(machine_status.nightly(),{'state':'skipped','reason':'standby'});called.assert_not_called()
+        # With two controllers, each one checks only the machines of its own box.
+        order.clear()
+        with patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k002',('k001','k002'))), \
+                patch.object(machine_status,'resource_plan',return_value={}), \
+                patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
+                patch.object(machine_status,'report',side_effect=report):
+            self.assertEqual([m['target'] for m in machine_status.nightly()['machines']],['k002-print'])
+        self.assertEqual(order,['k002-print'])
+
+    @staticmethod
+    def view(local,controllers):
+        import authority_fixture
+        return authority_fixture.view(local,authority_fixture.instance(controllers,boxes=('k001','k002')))
 
 
 class Sealed(unittest.TestCase):

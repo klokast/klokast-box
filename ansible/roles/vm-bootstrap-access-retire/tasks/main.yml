@@ -9,7 +9,7 @@
       - vm_bootstrap_host is match('^[0-9.]{7,15}$')
       - vm_admin_authorized_key_file | length > 0
 
-- name: Prove independent Tailscale SSH from the active controller
+- name: Prove independent Tailscale SSH from the controller
   ansible.builtin.command:
     argv: [/usr/bin/tailscale, ssh, 'neo@{{ inventory_hostname }}', sh, -s]
     stdin: "hostname\n"

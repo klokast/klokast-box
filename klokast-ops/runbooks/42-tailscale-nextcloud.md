@@ -1,10 +1,10 @@
 # Tailscale nextcloud ingress enrollment
 
-The active controller's Ansible role installs the root-owned
+The Ansible role of each controller installs the root-owned
 `ts-authkey-nextcloud` wrapper and its declared privilege rules. Keep the OAuth
 credential root-only on that controller. See [credential setup](40-tailscale-wrapper-setup-policy.md).
 
-As `smith` on the active controller, check the ingress purpose before installation:
+As `smith` on the owner of the active-master box, check the ingress purpose before installation:
 
 ```sh
 sudo -n /usr/local/sbin/ts-authkey-nextcloud \

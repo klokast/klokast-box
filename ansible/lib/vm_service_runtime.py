@@ -22,22 +22,38 @@ def resume_command(box, record):
     return 'ansible/bin/platform-update update --box '+box+' --role '+record['role']+' --resume '+record['operation_id']
 
 
-def target(view, box, role):
-    declared = view['instance']['boxes'].get(box)
+def declared_state(instance, box, role):
+    """Return the declared runtime state of BOX-ROLE, from Instance only."""
+    declared = instance['boxes'].get(box)
     if declared is None or role not in ROLES: raise RuntimeError('service target is not declared')
     if role == 'ops':
-        controllers = view['controllers']
-        if controllers.get('standby') != box or controllers.get('active') == box:
-            raise RuntimeError('replace only the standby controller from its active peer; hand off authority first')
+        if box not in instance.get('controllers', []): raise RuntimeError('controller VM is not declared')
         return 'running'
     if role == 'air':
-        if box+'-air' not in view['instance']['airunners']:
+        if box+'-air' not in instance['airunners']:
             raise RuntimeError('runner VM is not declared in Instance')
         return 'running'
     if role == 'vpn-egress':
         if not declared.get('vpn-egress'): raise RuntimeError('VPN gateway is not declared')
         return 'running'
     return declared.get('substrate', {}).get('shared-guests', {}).get(role, {}).get('runtime-state', 'running')
+
+
+def target(view, box, role):
+    """Return the declared runtime state of BOX-ROLE after the authority check.
+
+    The guardian of the box replaces its ops VM; the owner of the box manages its other VMs.
+    See doc/architecture.md#controller.
+    """
+    state = declared_state(view['instance'], box, role)
+    try:
+        if role == 'ops':
+            platform_source.require_guardian(view, box)
+        else:
+            platform_source.require_owner(view, box)
+    except platform_source.SourceError as error:
+        raise RuntimeError(str(error)) from None
+    return state
 
 
 def authority(box, role):

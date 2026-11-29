@@ -6,9 +6,9 @@
   vars:
     platform_usr_retirement_apply: false
   pre_tasks:
-    - name: Require the active controller before fixed usr retirement
+    - name: Require the controller before fixed usr retirement
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       check_mode: false
@@ -60,9 +60,9 @@
     platform_usr_retirement_apply: false
     ansible_connection: "{{ 'local' if inventory_hostname == (lookup('pipe', 'hostname') | trim) else 'ssh' }}"
   pre_tasks:
-    - name: Require the active controller for wrapper installation
+    - name: Require the controller for wrapper installation
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       vars:

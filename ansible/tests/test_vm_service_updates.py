@@ -32,15 +32,20 @@ class InfrastructureAuthority(unittest.TestCase):
         self.assertEqual(result['state'],'deferred')
         self.assertEqual(result['retry'],'ansible/bin/platform-update update --box boxa --role air --retire-older')
 
-    def test_only_the_current_standby_and_declared_runners_are_targets(self):
-        view={'instance':{'boxes':{'boxa':{},'boxb':{}},'controllers':['boxa','boxb'],'airunners':['boxa-air']},
-              'controllers':{'active':'boxa','standby':'boxb'}}
+    def test_the_guardian_replaces_ops_and_the_owner_replaces_the_other_vms(self):
+        import authority_fixture
+        instance=authority_fixture.instance(('boxa','boxb'),airunners=['boxa-air','boxb-air'])
+        view=authority_fixture.view('boxa',instance)
         self.assertEqual(service.target(view,'boxb','ops'),'running')
         self.assertEqual(service.target(view,'boxa','air'),'running')
-        for box,role in (('boxa','ops'),('boxb','air')):
-            with self.assertRaises(RuntimeError):service.target(view,box,role)
-        view['controllers']={'active':'boxb','standby':'boxa'}
-        with self.assertRaises(RuntimeError):service.target(view,'boxb','ops')
+        for box,role,message in (('boxa','ops','belong to its guardian boxb-ops'),('boxb','air','belongs to boxb-ops')):
+            with self.assertRaisesRegex(RuntimeError,message):service.target(view,box,role)
+        view=authority_fixture.view('boxb',instance)
+        with self.assertRaisesRegex(RuntimeError,'belong to its guardian boxa-ops'):service.target(view,'boxb','ops')
+        # A Platform with one controller cannot replace its ops VM yet.
+        view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),airunners=[]))
+        with self.assertRaisesRegex(RuntimeError,'has no guardian'):service.target(view,'boxa','ops')
+        self.assertEqual(service.target(view,'boxb','dmz'),'running')
 
     def test_recovered_infrastructure_uses_the_verified_old_generation(self):
         import hashlib
@@ -374,7 +379,10 @@ class ServiceDecisions(unittest.TestCase):
                 probe.filesystem_uuid(value)
 
     def test_current_instance_controls_stopped_and_vpn_selection(self):
-        view={'instance':{'boxes':{'boxa':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}}}}
+        import authority_fixture
+        instance=authority_fixture.instance(('boxa',),boxes=('boxa',))
+        instance['boxes']['boxa']={'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}
+        view=authority_fixture.view('boxa',instance)
         self.assertEqual(updates.target(view,'boxa','iot'),'stopped')
         self.assertEqual(updates.target(view,'boxa','bak'),'running')
         with self.assertRaisesRegex(RuntimeError,'not declared'):updates.target(view,'boxa','vpn-egress')
@@ -567,7 +575,10 @@ class NativePreparation(unittest.TestCase):
 class ScheduledServices(unittest.TestCase):
     def setUp(self):
         self.nightly=load('nightly_services_test',ROOT/'ansible/bin/ops-controller-nightly')
-        self.view={'instance':{'boxes':{'boxa':{'vpn-egress':{'clients':[]},'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}}}}
+        import authority_fixture
+        instance=authority_fixture.instance(('boxa',),boxes=('boxa',),airunners=[])
+        instance['boxes']['boxa']={'vpn-egress':{'clients':[]},'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}
+        self.view=authority_fixture.view('boxa',instance)
 
     def test_one_image_per_profile_and_stopped_guest_never_starts(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
@@ -577,7 +588,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as prepare:
-            result=self.nightly.service_runs()
+            result=self.nightly.service_runs(self.view,['boxa'])
         self.assertEqual([c.args[3] for c in prepare.call_args_list],['prepare','prepare','prepare','cleanup','cleanup','cleanup'])
         self.assertEqual([c.args[1] for c in execute.call_args_list],['bak','bak','bak','dmz','dmz','dmz','vpn-egress','vpn-egress','vpn-egress','router','router','router'])
         self.assertEqual(result[2]['state'],'skipped')
@@ -590,7 +601,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'c'*24}) as image:
-            self.nightly.service_runs()
+            self.nightly.service_runs(self.view,['boxa'])
         self.assertEqual([c.args[3] for c in image.call_args_list],
                          ['cleanup-before','prepare','cleanup-before','prepare','cleanup-before','prepare','cleanup','cleanup','cleanup'])
         self.assertTrue(all(c.args[4]=='c'*24 for c in image.call_args_list if c.args[3]!='prepare'))
@@ -598,8 +609,9 @@ class ScheduledServices(unittest.TestCase):
     def test_service_failure_marks_the_whole_nightly_run_failed(self):
         import tempfile
         with tempfile.TemporaryDirectory() as temporary, patch.object(self.nightly,'STATE',Path(temporary)), \
-             patch.object(self.nightly,'run',return_value={'state':'complete'}), \
+             patch.object(self.nightly,'authority',return_value=self.view), \
              patch.object(self.nightly,'boot_check',return_value={}),patch.object(self.nightly,'log_retention',return_value={}), \
+             patch.object(self.nightly,'relay_check',return_value={}),patch.object(self.nightly,'health_check',return_value={}), \
              patch.object(self.nightly,'service_runs',side_effect=RuntimeError('service reboot incomplete')):
             self.assertEqual(self.nightly.main(['--services']),1)
             self.assertEqual(json.loads((Path(temporary)/'current.json').read_text())['state'],'failed')
@@ -610,7 +622,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(updates,'step',return_value={'pending':[{'role':'bak','operation_id':'b'*24}]}), \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.infrastructure_images,'local_action') as prepare:
-            with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.service_runs()
+            with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.service_runs(self.view,['boxa'])
             prepare.assert_not_called()
 
     def test_selected_vpn_retires_after_acceptance_before_image_cleanup(self):
@@ -628,7 +640,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',side_effect=image):
-            self.nightly.service_runs(roles=['vpn-egress'])
+            self.nightly.service_runs(self.view,['boxa'],roles=['vpn-egress'])
         self.assertEqual(events,['retire','prepare','accepted','retire','cleanup'])
         self.assertTrue(all(c.args[1]=='vpn-egress' for c in update.call_args_list))
 
@@ -641,7 +653,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as image:
             with self.assertRaisesRegex(RuntimeError,'VPN verification incomplete'):
-                self.nightly.service_runs(roles=['vpn-egress'])
+                self.nightly.service_runs(self.view,['boxa'],roles=['vpn-egress'])
         self.assertEqual(update.call_count,2)
         self.assertEqual([c.args[3] for c in image.call_args_list],['prepare'])
 

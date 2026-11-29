@@ -57,10 +57,10 @@ if [ -z "$device_id" ] || [ -z "$expected_hostname" ] || [ -z "$expected_tag" ];
 fi
 
 if [ ! -x "$GUARD" ]; then
-  echo "Active-controller guard is missing; converge the controller before device deletion." >&2
+  echo "The controller authority guard is missing; converge the controller before device deletion." >&2
   exit 2
 fi
-"$GUARD" --require-active
+"$GUARD" --require-controller
 
 if [[ ! "$device_id" =~ ^[A-Za-z0-9_-]+$ ]]; then
   echo "Refusing unexpected device id: $device_id" >&2

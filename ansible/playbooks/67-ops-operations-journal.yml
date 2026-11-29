@@ -7,9 +7,9 @@
   become_method: community.general.doas
   become_flags: -n
   pre_tasks:
-    - name: Require active authority or explicit same-box image authority
+    - name: Require a declared controller or explicit same-box image authority
       ansible.builtin.command:
-        argv: "{{ ['/usr/local/sbin/klokast-controller-guard', '--status', '--json'] + (['--require-local-image-box', local_image_box] if local_image_box is defined else ['--require-active']) }}"
+        argv: "{{ ['/usr/local/sbin/klokast-controller-guard', '--status', '--json'] + (['--require-local-image-box', local_image_box] if local_image_box is defined else ['--require-controller']) }}"
       become: false
       changed_when: false
       register: journal_controller
@@ -18,7 +18,7 @@
       ansible.builtin.assert:
         that:
           - (journal_controller.stdout | from_json).configured
-          - (journal_controller.stdout | from_json).local_image_box | default('') == local_image_box if local_image_box is defined else (journal_controller.stdout | from_json).active
+          - (journal_controller.stdout | from_json).local_image_box | default('') == local_image_box if local_image_box is defined else (journal_controller.stdout | from_json).configured
 
   tasks:
     - name: Create owner-only journal directories

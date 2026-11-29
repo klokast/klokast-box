@@ -281,7 +281,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 if [ "$GROW_ROOT" -eq 1 ] || [ "$TOOLS_ONLY" -eq 0 ]; then
-  /usr/local/sbin/klokast-controller-guard --require-active
+  # Each box converges its own controller; see doc/architecture.md#controller.
+  /usr/local/sbin/klokast-controller-guard --require-box "$BOX"
   . "$ANSIBLE_DIR/lib/platform-installation-lock.sh"
   platform_installation_lock || die "cannot acquire the Platform installation lock"
 fi

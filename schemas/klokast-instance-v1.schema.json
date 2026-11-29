@@ -613,6 +613,7 @@
     "tailscale",
     "boxes",
     "controllers",
+    "platform-owner",
     "airunners",
     "apps"
   ],
@@ -667,10 +668,10 @@
       }
     },
     "controllers": {
-      "description": "Boxes that host a controller VM. The controller markers select the active one at run time.",
+      "description": "Boxes that host a controller VM. Each one owns its box; in sorted order, each one guards the next one, which it replaces and whose dom0 it updates. See doc/architecture.md#controller.",
       "type": "array",
       "minItems": 1,
-      "maxItems": 2,
+      "maxItems": 5,
       "uniqueItems": true,
       "items": {
         "$ref": "#/$defs/box-id"

@@ -264,7 +264,7 @@ def image_preflight(box, operation, result):
 
 
 def image_receipt(box, operation=None, receive=False):
-    # A local controller owns preparation. The active controller may also
+    # The controller of the box owns preparation. Another controller may also
     # exchange public receipts for deployment and the one-time history move.
     if socket.gethostname().split('.')[0] == box + '-ops':
         platform_source.require_local_image(box)

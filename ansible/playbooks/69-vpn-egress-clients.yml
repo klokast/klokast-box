@@ -10,11 +10,11 @@
       become: false
       changed_when: false
       register: vpn_client_authority
-    - name: Use local transport on the active controller
+    - name: Use local transport on the controller
       ansible.builtin.set_fact:
         ansible_connection: local
         ansible_host: localhost
-      when: inventory_hostname == (vpn_client_authority.stdout | from_json).controllers.active.hostname
+      when: inventory_hostname == ((vpn_client_authority.stdout | from_json).controllers.local ~ '-ops')
   roles: [vpn-egress-client]
   post_tasks:
     - name: Verify DNS bootstrap and Tailscale DNS health after convergence

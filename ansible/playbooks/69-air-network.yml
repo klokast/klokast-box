@@ -5,7 +5,7 @@
   vars:
     platform_resources_apply_scope_apps: [platform]
   pre_tasks:
-    - name: Use local transport for the active controller itself
+    - name: Use local transport for the controller itself
       ansible.builtin.set_fact:
         ansible_connection: local
       when: inventory_hostname == airunner_controller_hostname

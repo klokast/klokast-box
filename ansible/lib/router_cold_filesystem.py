@@ -1,6 +1,6 @@
 """Inspect a cold backup in a fixed networkless read-only Xen guest.
 
-The active controller stages a versioned boot capsule before the outage.
+The controller of the box stages a versioned boot capsule before the outage.
 This module runs only after the original router stops and its raw copy passes.
 No guest filesystem is mounted on dom0. An uncertain result stays for exact
 reconciliation; a second guest cannot silently reuse the operation.

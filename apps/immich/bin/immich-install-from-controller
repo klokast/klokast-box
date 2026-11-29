@@ -23,7 +23,7 @@ Options:
   --dry-run                   Print the controller-local steps without changing state.
   -h, --help                  Show this help.
 
-Run this as smith on the active Ansible controller, not on vultr-ops.
+Run this as smith on the controller that owns the active-master box.
 USAGE
 }
 
@@ -253,7 +253,7 @@ if [[ "$dry_run" == true ]]; then
     exit 0
 fi
 
-[[ "$(id -un)" == "smith" ]] || die "run this as smith on the active ops controller"
+[[ "$(id -un)" == "smith" ]] || die "run this as smith on the controller that owns the active-master box"
 [[ -d "$REPO_ROOT/.git" ]] || die "script must run from the checked-out klokast-box repository"
 
 write_secret_file

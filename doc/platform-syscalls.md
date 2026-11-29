@@ -1,15 +1,22 @@
 # Development controller operations
 
-Run Platform-wide commands as `smith` on the configured active `<box>-ops` controller.
+Run each command as `smith` on the `<box>-ops` controller that has its
+authority: the owner of the box, the guardian of the box for `ops` and `dom0`,
+or the platform owner for Platform-scope state. See
+[controller authority](architecture.md#authority).
 The development tools require the root-owned deployment property
 `/etc/klokast/deployment.json` to contain `schema_version: 1` and
 `lifecycle: development`. They reject a production or unknown property.
 Production release admission is a separate workflow.
 
 - `platform-plan [--observation FILE] --json` previews the current Instance.
-- `platform-apply network --box BOX` applies the declared Tailnet policy and
-  box access. Tailnet changes use conditional writes and retain a private
-  preimage for recovery.
+- `platform-apply network` applies the declared Tailnet policy on the platform
+  owner. `platform-apply network --box BOX` applies the box access on the owner
+  of the box; on the platform owner it applies the Tailnet policy first.
+  Tailnet changes use conditional writes and retain a private preimage for
+  recovery.
+- `platform-apply nightly` installs the nightly schedules of all controllers,
+  on the platform owner.
 - `platform-apply guests --box BOX [--role bak|dmz|iot]` reconciles shared guests.
 
 Apply accepts `--dry-run --json` to show its commands without mutation. It
@@ -30,12 +37,12 @@ and [application dependencies](klokast-instance-specification.md#application-dep
 for the required behavior. Resource compilation and app-scoped grant export
 remain Platform functions; application runtime actions do not.
 
-`platform-update prepare --box BOX` runs on `BOX-ops` and accepts an active or
-standby controller. It prepares images only for that box. `image-receipt`
-exchanges bounded public qualification records with the matching local or active
-controller. Inspection and deployment retain their active-controller requirement. The
-existing controller guard exposes `--require-local-image-box BOX` for this
-limited operation; see [controller authority](architecture.md#controller).
+`platform-update prepare --box BOX` runs on `BOX-ops`. It prepares images only
+for that box. `image-receipt` exchanges bounded public qualification records
+with the matching local controller and the owner or guardian of the box.
+Inspection and deployment require the owner or the guardian of the box. The
+controller guard exposes `--require-local-image-box BOX` for this limited
+operation; see [controller authority](architecture.md#controller).
 
 `platform-update` provides explicit shared-VM inspection and isolated tests.
 `provision-router` provides first router installation through `provision-box`.
@@ -59,10 +66,10 @@ checks pending operations, preserves recovery records, and installs the
 supported development tools. Resolve pending dom0 operations before setup.
 Production release admission follows the Platform lifecycle contract.
 
-For local tool installation without controller activation, run
+For local tool installation, run
 `ansible/bin/converge-ops-controller --box BOX --tools-only -- -e ops_controller_deployment_lifecycle=development`
-as `smith` on the active controller. This mode accepts one existing active or
-standby controller. Both public checkouts must be clean and at the same commit.
+as `smith` on a controller. The target must be a declared controller. Both
+public checkouts must be clean and at the same commit.
 The Go installer verifies the public archive on the execution controller and
 copies it to the target. It reuses the controller package and tool installers.
 Verifier dependencies are downloaded on the target from its compiled
@@ -71,13 +78,11 @@ record stores that selection, and controller verification detects source drift.
 It rejects package drift
 and does not allow package pruning.
 
-Tools-only setup does not change controller markers, configure credentials,
-run network or service convergence, retire legacy helpers, or activate Platform
-operations. Use `klokast check`, `inventory`, and `registry` with an explicit
-public test fixture for offline checks. Installed Platform source readers still
-require the active controller. Local image preparation uses the matching-box
-guard and does not read Instance. Tool installation alone
-does not make a standby controller ready for promotion.
+Tools-only setup does not configure credentials or run network or service
+convergence. It removes the retired controller HA files. Use `klokast check`,
+`inventory`, and `registry` with an explicit public test fixture for offline
+checks. Installed Platform source readers require a declared controller. Local
+image preparation uses the matching-box guard and does not read Instance.
 
 ## Development Instance Git access
 
@@ -86,8 +91,8 @@ authority. Each controller keeps its own checkout and SSH private key.
 Use ordinary Git through `smith`. Repository access is granted by GitHub;
 this setup adds no Platform authorization service.
 
-Run `ansible/playbooks/68-ops-instance-git.yml` as `smith` on each owning
-development controller, including the standby. Pass
+Run `ansible/playbooks/68-ops-instance-git.yml` as `smith` on each
+development controller. Pass
 `instance_git_repository=OWNER/klokast-instance`.
 The `prepare` tag creates an independent SSH key at
 `/home/smith/.ssh/github-klokast-instance-write` and shows its public key.
@@ -97,7 +102,7 @@ repository. The `configure` tag verifies Git access and a dry-run push before
 it selects the key and push URL in the existing checkout. It does not commit
 or push desired-state changes. Controller convergence preserves this Git
 transport when the installed development controller identity checks succeed.
-Supported Instance publishing still requires active-controller authority.
+Supported Instance publishing requires the platform owner.
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i localhost, \

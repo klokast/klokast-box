@@ -16,7 +16,7 @@ class XenCpufreq(unittest.TestCase):
     def test_checks_come_before_each_change_and_the_save(self):
         names = [task['name'] for task in yaml.safe_load(PLAYBOOK.read_text())[0]['tasks']]
         order = [names.index(name) for name in (
-            'Require active controller authority', 'Require a dom0 without an unfinished change',
+            'Require the guardian of the box', 'Require a dom0 without an unfinished change',
             'Load the driver at each boot', 'Load the driver now',
             'Require the Xen frequency driver before saving the configuration', 'Persist the driver selection',
             'Verify that the saved overlay contains the driver selection')]

@@ -1,4 +1,4 @@
-"""Retain one initial router clone under an exact active-controller grant.
+"""Retain one initial router clone under an exact grant of the controller of the box.
 
 This command stops at prepared. It has no production boot, enrollment, or
 acceptance action. The caller holds the controller installation lock; execute

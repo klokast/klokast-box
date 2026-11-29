@@ -237,7 +237,8 @@ fi
 . "$ANSIBLE_DIR/lib/platform-installation-lock.sh"
 platform_installation_lock || die "cannot acquire the Platform installation lock"
 
-/usr/local/sbin/klokast-controller-guard --require-active
+# The guardian of BOX creates its controller VM; see doc/architecture.md#controller.
+/usr/local/sbin/klokast-controller-guard --require-guardian "$BOX"
 python3 - "$SCRIPT_DIR/airunner" "$BOX" "$IMAGE_VARS" <<'PYIMAGE'
 import json, pathlib, runpy, sys
 helper = runpy.run_path(sys.argv[1])

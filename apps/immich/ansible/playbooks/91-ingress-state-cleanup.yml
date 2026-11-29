@@ -32,20 +32,19 @@
         that: [not immich_cleanup_prior_receipt.stat.exists]
         fail_msg: 'This ingress cleanup operation is complete; its receipt must not be overwritten.'
 
-    - name: Verify active controller authority
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: immich_cleanup_controller
 
-    - name: Require the active controller
+    - name: Require the owner of the box
       ansible.builtin.assert:
         that:
           - (immich_cleanup_controller.stdout | from_json).configured
-          - (immich_cleanup_controller.stdout | from_json).active
-          - (immich_cleanup_controller.stdout | from_json).role == 'active'
+          - (immich_cleanup_controller.stdout | from_json).configured | bool
 
     - name: Read checked Instance intent through the approved registry reader
       ansible.builtin.command:

@@ -220,7 +220,7 @@ def main():
     parser.add_argument('action', choices=('prepare', 'switch', 'verify', 'accept', 'rollback', 'status', 'watchdog', 'boot-recover', 'converge'))
     parser.add_argument('--config', type=Path)
     args = parser.parse_args()
-    if os.geteuid() != 0: raise RuntimeError('controller network changes require root through the active controller workflow')
+    if os.geteuid() != 0: raise RuntimeError('controller network changes require root through the controller network workflow')
     if args.action == 'watchdog': watchdog(); return
     with lock():
         if args.action == 'prepare': result = prepare(json.loads(args.config.read_text()))

@@ -156,26 +156,25 @@ def bounded_size(path, maximum, label):
     return size
 
 
-def require_active_controller(box):
+def require_box_controller(box):
+    """Require the controller of BOX itself: the builder runs on the box that it builds for."""
     if getpass.getuser() != "smith":
-        raise BuilderError("run as smith on the active controller")
+        raise BuilderError(f"run as smith on {box}-ops")
     if not CONTROLLER_GUARD.is_file() or not os.access(CONTROLLER_GUARD, os.X_OK):
-        raise BuilderError("active-controller guard is missing or not executable")
+        raise BuilderError("the controller authority guard is missing or not executable")
     completed = run(
-        [CONTROLLER_GUARD, "--status", "--json", "--require-active"],
+        [CONTROLLER_GUARD, "--status", "--json", "--require-box", box],
         capture=True,
         check=False,
     )
     if completed.returncode != 0:
-        raise BuilderError("controller guard rejected this inactive controller")
+        raise BuilderError("controller guard refused: " + (completed.stderr or completed.stdout).strip()[-300:])
     try:
         status = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
         raise BuilderError("controller guard returned invalid JSON") from error
-    if not status.get("configured") or not status.get("active"):
-        raise BuilderError("builder requires an explicitly configured active controller")
-    if status.get("box") != box or status.get("active_box") != box:
-        raise BuilderError(f"--box must be the active controller box ({status.get('active_box', 'unknown')})")
+    if not status.get("configured") or status.get("box") != box:
+        raise BuilderError(f"--box must be the box of this controller ({status.get('box', 'unknown')})")
 
 
 def verify_repository(approved_commit):
@@ -480,7 +479,7 @@ def build_klokast_cli(args):
     approved_commit = validate_commit(args.approved_commit or output(['git', 'rev-parse', 'HEAD']))
     operation_id = validate_operation_id(args.operation_id or os.urandom(6).hex())
     require_tools(dry_run=args.dry_run_plan)
-    require_active_controller(box)
+    require_box_controller(box)
     source_metadata = verify_repository(approved_commit)
     print_plan(box, source_metadata, operation_id)
     temporary_tools = getattr(args, "temporary_dom0_tools", False)
@@ -587,7 +586,7 @@ def recover_dom0_tools(args):
     approved_commit = validate_commit(args.approved_commit or output(['git', 'rev-parse', 'HEAD']))
     operation_id = validate_operation_id(args.operation_id)
     require_tools(dry_run=False)
-    require_active_controller(box)
+    require_box_controller(box)
     verify_repository(approved_commit)
     with tempfile.TemporaryDirectory(prefix=f"klokast-builder-tools-{operation_id}-") as temporary:
         staging = Path(temporary)

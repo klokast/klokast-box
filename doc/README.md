@@ -36,7 +36,7 @@ Read these documents in order:
 - [Secure CLI builder](secure-builder.md): the build procedure for the deployable Klokast CLI.
 - [Cloudflare setup](cloudflare.md): tunnel and public ingress procedures.
 - [Power off](power-off.md): draft shutdown and restart instructions.
-- [Operations journal](operations-journal.md): how to keep private case notes on the active controller. The notes themselves are not in this repository.
+- [Operations journal](operations-journal.md): how to keep private case notes on each controller. The notes themselves are not in this repository.
 
 ## Contributor rules and background
 

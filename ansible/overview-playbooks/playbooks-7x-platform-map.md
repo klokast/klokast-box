@@ -124,7 +124,7 @@ ansible/bin/platform-check-remote --box boxa --target dom0
 ansible/bin/platform-check-remote --no-pull --box boxa --target dom0 -- --syntax-check
 ```
 
-`--resources-registry auto` is the default. On the active controller it uses
+`--resources-registry auto` is the default. On a controller it uses
 `~/private/klokast/platform-resources.yml` when present; use
 `--resources-registry none` to disable registry-backed expectations.
 
@@ -143,7 +143,7 @@ Future `platform-check` targets should keep the same split:
 
 Runs the checked-in [log retention policy](../ansible.md#log-retention) on dom0
 and the declared running VMs except the controllers. `ansible/bin/platform-logs`
-starts it on the active controller with `logs_action` set to `scan`, `files`,
+starts it on the owner of each box with `logs_action` set to `scan`, `files`,
 `clean`, `apply` or `fetch`, and reads the result of each machine from its own
 owner-only `logs_output` directory. `fetch` copies only one file that the scan
 lists. Do not run the playbook directly.
@@ -174,7 +174,7 @@ recovery dependencies.
 ## Legacy agent VM deletion
 
 `75-legacy-agent-vm-retirement.yml` removes one stopped legacy OpenClaw
-`agt-<slug>` VM on a development deployment. Run it from the active controller
+`agt-<slug>` VM on a development deployment. Run it from the owner of the box
 with the execution inventory. Set `legacy_agent_box`, `legacy_agent_slug`,
 `legacy_agent_config_sha256`, and `legacy_agent_lv_uuid` from current inspection.
 The default is inspection only. Set the Boolean `legacy_agent_apply: true`

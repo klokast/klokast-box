@@ -48,7 +48,7 @@
             | selectattr('HostName', 'equalto', infrastructure_box ~ '-' ~ infrastructure_role) | list | length == 0
         fail_msg: A runner with this name is already enrolled. Reconcile its device identity before creating another.
 
-    - name: Obtain a single-use runner key on the active controller
+    - name: Obtain a single-use runner key on the controller
       ansible.builtin.command:
         argv: [sudo, -n, '{{ infrastructure_enrollment_keys[infrastructure_role].wrapper }}',
                --hostname, '{{ infrastructure_box }}-{{ infrastructure_role }}', --tags, '{{ infrastructure_enrollment_keys[infrastructure_role].tags }}']

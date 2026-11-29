@@ -1,18 +1,19 @@
 # Private operations journal
 
-Each controller keeps short operational case notes for its local image work at
-`/var/lib/klokast/operations-journal`. The controller operator owns the tree;
-directories have mode `0700` and notes have mode `0600`. The public repository
-holds this procedure only. Platform-wide case notes stay on the active
-controller. Do not copy private journals between controllers. The Instance
+Each controller keeps short operational case notes for the boxes that it owns
+and guards at `/var/lib/klokast/operations-journal`. The controller operator
+owns the tree; directories have mode `0700` and notes have mode `0600`. The
+public repository holds this procedure only. Platform-wide case notes stay on
+the [platform owner](architecture.md#authority). Do not copy private journals
+between controllers. The Instance
 repository holds desired state, not
 case history. Do not put journal content or Platform private state on a
 runner (`<box>-air`).
 
 Create the directories with
 `ansible/playbooks/67-ops-operations-journal.yml`. The `ops-controller` role
-also keeps their ownership and modes correct. The setup playbook checks active
-controller authority by default. Its explicit local-image mode checks the
+also keeps their ownership and modes correct. The setup playbook requires a
+declared controller by default. Its explicit local-image mode checks the
 matching box instead: pass `-e local_image_box=BOX`.
 
 Use a short, lowercase case ID with letters, digits, and hyphens. Put case
@@ -75,8 +76,9 @@ Do not use the forum as an exclusive task claim or lease. If agents may change
 the same files, coordinate in the forum and use Git. If they may change the
 same Platform resource, use its existing operation lock and authority checks.
 
-This first phase has no standby copy or off-controller backup. The planned S3
-backup is separate work. Controller recovery does not copy this history to
-the standby. If the active controller is unavailable, start new case notes on
-the promoted controller.
+This first phase has no copy on another controller and no off-controller
+backup. The planned S3 backup is separate work. Controller recovery does not
+copy this history to another controller. If the platform owner is unavailable,
+start new Platform-wide case notes on the controller that Instance
+`platform-owner` names after the change.
 Do not create a journal on a runner.

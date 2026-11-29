@@ -1,4 +1,4 @@
-"""The MacBook client follows update jobs and reads machine status through the active controller."""
+"""The MacBook client follows update jobs and reads machine status through the owner of the box."""
 import contextlib
 import io
 import json
@@ -10,6 +10,10 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'klokast-dev/lib'))
 import platform_client as client
+import authority_fixture
+
+# k001-ops owns k001 and k002-ops guards it; k002 is the platform owner.
+AUTHORITY=authority_fixture.GUARD_MODULE.authority(authority_fixture.instance(('k001','k002'),platform_owner='k002'))
 
 
 class ImageUpdate(unittest.TestCase):
@@ -19,7 +23,7 @@ class ImageUpdate(unittest.TestCase):
             calls.append(command);return replies.pop(0)
         out=io.StringIO()
         with patch.object(client,'declared_boxes',return_value=['k001']), \
-                patch.object(client,'controller',return_value='k002'),patch.object(client,'remote',side_effect=remote), \
+                patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'remote',side_effect=remote), \
                 patch.object(client.time,'sleep'),contextlib.redirect_stdout(out):
             code=client.main(['--instance','instance','update','k001-air',*argv])
         return code,out.getvalue(),calls
@@ -34,7 +38,8 @@ class ImageUpdate(unittest.TestCase):
             calls.append(command);return replies.pop(0)
         out=io.StringIO()
         with patch.object(client,'applications',return_value=[('music','present',True)]), \
-                patch.object(client,'controller',return_value='k002'),patch.object(client,'remote',side_effect=remote), \
+                patch.object(client,'declared_boxes',return_value=['k001','k002']), \
+                patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'remote',side_effect=remote), \
                 contextlib.redirect_stdout(out):
             code=client.main(['--instance','instance','status','k001-air'])
         return code,out.getvalue(),calls
@@ -103,14 +108,15 @@ class ImageUpdate(unittest.TestCase):
         def remote(user,host,command,**kwargs):
             calls.append((host,command,kwargs.get('timeout')));return dict(self.MACHINE,restarted=True)
         out=io.StringIO()
-        with patch.object(client,'declared_boxes',return_value=['k001']),patch.object(client,'controller',return_value='k002'), \
+        with patch.object(client,'declared_boxes',return_value=['k001']),patch.object(client,'authority',return_value=AUTHORITY), \
                 patch.object(client,'remote',side_effect=remote),contextlib.redirect_stdout(out):
             code=client.main(['--instance','instance','restart','k001-air'])
         self.assertEqual(code,0)
-        self.assertEqual(calls[0][0],'k002-ops');self.assertEqual(calls[0][1][1:],['restart','--target','k001-air'])
-        self.assertIn('starting k001-air through k002-ops',out.getvalue());self.assertIn('- State: reachable',out.getvalue())
+        # The owner of the box restarts its VMs.
+        self.assertEqual(calls[0][0],'k001-ops');self.assertEqual(calls[0][1][1:],['restart','--target','k001-air'])
+        self.assertIn('starting k001-air through k001-ops',out.getvalue());self.assertIn('- State: reachable',out.getvalue())
 
-    def test_the_overview_shows_the_nightly_health_checks_of_the_active_controller(self):
+    def test_the_overview_shows_the_nightly_health_checks_of_each_controller(self):
         run={'health':{'state':'complete','machines':[
             {'target':'k001-air','failed':['Workspace: tmux is missing'],'warnings':[]},
             {'target':'k002-print','failed':[],'warnings':['CUPS queue: absent'],'health_stop':{'restart_requires':'power on the printer'}},
@@ -186,7 +192,7 @@ class ImageUpdate(unittest.TestCase):
         code,out,_calls=self.run_update([],[dict(operation='c'*24,box='k001',state='updating',reason='x',request='restarted',previous='failed'),
             dict(operation='c'*24,box='k001',state='failed',error='AIR became busy')])
         self.assertEqual(code,1);self.assertIn('Failed: AIR became busy',out)
-        self.assertIn(' k002-ops restarting the failed k001-air update, job '+'c'*24+'. ',out)
+        self.assertIn(' k001-ops restarting the failed k001-air update, job '+'c'*24+'. ',out)
         self.assertEqual(out.splitlines()[-1],'Inspect: kk status k001-air. Restart the same job: kk update k001-air')
         self.assertNotIn('--resume',out)
 
@@ -203,44 +209,41 @@ class UpdateAll(unittest.TestCase):
         'k001-air','k002-air','k001-bak','k002-bak','k001-dmz','k002-dmz','k001-dom0','k002-dom0','k001-iot',
         'k001-ops','k002-ops','k001-router','k002-router','k001-vpn-egress')]+[dict(target='k002-iot',declared='stopped')]
 
-    def test_plan_updates_the_standby_box_first_and_switches_once_before_the_active_controller(self):
+    def test_plan_updates_one_box_at_a_time_and_its_ops_vm_and_dom0_last(self):
         machines=self.MACHINES
-        steps=client.update_plan(machines,['k001','k002'],'k002')
+        steps=client.update_plan(machines,['k001','k002'])
         self.assertEqual(['kk %s %s'%step for step in steps],[
             'kk update k001-bak','kk update k001-dmz','kk update k001-iot','kk update k001-vpn-egress','kk update k001-air',
             'kk update k001-router','kk update k001-ops','kk update k001-dom0',
             'kk update k002-bak','kk update k002-dmz','kk update k002-air','kk update k002-router',
-            'kk promote k001-ops','kk update k002-ops','kk update k002-dom0'])
-        # A box without a controller has no switch and runs between the two controller boxes.
+            'kk update k002-ops','kk update k002-dom0'])
+        # A box without a controller is planned in box order, with its dom0 last.
         steps=client.update_plan(machines+[dict(target='k003-dom0',declared='running'),dict(target='k003-dmz',declared='running')],
-                                 ['k001','k002'],'k001')
-        self.assertEqual(steps.index(('update','k003-dom0'))-steps.index(('update','k003-dmz')),1)
-        self.assertEqual([s for s in steps if s[0]=='promote'],[('promote','k002-ops')])
-        self.assertLess(steps.index(('update','k003-dom0')),steps.index(('update','k001-bak')))
-        with self.assertRaisesRegex(ValueError,'declared active and a declared standby'):
-            client.update_plan(machines,['k001'],'k001')
+                                 ['k001','k002','k003'])
+        self.assertEqual(steps[-2:],[('update','k003-dmz'),('update','k003-dom0')])
 
     def run_all(self,results):
         steps=[]
         def update(args):steps.append(('update',args.target));return results.pop(0)
-        def promote(args):steps.append(('promote',args.target));return results.pop(0)
         out=io.StringIO()
-        # The run asks no question: it starts after the plan.
-        with patch.object(client,'controller',return_value='k002'),patch.object(client,'declared_controllers',return_value=['k001','k002']), \
-                patch.object(client,'remote',return_value={'machines':self.MACHINES}),patch.object(client,'image_update',side_effect=update), \
-                patch.object(client,'promote',side_effect=promote),patch('builtins.input',side_effect=AssertionError('no prompt')), \
+        # The run asks no question: it starts after the plan. The platform owner lists the machines.
+        with patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'declared_boxes',return_value=['k001','k002']), \
+                patch.object(client,'remote',return_value={'machines':self.MACHINES}) as remote, \
+                patch.object(client,'image_update',side_effect=update), \
+                patch('builtins.input',side_effect=AssertionError('no prompt')), \
                 contextlib.redirect_stdout(out),contextlib.redirect_stderr(io.StringIO()):
             code=client.main(['--instance','instance','update','--all'])
+        self.assertEqual(remote.call_args.args[1],'k002-ops')
         return code,out.getvalue(),steps
 
     def test_all_runs_each_step_and_stops_at_the_first_step_that_does_not_complete(self):
         code,out,steps=self.run_all([0]*20)
-        self.assertEqual((code,len(steps)),(0,15));self.assertIn('kk update --all completed all 15 steps.',out)
+        self.assertEqual((code,len(steps)),(0,14));self.assertIn('kk update --all completed all 14 steps.',out)
         self.assertNotIn(('update','k002-iot'),steps)
-        self.assertIn(' 14. kk update k002-ops\n',out)
+        self.assertIn(' 13. kk update k002-ops\n',out)
         code,out,steps=self.run_all([0,0,1])
         self.assertEqual((code,steps[-1]),(1,('update','k001-iot')))
-        self.assertEqual(out.splitlines()[-1],'kk update --all stopped at step 3 of 15 (kk update k001-iot). Correct the cause, then run kk update --all again.')
+        self.assertEqual(out.splitlines()[-1],'kk update --all stopped at step 3 of 14 (kk update k001-iot). Correct the cause, then run kk update --all again.')
 
     def test_all_refuses_a_target_and_the_options_of_one_job(self):
         for argv in (['update','--all','k001-air'],['update','--all','--detach'],['update','--all','--cancel'],['update'],['update','--all','--yes']):

@@ -109,11 +109,11 @@ def now_utc():
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def require_root_active():
+def require_root_controller():
     if os.geteuid() != 0:
         raise BrokerError("run the Freebox broker as root through the checked Apply program")
     result = __import__("subprocess").run(
-        [CONTROLLER_GUARD, "--status", "--json", "--require-active"],
+        [CONTROLLER_GUARD, "--status", "--json", "--require-controller"],
         text=True,
         stdout=__import__("subprocess").PIPE,
         stderr=__import__("subprocess").PIPE,
@@ -121,13 +121,13 @@ def require_root_active():
         env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C", "LC_ALL": "C"},
     )
     if result.returncode != 0:
-        raise BrokerError("Freebox operations require the explicitly active controller")
+        raise BrokerError("Freebox operations require a declared controller: " + result.stderr.strip()[-300:])
     try:
         value = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise BrokerError("controller guard returned invalid JSON") from error
-    if value.get("configured") is not True or value.get("active") is not True:
-        raise BrokerError("Freebox operations require the explicitly active controller")
+    if value.get("configured") is not True:
+        raise BrokerError("Freebox operations require a declared controller")
 
 
 def resolve_local_gateway():
@@ -521,7 +521,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        require_root_active()
+        require_root_controller()
         transport = Transport()
         discovery = discover(transport)
         credential = load_credential(discovery)

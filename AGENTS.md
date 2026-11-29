@@ -13,16 +13,19 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - The AI runner is `<box>-air` as user `agent`, for example `k001-air` or `k002-air`. It is an in-Platform Xen VM with `tag:airunner`. It runs Codex and Claude Code and is a remote terminal to the controller. It is not the Platform execution locus or credential custodian and must not hold Platform private state, Tailscale OAuth material, or controller credentials. The cloud hosts `vultr-ops` and `hetzner-ops` are decommissioned.
 
-- Platform-wide operations run on the active Ansible controller as `smith`.
-  Image preparation runs on the target box's own `<box>-ops` as `smith`, whether
-  active or standby. Follow the [controller authority model](doc/architecture.md#controller).
+- Each box has its own controller `<box>-ops`, which owns that box. Run box
+  operations on the owner of the box as `smith`. The guardian of the box, which
+  is the next controller in sorted order, replaces its ops VM and updates its
+  dom0. Platform-scope operations run on the controller of the Instance field
+  `platform-owner`. Image preparation runs on the target box's own `<box>-ops`.
+  Follow the [controller authority model](doc/architecture.md#controller).
   `smith` is privileged even when its process UID is non-root.
 
-- If the current shell is on `<box>-air`/`agent`, do not run Platform state-changing or state-inspecting workflows locally. Use a checked-in remote dispatcher when one exists, for example `ansible/bin/platform-check-remote --box BOX --target dom0`; otherwise first enter the active controller: `tailscale ssh smith@<box>-ops`. On a controller, `/usr/local/sbin/klokast-controller-guard --require-active` tells if it is active and names the active box.
+- If the current shell is on `<box>-air`/`agent`, do not run Platform state-changing or state-inspecting workflows locally. Use a checked-in remote dispatcher when one exists, for example `ansible/bin/platform-check-remote --box BOX --target dom0`; otherwise first enter the controller that owns the box: `tailscale ssh smith@<box>-ops`. On a controller, `/usr/local/sbin/klokast-controller-guard --status` names the boxes that it owns and guards, and the platform owner.
 
 - From the controller, run commands from `~/src/klokast/klokast-box` and use controller-local private state such as `~/private/klokast/platform-resources.yml`. Run `ansible-playbook` with `ANSIBLE_CONFIG=ansible/ansible.cfg`; without it, Ansible does not find the roles.
 
-- Do not direct-SSH from the runner to Platform dom0/router/VM hosts as `root` for inspection. Tailnet policy is expected to reject that path; use the active controller, checked-in dispatchers, or Ansible inventory from the controller, and escalate with `doas` only inside approved workflows.
+- Do not direct-SSH from the runner to Platform dom0/router/VM hosts as `root` for inspection. Tailnet policy is expected to reject that path; use the controller that owns the box, checked-in dispatchers, or Ansible inventory from the controller, and escalate with `doas` only inside approved workflows.
 
 - On `<box>-air`, local work is limited to repo editing, syntax checks and repository tests of that source, Codex and Claude Code execution, self-maintenance, and opening the remote-terminal path to `tag:ops`.
 
@@ -30,7 +33,7 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Dom0 console access:
   - Every `<box>-dom0` must have a local `neo` console password for NanoKVM break-glass access. Tailscale SSH is the normal remote path, but it cannot be the only recovery path because it depends on networking, Tailnet health, and the dom0 Tailscale daemon.
-  - Store each per-box password in the human password manager. Store only password hashes on the active controller, outside git:
+  - Store each per-box password in the human password manager. Store only password hashes on each controller, outside git:
   ```yaml
   # ~/private/klokast/dom0-console.yml
   dom0_console_password_hashes:
@@ -89,7 +92,7 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 - Docs must be non-duplicative, contradiction-free, located where future agents will find it easily when working on a relate task.
 - If you find broken links in the documentation, try and repair them.
 - Before Platform work, read `doc/operations-journal.md` and the relevant case
-  and forum entries on the active controller. Record material progress,
+  and forum entries on the platform owner. Record material progress,
   unresolved difficulties, and handoffs there. The journal is private working
   context, not execution authority. Do not keep operational notes in the public
   repository, the Instance repository, or a local `.run/todo.md`.

@@ -1,23 +1,23 @@
 ---
-- name: Synchronize the active controller before VM update evidence
+- name: Synchronize the controller before VM update evidence
   hosts: localhost
   connection: local
   gather_facts: false
   become: true
   become_method: doas
   tasks:
-    - name: Verify active controller authority
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-controller]
       become: false
       changed_when: false
       register: update_controller_time_guard
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (update_controller_time_guard.stdout | from_json).configured | bool
-          - (update_controller_time_guard.stdout | from_json).active | bool
+          - (update_controller_time_guard.stdout | from_json).configured | bool
 
     - name: Read an independent UTC offset from the documented NTP source
       ansible.builtin.shell: &update_controller_time_probe |

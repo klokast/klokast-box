@@ -8,11 +8,10 @@
         ansible_connection: local
       when: inventory_hostname == lookup('pipe', 'hostname') | trim
 
-    - name: Require the active execution controller
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the owner of the controller box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ node_name }}
       delegate_to: localhost
       become: false
-      run_once: true
       changed_when: false
 
     - name: Check the target controller and development source

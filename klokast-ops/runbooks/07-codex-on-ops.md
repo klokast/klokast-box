@@ -61,7 +61,7 @@ The [log retention policy](../../ansible/ansible.md#log-retention) deletes Codex
 discussions after 14 days without change.
 
 Bootstrap a new runner's public repository and independent Git key on the
-active controller before its first use:
+controller of its box before its first use:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i ansible/execution-inventory/hosts \
@@ -123,7 +123,7 @@ answers to tmux history, so `Ctrl-b [` scrolls Claude Code and Codex the same wa
 maintenance through Tailscale. The temporary OpenSSH bootstrap path
 is removed after enrollment.
 
-Show the runner closure and activity from the active controller:
+Show the runner closure and activity from the controller of its box:
 
 ```sh
 ansible/bin/airunner maintenance status --box BOX
@@ -135,7 +135,7 @@ names. The next runner replacement or dom0 update removes a closure whose
 operation its journal no longer has pending. See the
 [runner closure](../../doc/airunner.md#runner-closure).
 
-For a migration, copy runner-owned data through the active controller. Keep
+For a migration, copy runner-owned data through the controller of the box. Keep
 controller private state and provider credentials on the controller. A pilot
 uses synthetic repositories and SQLite session data without working runner
 credentials. Pre-copy can run while the source is available. Stop source
@@ -270,7 +270,7 @@ stages through the `KLOKAST_PROGRESS` file in its operation directory. The
 image build reports only its own stages. It does not report download speed or
 per-test progress. A failed status returns a nonzero exit code.
 
-Before a new worker starts, the active controller checks its public checkout
+Before a new worker starts, the controller of the box checks its public checkout
 and fast-forwards clean `main` to upstream. Local changes, unpublished commits,
 divergent history, and fetch failures stop the request with a specific error.
 Image preparation also updates the target box controller to the selected public

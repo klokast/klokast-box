@@ -16,11 +16,11 @@ GUARD = Path("/usr/local/sbin/klokast-controller-guard")
 
 def main():
     if getpass.getuser() != "smith":
-        print("show-huawei-tailscale-pinhole: run as smith on the active controller", file=sys.stderr)
+        print("show-huawei-tailscale-pinhole: run as smith on a declared controller", file=sys.stderr)
         return 1
-    guard = subprocess.run([GUARD, "--status", "--json", "--require-active"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    guard = subprocess.run([GUARD, "--status", "--json", "--require-controller"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     if guard.returncode != 0:
-        print("show-huawei-tailscale-pinhole: this is not the active controller", file=sys.stderr)
+        print("show-huawei-tailscale-pinhole: this is not a declared controller", file=sys.stderr)
         return 1
     try:
         active = json.loads(guard.stdout)["box"]

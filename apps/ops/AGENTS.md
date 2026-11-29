@@ -1,5 +1,5 @@
 The `ops` controller is the trusted infrastructure automation environment.
-The active controller is one Alpine VIRT VM named `<box>-ops`. A separate
+Each box has one controller: an Alpine VIRT VM named `<box>-ops`. A separate
 cloud or in-Platform airunner can open the approved remote terminal to it, but
 that runner is not the controller or the private-state custodian.
 

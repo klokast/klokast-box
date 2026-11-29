@@ -3,7 +3,7 @@
   hosts: ops
   gather_facts: false
   pre_tasks:
-    - name: Require current active controller authority for schedule installation
+    - name: Require current controller authority for schedule installation
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
       become: false
@@ -14,7 +14,7 @@
       ansible.builtin.set_fact:
         ansible_connection: local
         ansible_host: localhost
-      when: inventory_hostname == (ops_nightly_authority.stdout | from_json).controllers.active.hostname
+      when: inventory_hostname == ((ops_nightly_authority.stdout | from_json).controllers.local ~ '-ops')
       tags: always
     - name: Select the approved public implementation for the coordinator
       ansible.builtin.command: git rev-parse HEAD

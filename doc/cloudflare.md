@@ -129,7 +129,7 @@ ansible/bin/platform-resources \
 From the `ops` deployment server (Enter your chosen passwords as prompted):
 
 The deployment server must also have `/usr/local/sbin/ts-authkey-nextcloud`
-installed. It uses OAuth-backed one-use key minting on the active controller.
+installed. It uses OAuth-backed one-use key minting on the owner of the box.
 
 ```
 export NEXTCLOUD_RESTIC_REPOSITORY='sftp:neo@boxb-bak.example.ts.net:/srv/nextcloud-restic/boxa'

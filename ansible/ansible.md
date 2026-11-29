@@ -37,7 +37,6 @@ ansible
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
 │   └── boot-history                  # Record or show the boots of the declared machines (kk boots)
 │   └── platform-logs                 # Scan, expire or fetch Platform log files with the retention policy (kk logs)
-│   └── promote-status                # List the unfinished controller switch records of this controller (kk promote --status)
 │   └── provision-box                 # Provision one box through dom0, router, and Podman VMs
 │   └── reinstall-box                 # Load ISO, decommission, wait for bootstrap, then provision
 │   └── render-node-inventory         # Render temporary name-agnostic inventory for one box
@@ -104,7 +103,7 @@ instructions, including installation through the owning Ansible tasks.
   connection or controller execution when the flow depends on recovery from it.
   Never rely on a later blanket cleanup playbook to repair routine task hygiene.
 
-The native cleanup regression tests run on the active controller, without
+The native cleanup regression tests run on a controller, without
 restarting Tailscale or touching guest state:
 
 ```sh
@@ -180,12 +179,11 @@ Apply these rules to new code:
 - `/var/log` rotation belongs to the image. Retention only reports it.
 
 Each controller applies the local scope: its own `/var/lib/klokast` and
-`~/private/klokast`. The active controller also applies the platform scope:
-dom0 and the declared running VMs except the controllers, through
-`playbooks/76-platform-logs.yml`. The controllers alternate, so the nightly
-coordinator applies the local scope on both controllers and the platform scope
-on the active one. Every `platform-logs` run writes its log in
-`~/private/klokast/logs/platform-logs/`.
+`~/private/klokast`. It also applies the platform scope to the boxes that it
+[owns](../doc/architecture.md#authority): their dom0 and their declared running
+VMs except the controllers, through `playbooks/76-platform-logs.yml`. The
+nightly run of each owner applies both scopes. Every `platform-logs` run
+writes its log in `~/private/klokast/logs/platform-logs/`.
 
 ```sh
 ansible/bin/platform-logs scan --scope local

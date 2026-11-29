@@ -5,12 +5,11 @@
   register: development_controller_role
   changed_when: false
 
-- name: Require an existing active or standby controller
+- name: Require an existing configured controller
   ansible.builtin.assert:
     that:
       - (development_controller_role.stdout | from_json).configured | bool
-      - (development_controller_role.stdout | from_json).role in ['active', 'standby']
-    fail_msg: Configure this controller's existing HA role before installing tools.
+    fail_msg: "This controller is not configured: {{ (development_controller_role.stdout | from_json).error | default('declare its box in Instance controllers') }}"
 
 - name: Refuse compilation from a dirty public checkout
   ansible.builtin.command:

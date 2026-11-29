@@ -4,8 +4,8 @@
   gather_facts: false
   any_errors_fatal: true
   pre_tasks:
-    - name: Require active controller authority
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the owner of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-guardian {{ node_name }}
       delegate_to: localhost
       become: false
       changed_when: false

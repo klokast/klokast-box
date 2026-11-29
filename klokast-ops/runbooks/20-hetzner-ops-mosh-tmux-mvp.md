@@ -85,7 +85,7 @@ The enrolled cloud runner is a persistent machine; its device identity is not ep
 
 The real tailnet policy must allow the operator to reach `tag:infra` over SSH and
 mosh. The public repo contains `klokast-ops/tailscale/policy.hujson.j2`;
-the active controller renders the deployable policy to
+the platform owner renders the deployable policy to
 `~/private/klokast/tailscale-policy.hujson`.
 
 ## Terraform

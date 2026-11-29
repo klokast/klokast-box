@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare fixed shared-VM files with checked recipes on the active controller."""
+"""Compare fixed shared-VM files with checked recipes on the controller that owns the box."""
 import argparse
 import json
 import os
@@ -43,14 +43,12 @@ def git(*args):
     return result.stdout.strip()
 
 
-def active():
-    value = invoke(['/usr/local/sbin/klokast-controller-guard', '--status', '--json', '--require-active'])
+def controller():
+    value = invoke(['/usr/local/sbin/klokast-controller-guard', '--status', '--json', '--require-controller'])
     hostname = socket.gethostname().split('.')[0]
-    if (not all(value.get(name) for name in ('configured', 'active')) or
-            value.get('role') != 'active' or value.get('hostname') != hostname or
-            not hostname.endswith('-ops') or hostname.startswith(('vultr-', 'hetzner-')) or
-            os.geteuid() == 0 or pwd.getpwuid(os.geteuid()).pw_name != 'smith'):
-        raise audit.ConfigAuditError('run configuration comparison as smith on the active box controller')
+    if (value.get('configured') is not True or value.get('hostname') != hostname or
+            not hostname.endswith('-ops') or os.geteuid() == 0 or pwd.getpwuid(os.geteuid()).pw_name != 'smith'):
+        raise audit.ConfigAuditError('run configuration comparison as smith on a declared box controller')
 
 
 def save(value):
@@ -86,7 +84,7 @@ def main(argv=None):
         parser.error('box must be one exact inventory name')
     host = args.box + '-' + args.role
     try:
-        active()
+        controller()
         if git('status', '--porcelain', '--untracked-files=all'):
             raise audit.ConfigAuditError('configuration comparison requires a clean public engine checkout')
         commit = git('rev-parse', 'HEAD')
@@ -104,7 +102,7 @@ def main(argv=None):
         observed = audit.guest_hashes(host)
         if git('rev-parse', 'HEAD') != commit or git('status', '--porcelain', '--untracked-files=all'):
             raise audit.ConfigAuditError('public recipe source changed during comparison')
-        active()
+        controller()
         value = audit.report(host, commit, qualification['report_sha256'], expected,
                              observed, intent.get('engine_commit') == commit)
         record = save(value)

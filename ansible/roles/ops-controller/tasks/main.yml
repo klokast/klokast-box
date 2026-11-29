@@ -364,24 +364,13 @@
     mode: "2770"
   loop: "{{ ops_controller_approved_app_grant_dirs.files }}"
 
-- name: Install the controller HA guard
+- name: Install the controller authority guard
   ansible.builtin.copy:
     src: klokast-controller-guard
     dest: /usr/local/sbin/klokast-controller-guard
     owner: root
     group: root
     mode: "0755"
-
-- name: Install the controller identity resolver
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../bin/ops-controller-ha"
-    dest: /usr/local/sbin/ops-controller-ha
-    owner: root
-    group: root
-    mode: "0755"
-  tags:
-    - ops-controller-apply
-    - ops-controller-secret-authority-wrappers
 
 - name: Install the public checkout rehome helper
   ansible.builtin.copy:
@@ -437,9 +426,9 @@
   ansible.builtin.import_tasks: development-tools.yml
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
 
-- name: Activate development operations on the active controller
+- name: Activate development operations on the controller
   ansible.builtin.import_tasks: development-activation.yml
-  when: (development_controller_role.stdout | from_json).active | bool
+  when: (development_controller_role.stdout | from_json).configured | bool
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
 
 - name: Remove retired Cloudflare guardian controller wrapper

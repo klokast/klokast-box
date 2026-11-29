@@ -32,7 +32,7 @@
     - name: Require unchanged authority and code inputs on resume
       ansible.builtin.assert:
         that:
-          - ops_replacement.requested_configuration.active_box == ops_replace_active_box
+          - ops_replacement.requested_configuration.guardian == ops_replace_guardian_box
     - name: Require an accepted operation before the explicit reboot test
       ansible.builtin.assert:
         that:
@@ -80,9 +80,9 @@
         - name: Require the verified standby before reboot
           ansible.builtin.assert:
             that:
-              - (ops_reboot_before.stdout | from_json).guard.role == 'standby'
+              - (ops_reboot_before.stdout | from_json).guard.configured
               - (ops_reboot_before.stdout | from_json).guard.box == ops_replace_box
-              - (ops_reboot_before.stdout | from_json).guard.active_box == ops_replace_active_box
+              - (ops_reboot_before.stdout | from_json).guard.guardians[ops_replace_box] == ops_replace_guardian_box
         - name: Select the durable pre-reboot identity on resume
           ansible.builtin.set_fact:
             ops_reboot_baseline: '{{ ops_replacement.reboot_verification.before if (ops_replacement.reboot_verification | default({})).get("status") == "pending" else (ops_reboot_before.stdout | from_json) }}'
@@ -90,7 +90,7 @@
           ansible.builtin.assert:
             that:
               - ops_reboot_baseline.identity == (ops_reboot_before.stdout | from_json).identity
-              - ops_reboot_baseline.guard.active_box == ops_replace_active_box
+              - ops_reboot_baseline.guard.guardians[ops_replace_box] == ops_replace_guardian_box
         - name: Recheck current authority before reboot
           ansible.builtin.command: /usr/local/sbin/platform-source controllers
           delegate_to: localhost
@@ -100,8 +100,8 @@
         - name: Require the current declared standby before reboot
           ansible.builtin.assert:
             that:
-              - (ops_reboot_authority.stdout | from_json).controllers.active.box == ops_replace_active_box
-              - (ops_reboot_authority.stdout | from_json).controllers.standby.box == ops_replace_box
+              - (ops_reboot_authority.stdout | from_json).controllers.local == ops_replace_guardian_box
+              - (ops_reboot_authority.stdout | from_json).controllers.guardians[ops_replace_box] == ops_replace_guardian_box
         - name: Stage the reboot baseline on protected dom0 storage
           ansible.builtin.copy:
             content: '{{ ops_reboot_baseline | to_json }}'
@@ -118,7 +118,7 @@
                    /mnt/dom0_data/klokast-infrastructure/staging/ops-reboot-before.json]
           delegate_to: '{{ ops_replace_box }}-dom0'
           changed_when: true
-        - name: Reboot only the accepted standby controller
+        - name: Reboot only the accepted replacement controller
           ansible.builtin.reboot:
             reboot_command: /sbin/reboot
             reboot_timeout: 300
@@ -136,9 +136,9 @@
             that:
               - (ops_reboot_after.stdout | from_json).boot_id != ops_reboot_baseline.boot_id
               - (ops_reboot_after.stdout | from_json).identity == ops_reboot_baseline.identity
-              - (ops_reboot_after.stdout | from_json).guard.role == 'standby'
+              - (ops_reboot_after.stdout | from_json).guard.configured
               - (ops_reboot_after.stdout | from_json).guard.box == ops_replace_box
-              - (ops_reboot_after.stdout | from_json).guard.active_box == ops_replace_active_box
+              - (ops_reboot_after.stdout | from_json).guard.guardians[ops_replace_box] == ops_replace_guardian_box
     - name: Read the preserved identity after replacement
       ansible.builtin.shell: *ops_replacement_identity_probe
       become_user: smith
@@ -174,8 +174,8 @@
       changed_when: false
       failed_when: >-
         ops_replace_health.rc != 0 or
-        (ops_replace_health.stdout | from_json).role != 'standby' or
-        (ops_replace_health.stdout | from_json).active_box != ops_replace_active_box
+        not (ops_replace_health.stdout | from_json).configured or
+        (ops_replace_health.stdout | from_json).guardians[ops_replace_box] != ops_replace_guardian_box
     - name: Recheck current placement before acceptance
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
@@ -185,8 +185,8 @@
     - name: Require the current standby before acceptance
       ansible.builtin.assert:
         that:
-          - (ops_accept_authority.stdout | from_json).controllers.active.box == ops_replace_active_box
-          - (ops_accept_authority.stdout | from_json).controllers.standby.box == ops_replace_box
+          - (ops_accept_authority.stdout | from_json).controllers.local == ops_replace_guardian_box
+          - (ops_accept_authority.stdout | from_json).controllers.guardians[ops_replace_box] == ops_replace_guardian_box
     - name: Record acceptance only after health verification
       ansible.builtin.command:
         argv:

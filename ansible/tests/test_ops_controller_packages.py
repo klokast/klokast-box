@@ -132,11 +132,11 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         require = next(task for task in checks if task.get("name") == "Require exact checked and installed Apply toolchain bytes")
         self.assertIn("platform_download_sources.country == 'FR'", check["when"])
         self.assertIn("platform_download_sources.country == 'FR'", require["when"])
-        active = next(task for task in checks if task.get("name") == "Require active-controller Tailnet policy credentials to be locked down")
-        standby = next(task for task in checks if task.get("name") == "Require independently installed standby credentials to be locked down")
-        self.assertEqual(active["when"], "ops_controller_check_ha.active | bool")
-        self.assertEqual(standby["when"], "not (ops_controller_check_ha.active | bool)")
-        self.assertIn("not (item.stat.exists | default(false)) or item.stat.mode == '0600'", standby["ansible.builtin.assert"]["that"])
+        # Each controller is a credential custodian; see doc/architecture.md#trust-and-revocation.
+        required = next(task for task in checks if task.get("name") == "Require controller Tailnet policy credentials to be locked down")
+        self.assertNotIn("when", required)
+        self.assertIn("item.stat.mode == '0600'", required["ansible.builtin.assert"]["that"])
+        self.assertFalse(any("standby" in str(task.get("name", "")) or "active" in str(task.get("when", "")) for task in checks))
 
     def test_inventory_defines_one_exact_authorized_package_list(self):
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))

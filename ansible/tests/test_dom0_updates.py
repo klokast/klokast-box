@@ -297,11 +297,17 @@ class Dom0Updates(unittest.TestCase):
         self.assertIn('alpine_repo=/media/disk/klokast-dom0/abc/repos/0,/media/disk/klokast-dom0/abc/repos/1', value)
         self.assertTrue(value.endswith('rescue'))
 
-    def test_active_controller_box_is_never_a_reboot_target(self):
-        view = {'instance': {'boxes': {'boxa': {}, 'boxb': {}}}, 'controllers': {'active': 'boxa', 'standby': 'boxb'}}
+    def test_only_the_guardian_reboots_a_dom0_and_never_its_own(self):
+        import authority_fixture
+        view = authority_fixture.view('boxa')
         with patch.object(dom0_updates.platform_source, 'snapshot', return_value=view):
             self.assertEqual(dom0_updates.authority('boxb'), view)
-            with self.assertRaises(RuntimeError): dom0_updates.authority('boxa')
+            with self.assertRaisesRegex(RuntimeError, 'dom0 update refused: .*guardian boxb-ops'): dom0_updates.authority('boxa')
+        # One controller has no guardian: nothing may reboot its box from inside.
+        view = authority_fixture.view('boxa', authority_fixture.instance(('boxa',), boxes=('boxa', 'boxb')))
+        with patch.object(dom0_updates.platform_source, 'snapshot', return_value=view):
+            self.assertEqual(dom0_updates.authority('boxb'), view)
+            with self.assertRaisesRegex(RuntimeError, 'has no guardian'): dom0_updates.authority('boxa')
 
     def test_unqualified_host_is_skipped_before_any_prepare(self):
         view = {'instance': {'airunners': []}, 'controllers': {'active': 'boxa'}}

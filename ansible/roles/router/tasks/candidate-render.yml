@@ -16,9 +16,9 @@
       - router_candidate_overlay is none or router_candidate_overlay.ops == router_ops_interface
       - router_candidate_overlay is none or router_candidate_overlay.ops_ipv4 == platform_control_zones.ops.vm_ipv4_address
 
-- name: Require the active controller for private configuration rendering
+- name: Require the controller for private configuration rendering
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
   delegate_to: localhost
   become: false
   changed_when: false

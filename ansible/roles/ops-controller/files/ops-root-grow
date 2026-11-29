@@ -10,7 +10,7 @@ MIN_SECTORS = 100 * 1024**3 // 512
 
 def validate(table, sectors):
     if sectors < MIN_SECTORS:
-        raise ValueError('Xen has not reported the larger disk; stop and arrange recovery, do not reboot the active controller automatically')
+        raise ValueError('Xen has not reported the larger disk; stop and arrange recovery, do not reboot the controller automatically')
     if table.get('label') != 'dos' or table.get('device') != '/dev/xvda' or table.get('unit') != 'sectors':
         raise ValueError('controller root requires the existing MBR disk layout')
     partitions = table.get('partitions', [])

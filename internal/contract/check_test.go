@@ -243,6 +243,7 @@ func TestPlatformOwnerAndAirunnerLLMs(t *testing.T) {
 			value["platform-owner"] = "boxb"
 		}, "reference.controller"},
 		{"owner-unknown", func(value map[string]any) { value["platform-owner"] = "Box-A" }, "schema.invalid"},
+		{"owner-missing", func(value map[string]any) { delete(value, "platform-owner") }, "schema.invalid"},
 		{"llm-unknown", func(value map[string]any) { value["airunner-llms"] = []any{"gemini"} }, "schema.invalid"},
 		{"llm-duplicate", func(value map[string]any) { value["airunner-llms"] = []any{"codex", "codex"} }, "schema.invalid"},
 		{"llm-empty", func(value map[string]any) { value["airunner-llms"] = []any{} }, "schema.invalid"},

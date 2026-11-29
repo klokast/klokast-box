@@ -15,7 +15,7 @@ Tunnel used only for selected public ingress.
 The main design decision was to treat the LLM as an operations accelerator, not
 as the trusted authority. Codex first ran on a cloud infra-agent host because it had
 reliable OpenAI connectivity. It now runs on the in-Platform `<box>-air`
-runner. The runner is explicitly outside the trusted controller boundary. The active controller is an in-platform `<box>-ops` VM,
+runner. The runner is explicitly outside the trusted controller boundary. Each box has an in-platform controller `<box>-ops` VM,
 tagged as `tag:ops`, where Ansible, private state, deploy keys, Tailscale OAuth
 material, and platform-resource registries live. The runner has only a
 narrow remote-terminal path into the controller as `smith`. This means a
@@ -75,7 +75,7 @@ Several failure modes shaped the implementation. The first was credential drift:
 scoped OAuth material stays root-only on the controller, and enrollment uses
 short-lived, single-use keys. The second was authority confusion:
 docs, wrappers, and dispatchers distinguish the cloud infra-agent from the
-active controller, and remote platform checks dispatch to `<box>-ops` rather
+controllers, and remote platform checks dispatch to `<box>-ops` rather
 than inspecting state locally on the LLM runner. The third was firewall drift:
 resources are compiled into a ledger, materialized as keyed snippets, and
 verified against live nftables comments. The fourth was app-manifest overreach:

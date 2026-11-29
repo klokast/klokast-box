@@ -60,10 +60,10 @@ def preserve_controller(value):
     run(['mount', '-t', 'ext4', '-o', 'ro,noload',
          '/dev/xvdd' + value['replacement']['old_root_partition'], str(old)])
     try:
-        marker = json.loads((old / 'etc/klokast/controller-ha.json').read_text())
-        if (marker.get('box') != value['box'] or marker.get('role') != 'standby' or
-                marker.get('active_box') != value['replacement']['active_box']):
-            raise RuntimeError('old controller is not the recorded standby')
+        # Authority comes from Instance, never from the old root; only its identity is checked here.
+        hostname = old / 'etc/hostname'
+        if hostname.is_symlink() or not hostname.is_file() or hostname.read_text().strip() != value['box'] + '-ops':
+            raise RuntimeError('old root is not the controller of box ' + value['box'] + ': /etc/hostname differs')
         # A controller without an OpenSSH server has no host key or recovery key.
         if not (old / 'var/lib/tailscale/tailscaled.state').is_file():
             raise RuntimeError('required controller identity is absent: var/lib/tailscale/tailscaled.state')
@@ -102,10 +102,6 @@ def preserve_controller(value):
             path.mkdir(parents=True, exist_ok=True); path.chmod(0o700)
             ownership = [1000, 1000] if home.startswith('home/neo') else accounts['smith']
             os.chown(path, *ownership)
-        put('etc/klokast/controller-ha.json', json.dumps({
-            'schema_version': 1, 'configured': True, 'box': value['box'],
-            'hostname': value['box'] + '-ops', 'role': 'standby',
-            'active_box': value['replacement']['active_box']}) + '\n')
         put('etc/klokast/deployment.json', '{"schema_version":1,"lifecycle":"development"}\n')
         return {'complete': True, 'allowlist_sha256': hashlib.sha256(json.dumps(PRESERVE).encode()).hexdigest(),
                 'copied_paths': copied}

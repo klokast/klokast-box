@@ -40,7 +40,7 @@ each controller. See [controller setup](../../doc/platform-deploy.md#independent
 
 ## Update the public checkout
 
-Run this for each controller, active and standby. The
+Run this for each controller. The
 [Git rules](../../doc/git.md#controller-checkouts) tell when an agent must
 do this update.
 
@@ -62,29 +62,23 @@ times out, use
 `ansible/bin/platform-vpn-egress with-proxy --box boxa -- git pull --ff-only`.
 
 
-## Active/Standby Controller HA
+## Controller authority
 
-One controller is active at a time. The root-owned local markers select it;
-Instance `controllers` lists the boxes that can hold the role. Controllers keep independent keys,
-Tailscale identities, and provider credentials. No secrets or controller
-history are copied between boxes.
+Each box in Instance `controllers` has its own controller `<box>-ops`. Instance
+alone selects the owner, the guardian and the platform owner of each box; the
+[controller authority model](../../doc/architecture.md#controller) owns these
+rules. Controllers keep independent keys, Tailscale identities, and provider
+credentials. No secrets or controller history are copied between boxes.
 
-Inspect controller identity with:
-
-```sh
-ansible/bin/ops-controller-ha status
-ansible/bin/ops-controller-ha resolve-active
-```
-
-Create the standby from the active controller:
+Inspect the authority of a controller with:
 
 ```sh
-ansible/bin/ops-controller-ha bootstrap-standby --box boxa --active boxb
+/usr/local/sbin/klokast-controller-guard --status
 ```
 
-Register its Instance read key and install its own OAuth credentials. For
-handoff or emergency promotion, follow the single
-[controller recovery procedure](../../doc/platform-deploy.md#controller-recovery).
+To add, replace or remove a controller, follow
+[independent controller setup](../../doc/platform-deploy.md#independent-controller-setup)
+and [controller recovery](../../doc/platform-deploy.md#controller-recovery).
 
 Steady-state Ansible access uses Tailscale SSH and Tailnet rules. Bootstrap
 SSH private keys are generated locally and are not copied between controllers.

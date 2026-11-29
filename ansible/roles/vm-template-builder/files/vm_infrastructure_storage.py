@@ -20,7 +20,7 @@ EXTRA_OPS = ('home/smith/private/klokast/ops-replacement-inputs',
 DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith(('var/lib/', 'var/log/'))),
     *('home/smith/private/klokast/' + p for p in
-      ('vpn-egress', 'archive', 'codex-archives', 'apps', 'evidence', 'logs', 'nanokvm', 'controller-switch', 'air-maintenance', 'air-workspace'))}
+      ('vpn-egress', 'archive', 'codex-archives', 'apps', 'evidence', 'logs', 'nanokvm', 'air-maintenance', 'air-workspace'))}
 
 
 # The runner home keeps only work, discussions, logins and its own Git key. The
@@ -28,7 +28,7 @@ DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
 # boot removes every other home entry, for example an edited ~/.bashrc.
 AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.local/state/klokast',
             '.ssh/github-klokast-codex', '.ssh/github-klokast-codex.pub', '.ssh/known_hosts',
-            '.config/gh/hosts.yml', '.config/klokast/controller-ha.yml', '.bash_history', '.terminfo')
+            '.config/gh/hosts.yml', '.bash_history', '.terminfo')
 
 
 def mappings(role):
@@ -259,9 +259,10 @@ def finalize(value, source):
     observed = hashlib.sha256(machine.read_bytes()).hexdigest() if machine.exists() else None
     if observed != value['machine_id']: raise RuntimeError('source machine identity changed')
     if value['role'] == 'ops':
-        marker = json.loads((source / 'etc/klokast/controller-ha.json').read_text())
-        if marker.get('role') != 'standby' or marker.get('box') != value['box'] or marker.get('active_box') != value['active_box']:
-            raise RuntimeError('only the current standby may migrate controller state')
+        # The guardian of another box stopped this controller before it migrates its state.
+        guardian = value.get('guardian')
+        if not isinstance(guardian, str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', guardian) or guardian == value['box']:
+            raise RuntimeError('only the guardian controller of another box may migrate controller state')
         preserve_credentials(source, Path('/'))
     mount(value, initialize=value['initialize'])
     try:

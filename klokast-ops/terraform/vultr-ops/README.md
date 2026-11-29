@@ -16,7 +16,7 @@ CLI TUI status bar, rerun the provisioning wrapper from the current controller.
 The wrapper is intended to be idempotent, but it still runs Terraform
 init/plan/apply and reconverges the full Ansible playbook.
 
-From the active controller as `smith`:
+From the platform owner as `smith`:
 
 ```sh
 cd ~/src/klokast/klokast-box

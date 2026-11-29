@@ -62,20 +62,19 @@
           - legacy_temp_operation is match('^[0-9a-f]{24}$')
           - legacy_temp_record_dir is match('^/var/lib/klokast/updates/discovery/cleanup/vm-legacy-temp-cleanup/[0-9a-f]{24}$')
 
-    - name: Verify the active controller
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: legacy_temp_controller
 
-    - name: Require active controller authority
+    - name: Require the owner of the box
       ansible.builtin.assert:
         that:
           - (legacy_temp_controller.stdout | from_json).configured
-          - (legacy_temp_controller.stdout | from_json).active
-          - (legacy_temp_controller.stdout | from_json).role == 'active'
+          - (legacy_temp_controller.stdout | from_json).configured | bool
 
     - name: Recheck current no-application intent
       ansible.builtin.command:

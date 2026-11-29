@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage the disposable print appliance from the active controller."""
+"""Manage the disposable print appliance from the controller that owns its box."""
 import argparse
 import http.client
 import json

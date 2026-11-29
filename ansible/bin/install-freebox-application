@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$(id -un)" != smith ]; then
-  echo "install-freebox-application: run as smith on the active controller" >&2
+  echo "install-freebox-application: run as smith on the controller of a box in France" >&2
   exit 1
 fi
 if [ "$#" -ne 0 ]; then

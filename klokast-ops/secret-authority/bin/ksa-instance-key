@@ -42,7 +42,7 @@ class GithubApp:
         try:
             from github import Auth, GithubIntegration
         except ImportError as error:
-            raise InstanceAuthorityError("py3-pygithub is required on the active controller") from error
+            raise InstanceAuthorityError("py3-pygithub is required on this controller") from error
         try:
             app_id = int(self.config["GITHUB_APP_ID"])
             installation_id = int(self.config["GITHUB_APP_INSTALLATION_ID"])
@@ -56,7 +56,7 @@ class GithubApp:
         try:
             from github import GithubException, UnknownObjectException
         except ImportError as error:
-            raise InstanceAuthorityError("py3-pygithub is required on the active controller") from error
+            raise InstanceAuthorityError("py3-pygithub is required on this controller") from error
         integration, installation_id, _ = self.integration()
         try:
             installation = integration.get_app_installation(installation_id)

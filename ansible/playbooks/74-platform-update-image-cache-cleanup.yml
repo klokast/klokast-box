@@ -21,20 +21,19 @@
           - image_cache_operation is match('^[0-9a-f]{24}$')
           - image_cache_record_dir is match('^/var/lib/klokast/updates/discovery/cleanup/vm-image-cache-cleanup/[0-9a-f]{24}$')
 
-    - name: Verify the active controller
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: image_cache_controller
 
-    - name: Require active controller authority
+    - name: Require the owner of the box
       ansible.builtin.assert:
         that:
           - (image_cache_controller.stdout | from_json).configured
-          - (image_cache_controller.stdout | from_json).active
-          - (image_cache_controller.stdout | from_json).role == 'active'
+          - (image_cache_controller.stdout | from_json).configured | bool
 
     - name: Recheck both approved no-application intent sources
       ansible.builtin.command:

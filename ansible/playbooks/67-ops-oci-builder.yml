@@ -1,19 +1,19 @@
 ---
-- name: Prepare the active controller rootless OCI builder
+- name: Prepare the controller rootless OCI builder
   hosts: ops
   gather_facts: false
   vars:
     ansible_connection: local
   pre_tasks:
-    - name: Require the active controller as the single execution target
+    - name: Require the controller as the single execution target
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       register: ops_builder_controller
       changed_when: false
 
-    - name: Bind builder preparation to the active controller
+    - name: Bind builder preparation to the controller
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | length == 1

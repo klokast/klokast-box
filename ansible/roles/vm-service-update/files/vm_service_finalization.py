@@ -114,7 +114,7 @@ def finalize(work, state):
             filesystem_uuid=state['data_uuid'], accounts=config['accounts'],
             operation=state['operation_id'], initialize=state['initialize_data'],
             migrate=config['migrate_root_data'], machine_id=config['before']['identity']['machine_id'],
-            active_box=config.get('active_box'))
+            guardian=config.get('guardian'))
     elif clean:
         role=config['role']
         value[role+'_creation'] = dict(config[role+'_creation'], data_uuid=state['data_uuid'])

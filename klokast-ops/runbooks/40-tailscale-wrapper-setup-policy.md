@@ -9,8 +9,8 @@ See [Tailscale automation](../tailscale/AGENTS.md) and
 ## Credentials
 
 Prepare two distinct scoped OAuth clients for each controller through the
-human administrator. Do not reuse the active controller's clients on the
-standby. Install independent credentials during initial setup:
+human administrator. Do not reuse the clients of one controller on another
+controller. Install independent credentials during initial setup:
 
 In the Tailscale admin console, open **Settings**, then **Trust credentials**.
 For each client, click **New credentials**, select **OAuth**, and enter the
@@ -81,9 +81,9 @@ A successful check prints `ok`. A tag-scope failure means the credential does
 not permit the requested tags. Correct the credential scope through the human
 administrator, then repeat the check. Enrollment runs through the owning Ansible workflow.
 
-Installed mutation wrappers still require the active-controller guard.
-The installer verifies the destination controller identity and development mode.
-It permits an unfenced standby. Planned switching checks both controllers before
-changing placement. The guard
+Installed mutation wrappers require the controller guard. The Tailnet policy
+wrapper requires the [platform owner](../../doc/architecture.md#authority); the
+key and device wrappers require a declared controller. The installer verifies
+the identity of the destination box and development mode. The guard
 is an operational check, not a boundary against controller root compromise.
 Revoke a failed or compromised controller's OAuth clients through the provider.

@@ -6,7 +6,7 @@ controller capability. It does not change VPN routing or grant private Git acces
 
 ## Install the command
 
-Run on the active controller as `smith`, from the clean, current public checkout:
+Run on each controller as `smith`, from the clean, current public checkout:
 
 ```sh
 cd ~/src/klokast/klokast-box

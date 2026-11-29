@@ -51,37 +51,35 @@ Source: `ansible/bin/`.
 | `bootstrap-dom0` | controller | Compatibility entrypoint for the dom0 phases of `provision-box`; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
 | `bootstrap-live-iso` | controller | Converges the bootstrap ISO builder, builds the generic Debian live ISO, transfers it to NanoKVM, and cleans up. |
 | `bootstrap-live-iso-release` | controller/laptop | Validates and publishes a secret-free bootstrap ISO and Alpine seed bundle as GitHub Release assets. |
-| `controller-checkout-update` | active or standby controller | Fast-forwards the public checkout of this controller. A declared VPN client fetches through its same-box gateway only. See [checkout update](../apps/ops/README.md#update-the-public-checkout). |
+| `controller-checkout-update` | controller | Fast-forwards the public checkout of this controller. A declared VPN client fetches through its same-box gateway only. See [checkout update](../apps/ops/README.md#update-the-public-checkout). |
 | `converge-ops-airunner` | controller | Converges the canonical or blue-green candidate AI runner on an existing `<box>-ops`. |
-| `airunner` | active controller | Provisions, verifies, migrates and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
+| `airunner` | owner of the box | Provisions, verifies, migrates and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
 | `converge-ops-controller` | controller | Reapplies the baseline to an existing `<box>-ops`; `--network-only` performs the explicit independent-uplink migration, with status, resume and rollback. Unauthorized APK world entries fail closed unless reviewed pruning is explicit. |
 | `decommission-box` | controller | Stops guests, deletes stale Tailnet identities, wipes dom0 SSD state, and powers off or reboots one box. |
 | `nanokvm-virtual-media` | controller/deployment server | Operates NanoKVM media, HID paste, token/password recovery, reboot, service restart, and USB reset over root SSH/API. |
-| `ops-controller-ha` | controller/dispatcher | Manages active/passive ops controllers: status, resolve-active, standby bootstrap, switchover, promote, demote, run, and credential setup instructions. |
-| `promote-status` | active or standby controller | Lists the unfinished controller switch records of this controller as JSON. It is read-only. The MacBook [`kk promote --status`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls it on each declared controller. |
-| `controller-credentials` | active or standby controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
-| `boot-history` | active controller | `show [MACHINE...]` prints the recorded and current boots as JSON and changes no state. `check` records the current boot of each running machine on the dom0 of its box, as the nightly run does. The MacBook [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls `show`. See [boot history](platform-updates.md#boot-history). |
-| `machine-status` | active controller | Reads the last update time, the Alpine release and the installed packages of each declared machine as JSON: `list`, or `show --target BOX-ROLE` with each package version, the [update history](platform-updates.md#update-history) and, for a role in its `HEALTH` table, the health checks of that role's tool. It changes no state, except the [health stop](platform-updates.md#health-stop) of an unusable appliance; `restart --target BOX-ROLE` starts such an appliance again. It does not contact a machine that is declared stopped. The MacBook [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) and `kk restart` commands call it. |
-| `platform-guest` | active controller | Lists, inspects, applies, and verifies declared shared Xen guests. Edit Instance to change desired state. |
+| `controller-credentials` | controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
+| `boot-history` | controller | `show [MACHINE...]` prints the recorded and current boots as JSON and changes no state. `check` records the current boot of each running machine on the dom0 of its box, as the nightly run does. The MacBook [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls `show`. See [boot history](platform-updates.md#boot-history). |
+| `machine-status` | controller | Reads the last update time, the Alpine release and the installed packages of each declared machine as JSON: `list`, or `show --target BOX-ROLE` with each package version, the [update history](platform-updates.md#update-history) and, for a role in its `HEALTH` table, the health checks of that role's tool. It changes no state, except the [health stop](platform-updates.md#health-stop) of an unusable appliance; `restart --target BOX-ROLE` starts such an appliance again. It does not contact a machine that is declared stopped. The MacBook [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) and `kk restart` commands call it. |
+| `platform-guest` | owner of the box | Lists, inspects, applies, and verifies declared shared Xen guests. Edit Instance to change desired state. |
 | `platform-check` | controller | Runs read-only Platform health checks for dom0, router, Podman VMs, ops, map, resources, and Tailnet paths. |
 | `platform-tailnet-paths` | controller | `--box BOX [--json]` pings each Tailnet machine of the box and reports a path that uses a DERP relay where the [path rule](architecture.md#overlay-management-plane) requires a direct path. Exit status `1` means a relayed or failed path. `platform-check --target paths` calls it. |
 | `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the SSH host keys that one Tailnet peer publishes in the Tailscale network map. It refuses this machine and a name that does not select exactly one peer. Installed as `/usr/local/bin/platform-known-hosts`. |
-| `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the active controller over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
-| `platform-image-build` | active controller | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
+| `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
+| `platform-image-build` | owner of the box | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
 | `platform-ansible` | controller | Runs a caller-selected playbook or ping with private temporary inventories and variables. See the [shared helper interface](../ansible/lib/app_support/README.md#ansible-invocation). |
-| `platform-instance` | active controller | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. |
-| `platform-apply` | active controller | Reconciles development Instance network and shared guests; accepts dry-run previews. |
-| `platform-builder` | active controller | Builds the development `klokast` CLI in a bounded, networkless Xen guest and preserves verified artifacts. |
+| `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. |
+| `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles development Instance network and shared guests and installs the nightly schedules; accepts dry-run previews. |
+| `platform-builder` | owner of the box | Builds the development `klokast` CLI in a bounded, networkless Xen guest and preserves verified artifacts. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
-| `platform-plan` | active controller | Shows a read-only preview of validated Instance desired state and optional observations. |
+| `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `platform-tailscale-ssh` | controller as `smith` | Adapts Ansible SSH arguments to Tailscale SSH; see the [shared helper interface](../ansible/lib/app_support/README.md#tailscale-ssh-transport). |
 | `provision-box` | controller | Common runner from bootstrap ISO through dom0, Xen, router, and Podman VMs; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
-| `provision-ops-vm` | current controller | Creates an in-Platform `<box>-ops` controller VM and optionally provisions it as standby. |
+| `provision-ops-vm` | guardian of the box | Creates an in-Platform `<box>-ops` controller VM, and resumes historical controller replacements. |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
-| `retire-ops-airunner-candidate` | active controller | Removes an offline candidate after canonical Mosh acceptance. |
-| `secret-authority` | controller | Invokes installed credential brokers on the active controller. |
+| `retire-ops-airunner-candidate` | owner of the box | Removes an offline candidate after canonical Mosh acceptance. |
+| `secret-authority` | controller | Invokes installed credential brokers on a controller. |
 
 ## Tailscale Root Wrappers
 
@@ -112,15 +110,15 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-policy-validate` | root wrapper | Validates the repo Tailnet policy file through the Tailscale API. |
 | `ts-policy-mutate-internal` | Apply root boundary only | Performs fixed GET, validate, and conditional POST operations for one root-owned Apply work directory. It is not installed in sudoers. |
 | `ts-devices-list` | root wrapper | Lists Tailnet devices through the scoped devices OAuth client. |
-| `ts-device-delete-stale` | active-controller root wrapper | Deletes one stale offline Tailnet device only after re-fetching and matching id, hostname, tag, and offline status. |
+| `ts-device-delete-stale` | controller root wrapper | Deletes one stale offline Tailnet device only after re-fetching and matching id, hostname, tag, and offline status. |
 
 ## Secret Authority Wrappers
 
 | Tool | Source | Locus | What it does |
 | --- | --- | --- | --- |
 | `ksa-static-site` | `klokast-ops/secret-authority/bin/` | root wrapper | Validates Instance placement and brokers GitHub App and Cloudflare token operations. |
-| `ksa-air-git` | `klokast-ops/secret-authority/bin/` | active-controller root wrapper | Configures the dedicated GitHub App and registers or revokes runner deploy keys for the public source repository. See [runner Git setup](../klokast-dev/runbooks/26-air-github-app.md). |
-| `klokast-controller-guard` | `ansible/roles/ops-controller/files/` | controller target | Checks the controller HA marker and exits nonzero unless the local controller is active. |
+| `ksa-air-git` | `klokast-ops/secret-authority/bin/` | controller root wrapper | Configures the dedicated GitHub App and registers or revokes runner deploy keys for the public source repository. See [runner Git setup](../klokast-dev/runbooks/26-air-github-app.md). |
+| `klokast-controller-guard` | `ansible/roles/ops-controller/files/` | controller target | Calculates the owner, guardian and platform-owner authority from the local Instance checkout. Its `--require-*` flags exit with status 78 unless this controller has the authority; `--status --json` prints it. See [controller authority](architecture.md#authority). |
 
 ## Laptop And Developer Convenience Tools
 
@@ -128,17 +126,17 @@ Source: `klokast-dev/bin/`.
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update` and controller or workspace promotion through `promote`, shows a read-only summary through `status`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
+| `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update`, shows a read-only summary through `status`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
 | `install-tailscale-oauth` | laptop | Installs each controller's own Tailscale OAuth env files as root-owned `/etc/klokast/` files. |
 | `install-static-site-github-app` | laptop | Installs static-site GitHub App id, installation id, and private key into controller root Secret Authority storage. |
-| `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the active controller broker for validation and root-only storage. |
+| `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |
 | `prepare-private-instance-worktree` | laptop | Clones a private Instance repository with ordinary Git and the operator's credentials. |
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
-| `show-huawei-tailscale-pinhole` | active controller | Reads the peer router's current global IPv6 address and prints the exact manual Huawei UDP `41641` pinhole change. It does not change the Huawei gateway. |
-| `check-huawei-tailscale-pinhole` | active controller | Compares the peer router's current `/64` and exact `/128` with a private recorded Huawei-rule baseline, checks the direct Tailscale path, and checks DERP reachability from both routers. |
-| `install-freebox-application` | active controller | Starts one physical Freebox application authorization and stores its root-only app token. It does not print the token. |
-| `freebox-ipv6-broker` | active controller root boundary | Inspects, configures, verifies, or restores only the selected ops IPv6 delegation. It rejects generic API requests and keeps exact delegation preimages root-only. |
-| `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the active controller broker. |
+| `show-huawei-tailscale-pinhole` | controller | Reads the peer router's current global IPv6 address and prints the exact manual Huawei UDP `41641` pinhole change. It does not change the Huawei gateway. |
+| `check-huawei-tailscale-pinhole` | controller | Compares the peer router's current `/64` and exact `/128` with a private recorded Huawei-rule baseline, checks the direct Tailscale path, and checks DERP reachability from both routers. |
+| `install-freebox-application` | controller of a box in France | Starts one physical Freebox application authorization and stores its root-only app token. It does not print the token. |
+| `freebox-ipv6-broker` | controller root boundary | Inspects, configures, verifies, or restores only the selected ops IPv6 delegation. It rejects generic API requests and keeps exact delegation preimages root-only. |
+| `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the broker of the selected controller. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 
 ## Retired Cloud Infra-Agent Provisioning

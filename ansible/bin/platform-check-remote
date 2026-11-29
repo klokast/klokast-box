@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CONTROLLER="auto"
+BOX=""
 REMOTE_REPO_DIR="~/src/klokast/klokast-box"
 PULL_MODE="no-pull"
 DRY_RUN=0
@@ -13,10 +14,10 @@ usage() {
 Usage:
   ansible/bin/platform-check-remote [remote options] --box BOX [--target TARGET] [platform-check options] [-- extra ansible-playbook args]
 
-Dispatch a Platform health check to the active Ansible controller.
+Dispatch a Platform health check to the controller of the box.
 
 Options:
-  --controller USER@HOST  Controller Tailscale SSH target, or "auto".
+  --controller USER@HOST  Controller Tailscale SSH target, or "auto" for smith@BOX-ops.
                           Default: auto
   --repo-dir PATH         Repo path on the controller. A leading ~/ expands
                           on the controller. Default: ~/src/klokast/klokast-box
@@ -70,6 +71,12 @@ while [ "$#" -gt 0 ]; do
       DRY_RUN=1
       shift
       ;;
+    --box)
+      [ "$#" -ge 2 ] || die "--box requires a value"
+      BOX="$2"
+      PLATFORM_ARGS+=("$1" "$2")
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -94,12 +101,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 if [ "$CONTROLLER" = "auto" ]; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    CONTROLLER="smith@<active-controller>"
-  else
-    ACTIVE_CONTROLLER="$("$SCRIPT_DIR/ops-controller-ha" resolve-active)"
-    CONTROLLER="smith@${ACTIVE_CONTROLLER}"
-  fi
+  # The controller of the box checks it; see doc/architecture.md#controller.
+  [ -n "$BOX" ] || die "--box is required to select the controller of the box"
+  CONTROLLER="smith@${BOX}-ops"
 fi
 
 printf 'platform-check-remote: dispatching to %s\n' "$CONTROLLER"

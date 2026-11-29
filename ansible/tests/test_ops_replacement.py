@@ -111,7 +111,7 @@ class ReplacementTests(unittest.TestCase):
                 artifacts[name] = dict(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
             self.images[op] = {'artifacts': artifacts}
         self.config = self.root / 'configuration.json'
-        self.config.write_text(json.dumps({'box': 'boxa', 'role': 'ops', 'active_box': 'boxb',
+        self.config.write_text(json.dumps({'box': 'boxa', 'role': 'ops', 'guardian': 'boxb',
                                           'engine_commit': 'c' * 40, 'instance_commit': 'd' * 40,
                                           'accounts': {'smith': [1002, 1002], 'minion': [1003, 1003]}}))
         self.receipt = self.root / 'receipt.json'; self.receipt.write_text('{}')
@@ -254,21 +254,21 @@ class StateCopyTests(unittest.TestCase):
 if __name__ == '__main__': unittest.main()
 
 class ReplacementBoundaryTests(unittest.TestCase):
-    def test_active_target_and_execution_account_refuse(self):
+    def test_only_the_guardian_replaces_and_only_as_smith(self):
         import ops_replacement as wrapper
         import platform_source
-        pair = {'controllers': {'active': {'hostname': 'boxa-ops', 'box': 'boxa'},
-                                'standby': {'hostname': 'boxb-ops', 'box': 'boxb'}}}
-        with patch.object(platform_source, 'require_controller'), \
-                patch.object(wrapper, 'command', return_value=json.dumps(pair)), \
-                patch.object(wrapper.socket, 'gethostname', return_value='boxa-ops'), \
+        import authority_fixture
+        local = ['boxa']
+        with patch.object(platform_source, 'snapshot', side_effect=lambda: authority_fixture.view(local[0])), \
                 patch.object(wrapper.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='smith')):
+            # boxa-ops guards boxb; a controller never replaces its own ops VM.
             self.assertEqual(wrapper.authority('boxb'), 'boxa')
-            with self.assertRaisesRegex(RuntimeError, 'active peer'): wrapper.authority('boxa')
-            with patch.object(wrapper.socket, 'gethostname', return_value='boxb-ops'), self.assertRaises(RuntimeError):
-                wrapper.authority('boxb')
-            with patch.object(wrapper.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='agent')), self.assertRaises(RuntimeError):
-                wrapper.authority('boxb')
+            with self.assertRaisesRegex(RuntimeError, 'belong to its guardian boxb-ops'): wrapper.authority('boxa')
+            local[0] = 'boxb'
+            with self.assertRaisesRegex(RuntimeError, 'belong to its guardian boxa-ops'): wrapper.authority('boxb')
+            with patch.object(wrapper.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='agent')), \
+                    self.assertRaisesRegex(RuntimeError, 'as smith'):
+                wrapper.authority('boxa')
 
     def test_competing_build_or_replacement_lock_stops_before_adoption(self):
         import fcntl

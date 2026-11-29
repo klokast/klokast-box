@@ -55,7 +55,7 @@ class RunnerImageTests(unittest.TestCase):
         qualified=infrastructure_images.qualify_profile(profile,repo=ROOT)
         original=Path.read_bytes
         for relative in ('guest_enrollment.py','guest-enrollment.openrc','air.yml','nftables.nft.j2',
-                         'klokast-air.sh','tmux.conf','air_workspace.py','air-update','ops-controller-ha'):
+                         'klokast-air.sh','tmux.conf','air_workspace.py','air-update'):
             def read(path):
                 return original(path)+(b'\n# changed\n' if path.name==relative else b'')
             with self.subTest(relative=relative),patch.object(Path,'read_bytes',read):

@@ -1,8 +1,8 @@
 """kk logs: review, expire, view and download the Platform log files.
 
-Each controller reports and expires its own files. The active controller reports and expires
-the files of dom0 and the other VMs. The controllers apply the checked-in retention policy;
-see ansible/ansible.md#log-retention.
+Each controller reports and expires its own files and those of the dom0 and the other VMs of
+the boxes that it owns. The controllers apply the checked-in retention policy;
+see ansible/ansible.md#log-retention and doc/architecture.md#controller.
 """
 import argparse
 import os
@@ -30,37 +30,41 @@ def size(value):
 
 
 def controllers(instance):
-    """Return the reachable declared controllers, the active box and the errors."""
-    boxes, active, errors = [], None, []
+    """Return the reachable declared controllers and the errors."""
+    boxes, errors = [], []
     for box in client.declared_controllers(instance):
         try:
             state = client.remote('smith', box + '-ops', ['/usr/local/sbin/klokast-controller-guard', '--status', '--json'])
         except (RuntimeError, subprocess.SubprocessError) as error:
             errors.append(box + '-ops is unreachable: ' + str(error)[-300:]); continue
+        if state.get('configured') is not True or state.get('hostname') != box + '-ops':
+            errors.append(box + '-ops is not a configured controller: ' + str(state.get('error', ''))[-300:]); continue
         boxes.append(box)
-        if state.get('active') and state.get('role') == 'active' and state.get('hostname') == box + '-ops': active = box
-    return boxes, active, errors
+    return boxes, errors
 
 
 def collect(instance, action, extra=()):
-    """Run one platform-logs action on each controller and on the platform scope of the active one."""
-    boxes, active, errors = controllers(instance)
+    """Run one platform-logs action on each controller: its own logs and those of the boxes that it owns."""
+    boxes, errors = controllers(instance)
+    owners = client.authority(instance)['owners']
     machines, logs = [], []
-    calls = [(box, 'local') for box in boxes] + ([(active, 'platform')] if active else [])
-    if not active: errors.append('no single active controller; dom0 and the other VMs are not shown')
+    calls = [(box, 'local') for box in boxes] + [(box, 'platform') for box in boxes]
+    for box in sorted(set(owners.values()) - set(boxes)):
+        errors.append(box + '-ops does not answer, so the logs of the boxes that it owns are not shown')
     for box, scope in calls:
         try:
             value = client.remote('smith', box + '-ops', [TOOL, action, '--scope', scope, *extra], timeout=SCAN_SECONDS)
             machines += value['machines']; logs.append(box + '-ops:' + value['log'])
         except (RuntimeError, subprocess.SubprocessError, KeyError, TypeError) as error:
             errors.append(box + '-ops ' + scope + ' scope failed: ' + str(error)[-300:])
-    return sorted(machines, key=lambda m: m['machine']), active, errors, logs
+    return sorted(machines, key=lambda m: m['machine']), errors, logs
 
 
 def report(instance):
     """Print the log situation of the Platform. Return 1 when an item needs attention."""
     print('---------------------- kk logs ----------------------', flush=True)
-    machines, active, errors, logs = collect(instance, 'scan')
+    machines, errors, logs = collect(instance, 'scan')
+    platform_owner = client.authority(instance)['platform_owner']
     attention = len(errors)
     client.section('Machines')
     rows = [('MACHINE', 'STATE', 'FILES', 'SIZE', 'EXPIRED', 'UNREGISTERED', 'LARGE')]
@@ -89,7 +93,7 @@ def report(instance):
         if not groups: continue
         entries = groups.get('audit', {'children': {}, 'bytes': 0, 'oldest': None, 'newest': None})
         other = groups.get('age', {'files': 0, 'expire': 0, 'bytes': 0})
-        rows.append((value['machine'], 'active' if value['machine'] == str(active) + '-ops' else 'standby',
+        rows.append((value['machine'], 'platform owner' if value['machine'] == platform_owner + '-ops' else 'controller',
                      str(entries.get('children', {}).get('cases', 0)), str(entries.get('children', {}).get('forum', 0)),
                      size(entries['bytes']), client.utc(entries['oldest']), client.utc(entries['newest']),
                      '%d (%s), %d expired' % (other['files'], size(other['bytes']), other['expire'])))
@@ -122,15 +126,12 @@ def report(instance):
 
 
 def route(instance, machine):
-    """Return the controller box and the scope that own MACHINE."""
-    boxes, active, errors = controllers(instance)
+    """Return the controller box and the scope that own MACHINE: a controller keeps its own logs, the owner the others."""
     if machine.endswith('-ops'):
         box = machine[:-4]
         if box not in client.declared_controllers(instance): raise ValueError(machine + ' is not a declared controller')
-        if box not in boxes: raise RuntimeError('; '.join(errors) or machine + ' is unreachable')
         return box, 'local'
-    if not active: raise RuntimeError('no single active controller; reconcile controller authority')
-    return active, 'platform'
+    return client.authority(instance)['owners'][client.machine_box(instance, machine)], 'platform'
 
 
 def listing(instance, machine, expired):
@@ -149,7 +150,7 @@ def listing(instance, machine, expired):
 
 
 def clean(instance, apply):
-    machines, _, errors, logs = collect(instance, 'clean', ['--apply'] if apply else [])
+    machines, errors, logs = collect(instance, 'clean', ['--apply'] if apply else [])
     rows = [('MACHINE', 'STATE', 'EXPIRED', 'SIZE', 'DELETED', 'SESSIONS', 'ERRORS')]
     for value in machines:
         totals, deleted = value.get('totals'), value.get('deleted', {})

@@ -5,9 +5,9 @@
   gather_facts: false
   any_errors_fatal: true
   tasks:
-    - name: Require the active controller for router provisioning
+    - name: Require the controller for router provisioning
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false

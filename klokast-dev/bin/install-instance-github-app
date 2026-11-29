@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_CONTROLLER="${KLOKAST_OPS_CONTROLLER:-auto}"
+DEFAULT_CONTROLLER="${KLOKAST_OPS_CONTROLLER:-}"
 
 usage() {
   cat <<EOF
@@ -39,12 +39,10 @@ expand_path() {
 }
 
 resolve_controller() {
-  if [ "$1" = auto ]; then
-    repo_root="${KLOKAST_REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd -P)}"
-    "$repo_root/ansible/bin/ops-controller-ha" resolve-active
-  else
-    printf '%s\n' "$1"
-  fi
+  # Each controller holds its own credentials; see doc/architecture.md#controller.
+  [ "$1" != auto ] || die "name the controller with --controller BOX-ops; run this command once for each controller"
+  printf '%s
+' "$1"
 }
 
 pem=""
@@ -66,6 +64,7 @@ done
 [ -n "$pem" ] || die "--pem is required"
 valid_integer "$app_id" || die "--app-id must be an integer"
 valid_integer "$installation_id" || die "--installation-id must be an integer"
+[ -n "$controller" ] || die "--controller or KLOKAST_OPS_CONTROLLER is required"
 valid_controller "$controller" || die "--controller contains unsafe characters"
 controller="$(resolve_controller "$controller")"
 valid_controller "$controller" || die "resolved controller contains unsafe characters"

@@ -26,10 +26,10 @@ die() {
   exit 2
 }
 
-require_active_controller() {
+require_controller() {
   guard="${KLOKAST_CONTROLLER_GUARD:-/usr/local/sbin/klokast-controller-guard}"
-  [ -x "$guard" ] || die "active-controller guard is missing; converge the controller before enrollment"
-  "$guard" --require-active
+  [ -x "$guard" ] || die "the controller authority guard is missing; converge the controller before enrollment"
+  "$guard" --require-controller
 }
 
 need_value() {
@@ -243,7 +243,7 @@ if [ "$dry_run" -eq 1 ]; then
 fi
 
 if [ "$check_config" -eq 0 ]; then
-  require_active_controller
+  require_controller
 fi
 
 if [ ! -r "$SECRET_FILE" ]; then

@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+"""Klokast controller authority guard; see doc/architecture.md#controller.
+
+Authority is a function of the Instance declarations. Each declared controller
+box owns its own box. Its guardian, the next declared controller in name order,
+replaces its ops VM and updates its dom0. The Instance platform-owner runs the
+Platform-scope operations and owns each box that has no controller.
+"""
 import argparse
 import json
 import os
@@ -11,138 +18,180 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-DEFAULT_MARKER = Path("/etc/klokast/controller-ha.json")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEPLOYMENT = Path('/etc/klokast/deployment.json')
 INSTANCE = Path('/home/smith/private/klokast/instance/klokast-instance.json')
+BOX = re.compile(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
+# A guardian works on its guarded box this many hours after the Instance nightly time,
+# once per position in the controller ring, so that two guardian runs never overlap.
+GUARDIAN_SLOT_HOURS = 3
 
 
-def local_image_status(box, marker):
-    """Local image authority uses the installed identity, never an override."""
-    if marker != DEFAULT_MARKER or 'KLOKAST_CONTROLLER_HA_MARKER' in os.environ:
-        raise ValueError('local image operations do not accept controller marker overrides')
-    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', box):
+def unique(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError('duplicate JSON field: ' + key)
+        value[key] = item
+    return value
+
+
+def authority(instance):
+    """Return the owner and the guardian of each declared box, from Instance only."""
+    boxes, controllers = instance.get('boxes'), instance.get('controllers')
+    owner = instance.get('platform-owner')
+    if not isinstance(boxes, dict) or not boxes or any(not BOX.fullmatch(str(b)) for b in boxes):
+        raise ValueError('Instance boxes must name at least one valid box')
+    if (not isinstance(controllers, list) or not controllers or len(set(controllers)) != len(controllers) or
+            any(b not in boxes for b in controllers)):
+        raise ValueError('Instance controllers must list distinct declared boxes')
+    if owner is None:
+        raise ValueError('Instance has no platform-owner; declare one of the controllers, for example '
+                         '"platform-owner": "' + sorted(controllers)[0] + '"')
+    if owner not in controllers:
+        raise ValueError('Instance platform-owner ' + str(owner) + ' is not in controllers')
+    ring = sorted(controllers)
+    owners, guardians = {}, {}
+    for box in sorted(boxes):
+        if box in ring:
+            owners[box] = box
+            # A Platform with one controller has no guardian yet; see doc/architecture.md#controller.
+            guardians[box] = ring[(ring.index(box) + 1) % len(ring)] if len(ring) > 1 else None
+        else:
+            owners[box] = guardians[box] = owner
+    slots = {}
+    for box in ring:
+        # With two or more controllers, each one guards exactly one controller box of the ring.
+        guarded = [b for b in ring if guardians[b] == box]
+        if guarded:
+            slots[box] = GUARDIAN_SLOT_HOURS * (ring.index(guarded[0]) + 1)
+        elif any(guardians[b] == box for b in owners if b not in ring):
+            slots[box] = GUARDIAN_SLOT_HOURS
+    return {'controllers': ring, 'platform_owner': owner, 'owners': owners, 'guardians': guardians,
+            'guardian_offset_hours': slots}
+
+
+def local_box():
+    host = socket.gethostname().split('.')[0]
+    if not host.endswith('-ops') or not BOX.fullmatch(host[:-4]):
+        raise ValueError('this host is not a <box>-ops controller: ' + host)
+    return host, host[:-4]
+
+
+def protected(path):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
+            info.st_mode & 0o022 or not 0 < info.st_size <= 16384):
+        raise ValueError('the deployment record must be a protected root-owned file: ' + str(path))
+
+
+def local_image_status(box):
+    """Local image authority uses the installed identity and does not read Instance."""
+    if not BOX.fullmatch(box):
         raise ValueError('local image box must be a valid box identifier')
     if os.geteuid() == 0 or pwd.getpwuid(os.geteuid()).pw_name != 'smith':
         raise ValueError('run local image preparation as smith')
-    for path in (marker, DEPLOYMENT):
-        info = path.lstat()
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or
-                info.st_mode & 0o022 or not 0 < info.st_size <= 16384):
-            raise ValueError('controller identity and deployment records must be protected root-owned files')
-    status = load_marker(marker)
-    if (status.get('configured') is not True or status.get('role') not in ('active', 'standby') or
-            status.get('box') != box or status.get('hostname') != box + '-ops' or
-            socket.gethostname().split('.')[0] != box + '-ops'):
-        raise ValueError('local image preparation requires an unfenced ' + box + '-ops controller')
+    protected(DEPLOYMENT)
+    host, local = local_box()
+    if local != box:
+        raise ValueError('local image preparation for ' + box + ' requires ' + box + '-ops, not ' + host)
     if json.loads(DEPLOYMENT.read_text()) != {'schema_version': 1, 'lifecycle': 'development'}:
         raise ValueError('local image preparation requires development mode')
-    return dict(status, local_image_box=box)
+    return {'schema_version': SCHEMA_VERSION, 'configured': True, 'hostname': host, 'box': box,
+            'local_image_box': box}
 
 
-def load_marker(path):
+def status():
     try:
-        with path.open(encoding="utf-8") as handle:
-            data = json.load(handle)
+        host, box = local_box()
+    except ValueError as error:
+        return {'schema_version': SCHEMA_VERSION, 'configured': False, 'hostname': socket.gethostname(),
+                'error': str(error)}
+    value = {'schema_version': SCHEMA_VERSION, 'configured': False, 'hostname': host, 'box': box}
+    try:
+        view = authority(json.loads(INSTANCE.read_text(), object_pairs_hook=unique))
     except FileNotFoundError:
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "configured": False,
-            "role": "unconfigured",
-            "hostname": socket.gethostname(),
-            "active": False,
-            "error": "controller HA marker is absent; configure and fence the active controller first",
-        }
-    except (OSError, json.JSONDecodeError) as error:
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "configured": False,
-            "role": "invalid",
-            "hostname": socket.gethostname(),
-            "active": False,
-            "error": str(error),
-        }
-    if not isinstance(data, dict):
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "configured": False,
-            "role": "invalid",
-            "hostname": socket.gethostname(),
-            "active": False,
-            "error": "marker JSON root is not an object",
-        }
-    role = str(data.get("role", "")).lower()
-    local = socket.gethostname()
-    if (role not in {"active", "standby", "fenced"} or data.get("schema_version") != SCHEMA_VERSION or
-            data.get("hostname") != local or data.get("configured", True) is not True):
-        return {"schema_version": SCHEMA_VERSION, "configured": False, "role": "invalid", "hostname": local, "active": False, "error": "controller marker has invalid identity, role, or version"}
-    data.setdefault("schema_version", SCHEMA_VERSION)
-    data.setdefault("configured", True)
-    data.setdefault("hostname", socket.gethostname())
-    data["active"] = role == "active"
-    return data
+        return dict(value, error='the Instance checkout is absent: ' + str(INSTANCE))
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        return dict(value, error='cannot read controller authority from Instance: ' + str(error))
+    if box not in view['controllers']:
+        return dict(value, **view, error=box + ' is not in Instance controllers')
+    return dict(value, **view, configured=True, platform=view['platform_owner'] == box,
+                owned_boxes=sorted(b for b, o in view['owners'].items() if o == box),
+                guarded_boxes=sorted(b for b, g in view['guardians'].items() if g == box))
 
 
-def status_text(status):
-    parts = [
-        f"hostname={status.get('hostname', '')}",
-        f"role={status.get('role', '')}",
-        f"active={str(bool(status.get('active'))).lower()}",
-    ]
-    if status.get("active_box"):
-        parts.append(f"active_box={status['active_box']}")
-    if status.get("warning"):
-        parts.append(f"warning={status['warning']}")
-    if status.get("error"):
-        parts.append(f"error={status['error']}")
-    return " ".join(parts)
+def refusal(value, args):
+    """Return the reason that this controller cannot run the requested scope, or None."""
+    if value.get('configured') is not True:
+        return value.get('error', 'this controller is not configured')
+    box = value['box']
+    if args.require_box:
+        if args.require_box not in value['owners']:
+            return 'box ' + args.require_box + ' is not declared in Instance'
+        if value['owners'][args.require_box] != box:
+            return ('box ' + args.require_box + ' belongs to ' + value['owners'][args.require_box] +
+                    '-ops; run the operation there')
+    if args.require_guardian:
+        if args.require_guardian not in value['guardians']:
+            return 'box ' + args.require_guardian + ' is not declared in Instance'
+        guardian = value['guardians'][args.require_guardian]
+        if guardian is None:
+            return ('box ' + args.require_guardian + ' has no guardian: a Platform with one controller box '
+                    'cannot replace its ops VM or update its dom0 yet')
+        if guardian != box:
+            return ('the ops VM and the dom0 of ' + args.require_guardian + ' belong to its guardian ' +
+                    guardian + '-ops; run the operation there')
+    if args.require_platform and value['platform_owner'] != box:
+        return ('Platform-scope operations belong to the platform-owner ' + value['platform_owner'] +
+                '-ops; run the operation there')
+    return None
+
+
+def status_text(value):
+    parts = ['hostname=' + str(value.get('hostname', '')), 'configured=' + str(bool(value.get('configured'))).lower()]
+    if 'local_image_box' in value:
+        # Local image authority reads no Instance, so it has no owners or guardians.
+        parts.append('local_image_box=' + value['local_image_box'])
+    elif value.get('configured'):
+        parts += ['owns=' + ','.join(value['owned_boxes']), 'guards=' + (','.join(value['guarded_boxes']) or 'none'),
+                  'platform_owner=' + value['platform_owner']]
+    if value.get('error'):
+        parts.append('error=' + value['error'])
+    return ' '.join(parts)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Klokast controller HA guard")
-    parser.add_argument("--marker", default=os.environ.get("KLOKAST_CONTROLLER_HA_MARKER", str(DEFAULT_MARKER)))
-    parser.add_argument("--status", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--require-active", action="store_true")
-    parser.add_argument('--require-local-image-box', metavar='BOX')
-    parser.add_argument("--explain", action="store_true")
+    parser = argparse.ArgumentParser(description='Klokast controller authority guard')
+    parser.add_argument('--status', action='store_true')
+    parser.add_argument('--json', action='store_true')
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument('--require-controller', action='store_true', help='any declared controller')
+    scope.add_argument('--require-box', metavar='BOX', help='the owner of BOX')
+    scope.add_argument('--require-guardian', metavar='BOX', help='the guardian of BOX: its ops VM and its dom0')
+    scope.add_argument('--require-platform', action='store_true', help='the Instance platform-owner')
+    scope.add_argument('--require-local-image-box', metavar='BOX', help='local image work on BOX-ops')
     args = parser.parse_args(argv)
 
     if args.require_local_image_box:
-        if args.require_active:
-            parser.error('select active authority or local image authority, not both')
         try:
-            status = local_image_status(args.require_local_image_box, Path(args.marker))
+            value = local_image_status(args.require_local_image_box)
         except (OSError, ValueError, KeyError) as error:
             print('local image preparation refused: ' + str(error), file=sys.stderr)
             return 78
+        reason = None
     else:
-        status = load_marker(Path(args.marker))
-        if args.require_active and Path(args.marker) == DEFAULT_MARKER and status.get('active'):
-            try:
-                declared = json.loads(INSTANCE.read_text())['controllers']
-                if not isinstance(declared, list):
-                    raise ValueError('Instance controllers must be a list of boxes')
-                if status.get('box') not in declared or status.get('active_box') != status.get('box'):
-                    raise ValueError('active marker box is not a declared Instance controller')
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                status.update(active=False, error='cannot verify active Instance controller: ' + str(error))
-    status.setdefault("checked_at", datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"))
-
-    if args.status or args.explain or not args.require_active:
-        if args.json:
-            print(json.dumps(status, sort_keys=True, separators=(",", ":")))
-        else:
-            print(status_text(status))
-
-    if args.require_active and not status.get("active"):
-        if args.json and not (args.status or args.explain):
-            print(json.dumps(status, sort_keys=True, separators=(",", ":")), file=sys.stderr)
-        else:
-            print(f"controller is not active: {status_text(status)}", file=sys.stderr)
+        value = status()
+        required = args.require_controller or args.require_box or args.require_guardian or args.require_platform
+        reason = refusal(value, args) if required else None
+    value['checked_at'] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    if reason is None or args.status:
+        print(json.dumps(value, sort_keys=True, separators=(',', ':')) if args.json else status_text(value))
+    if reason is not None:
+        print('klokast-controller-guard: ' + value.get('hostname', 'this host') + ' refused: ' + reason, file=sys.stderr)
         return 78
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

@@ -3,8 +3,8 @@
   hosts: dom0
   gather_facts: false
   tasks:
-    - name: Require active controller authority
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the owner of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-guardian {{ node_name }}
       delegate_to: localhost
       become: false
       changed_when: false
@@ -116,7 +116,7 @@
       when: dom0_update_action != 'reboot'
       register: dom0_update_result
       changed_when: dom0_update_action != 'status'
-    - name: Save the transition result on its active controller
+    - name: Save the transition result on its controller
       ansible.builtin.copy:
         content: '{{ dom0_update_result.stdout }}'
         dest: '{{ dom0_update_result_file }}'

@@ -22,7 +22,7 @@ Usage:
 Retire a candidate airunner only after the corrected canonical airunner passes
 runtime verification and the operator confirms Mac-side Mosh access.
 
-Run this command as smith on the active <box>-ops controller.
+Run this command as smith on the <box>-ops controller of the box.
 
 Options:
   --box BOX               Box short name, for example boxb
@@ -114,7 +114,7 @@ if [ -z "$MAGICDNS_SUFFIX" ]; then
   MAGICDNS_SUFFIX="$("$SCRIPT_DIR/magicdns-suffix")"
 fi
 
-[ "$(id -un)" = smith ] || die "run as smith on the active controller"
+[ "$(id -un)" = smith ] || die "run as smith on the controller of the box"
 [ "$(hostname -s 2>/dev/null || hostname)" = "$BOX-ops" ] || die "run on $BOX-ops"
 
 case "$INVENTORY" in

@@ -1,7 +1,7 @@
 ---
-- name: Check active controller authority before runner migration
+- name: Check controller authority before runner migration
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+    argv: [/usr/local/sbin/klokast-controller-guard, --require-controller]
   changed_when: false
 
 - name: Create controller-private migration storage

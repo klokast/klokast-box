@@ -1,16 +1,15 @@
 ---
-# Add the machine boots that the active controller observed to the boot history of each
+# Add the machine boots that the owner of each box observed to the boot history of its
 # dom0. ansible/bin/boot-history runs this playbook.
 - name: Record the observed machine boots
   hosts: dom0
   gather_facts: false
   ignore_unreachable: true
   pre_tasks:
-    - name: Require active controller authority
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the owner of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ node_name }}
       delegate_to: localhost
       become: false
-      run_once: true
       changed_when: false
   tasks:
     - name: Add the new boots to the history

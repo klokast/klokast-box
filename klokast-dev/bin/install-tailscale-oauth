@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_CONTROLLER="${KLOKAST_OPS_CONTROLLER:-auto}"
+DEFAULT_CONTROLLER="${KLOKAST_OPS_CONTROLLER:-}"
 
 usage() {
   cat <<EOF
@@ -16,7 +16,7 @@ over Tailscale SSH stdin/base64 and installed as 0600 root-owned files under
 Options:
   --policy-env PATH   Local tailscale-policy.env file.
   --devices-env PATH  Local tailscale-devices.env file.
-  --controller HOST   Explicit controller host, or "auto" for the active controller. Default: ${DEFAULT_CONTROLLER}
+  --controller HOST   The controller that receives the credentials, for example k001-ops. Required unless KLOKAST_OPS_CONTROLLER is set.
 EOF
 }
 
@@ -45,12 +45,10 @@ valid_controller() {
 }
 
 resolve_controller() {
-  if [ "$1" = auto ]; then
-    repo_root="${KLOKAST_REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd -P)}"
-    "$repo_root/ansible/bin/ops-controller-ha" resolve-active
-  else
-    printf '%s\n' "$1"
-  fi
+  # Each controller holds its own credentials; see doc/architecture.md#controller.
+  [ "$1" != auto ] || die "name the controller with --controller BOX-ops; run this command once for each controller"
+  printf '%s
+' "$1"
 }
 
 validate_env_file() {
@@ -95,6 +93,7 @@ done
 
 [ -n "$policy_env" ] || die "--policy-env is required"
 [ -n "$devices_env" ] || die "--devices-env is required"
+[ -n "$controller" ] || die "--controller or KLOKAST_OPS_CONTROLLER is required"
 valid_controller "$controller" || die "--controller contains unsafe characters"
 controller="$(resolve_controller "$controller")"
 valid_controller "$controller" || die "resolved controller contains unsafe characters"

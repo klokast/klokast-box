@@ -35,14 +35,16 @@ class ProvisionCliTests(unittest.TestCase):
 
     def test_both_commands_reject_production_before_reading_router_state(self):
         cli = load_cli()
-        status = {'active': True, 'configured': True, 'role': 'active', 'hostname': 'boxa-ops'}
+        import authority_fixture
+        status = authority_fixture.status('boxa')
         for argv in (['status', '--box', 'boxa'],
                      ['phase', '--box', 'boxa', '--phase', 'prepare']):
             with self.subTest(argv=argv), \
                     patch.dict(os.environ, {'KLOKAST_INSTALLATION_LOCK_FD': '9'}), \
                     patch.object(cli.transport.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='smith')), \
-                    patch.object(cli.transport.socket, 'gethostname', return_value='boxa-ops'), \
-                    patch.object(cli.transport, 'command', return_value=json.dumps(status)) as command, \
+                    patch.object(platform_source.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='smith')), \
+                    patch.object(platform_source.socket, 'gethostname', return_value='boxa-ops'), \
+                    patch.object(platform_source, 'command', return_value=json.dumps(status)) as command, \
                     patch.object(platform_source, 'MODE') as mode, \
                     patch.object(platform_source, 'read_json', return_value={
                         'schema_version': 1, 'lifecycle': 'production'}), \

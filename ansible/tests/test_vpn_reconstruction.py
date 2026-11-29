@@ -185,11 +185,12 @@ class RebuildAndSelection(unittest.TestCase):
 
     def test_nightly_role_selection_excludes_every_other_role(self):
         nightly=load('vpn_nightly_selection',ROOT/'ansible/bin/ops-controller-nightly')
-        view={'instance':{'boxes':{'boxa':{'vpn-egress':{}},'boxb':{}}}}
-        view['instance']['boxes']['boxa']['vpn-egress']={'clients':[]}
-        with patch.object(nightly.platform_source,'snapshot',return_value=view), \
-             patch.object(updates,'execute',return_value={'state':'planned'}) as execute, \
+        import authority_fixture
+        instance=authority_fixture.instance(('boxa',),boxes=('boxa','boxb'),airunners=[])
+        instance['boxes']['boxa']['vpn-egress']={'clients':[]}
+        view=authority_fixture.view('boxa',instance)
+        with patch.object(updates,'execute',return_value={'state':'planned'}) as execute, \
              patch.object(updates,'authority'),patch.object(nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext):
-            nightly.service_runs(True,roles=['vpn-egress','vpn-egress'])
+            nightly.service_runs(view,['boxa','boxb'],True,roles=['vpn-egress','vpn-egress'])
         execute.assert_called_once_with('boxa','vpn-egress',dry_run=True,lock_held=True)
 

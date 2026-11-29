@@ -7,19 +7,19 @@
   become: true
   become_method: doas
   pre_tasks:
-    - name: Verify active controller before the fixed inspection correction
+    - name: Verify controller before the fixed inspection correction
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: probe_correction_controller
 
-    - name: Require the exact target set and active controller
+    - name: Require the exact target set and controller
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | sort == ['k002-dmz', 'k002-iot']
-          - (probe_correction_controller.stdout | from_json).active
+          - (probe_correction_controller.stdout | from_json).configured | bool
           - (probe_correction_controller.stdout | from_json).configured
   tasks:
     - name: Create isolated correction staging

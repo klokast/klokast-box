@@ -18,7 +18,7 @@ class ControllerBaseline(unittest.TestCase):
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         replacements=((controller,'ROOT',Path(temporary.name)),
             (controller.platform_source,'require_controller',lambda:None),
-            (controller.runtime,'require_active_controller',lambda:None),
+            (controller.runtime,'require_box_owner',lambda *boxes:None),
             (controller.runtime,'vm_update_installation_lock',nullcontext),
             (controller.service,'authority',lambda *a:'running'),
             (controller.inputs,'revision',lambda p,*a:'d'*40 if p==controller.inputs.INSTANCE else 'c'*40),

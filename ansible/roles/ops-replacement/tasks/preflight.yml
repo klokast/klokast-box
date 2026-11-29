@@ -1,16 +1,18 @@
 ---
-- name: Verify active peer authority against Instance
+- name: Verify guardian authority against Instance
   ansible.builtin.command: /usr/local/sbin/platform-source controllers
   delegate_to: localhost
   become: false
   changed_when: false
   register: ops_replace_authority
-- name: Require the declared peer and exact standby
+- name: Require that this controller is the guardian of the target box
   ansible.builtin.assert:
     that:
-      - (ops_replace_authority.stdout | from_json).controllers.active.box == ops_replace_active_box
-      - (ops_replace_authority.stdout | from_json).controllers.standby.box == ops_replace_box
+      - (ops_replace_authority.stdout | from_json).controllers.local == ops_replace_guardian_box
+      - (ops_replace_authority.stdout | from_json).controllers.guardians[ops_replace_box] == ops_replace_guardian_box
+      - ops_replace_guardian_box != ops_replace_box
       - inventory_hostname == ops_replace_box ~ '-ops'
+    fail_msg: 'Only the guardian of {{ ops_replace_box }} replaces {{ ops_replace_box }}-ops; see doc/architecture.md#controller.'
 - name: Inspect the running target before a new operation
   when: ops_replace_action in ['adopt', 'replace']
   block:
@@ -24,9 +26,9 @@
                 fcntl.flock(image_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise SystemExit('target controller has a competing image operation; wait for its recorded result')
-        status = json.loads(root('/etc/klokast/controller-ha.json').read_text())
-        assert status['role'] == 'standby' and status['box'] == {{ ops_replace_box | to_json }}
-        assert status['active_box'] == {{ ops_replace_active_box | to_json }}
+        status = json.loads(subprocess.check_output(['/usr/local/sbin/klokast-controller-guard', '--status', '--json']))
+        assert status.get('configured') is True and status['box'] == {{ ops_replace_box | to_json }}, 'target controller is not configured: ' + str(status.get('error'))
+        assert status['guardians'][status['box']] == {{ ops_replace_guardian_box | to_json }}, 'target controller names another guardian; fast-forward its Instance checkout'
         assert json.loads(root('/etc/klokast/deployment.json').read_text()) == {'schema_version': 1, 'lifecycle': 'development'}
         assert any(root(p).is_file() for p in ('/home/smith/.ssh/github-klokast-instance', '/etc/klokast/private-instance/github-readonly')), 'set up this controller Instance read key before replacement'
         for p in ('/etc/klokast/tailscale-policy.env', '/etc/klokast/tailscale-devices.env',
@@ -46,6 +48,6 @@
                 assert stat.S_ISREG(info.st_mode) and info.st_uid == owner and stat.S_IMODE(info.st_mode) == 0o600, 'unsafe controller credential metadata'
         ts = json.loads(subprocess.check_output(['tailscale', 'status', '--json']))
         assert ts['BackendState'] == 'Running' and ts['Self']['HostName'] == {{ inventory_hostname | to_json }}
-        print('standby identity, recovery access and credential custody checked')
+        print('target identity, guardian, recovery access and credential custody checked')
         PY
       changed_when: false

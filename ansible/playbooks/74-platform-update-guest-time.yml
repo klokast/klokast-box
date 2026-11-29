@@ -11,19 +11,19 @@
           - update_time_guest == 'k001-dmz'
           - inventory_hostname == update_time_guest
 
-    - name: Verify active controller authority
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: update_time_controller
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (update_time_controller.stdout | from_json).configured | bool
-          - (update_time_controller.stdout | from_json).active | bool
+          - (update_time_controller.stdout | from_json).configured | bool
 
     - name: Require no guest time daemon or new boot service
       ansible.builtin.command:
@@ -58,14 +58,14 @@
             ((update_time_guest_epoch.stdout | int) -
              (update_time_controller_epoch.stdout | int)) | abs <= 600
 
-    - name: Set guest UTC from the active controller when needed
+    - name: Set guest UTC from the controller when needed
       ansible.builtin.command:
         argv: [date, -u, -s, "@{{ update_time_controller_epoch.stdout }}"]
       when: >-
         ((update_time_guest_epoch.stdout | int) -
          (update_time_controller_epoch.stdout | int)) | abs > 30
 
-    - name: Verify guest UTC against the active controller
+    - name: Verify guest UTC against the controller
       ansible.builtin.command:
         argv: [date, -u, +%s]
       register: update_time_guest_verified

@@ -1,5 +1,5 @@
 ---
-- name: Copy runner data through the active controller
+- name: Copy runner data through the controller
   hosts: localhost
   connection: local
   gather_facts: false

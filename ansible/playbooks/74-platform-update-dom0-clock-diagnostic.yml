@@ -11,19 +11,19 @@
           - update_time_box in ['k001', 'k002']
           - inventory_hostname == update_time_box ~ '-dom0'
 
-    - name: Verify active controller authority
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: update_clock_controller_guard
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (update_clock_controller_guard.stdout | from_json).configured | bool
-          - (update_clock_controller_guard.stdout | from_json).active | bool
+          - (update_clock_controller_guard.stdout | from_json).configured | bool
 
     - name: Read controller UTC epoch
       ansible.builtin.command:

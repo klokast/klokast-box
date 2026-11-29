@@ -138,12 +138,14 @@ class StorageTests(unittest.TestCase):
                          '.cache/pip/y','work-in-progress/patch'):
             path=home/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('x')
         (home/'.codex-archives').mkdir()
-        (home/'.config/klokast/link').symlink_to(outside)  # a link inside a retained parent
+        (home/'.config/gh/link').symlink_to(outside)  # a link inside a retained parent
         (home/'.local/state/klokast/handoffs/inside').symlink_to(outside)  # kept as part of a retained tree
         removed=storage.reset_home(home)
-        self.assertEqual(removed,['.bashrc','.cache','.config/gh/config.yml','.config/git','.config/klokast/link',
+        # The retired controller-ha.yml is not retained, so its directory goes.
+        self.assertEqual(removed,['.bashrc','.cache','.config/gh/config.yml','.config/gh/link','.config/git','.config/klokast',
                                   '.gitconfig','.local/bin','.local/share','.profile','.ssh/config','.ssh/other_key',
                                   '.tmux.conf','go','work-in-progress'])
+        self.assertFalse((home/'.config/klokast').exists())
         for relative in storage.AIR_HOME:self.assertTrue((home/relative).exists(),relative)
         self.assertEqual((outside/'keep').read_text(),'root data')
         self.assertEqual(storage.reset_home(home),[])

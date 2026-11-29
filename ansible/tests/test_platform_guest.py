@@ -54,7 +54,7 @@ class PlatformGuestTest(unittest.TestCase):
         def record(argv, **kwargs):
             calls.append([str(item) for item in argv])
 
-        with patch.object(self.mod, "require_active_controller"), patch.object(
+        with patch.object(self.mod, "require_box_owner"), patch.object(
             self.mod, "approved_commit", return_value="abc123"
         ), patch.object(
             self.mod, "magicdns_suffix", return_value="example.ts.net"

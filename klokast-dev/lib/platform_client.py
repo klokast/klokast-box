@@ -1,11 +1,12 @@
-"""MacBook commands for Platform updates, reboots, controller promotion, status and boot history."""
+"""MacBook commands for Platform updates, reboots, status and boot history."""
 import argparse
 import hashlib
+import importlib.util
+from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shlex
 import subprocess
 import sys
@@ -15,6 +16,8 @@ import air
 import controller_setup
 
 REMOTE_REPO='/home/smith/src/klokast/klokast-box'
+# The guard of each controller and this client compute controller authority with the same code.
+GUARD=Path(__file__).resolve().parents[2]/'ansible/roles/ops-controller/files/klokast-controller-guard'
 
 
 def remote(user,host,argv,*,data=None,timeout=90,last_json=False,show=False):
@@ -29,43 +32,47 @@ def remote(user,host,argv,*,data=None,timeout=90,last_json=False,show=False):
 
 
 def declared_controllers(instance):
-    """Return the controller boxes of Instance; their markers select the active one."""
+    """Return the controller boxes of Instance in ring order."""
     path=Path(instance).expanduser()/'klokast-instance.json'
     boxes=air.read_json(path).get('controllers')
     if isinstance(boxes,dict):
         # The removed placement form; the published Instance has the box list.
         raise ValueError('%s has the old controllers form {"active": ..., "standby": ...}. '
                          'Update this Instance checkout: git -C %s pull --ff-only'%(path,shlex.quote(str(path.parent))))
-    if (not isinstance(boxes,list) or not 1<=len(boxes)<=2 or len(set(boxes))!=len(boxes) or
+    if (not isinstance(boxes,list) or not boxes or len(set(boxes))!=len(boxes) or
             any(not isinstance(b,str) or not air.BOX.fullmatch(b) for b in boxes)):
-        raise ValueError('%s: controllers must list one or two distinct boxes, for example ["k001", "k002"]'%path)
+        raise ValueError('%s: controllers must list distinct boxes, for example ["k001", "k002"]'%path)
     return sorted(boxes)
 
 
-def controller(instance):
-    """Return the one active controller box; else name the result of each declared box."""
-    active,reports=[],[]
-    for box in declared_controllers(instance):
-        host=box+'-ops'
-        try:
-            state=remote('smith',host,['/usr/local/sbin/klokast-controller-guard','--status','--json','--require-active'])
-        except subprocess.TimeoutExpired:
-            reports.append(host+': no answer in 90 seconds');continue
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            # The guard reports a standby on stderr; ssh reports its error on its last line.
-            lines=str(error).removeprefix(host+': ').strip().splitlines()
-            reports.append(host+': '+(lines[-1] if lines else 'the command failed without an error message'));continue
-        if state.get('active') and state.get('role')=='active' and state.get('hostname')==host:
-            active.append(box);reports.append(host+': active')
-        else:reports.append(host+': unexpected guard result role=%s hostname=%s'%(state.get('role'),state.get('hostname')))
-    if len(active)==1:return active[0]
-    detail='\n  '+'\n  '.join(reports)
-    if active:
-        raise RuntimeError('more than one controller reports that it is active. Do not start Platform operations. '
-            'Fence one controller as doc/platform-deploy.md#controller-recovery tells.'+detail)
-    raise RuntimeError('no active controller answered, so the command cannot start.'+detail+
-        '\nIf a controller is unreachable, test the connection from this MacBook: ssh smith@BOX-ops true'
-        '\nIf all controllers answer and none is active, see doc/platform-deploy.md#controller-recovery.')
+def authority(instance):
+    """Return the owner and the guardian of each box of the local Instance; see doc/architecture.md#controller."""
+    if not instance:raise ValueError('select a private Instance worktree with --instance PATH or KLOKAST_INSTANCE')
+    path=Path(instance).expanduser()/'klokast-instance.json'
+    declared_controllers(instance)
+    loader=SourceFileLoader('klokast_guard',str(GUARD));spec=importlib.util.spec_from_loader('klokast_guard',loader)
+    guard=importlib.util.module_from_spec(spec);loader.exec_module(guard)
+    try:return guard.authority(air.read_json(path))
+    except (ValueError,TypeError,AttributeError) as error:raise ValueError(str(path)+': '+str(error)) from None
+
+
+def machine_box(instance,target):
+    """Return the declared box of a BOX-ROLE machine name."""
+    boxes=[b for b in declared_boxes(instance) if target.startswith(b+'-') and len(target)>len(b)+1]
+    if not boxes:raise ValueError(target[:63]+' is not a machine of a declared box. '+LIST_HINT)
+    return max(boxes,key=len)
+
+
+def executor(instance,box,role):
+    """Return the controller box that runs work on BOX-ROLE: the guardian for its ops VM and its dom0, else the owner."""
+    value=authority(instance)
+    if role in ('ops','dom0'):
+        guardian=value['guardians'][box]
+        if guardian is None:
+            raise ValueError(box+' has no guardian: a Platform with one controller box cannot replace '+box+
+                             '-ops or update '+box+'-dom0 yet')
+        return guardian
+    return value['owners'][box]
 
 
 POLL_SECONDS=15
@@ -98,68 +105,8 @@ def update_target(instance,target):
     raise ValueError('update needs a BOX-ROLE target on a declared box; roles: '+', '.join(ROLES)+'. '+LIST_HINT)
 
 
-def promote(args):
-    target=args.target
-    box=target[:-len('-ops')] if target.endswith('-ops') else ''
-    declared_boxes(args.instance)
-    if box not in declared_controllers(args.instance):
-        raise ValueError('promote needs a declared BOX-ops controller. '+LIST_HINT)
-    if args.resume and not re.fullmatch('[0-9a-f]{24}',args.resume):raise ValueError('invalid promote operation ID')
-    operation=args.resume or secrets.token_hex(12)
-    resume='Resume after an interruption: kk promote '+target+' --resume '+operation+'\nList the unfinished operations: kk promote --status'
-    peers=[b for b in declared_controllers(args.instance) if b!=box]
-    if len(peers)!=1:raise ValueError('a controller switch needs a declared active and standby controller')
-    old=peers[0]
-    if not args.resume:
-        print('Finding the active controller...',flush=True)
-        if controller(args.instance)==box:print(target+' is already the active controller.',flush=True);return 0
-    print('Switching the active controller from '+old+'-ops to '+target+'; operation '+operation+'\n'+resume+
-          '\nThe switch waits for running Platform operations. It can take 30 minutes.',flush=True)
-    value=remote('smith',old+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-ha','switchover',
-        '--old-active',old,'--new-active',box,'--operation-id',operation],timeout=1810,last_json=True,show=True)
-    if value.get('state')!='complete' or value.get('active')!=box:
-        raise RuntimeError('the controller switch is not verified. '+resume)
-    print(target+' is the active controller. Run git pull in the Instance worktree; the switch published the new placement.',flush=True)
-    return 0
-
-
 def utc(seconds,*,full=False):
     return time.strftime('%Y-%m-%d %H:%M:%S' if full else '%Y-%m-%d %H:%M',time.gmtime(seconds)) if type(seconds) is int else 'unknown'
-
-
-def promote_operations(instance,target=None):
-    """Read the unfinished promote operations that the declared controllers record."""
-    rows=[];notes=[]
-    for box in declared_controllers(instance):
-        try:
-            found=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/promote-status'],timeout=60)
-            if not isinstance(found,list) or any(not isinstance(r,dict) for r in found):raise RuntimeError('invalid operation list')
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            notes.append(box+'-ops: its records are not shown. Check that the controller is reachable and that its public '
-                         'checkout contains ansible/bin/promote-status. Cause: '+str(error)[-300:]);continue
-        for record in found:
-            name,operation,error=record.get('target'),str(record.get('operation')),record.get('error')
-            if target and name!=target:continue
-            state='running' if record.get('running') else 'failed' if error else 'interrupted'
-            detail='phase '+str(record.get('phase'))+', recorded on '+box+'-ops'+(
-                ': '+str(error) if error else '' if state=='running' else '; no error is recorded')
-            started=record.get('created_at') if type(record.get('created_at')) is int else None
-            progress=record.get('updated_at') if type(record.get('updated_at')) is int else None
-            rows.append((started or progress or 0,(name or 'unknown',operation,utc(started),utc(progress),state,detail)))
-    return [r for _,r in sorted(rows,key=lambda item:item[0])],notes
-
-
-def promote_status(instance,target=None,*,announce=True):
-    """Print the unfinished promote operations. Return the number that need attention."""
-    if announce:print('Reading the operation records of the controllers...',flush=True)
-    rows,notes=promote_operations(instance,target)
-    resume=['  kk promote '+r[0]+' --resume '+r[1] for r in rows if r[0]!='unknown' and r[4]!='running']
-    if not rows:print('No unfinished promote operation'+(' for '+target if target else '')+'.')
-    else:table([('TARGET','OPERATION','STARTED (UTC)','LAST PROGRESS','STATE','DETAIL'),*rows])
-    if resume:print('\nResume an operation that is not running:\n'+'\n'.join(resume))
-    sys.stdout.flush()
-    for note in notes:print('kk promote: '+note,file=sys.stderr)
-    return len(notes)+len([r for r in rows if r[4]!='running'])
 
 
 def banner(title):
@@ -189,26 +136,60 @@ def summary(issues,notes=()):
     for note in notes:bullet('Warning: '+note)
 
 
+def controller_states(instance):
+    """Read the guard of each declared controller. Return the table rows, the reachable boxes, the problems and their causes."""
+    value=authority(instance)
+    rows=[('TARGET','STATE','OWNS','GUARDS')];reachable=[];issues=[];causes=[]
+    for box in declared_controllers(instance):
+        host=box+'-ops'
+        try:
+            state=remote('smith',host,['/usr/local/sbin/klokast-controller-guard','--status','--json'])
+            if not isinstance(state,dict) or state.get('hostname')!=host:raise RuntimeError('invalid controller status')
+        except (RuntimeError,subprocess.SubprocessError) as error:
+            issues.append(host+' is unreachable.');rows.append((host,'unreachable','-','-'))
+            causes.append(host+' is unreachable. Cause: '+str(error)[-300:]);continue
+        reachable.append(box)
+        if state.get('configured') is not True or state.get('schema_version')!=2:
+            issues.append(host+' is not a configured controller: '+str(state.get('error') or 'its guard is out of date'))
+            rows.append((host,'not configured','-','-'));continue
+        expected=(sorted(b for b,o in value['owners'].items() if o==box),sorted(b for b,g in value['guardians'].items() if g==box))
+        if (state.get('owned_boxes'),state.get('guarded_boxes'))!=expected:
+            issues.append(host+' reads another controller authority than your Instance checkout.')
+        rows.append((host,'configured'+(', platform owner' if state.get('platform') else ''),
+                     ','.join(state.get('owned_boxes') or []) or '-',','.join(state.get('guarded_boxes') or []) or '-'))
+    return value,rows,reachable,issues,causes
+
+
+def nightly_rows(box,owner,guardian):
+    """Return the table rows and the problems of the two nightly runs of one controller."""
+    when=lambda v:v[:16].replace('T',' ') if isinstance(v,str) else '-'
+    rows=[];issues=[]
+    for kind,run in (('owner',owner),('guardian',guardian)):
+        if run is None:continue
+        detail=str(run.get('error') or run.get('reason') or ('No run recorded.' if run['state']=='none' else ''))
+        rows.append((box+'-ops',kind,when(run.get('started')),when(run.get('finished')),run['state']+(' - '+detail if detail else '')))
+        if run['state'] in ('failed','interrupted'):
+            issues.append('The nightly '+kind+' run of '+box+'-ops '+run['state']+(': '+detail[-200:] if detail else '.'))
+    boots=owner.get('boots') if isinstance(owner,dict) and isinstance(owner.get('boots'),dict) else {}
+    if boots.get('state')=='failed':
+        issues.append('The boot check of '+box+'-ops failed: '+str(boots.get('error') or boots.get('errors'))[-200:])
+    return rows,issues
+
+
 def platform_status(instance):
     """Print a read-only report, from machines to operations and attention points."""
     issues=[];help_lines=[];logs=[]
     banner('kk status')
-    controller_rows=[('TARGET','STATE')];active=[];causes=[];reachable=[];switch_times=[]
-    for box in declared_controllers(instance):
-        try:
-            state=remote('smith',box+'-ops',['/usr/local/sbin/klokast-controller-guard','--status','--json'])
-            if not isinstance(state,dict) or state.get('hostname')!=box+'-ops':raise RuntimeError('invalid controller status')
-            if state.get('active') and state.get('role')=='active':active.append(box)
-            controller_rows.append((box+'-ops',str(state.get('role'))));reachable.append(box)
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append(box+'-ops is unreachable.')
-            controller_rows.append((box+'-ops','unreachable'));causes.append(box+'-ops is unreachable. Cause: '+str(error)[-300:])
+    value,controller_rows,reachable,found,causes=controller_states(instance)
+    issues+=found
     section('Machines')
     drift=None
-    if len(active)!=1:bullet('Not shown: no single active controller.')
+    # Any controller can read the machines; the platform owner answers first.
+    reader=value['platform_owner'] if value['platform_owner'] in reachable else (reachable[0] if reachable else None)
+    if reader is None:bullet('Not shown: no controller answered.')
     else:
         try:
-            report=remote('smith',active[0]+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
+            report=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
             issues+=show_machines(report);drift=report.get('drift')
             if report.get('drift_error'):
                 issues.append('The running VMs and containers are not compared with the declaration.')
@@ -220,13 +201,12 @@ def platform_status(instance):
         print('\n## '+box+'-ops\n',flush=True)
         if box not in reachable:bullet('Not shown: the controller is unreachable.');continue
         try:
-            value=controller_setup.report(box+'-ops')
+            entries=controller_setup.report(box+'-ops')
             rows=[(controller_setup.mark(entry),controller_setup.LABELS.get(entry['id'],entry['id']),entry['detail'])
-                  for entry in value['items']]
+                  for entry in entries['items']]
             if rows:table([('STATE','CREDENTIAL','DETAIL'),*rows])
-            if not value['ready']:
-                issues.append(box+'-ops misses a required credential, so it cannot become the active controller.')
-                bullet('Not ready for a controller switch.')
+            if not entries['ready']:
+                issues.append(box+'-ops misses a required credential.')
                 help_lines.append('`kk setup --controller '+box+'-ops` for missing credentials')
         except controller_setup.SetupError as error:
             issues.append('The credentials of '+box+'-ops are not shown.');bullet('Not shown: '+str(error)[-300:])
@@ -236,20 +216,7 @@ def platform_status(instance):
     section('Controllers')
     table(controller_rows)
     for cause in causes:bullet(cause)
-    if len(active)!=1:
-        issues.append('Exactly one active controller is required; %d found.'%len(active))
-        bullet('Exactly one active controller is required; %d found. Reconcile controller authority.'%len(active))
-    else:issues+=show_instance_source(instance,active[0])
-    for box in reachable:
-        try:
-            value=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/promote-status','--last-switch'],timeout=60)
-            if not isinstance(value,dict) or 'completed_at' not in value or (value.get('completed_at') is not None and type(value['completed_at']) is not int):
-                raise RuntimeError('invalid controller switch time')
-            if value.get('completed_at') is not None:switch_times.append(value['completed_at'])
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append('The controller switch history of '+box+'-ops is not available.')
-            bullet('Switch history unavailable on '+box+'-ops: '+str(error)[-300:])
-    bullet('Last controller switch: '+(utc(max(switch_times)) if switch_times else 'unknown'))
+    for box in reachable:issues+=show_instance_source(instance,box)
     section('Runners')
     try:runners=air.declarations(instance)[1]
     except ValueError as error:runners=[];issues.append('The runners are not shown.');bullet('Not shown: '+str(error))
@@ -267,56 +234,43 @@ def platform_status(instance):
         rows.append((box+'-air','available' if status['available'] else 'unavailable',workspace,str(status['attached']),
                      str(len(status['busy_pids'])),'; '.join(detail)))
     if runners:table(rows)
-    section('Promotions')
-    rows,notes=promote_operations(instance)
-    if rows:table([('TARGET','OPERATION','STARTED','PROGRESS','STATE','DETAIL'),*rows])
-    else:bullet('No unfinished promote operation.')
-    for note in notes:bullet(note);issues.append('The promote records of '+note.split(':',1)[0]+' are not shown.')
-    issues+=['The promotion of '+r[0]+' (operation '+r[1]+') is '+r[4]+'.' for r in rows if r[4]!='running']
-    help_lines+=['`kk promote '+r[0]+' --resume '+r[1]+'` to resume' for r in rows if r[0]!='unknown' and r[4]!='running']
     section('Updates')
-    rows=[];notes=[];runs={}
-    if len(active)!=1:notes.append('Jobs not shown: no single active controller.')
-    else:
+    rows=[];notes=[];nightly=[];warning_notes=[];records={}
+    for box in reachable:
+        # Each controller runs the jobs of the boxes that it owns and of the box that it guards.
         try:
-            jobs=remote('smith',active[0]+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','list'],timeout=60)
+            jobs=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','list'],timeout=60)
             if not isinstance(jobs,list) or any(not isinstance(j,dict) for j in jobs):raise RuntimeError('invalid job list')
             for job in jobs:
                 target,operation,state=(str(job.get(k)) for k in ('target','operation','state'))
                 work='reboot' if job.get('reboot') else 'update'
-                rows.append((target,utc(job.get('created_at')),'-',
+                rows.append((target,box+'-ops',utc(job.get('created_at')),
                     ' - '.join(v for v in (state,operation,str(job.get('detail') or '')) if v)))
                 if state in ('failed','interrupted'):
                     issues.append('The '+target+' '+work+' is '+state+(': '+str(job['detail'])[-200:] if job.get('detail') else '.'))
                     help_lines.append('`kk '+work+' '+target+'` to restart job '+operation)
         except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append('The update jobs are not shown.');notes.append('Jobs not shown: '+str(error)[-300:])
-    when=lambda v:v[:16].replace('T',' ') if isinstance(v,str) else '-'
-    for box in reachable:
-        try:
-            run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status'],timeout=60)
-            if not isinstance(run,dict) or not isinstance(run.get('state'),str):raise RuntimeError('invalid nightly run record')
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append('The scheduled update of '+box+'-ops is not shown.')
-            notes.append('Nightly run not shown for '+box+'-ops: '+str(error)[-300:]);continue
-        runs[box]=run
-        detail=str(run.get('error') or run.get('reason') or ('No scheduled run recorded.' if run['state']=='none' else ''))
-        rows.append((box+'-ops',when(run.get('started')),when(run.get('finished')),
-                     run['state']+(' - '+detail if detail else '')))
-        if run['state'] in ('failed','interrupted'):
-            issues.append('The scheduled update of '+box+'-ops '+run['state']+(': '+detail[-200:] if detail else '.'))
-            if run.get('log'):logs.append(box+'-ops:'+str(run['log']))
-        boots=run.get('boots') if isinstance(run.get('boots'),dict) else {}
-        if boots.get('state')=='failed':
-            issues.append('The boot check of '+box+'-ops failed: '+str(boots.get('error') or boots.get('errors'))[-200:])
-    if rows:table([('TARGET','STARTED','FINISHED','STATUS'),*rows])
-    else:bullet('No update recorded.')
+            issues.append('The update jobs of '+box+'-ops are not shown.');notes.append('Jobs not shown for '+box+'-ops: '+str(error)[-300:])
+        runs={}
+        for kind,extra in (('owner',[]),('guardian',['--guardian'])):
+            try:
+                run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status',*extra],timeout=60)
+                if not isinstance(run,dict) or not isinstance(run.get('state'),str):raise RuntimeError('invalid nightly run record')
+                runs[kind]=run
+                if run.get('log') and run['state'] in ('failed','interrupted'):logs.append(box+'-ops:'+str(run['log']))
+            except (RuntimeError,subprocess.SubprocessError) as error:
+                issues.append('The nightly '+kind+' run of '+box+'-ops is not shown.')
+                notes.append('Nightly '+kind+' run not shown for '+box+'-ops: '+str(error)[-300:])
+        found,problems=nightly_rows(box,runs.get('owner'),runs.get('guardian'));nightly+=found;issues+=problems
+        records[box]=runs
+    if rows:table([('TARGET','CONTROLLER','STARTED','STATUS'),*rows]);print()
+    else:bullet('No update job recorded.')
+    if nightly:table([('CONTROLLER','RUN','STARTED','FINISHED','STATUS'),*nightly])
     for note in notes:bullet(note)
-    if len(active)==1 and active[0] in runs:
-        issues+=show_alternation(runs[active[0]],active[0])
-        found,warned=show_nightly_health(runs[active[0]],active[0])
-        issues+=found;warning_notes=warned
-    else:warning_notes=[]
+    for box,runs in records.items():
+        if 'owner' in runs:
+            found,warned=show_nightly_health(runs['owner'],box);issues+=found;warning_notes+=warned
+        if 'guardian' in runs:issues+=show_guardian(runs['guardian'],box)
     section('Help')
     bullet('`kk status TARGET` for details')
     for line in help_lines:bullet(line)
@@ -329,7 +283,7 @@ def platform_status(instance):
 
 
 def show_nightly_health(run,box):
-    """Print the result of the nightly health checks of the active controller. Return the problems and the warnings."""
+    """Print the result of the nightly health checks of one owner run. Return the problems and the warnings."""
     health=run.get('health') if isinstance(run.get('health'),dict) else None
     if health is None:return [],[]
     if health.get('state')=='failed':
@@ -350,7 +304,7 @@ def show_nightly_health(run,box):
 
 
 def show_instance_source(instance,box):
-    """Compare the Instance of the active controller with the local one. Return the problems found."""
+    """Compare the Instance of one controller with the local one. Return the problems found."""
     path=Path(instance).expanduser()/'klokast-instance.json'
     published=hashlib.sha256(path.read_bytes()).hexdigest()
     commit=subprocess.run(['git','-C',str(path.parent),'rev-parse','--short=12','HEAD'],capture_output=True,text=True)
@@ -368,19 +322,21 @@ def show_instance_source(instance,box):
     return [box+'-ops uses another Instance than your checkout.']
 
 
-def show_alternation(run,box):
-    """Print the controller switch and the standby update of one nightly run. Return the problems found."""
-    switch=run.get('alternation') if isinstance(run.get('alternation'),dict) else {}
-    if run.get('after_switch'):
-        bullet('Controller switch before this run: complete (operation '+str(run['after_switch'])+'); it made '+box+'-ops active.')
-    elif switch.get('state') in ('not due','due'):
-        bullet('Controller switch before this run: '+switch['state']+' ('+str(switch.get('reason'))+').')
-    elif switch.get('state')=='abandoned':
-        bullet('Controller switch before this run: abandoned; '+box+'-ops stayed active. Cause: '+str(switch.get('error'))[-300:])
-    if run.get('standby') and run.get('standby_update'):
-        bullet('Standby update of '+str(run['standby'])+'-ops: '+str(run['standby_update'])+
-              ('. The next scheduled run can make it active first.' if run['standby_update']=='replaced' else '.'))
-    return ['The controller switch before the scheduled run was abandoned.'] if switch.get('state')=='abandoned' else []
+def show_guardian(run,box):
+    """Print the result of the last guardian run of one controller. Return the problems found."""
+    issues=[]
+    for entry in run.get('guarded') or []:
+        if not isinstance(entry,dict):continue
+        target=str(entry.get('box'))
+        parts=[]
+        if entry.get('ops_update'):parts.append(target+'-ops '+str(entry['ops_update']))
+        dom0=entry.get('dom0') if isinstance(entry.get('dom0'),dict) else None
+        if dom0:parts.append(target+'-dom0 '+str(dom0.get('state'))+(' ('+str(dom0['reason'])+')' if dom0.get('reason') else ''))
+        if entry.get('state')=='failed':
+            parts.append('failed: '+str(entry.get('error'))[-300:])
+            issues.append('The guardian run of '+box+'-ops failed on '+target+'.')
+        bullet('Guardian run of '+box+'-ops on '+target+': '+('; '.join(parts) or str(entry.get('state')))+'.')
+    return issues
 
 
 def applications(instance):
@@ -482,28 +438,34 @@ def target_status(instance,target):
         report_footer()
         return 0
     if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError('status needs a machine or application name. '+LIST_HINT)
+    box=machine_box(instance,target)
     banner(target)
-    active=controller(instance)
     # A role health check can include Ansible runs and public requests through the machine. It can
-    # also stop an appliance that it finds unusable.
-    machine=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','show','--target',target],timeout=480)
-    return machine_report(active,target,machine)
+    # also stop an appliance that it finds unusable, so the owner of the box runs it.
+    owner=authority(instance)['owners'][box]
+    machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','show','--target',target],timeout=480)
+    # The guardian runs the jobs of the ops VM and the dom0; the owner runs the other jobs.
+    role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
+    jobs=authority(instance)['guardians'][box] if role in ('ops','dom0') else None
+    return machine_report(owner,target,machine,jobs=jobs)
 
 
 def restart(args):
     """Start a VM that its health check stopped, then show its status after its boot work."""
     target=args.target
     if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError('restart needs a BOX-ROLE machine name. '+LIST_HINT)
-    declared_boxes(args.instance)
-    active=controller(args.instance)
-    say('starting '+target+' through '+active+'-ops. Its boot work and the health check take up to 6 minutes.')
-    machine=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','restart','--target',target],timeout=900)
+    owner=authority(args.instance)['owners'][machine_box(args.instance,target)]
+    say('starting '+target+' through '+owner+'-ops. Its boot work and the health check take up to 6 minutes.')
+    machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','restart','--target',target],timeout=900)
     banner(target)
-    return machine_report(active,target,machine)
+    return machine_report(owner,target,machine)
 
 
-def machine_report(active,target,machine):
-    """Print the details of one machine from its machine-status result. Return the exit status."""
+def machine_report(controller,target,machine,jobs=None):
+    """Print the details of one machine from its machine-status result. Return the exit status.
+
+    jobs names the controller that runs the update jobs of the machine, when it is not the controller.
+    """
     if not isinstance(machine,dict):raise RuntimeError('invalid machine status')
     state=machine.get('state');issues=[target+' is unreachable.'] if state=='unreachable' else [];help_lines=[];notes=[]
     section('Machine')
@@ -551,7 +513,8 @@ def machine_report(active,target,machine):
     role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
     if role:
         section('Updates')
-        job=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',target[:-len(role)-1],'--role',role],timeout=120)
+        box=target[:-len(role)-1]
+        job=remote('smith',(jobs or controller)+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role',role],timeout=120)
         if job.get('operation'):bullet('Operation: '+str(job['operation']))
         checks=job.get('checks') or [];times=job.get('check_times') or {}
         for check in checks:bullet(utc(times.get(check),full=True)+': '+str(check))
@@ -665,7 +628,7 @@ def show_stages(record,shown):
     return shown|set(new),bool(new)
 
 
-def follow(active,target,operation,record,box,role,want='complete'):
+def follow(controller,target,operation,record,box,role,want='complete'):
     """Print each job stage until the controller job ends. Return 0 when it ends in the wanted state."""
     argv=[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role',role,'--operation',operation]
     checks=show_checks(record);last=describe(record,target);shown=entered=time.monotonic();failures=0
@@ -674,10 +637,10 @@ def follow(active,target,operation,record,box,role,want='complete'):
     if not new:show_stage(record,last)
     while record.get('state') in ('waiting','updating'):
         time.sleep(POLL_SECONDS)
-        try:record=remote('smith',active+'-ops',argv,timeout=120);failures=0
+        try:record=remote('smith',controller+'-ops',argv,timeout=120);failures=0
         except (RuntimeError,subprocess.SubprocessError) as error:
             failures+=1
-            if failures>=5:raise RuntimeError('lost contact with '+active+'-ops; the job continues there. Check it: kk status '+target) from error
+            if failures>=5:raise RuntimeError('lost contact with '+controller+'-ops; the job continues there. Check it: kk status '+target) from error
             say('status check failed, retrying: '+str(error)[-300:],stream=sys.stderr);continue
         checks=show_checks(record,checks);text=describe(record,target);stages,new=show_stages(record,stages)
         if new:last=text;shown=entered=time.monotonic()
@@ -688,13 +651,13 @@ def follow(active,target,operation,record,box,role,want='complete'):
     return 1 if record.get('state')!=want else 0
 
 
-def announce(record,target,active,work):
+def announce(record,target,controller,work):
     """Print one line that names the controller and the selected job, then how to follow and stop it."""
     operation=str(record.get('operation'));command='kk '+work+' '+target
     if record.get('request')=='joined':head='already runs the '+target+' '+work
     elif record.get('request')=='restarted':head='restarting the '+str(record.get('previous') or 'failed')+' '+target+' '+work
     else:head='starting the '+target+' '+work
-    text=(active+'-ops '+head+', job '+operation+'. Ctrl-C or a closed terminal does not stop the job. '
+    text=(controller+'-ops '+head+', job '+operation+'. Ctrl-C or a closed terminal does not stop the job. '
           'Resume following it: '+command+'. Stop the job before it changes '+target+': '+command+' --cancel')
     if type(record.get('requested_at')) in (int,float):say_at(record['requested_at'],text)
     else:say(text)
@@ -709,39 +672,27 @@ def dom0_update(args,box,reboot=False):
     # A reboot uses the same checks and job, without a new boot generation.
     target=box+'-dom0';work='reboot' if reboot else 'update'
     if args.cancel:return cancel_update(args.instance,target,box,'dom0','kk '+work+' '+target)
-    active=controller(args.instance)
+    # The guardian of the box updates its dom0, so no controller reboots its own box.
+    guardian=executor(args.instance,box,'dom0')
     # The controller selects the job. A running job, or a failed job of the same
     # kind, continues; a reboot can have already stopped the runner, and the
     # job checks it while the reboot has not started.
-    prior=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role','dom0'],timeout=120)
+    prior=remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role','dom0'],timeout=120)
     if not (prior.get('state') in ('waiting','updating') or prior.get('state')=='failed' and bool(prior.get('reboot'))==reboot):
         # The reboot stops only the runner of this box.
         runner=box in air.declarations(args.instance)[1]
         say('Checking that no agent session is open on '+box+'-air.' if runner else 'Checking that '+target+' can be '+work+'ed.')
-        remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/platform-update','dom0-preflight','--box',box],timeout=240)
+        remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/platform-update','dom0-preflight','--box',box],timeout=240)
         say('All checks passed.')
-    if active==box:
-        peers=[peer for peer in declared_controllers(args.instance) if peer!=box]
-        if len(peers)!=1:raise ValueError('dom0 update needs another declared controller')
-        destination=peers[0];switch=secrets.token_hex(12)
-        say('Switching the active controller to '+destination+'-ops; operation '+switch+
-            '. If interrupted, inspect kk promote --status before retrying.')
-        value=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-ha','switchover',
-            '--old-active',active,'--new-active',destination,'--operation-id',switch],
-            timeout=1810,last_json=True,show=True)
-        if value.get('state')!='complete' or value.get('active')!=destination:
-            raise RuntimeError('controller switch is incomplete; inspect kk promote --status')
-        active=controller(args.instance)
-        if active!=destination:raise RuntimeError('promoted controller authority could not be verified')
-    record=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role','dom0',
+    record=remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role','dom0',
                                          *(['--reboot'] if reboot else [])],timeout=120)
-    announce(record,target,active,work)
+    announce(record,target,guardian,work)
     if args.detach:
         show_checks(record);show_stage(record,describe(record,target))
         return 1 if record.get('state')=='failed' else 0
-    try:code=follow(active,target,str(record.get('operation')),record,box,'dom0')
+    try:code=follow(guardian,target,str(record.get('operation')),record,box,'dom0')
     except KeyboardInterrupt:
-        print('\nStopped following. The '+work+' continues on '+active+'-ops. Check it: kk status '+target,flush=True);return 130
+        print('\nStopped following. The '+work+' continues on '+guardian+'-ops. Check it: kk status '+target,flush=True);return 130
     return ended(code,target,work)
 
 
@@ -755,13 +706,13 @@ def image_update(args):
     box,role=update_target(args.instance,args.target)
     if role=='dom0':return dom0_update(args,box)
     if getattr(args,'cancel',False):return cancel_update(args.instance,args.target,box,role)
-    active=controller(args.instance)
-    record=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role',role],timeout=120)
-    announce(record,args.target,active,'update')
+    runner=executor(args.instance,box,role)
+    record=remote('smith',runner+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role',role],timeout=120)
+    announce(record,args.target,runner,'update')
     if args.detach:
         show_checks(record);show_stage(record,describe(record,args.target));print('Check progress: kk status '+args.target,flush=True)
         return 1 if record.get('state')=='failed' else 0
-    try:code=follow(active,args.target,str(record.get('operation')),record,box,role)
+    try:code=follow(runner,args.target,str(record.get('operation')),record,box,role)
     except KeyboardInterrupt:
         print('\nStopped following. The job continues. Check it: kk status '+args.target,flush=True);return 130
     return ended(code,args.target,'update')
@@ -772,44 +723,35 @@ def image_update(args):
 ALL_VM_ROLES=('bak','dmz','iot','vpn-egress','air','router')
 
 
-def update_plan(machines,controllers,active):
+def update_plan(machines,boxes):
     """Return the ordered (work, target) steps of kk update --all.
 
-    One box at a time: its VMs, its controller, then its dom0. The standby box
-    is first and the active box is last. Just before the controller of the
-    active box, one switch makes the updated standby active. Thus no
-    controller replaces itself and no dom0 update needs another switch.
+    One box at a time: its VMs, then its ops VM, then its dom0. The owner of the box
+    updates its VMs and its guardian updates its ops VM and its dom0, so no controller
+    replaces itself or reboots its own box.
     """
-    if len(controllers)!=2 or active not in controllers:
-        raise ValueError('kk update --all needs a declared active and a declared standby controller; update each machine with kk update BOX-ROLE')
-    standby=next(box for box in controllers if box!=active)
     # The controller refuses a machine that is declared stopped.
     running={m.get('target') for m in machines if m.get('declared')=='running'}
-    boxes=sorted({t[:-len('-dom0')] for t in running if isinstance(t,str) and t.endswith('-dom0')}-{standby,active})
     steps=[]
-    for box in (standby,*boxes,active):
-        steps+=[('update',box+'-'+role) for role in ALL_VM_ROLES if box+'-'+role in running]
-        if box==active:steps.append(('promote',standby+'-ops'))
-        steps+=[('update',box+'-'+role) for role in ('ops','dom0') if box+'-'+role in running]
+    for box in boxes:
+        steps+=[('update',box+'-'+role) for role in ALL_VM_ROLES+('ops','dom0') if box+'-'+role in running]
     return steps
 
 
 def update_all(args):
     """Run the steps of update_plan one after the other. Stop at the first step that does not complete."""
-    print('Finding the active controller...',flush=True)
-    active=controller(args.instance)
-    print('Reading the declared machines from '+active+'-ops...',flush=True)
-    report=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
-    if not isinstance(report,dict) or not isinstance(report.get('machines'),list):raise RuntimeError(active+'-ops returned an invalid machine list')
-    steps=update_plan(report['machines'],declared_controllers(args.instance),active)
+    value=authority(args.instance)
+    reader=value['platform_owner']
+    print('Reading the declared machines from '+reader+'-ops...',flush=True)
+    report=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
+    if not isinstance(report,dict) or not isinstance(report.get('machines'),list):raise RuntimeError(reader+'-ops returned an invalid machine list')
+    steps=update_plan(report['machines'],declared_boxes(args.instance))
     print('kk update --all runs %d steps, one after the other. Each update replaces a machine only when its image or its configuration changed.'%len(steps))
-    print('Each dom0 update with a new image reboots its box, and kk promote switches the active controller once.')
+    print('Each dom0 update with a new image reboots its box. The guardian of the box runs it.')
     for number,(work,target) in enumerate(steps,1):print('%3d. kk %s %s'%(number,work,target))
     for number,(work,target) in enumerate(steps,1):
         say('Step %d of %d: kk %s %s'%(number,len(steps),work,target))
-        try:
-            if work=='promote':code=promote(argparse.Namespace(instance=args.instance,target=target,resume=None))
-            else:code=image_update(argparse.Namespace(instance=args.instance,target=target,detach=False,cancel=False))
+        try:code=image_update(argparse.Namespace(instance=args.instance,target=target,detach=False,cancel=False))
         except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
             print('kk update --all: step %d of %d, kk %s %s: %s'%(number,len(steps),work,target,error),file=sys.stderr);code=2
         if code:
@@ -823,17 +765,16 @@ def update_all(args):
 def cancel_update(instance,target,box,role,command=None):
     """Request the stop of the job of the target, then follow the job until it ends."""
     command=command or 'kk update '+target
-    print('Finding the active controller...',flush=True)
-    active=controller(instance)
-    print('Cancelling the '+target+' job on '+active+'-ops...',flush=True)
-    record=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','cancel','--box',box,'--role',role],timeout=240)
+    runner=executor(instance,box,role)
+    print('Cancelling the '+target+' job on '+runner+'-ops...',flush=True)
+    record=remote('smith',runner+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','cancel','--box',box,'--role',role],timeout=240)
     if not isinstance(record,dict):raise RuntimeError('invalid cancel result')
     print('Update operation: '+str(record.get('operation')),flush=True)
     if record.get('state') in ('waiting','updating'):
         # The current stage, for example an image build, runs to its end; the
         # job stops at its next check, before it changes the target.
         say('Cancel accepted. The current stage ends first; then the job stops before it changes '+target+'.')
-        try:code=follow(active,target,str(record.get('operation')),record,box,role,want='cancelled')
+        try:code=follow(runner,target,str(record.get('operation')),record,box,role,want='cancelled')
         except KeyboardInterrupt:
             print('\nStopped following. The cancel request stays; the job stops before it changes '+target+
                   '. Check it: kk status '+target,flush=True);return 130
@@ -868,9 +809,10 @@ def boot_history(args):
     """Print when the selected machines started, newest first. Return 1 when a source cannot be read."""
     for target in args.machines:
         if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError(target[:63]+' is not a machine name. '+LIST_HINT)
-    active=controller(args.instance)
+    # Any controller can read the boot history; the platform owner answers.
+    reader=authority(args.instance)['platform_owner']
     print('---------------------- kk boots ----------------------',flush=True)
-    value=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/boot-history','show',*args.machines],timeout=240)
+    value=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/boot-history','show',*args.machines],timeout=240)
     if not isinstance(value,dict) or not isinstance(value.get('machines'),list):raise RuntimeError('invalid boot history')
     rows=[];issues=[]
     for machine in value['machines']:
@@ -901,17 +843,12 @@ def main(argv=None):
     u.add_argument('target',nargs='?',metavar='BOX-ROLE');g=u.add_mutually_exclusive_group()
     g.add_argument('--detach',action='store_true',help='request the update and return without following progress')
     g.add_argument('--cancel',action='store_true',help='stop the job of BOX-ROLE after its current stage, before it changes the VM; a job that changes the VM continues')
-    g.add_argument('--all',action='store_true',help='update all declared machines, one box at a time, the active box last after one controller switch')
+    g.add_argument('--all',action='store_true',help='update all declared machines, one box at a time: its VMs, its ops VM, then its dom0')
     r=sub.add_parser('reboot',help='reboot one dom0 on its accepted boot generation and verify it, like an update; join or restart its unfinished reboot job')
     r.prog='kk reboot'
     r.add_argument('target',metavar='BOX-dom0');g=r.add_mutually_exclusive_group()
     g.add_argument('--detach',action='store_true',help='request the reboot and return without following progress')
     g.add_argument('--cancel',action='store_true',help='stop the job of BOX-dom0 after its current stage, before it changes the host')
-    m=sub.add_parser('promote',help='make one controller the active one')
-    m.prog='kk promote'
-    m.add_argument('target',nargs='?',metavar='BOX-ops');g=m.add_mutually_exclusive_group()
-    g.add_argument('--resume',metavar='OPERATION_ID',help='resume an interrupted promotion')
-    g.add_argument('--status',action='store_true',help='list the unfinished promote operations, for all controllers or for BOX-ops')
     setup=sub.add_parser('setup');setup.add_argument('--update-time',required=True)
     t=sub.add_parser('status',help='show the machines, the applications and the unfinished operations, or the details of TARGET')
     t.prog='kk status';t.add_argument('target',nargs='?',metavar='TARGET',help='a machine (BOX-ROLE or BOX-dom0) or an application')
@@ -921,15 +858,15 @@ def main(argv=None):
     b=sub.add_parser('boots',help='show when the machines started and how the previous boots ended')
     b.prog='kk boots';b.add_argument('machines',nargs='*',metavar='MACHINE',help='a machine (BOX-ROLE or BOX-dom0); all machines without it')
     args=parser.parse_args(argv)
-    if args.action=='promote' and not args.status and not args.target:m.error('a BOX-ops target is required. '+LIST_HINT)
     if args.action=='update' and bool(args.all)==bool(args.target):u.error('name one BOX-ROLE target, or use --all. '+LIST_HINT)
     try:
         if args.action=='setup' or (args.action=='status' and args.update_time):
             if args.action=='status' and args.target:raise ValueError('--update-time cannot accompany a status target')
             value=args.update_time if args.action=='setup' else None
             if value and not re.fullmatch(r'([01][0-9]|2[0-3]):[0-5][0-9]',value):raise ValueError('use HH:MM in UTC, from 00:00 through 23:59')
-            active=controller(args.instance)
-            result=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/platform-instance','update-time',*([value] if value else [])],timeout=600,show=True,last_json=True)
+            # The nightly time is Platform-scope desired state; the platform owner publishes it.
+            owner=authority(args.instance)['platform_owner']
+            result=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/platform-instance','update-time',*([value] if value else [])],timeout=600,show=True,last_json=True)
             print('Nightly updates: '+result['time']+' UTC'+(' (default)' if result.get('default') else ''))
             return 0
         if args.action=='update':return update_all(args) if args.all else image_update(args)
@@ -937,9 +874,6 @@ def main(argv=None):
         if args.action=='status':return target_status(args.instance,args.target) if args.target else platform_status(args.instance)
         if args.action=='boots':return boot_history(args)
         if args.action=='restart':return restart(args)
-        if args.action=='promote':
-            if args.status:return 1 if promote_status(args.instance,args.target) else 0
-            return promote(args)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
         print('kk '+(args.action if args.action!='setup' else 'platform setup')+': '+str(error),file=sys.stderr);return 2
 

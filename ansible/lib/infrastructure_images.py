@@ -79,7 +79,7 @@ def prepare_image(box, profile, *, repo):
         raise RuntimeError('unsupported infrastructure image box or profile')
     if socket.gethostname().split('.')[0] != box + '-ops':
         # Start only on the existing local controller. There is no download VM,
-        # active-controller build fallback, or cross-box disk transfer.
+        # build on another controller, or cross-box disk transfer.
         def remote(arguments):
             script = 'set -eu\ncd /home/smith/src/klokast/klokast-box\nexec ansible/bin/platform-update "$@"\n'
             with tempfile.TemporaryFile(mode='w+') as output:

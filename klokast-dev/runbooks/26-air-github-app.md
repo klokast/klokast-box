@@ -20,7 +20,7 @@ Record its App ID and installation ID. Generate a PEM private key and keep it
 in the human password manager. Do not paste the PEM in chat or commit it.
 Repeat provider setup with an independent App credential for another controller.
 
-On the active controller as `smith`, install the broker from the updated source:
+On each controller as `smith`, install the broker from the updated source:
 
 ```sh
 cd ~/src/klokast/klokast-box
@@ -48,7 +48,7 @@ Ordinary controller convergence also installs the broker.
 
 New `ansible/bin/airunner provision --box BOX` operations include Git bootstrap
 and push verification. To repair Git access on an existing declared runner,
-run on the active controller:
+run on the controller of the runner's box:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv \
@@ -72,7 +72,7 @@ also checks the checkout's push access. No SSH agent is required.
 
 ## Revoke and recover
 
-On the active controller, revoke a runner's managed key even if its VM is offline:
+On the controller of the runner's box, revoke its managed key even if its VM is offline:
 
 ```sh
 ansible/bin/secret-authority air-git revoke --box BOX
@@ -90,7 +90,7 @@ convergence. If the controller is unavailable, use GitHub repository Settings
 delete previously issued deploy keys.
 
 Restore the App credential to a reconstructed controller with the laptop
-installer. A promoted controller needs its own configured App credential.
+installer. A new controller needs its own configured App credential.
 Existing runner keys continue to work during a controller outage.
 
 Broker events are recorded in `/var/log/klokast/secret-authority.jsonl` on the

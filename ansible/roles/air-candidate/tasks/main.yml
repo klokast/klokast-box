@@ -26,8 +26,8 @@
 - name: Select the controller hostnames for runner permissions
   ansible.builtin.set_fact:
     air_candidate_hostnames: >-
-      {{ (air_candidate_controllers.stdout | from_json).controllers.values()
-         | map(attribute='hostname') | sort | list }}
+      {{ (air_candidate_controllers.stdout | from_json).controllers.owners.values()
+         | unique | map('regex_replace', '$', '-ops') | sort | list }}
 
 - name: Require controller hostnames that are safe in permission rules
   ansible.builtin.assert:

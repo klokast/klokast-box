@@ -26,11 +26,10 @@ def main(argv=None):
     import platform_resource_model as model
     import platform_resource_runtime as runtime
     source.require_controller()
-    runtime.require_active_controller()
+    runtime.require_box_owner(args.box)
     view = source.snapshot()
-    pair = json.loads(subprocess.check_output(['/usr/local/sbin/platform-source', 'controllers'], text=True))['controllers']
-    if args.box not in {v['box'] for v in pair.values() if isinstance(v, dict)}:
-        raise RuntimeError('network migration requires a declared controller box')
+    if args.box not in view['instance'].get('controllers', []):
+        raise RuntimeError('network migration requires a box in Instance controllers')
     if args.status:
         code = "import json,pathlib; b=pathlib.Path('/mnt/dom0_data/klokast-infrastructure/ops'); print(json.dumps({n:json.loads((b/n).read_text()).get('stage') if (b/n).exists() else 'absent' for n in ('network.json','router-network.json')}))"
         subprocess.run(['ansible', '-i', str(REPO / 'ansible/execution-inventory/hosts'), args.box + '-dom0',

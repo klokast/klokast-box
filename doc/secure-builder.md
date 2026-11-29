@@ -8,7 +8,7 @@ it at `/usr/local/bin/klokast`; see
 The [Platform lifecycle](platform-lifecycle.md) owns execution authority and
 production release admission. A successful build does not admit a release.
 
-Run `platform-builder` only as `smith` on the explicitly active controller:
+Run `platform-builder` only as `smith` on the controller of the target box:
 
 ```sh
 ansible/bin/platform-builder build-klokast-cli \

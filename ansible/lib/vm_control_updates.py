@@ -24,12 +24,12 @@ def configuration(box, role, before, observed, *, migrate):
     values = {'infrastructure_creation': public, 'infrastructure_source': source,
               'migrate_root_data': migrate}
     if role == 'ops':
-        active = view['controllers']['active']
-        if before['guard'].get('active_box') != active:
-            raise RuntimeError('standby marker names another active controller')
-        public['replacement'] = {'active_box':active, 'old_root_partition':before['root_partition'],
+        guardian = platform_source.require_guardian(view, box)
+        if before['guard'].get('guardians', {}).get(box) != guardian:
+            raise RuntimeError(box + '-ops names another guardian; fast-forward its Instance checkout first')
+        public['replacement'] = {'guardian':guardian, 'old_root_partition':before['root_partition'],
                                  'accounts':{n:before['accounts'][n] for n in ('smith','minion')}}
-        values['active_box'] = active
+        values['guardian'] = guardian
         import vm_control_toolchains
         values['toolchains'] = vm_control_toolchains.resolve()
     return values
@@ -47,7 +47,7 @@ def playbook(box, name, variables, *, repo, inventory=None):
 def configure(box, role, work, variables):
     config=variables['service_configuration']
     values={'service_configuration':config,'service_role':role,'service_box':box,
-            'ops_replace_box':box,'ops_replace_active_box':config.get('active_box'),
+            'ops_replace_box':box,'ops_replace_guardian_box':config.get('guardian'),
             'ops_instance_repo_url':variables.get('ops_instance_repo_url',''),
             **({'ops_frozen_toolchain':config['toolchains']} if role=='ops' else {}),
             'ops_replacement':{'stage':'booted','requested_configuration':config},
@@ -57,7 +57,8 @@ def configure(box, role, work, variables):
         nightly=config['before']['nightly']
         values.update(ops_controller_nightly_service_roles=nightly['roles'],
                       ops_controller_nightly_services=nightly['all'],
-                      ops_controller_nightly_enabled=nightly['enabled'])
+                      ops_controller_nightly_enabled=nightly['enabled'],
+                      ops_controller_nightly_dom0=nightly.get('dom0',False))
     playbook(box,'74-vm-infrastructure-configure.yml',values,repo=work/'public',inventory=work/'inventory/hosts.json')
 
 

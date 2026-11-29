@@ -42,9 +42,6 @@ def reconstruct(value, source):
     for name in value['accounts']:
         base.run(['chpasswd', '-e'], input=name + ':' + shadow[name] + '\n')
     if value['role'] == 'ops':
-        base.put('etc/klokast/controller-ha.json', json.dumps({
-            'schema_version': 1, 'configured': True, 'box': value['box'],
-            'hostname': value['box']+'-ops', 'role': 'standby', 'active_box': data['active_box']})+'\n')
         base.put('etc/klokast/deployment.json', '{"schema_version":1,"lifecycle":"development"}\n')
         for name in ('home/smith/.ssh', 'home/smith/private', 'home/smith/private/klokast'):
             p=Path('/')/name; p.mkdir(parents=True,exist_ok=True); p.chmod(0o700)

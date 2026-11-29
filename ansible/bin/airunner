@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage declared native runners from the active controller."""
+"""Manage declared native runners from the controller of their box."""
 import argparse
 import json
 import os
@@ -202,7 +202,7 @@ def main(argv=None):
         if args.action == 'verify':
             verify(args.box, args.agent_uid, args.agent_gid)
         else:
-            runtime.require_active_controller()
+            runtime.require_box_owner(args.box)
             if args.action == 'migrate' and args.phase == 'cutover' and not args.synthetic and not args.controller_job:
                 detach_cutover(args)
                 return 0

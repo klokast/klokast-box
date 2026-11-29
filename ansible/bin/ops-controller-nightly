@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run bounded standby image updates from the verified active controller."""
+"""Run the nightly updates of a controller: its owner run, or its guardian run.
+
+The owner run updates the VMs of the boxes that this controller owns. The guardian run
+replaces the ops VM of the box that this controller guards, and with --dom0 it updates
+the dom0 of that box. See doc/architecture.md#controller.
+"""
 import argparse
 import contextlib
 import datetime
@@ -8,9 +13,6 @@ import json
 import os
 from pathlib import Path
 import pwd
-import re
-import runpy
-import secrets
 import signal
 import subprocess
 import sys
@@ -19,7 +21,6 @@ import traceback
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
-import controller_switch
 import infrastructure_images
 import log_retention as log_retention_policy
 import ops_replacement as replacement
@@ -29,16 +30,46 @@ import platform_resource_runtime as runtime
 import platform_source
 
 STATE = Path('/var/lib/klokast/ops-nightly')
-GUARD = '/usr/local/sbin/klokast-controller-guard'
-# The new active controller starts its own bounded run, detached from this
-# connection, exactly as cron starts one. Its run lock prevents a second run.
-HANDOFF = r'''set -eu
+# Each run kind keeps its own latest record; both share the run lock of this controller.
+RECORDS = {'owner': 'current.json', 'guardian': 'guardian.json'}
+# The guardian works on a peer box only while it holds the nightly run lock and the
+# operation lock of that box, so the owner of the box starts no work there.
+PEER_LOCKS = ('/var/lib/klokast/ops-nightly/run.lock', '/var/lib/klokast/updates/operation.lock')
+PEER_LOCK_SECONDS = 3 * 3600
+LOCAL_LOCK_SECONDS = 2 * 3600
+PEER_LOCK_SCRIPT = r'''set -eu
 exec python3 -c '
-import subprocess, sys
-with open("/var/lib/klokast/ops-nightly/cron.log", "ab") as log:
-    subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
-                     start_new_session=True, close_fds=True)
-' /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly "$@"
+import fcntl, os, sys, time
+deadline = time.monotonic() + int(sys.argv[1])
+held = []
+for path in sys.argv[2:]:
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                sys.stderr.write("another operation still holds " + path + "\n")
+                raise SystemExit(75)
+            time.sleep(10)
+    held.append(descriptor)
+print("locked", flush=True)
+sys.stdin.read()
+' "$@"
+'''
+# The guardian enrolls the replacement ops VM with its own Tailnet credentials.
+CREDENTIALS = r'''set -eu
+doas python3 - <<'PYCODE'
+from pathlib import Path
+import stat
+for name in ('tailscale-policy.env', 'tailscale-devices.env'):
+    info = (Path('/etc/klokast') / name).lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise SystemExit('Controller OAuth file must be a root-owned regular file with mode 0600: ' + name)
+PYCODE
+doas /usr/local/sbin/ts-authkey-ops --check-config --hostname "$(hostname)" --tags tag:ops >/dev/null
+doas /usr/local/sbin/ts-devices-list >/dev/null
 '''
 CRON_LOG_LIMIT = 1024**2  # cron appends stderr from before the run log opens
 
@@ -54,31 +85,14 @@ def command(argv, *, stdin=None, timeout=180):
     return result.stdout
 
 
-def placement():
+def authority():
+    """Return the Instance view after the controller check."""
     if pwd.getpwuid(os.geteuid()).pw_name != 'smith': raise RuntimeError('run nightly on a controller as smith')
-    status = json.loads(replacement.command([GUARD, '--status', '--json']))
-    declared = json.loads((inputs.INSTANCE / 'klokast-instance.json').read_text())['controllers']
-    role, box = status.get('role'), status.get('box')
-    if status.get('configured') is not True or role not in ('active', 'standby') or box not in declared:
-        raise RuntimeError('this controller is not configured or not declared in Instance controllers')
-    if role == 'standby':
-        active = status.get('active_box')
-        if active not in declared or active == box:
-            raise RuntimeError('the standby marker names no other declared controller as active')
-        # A local marker alone cannot prove that the peer is active.
-        script = 'set -eu\nexec /usr/local/sbin/platform-source controllers\n'
-        peer = json.loads(replacement.command(['tailscale', 'ssh', 'smith@' + active + '-ops', 'sh', '-s'], stdin=script))
-        if peer['controllers'].get('standby', {}).get('box') != box or peer['controllers']['active']['box'] != active:
-            raise RuntimeError('peer authority conflicts with standby marker')
-        return role, active, box
-    standby = next((other for other in declared if other != box), None)
-    if standby is None:
-        raise RuntimeError('Instance declares no standby controller')
-    return role, replacement.authority(standby), standby
+    return platform_source.snapshot()
 
 
 def pending(record):
-    if not record: raise RuntimeError('standby requires a recorded accepted replacement before nightly updates')
+    if not record: raise RuntimeError('the ops VM has no recorded accepted replacement before nightly updates')
     if record['stage'] != 'accepted': return True
     return record.get('reboot_verification', {}).get('status') in ('required', 'pending')
 
@@ -122,115 +136,101 @@ def service_run(box, role, dry_run, builds):
     return result
 
 
-def alternation(previous, active, standby):
-    """Return why the active controller keeps its role tonight, or None to switch first.
+@contextlib.contextmanager
+def peer_locks(box):
+    """Hold the nightly run lock and the operation lock of BOX-ops while the guardian works on BOX.
 
-    The previous scheduled run of this controller installed a new root on
-    the standby, for a new image or a new configuration. That controller now
-    has the most recent root, so it becomes active and runs the update. A
-    marker written after that run means that authority moved. An unchanged
-    root gives no reason to move authority.
+    The locks end when this connection ends, also when the dom0 update reboots BOX.
     """
-    if ((previous or {}).get('standby_update') != 'replaced' and
-            not ((previous or {}).get('dom0', {}).get('state') == 'complete' and
-                 (previous or {}).get('dom0', {}).get('replaced') is True)):
-        return ('the previous scheduled run installed no new standby root (standby update: ' +
-                str((previous or {}).get('standby_update', 'none')) + ')')
-    if (previous.get('active'), previous.get('standby')) != (active, standby):
-        return 'the previous scheduled run updated another controller pair'
-    marker = json.loads(replacement.command([GUARD, '--status', '--json']))
-    if not str(previous.get('started', '')) > str(marker.get('updated_at', '9999')):
-        return 'controller authority changed after the previous scheduled run'
-    import vm_service_updates as services
+    process = subprocess.Popen(['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--',
+                                str(PEER_LOCK_SECONDS), *PEER_LOCKS],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        observed = services.step(standby, 'ops', 'status')
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        # The update that follows reports the same failure with its context.
-        return 'the status of ' + standby + '-ops is unavailable: ' + str(error)
-    if observed['pending'] or not observed.get('installed'):
-        return standby + '-ops has an unfinished operation or no common replacement'
-    return None
+        process.stdin.write(PEER_LOCK_SCRIPT)
+        process.stdin.flush()
+        print('guardian: waiting until ' + box + '-ops has no nightly run and no operation', flush=True)
+        if process.stdout.readline().strip() != 'locked':
+            process.wait(timeout=60)
+            detail = process.stderr.read().strip()[-500:] or 'exit status ' + str(process.returncode)
+            raise RuntimeError(box + '-ops did not give its nightly and operation locks in ' +
+                               str(PEER_LOCK_SECONDS // 3600) + ' hours: ' + detail)
+        print('guardian: holding the nightly and operation locks of ' + box + '-ops', flush=True)
+        yield
+    finally:
+        with contextlib.suppress(OSError, ValueError):
+            process.stdin.close()
+        try:
+            process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
-def switch_first(active, standby, forwarded):
-    """Make the standby active, then start its update run; refuse a partial switch."""
-    operation = secrets.token_hex(12)
-    print('controller alternation: switch ' + operation + ' from ' + active + '-ops to ' + standby + '-ops',
-          flush=True)
-    try:
-        command([REPO / 'ansible/bin/ops-controller-ha', 'switchover', '--old-active', active,
-                 '--new-active', standby, '--operation-id', operation], timeout=3000)
-    except (RuntimeError, subprocess.SubprocessError) as error:
-        path = controller_switch.ROOT / (operation + '.json')
-        record = json.loads(path.read_text()) if path.exists() else {'phase': 'abandoned'}
-        if record['phase'] != 'abandoned':
-            raise RuntimeError('controller switch ' + operation + ' stopped in phase ' + record['phase'] +
-                               '; resume it on ' + active + '-ops with: ansible/bin/ops-controller-ha switchover'
-                               ' --old-active ' + active + ' --new-active ' + standby + ' --resume ' + operation) from error
-        # No marker changed. This controller updates its standby as usual.
-        print('controller alternation: switch abandoned; ' + active + '-ops stays active', file=sys.stderr, flush=True)
-        return {'state': 'abandoned', 'operation': operation, 'error': record.get('error') or str(error)}
-    try:
-        replacement.command(['tailscale', 'ssh', 'smith@' + standby + '-ops', 'sh', '-s', '--', *forwarded,
-                             '--after-switch', operation], stdin=HANDOFF)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError('controller switch ' + operation + ' made ' + standby + '-ops active, but its update did '
-                           'not start (' + describe(error) + '); start it on ' + standby + '-ops with: '
-                           '/usr/local/sbin/ops-controller-nightly ' + ' '.join(forwarded)) from error
-    return {'state': 'switched', 'active': standby, 'standby': active, 'switch': operation,
-            'update': 'started on ' + standby + '-ops'}
-
-
-def run(dry_run=False, previous=None, after_switch=None, forwarded=()):
-    role, active, box = placement()
-    if role == 'standby': return {'state':'skipped','reason':'verified standby','box':box}
-    switch = None
-    if previous is not None and after_switch is None:
-        reason = alternation(previous, active, box)
-        if reason is not None:
-            switch = {'state': 'not due', 'reason': reason}
-        elif dry_run:
-            switch = {'state': 'due', 'reason': 'switch to ' + box + '-ops, which then updates ' + active + '-ops'}
-        else:
-            switch = switch_first(active, box, forwarded)
-            if switch['state'] == 'switched': return switch
-    extra = {'alternation': switch} if switch else {}
-    if after_switch: extra['after_switch'] = after_switch
+def replace_ops(box, dry_run):
+    """Replace the ops VM of the guarded BOX when its image or its configuration changed."""
     with runtime.vm_update_installation_lock():
         replacement.authority(box)
         observed = replacement.records(box)
         if not observed.get('common'):
             record = observed['replacement.json']
             if record and pending(record):
-                raise RuntimeError('incomplete legacy controller operation; resume with: '+resume_command(box, record))
-            # Preserve other qualified nightly roles while waiting for supervised migration.
-            return {'state':'planned' if dry_run else 'complete','active':active,'standby':box,
-                    'replaced':False,'migration_required':True, **extra}
-        ha = runpy.run_path(str(REPO / 'ansible/bin/ops-controller-ha'))
-        ha['verify_credentials']({'remote_user':'smith','repo_dir':str(REPO),
-            'controllers':{active:{'box':active,'hostname':active+'-ops'}}}, active)
+                raise RuntimeError('incomplete legacy controller operation; resume with: ' + resume_command(box, record))
+            return {'state': 'planned' if dry_run else 'complete', 'replaced': False, 'migration_required': True}
+        command(['sh', '-s'], stdin=CREDENTIALS, timeout=120)
         builds = {}
-        try:
-            result = service_run(box, 'ops', dry_run, builds)
-            for profile, image in builds.items():
-                replacement.authority(box)
-                infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            # Authority and credentials are verified. A failed standby update
-            # must not also stop the selected service roles tonight.
-            print('standby controller update failed: ' + str(error), file=sys.stderr, flush=True)
-            return {'state':'failed','error':'standby controller update failed: '+str(error),'active':active,'standby':box,
-                    'standby_update':'failed', **extra}
-        # Only a verified replacement (new image or new configuration) permits tomorrow's switch.
-        update = result['state'] if result['state'] != 'complete' else 'replaced' if result.get('replaced') else 'unchanged'
-        return dict(result, active=active, standby=box, **extra, standby_update=update)
+        result = service_run(box, 'ops', dry_run, builds)
+        for profile, image in builds.items():
+            replacement.authority(box)
+            infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
+        return result
 
 
-def service_runs(dry_run=False, *, roles=None):
+def guard_box(view, box, dom0, dry_run):
+    """Update the ops VM and, with dom0, the dom0 of one guarded box. Return its result."""
+    import dom0_updates
+    result = {'box': box}
+    try:
+        if dom0 and not dry_run:
+            waiting = dom0_updates.execute(box, status=True).get('pending')
+            if waiting:
+                raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
+                                   box + ' --role dom0 --resume ' + waiting['operation'])
+        controller = box in view['instance']['controllers']
+        with peer_locks(box) if controller and not dry_run else contextlib.nullcontext():
+            if controller:
+                ops = replace_ops(box, dry_run)
+                result['ops'] = ops
+                result['ops_update'] = (ops['state'] if ops['state'] != 'complete' else
+                                        'replaced' if ops.get('replaced') else 'unchanged')
+            if dom0:
+                result['dom0'] = dom0_updates.execute(box, dry_run=dry_run)
+        result['state'] = 'planned' if dry_run else 'complete'
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, platform_source.SourceError) as error:
+        traceback.print_exc()
+        result.update(state='failed', error=describe(error))
+    return result
+
+
+def guardian_run(dom0, dry_run):
+    """Update each box that this controller guards, one box at a time."""
+    view = authority()
+    local = view['controllers']['local']
+    guarded = sorted(box for box, guardian in view['controllers']['guardians'].items() if guardian == local)
+    if not guarded:
+        return {'state': 'skipped', 'reason': 'this controller guards no box', 'guarded': []}
+    results = [guard_box(view, box, dom0, dry_run) for box in guarded]
+    failed = [r for r in results if r['state'] == 'failed']
+    value = {'state': 'failed' if failed else 'planned' if dry_run else 'complete', 'guarded': results}
+    if failed:
+        value['error'] = '; '.join(r['box'] + ': ' + r['error'] for r in failed)
+    return value
+
+
+def service_runs(view, boxes, dry_run=False, *, roles=None):
     import vm_service_updates as services
-    view = platform_source.snapshot()
     results = []
-    for box, declaration in sorted(view['instance']['boxes'].items()):
+    for box in boxes:
+        declaration = view['instance']['boxes'][box]
         selected = ['bak','dmz','iot'] + (['vpn-egress'] if declaration.get('vpn-egress') else [])
         if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
         selected.append('router')  # The runner and service checks need the current router.
@@ -249,6 +249,16 @@ def service_runs(dry_run=False, *, roles=None):
     return results
 
 
+def owner_run(args, dry_run):
+    """Update the selected VMs of the boxes that this controller owns, except its own ops VM."""
+    view = authority()
+    boxes = platform_source.owned_boxes(view)
+    value = {'state': 'planned' if dry_run else 'complete', 'boxes': boxes}
+    if args.services or args.service_role:
+        value['services'] = service_runs(view, boxes, dry_run, roles=args.service_role)
+    return value
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -263,30 +273,10 @@ def terminated(signum, frame):
     raise SystemExit('terminated by signal ' + signal.Signals(signum).name)
 
 
-def forwarded(args):
-    """Return the service selection that the new active controller must repeat."""
-    extra = ['--dom0'] if getattr(args, 'dom0', False) else []
-    if args.services: return ['--services', *extra]
-    return [value for role in args.service_role or [] for value in ('--service-role', role)] + extra
-
-
-def execute(args, dry_run, previous=None, result=None):
+def execute(args, dry_run, result=None):
     # The caller's record receives each part when it completes, also before a later failure.
     result = {} if result is None else result
-    if getattr(args, 'dom0', False) and not dry_run:
-        role, active, standby = placement()
-        if role == 'active':
-            import dom0_updates
-            pending_host = dom0_updates.execute(standby, status=True).get('pending')
-            if pending_host:
-                raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
-                                   standby + ' --role dom0 --resume ' + pending_host['operation'])
-    result.update(run(dry_run, previous, args.after_switch, forwarded(args)))
-    if (args.services or args.service_role) and result['state'] not in ('skipped', 'switched'):
-        result['services'] = service_runs(dry_run, roles=args.service_role)
-    if getattr(args, 'dom0', False) and result['state'] not in ('skipped', 'switched', 'failed'):
-        import dom0_updates
-        result['dom0'] = dom0_updates.execute(result['standby'], dry_run=dry_run)
+    result.update(guardian_run(args.dom0, dry_run) if args.guardian else owner_run(args, dry_run))
     return result
 
 
@@ -303,16 +293,15 @@ def boot_check():
 
 
 def relay_check():
-    """Check the relay in use of each declared VPN gateway, one gateway at a time.
+    """Check the relay in use of each declared VPN gateway of the owned boxes, one gateway at a time.
 
     The check also renews a relay list that is due; see doc/vpn-egress.md#relay-check.
     A gateway without this nightly check keeps its list until a start or a failed download.
     """
-    guard = subprocess.run([GUARD, '--require-active'], capture_output=True, text=True, timeout=60)
-    if guard.returncode: return {'state': 'skipped', 'reason': 'standby'}
+    view = platform_source.snapshot()
     results = []
-    for box, declaration in sorted(platform_source.snapshot()['instance']['boxes'].items()):
-        if not declaration.get('vpn-egress'): continue
+    for box in platform_source.owned_boxes(view):
+        if not view['instance']['boxes'][box].get('vpn-egress'): continue
         try:
             command([REPO / 'ansible/bin/platform-vpn-egress', 'check', '--box', box], timeout=900)
             results.append({'box': box, 'state': 'complete'})
@@ -342,10 +331,10 @@ def run_lock(wait=0):
             time.sleep(5)
 
 
-def status():
-    """Read the latest scheduled run without taking its lock."""
+def status(kind='owner'):
+    """Read the latest run record of one kind without taking the run lock."""
     try:
-        value = json.loads((STATE / 'current.json').read_text())
+        value = json.loads((STATE / RECORDS[kind]).read_text())
     except FileNotFoundError:
         return {'state': 'none'}
     if value.get('state') == 'running':
@@ -358,27 +347,73 @@ def status():
     return value
 
 
+def owner_steps(args, result):
+    """Run the owner steps in order. A failed check needs attention but does not change the update result."""
+    try:
+        result['boots'] = boot_check()
+    except Exception as error:
+        traceback.print_exc()
+        result['boots'] = {'state': 'failed', 'error': describe(error)}
+    try:
+        execute(args, False, result)
+    except Exception as error:
+        traceback.print_exc()
+        result['state'] = 'failed'
+        result['error'] = describe(error)
+    # The relay check follows the updates: a gateway replacement restarts Mihomo.
+    try:
+        result['relays'] = relay_check()
+    except Exception as error:
+        traceback.print_exc()
+        result['relays'] = {'state': 'failed', 'error': describe(error)}
+    # The health checks see the machines after tonight's updates.
+    try:
+        result['health'] = health_check()
+    except Exception as error:
+        traceback.print_exc()
+        result['health'] = {'state': 'failed', 'error': describe(error)}
+    # Each controller expires its own logs and those of the machines of its boxes, also
+    # after a failed update. A signal or an exit skips this step.
+    try:
+        result['logs'] = log_retention()
+    except Exception as error:
+        traceback.print_exc()
+        result['logs'] = {'state': 'failed', 'error': describe(error)}
+
+
+def guardian_steps(args, result):
+    try:
+        execute(args, False, result)
+    except Exception as error:
+        traceback.print_exc()
+        result['state'] = 'failed'
+        result['error'] = describe(error)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run-plan', action='store_true', help='print the plan; write no run record')
-    mode.add_argument('--status', action='store_true', help='print the latest scheduled run record')
+    mode.add_argument('--status', action='store_true', help='print the latest run record of the selected kind')
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','router','air'), help='also update only the selected service roles; repeatable')
-    selection.add_argument('--services', action='store_true', help='also update declared shared, VPN, router and runner guests')
-    parser.add_argument('--dom0', action='store_true', help='update the qualified standby diskless host after VM work')
-    parser.add_argument('--after-switch', metavar='OPERATION', help=argparse.SUPPRESS)
+    selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','router','air'), help='owner run: also update only the selected service roles; repeatable')
+    selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN, router and runner guests')
+    parser.add_argument('--guardian', action='store_true', help='run the guardian run: replace the ops VM of each guarded box')
+    parser.add_argument('--dom0', action='store_true', help='guardian run: also update the dom0 of each guarded box')
     args = parser.parse_args(argv)
-    if args.after_switch is not None and (args.status or not re.fullmatch('[0-9a-f]{24}', args.after_switch)):
-        parser.error('--after-switch needs one switch operation ID and a scheduled run')
+    if args.guardian and (args.services or args.service_role):
+        parser.error('the guardian run updates the ops VM and the dom0 of the guarded box; select services in the owner run')
+    if args.dom0 and not args.guardian:
+        parser.error('the guardian of a box updates its dom0; use --guardian --dom0')
+    kind = 'guardian' if args.guardian else 'owner'
     if args.status:
-        print(json.dumps(status(), sort_keys=True))
+        print(json.dumps(status(kind), sort_keys=True))
         return 0
     ops_vpn_proxy.ENABLED = True  # A declared controller downloads through its same-box VPN.
     if args.dry_run_plan:
-        # A plan is a diagnostic: it prints here and never replaces the scheduled run record.
+        # A plan is a diagnostic: it prints here and never replaces the run record.
         try:
-            result = execute(args, True, status())
+            result = execute(args, True)
         except BaseException as error:
             traceback.print_exc()
             result = {'state': 'failed', 'error': describe(error)}
@@ -389,60 +424,25 @@ def main(argv=None):
     cron_log = STATE / 'cron.log'
     if cron_log.is_file() and cron_log.stat().st_size > CRON_LOG_LIMIT:
         cron_log.write_bytes(b'Older output omitted by retention.\n' + cron_log.read_bytes()[-CRON_LOG_LIMIT // 4:])
-    # The run that the old active controller started waits for this controller's own cron run.
-    lock = run_lock(600 if args.after_switch else 0)
+    # The guardian run waits for the owner run of this controller; both use this controller's locks.
+    lock = run_lock(LOCAL_LOCK_SECONDS if args.guardian else 0)
     if lock is None:
-        print('ops-controller-nightly: another nightly run is in progress; this run stopped and wrote no record',
+        print('ops-controller-nightly: another nightly run is in progress; this ' + kind + ' run stopped and wrote no record',
               file=sys.stderr, flush=True)
         return 75
     signal.signal(signal.SIGTERM, terminated)
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    suffix = '-guardian' if args.guardian else ''
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + suffix
     log_path = STATE / (stamp + '.log')
     started = now()
-    previous = status()
-    result = {'state': 'failed', 'log': str(log_path), 'started': started}
-    running = {'state': 'running', 'log': str(log_path), 'started': started, 'pid': os.getpid()}
-    if args.after_switch: running['after_switch'] = args.after_switch
-    inputs.save(STATE / 'current.json', running)
+    result = {'state': 'failed', 'kind': kind, 'log': str(log_path), 'started': started}
+    inputs.save(STATE / RECORDS[kind], dict(result, state='running', pid=os.getpid()))
     with log_path.open('x') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         # subprocesses also inherit these descriptors; wait for their actual completion.
         saved_out, saved_err = os.dup(1), os.dup(2)
         try:
             os.dup2(log.fileno(), 1); os.dup2(log.fileno(), 2)
-            # A failed boot check needs attention but does not change the update result.
-            try:
-                result['boots'] = boot_check()
-            except Exception as error:
-                traceback.print_exc()
-                result['boots'] = {'state': 'failed', 'error': describe(error)}
-            try:
-                execute(args, False, previous, result)
-            except Exception as error:
-                traceback.print_exc()
-                result['state'] = 'failed'
-                result['error'] = describe(error)
-            # The relay check follows the updates: a gateway replacement restarts Mihomo.
-            # A failed check needs attention but does not change the update result.
-            try:
-                result['relays'] = relay_check()
-            except Exception as error:
-                traceback.print_exc()
-                result['relays'] = {'state': 'failed', 'error': describe(error)}
-            # The health checks see the machines after tonight's updates. A failed check needs
-            # attention but does not change the update result.
-            try:
-                result['health'] = health_check()
-            except Exception as error:
-                traceback.print_exc()
-                result['health'] = {'state': 'failed', 'error': describe(error)}
-            # Both controllers expire their own logs every night, also after a failed update; the
-            # active one also expires those of the other machines. A signal or an exit skips this step.
-            # A retention failure needs attention but does not change the update result.
-            try:
-                result['logs'] = log_retention()
-            except Exception as error:
-                traceback.print_exc()
-                result['logs'] = {'state': 'failed', 'error': describe(error)}
+            (guardian_steps if args.guardian else owner_steps)(args, result)
         except BaseException as error:
             # Every stop, including a signal or an exit inside a helper, leaves a record.
             traceback.print_exc()
@@ -453,13 +453,13 @@ def main(argv=None):
             os.dup2(saved_out, 1); os.dup2(saved_err, 2); os.close(saved_out); os.close(saved_err)
     result['finished'] = now()
     inputs.save(STATE / (stamp + '.json'), result)
-    inputs.save(STATE / 'current.json', result)
+    inputs.save(STATE / RECORDS[kind], result)
     # Keep completed run records and at most the last 8 MiB of each log.
     if log_path.stat().st_size > 8 * 1024**2:
         with log_path.open('rb') as stream:
             stream.seek(-8 * 1024**2, os.SEEK_END); tail = stream.read()
         log_path.write_bytes(b'Older log output omitted by retention.\n' + tail)
-    for path in sorted(STATE.glob('20*.log'))[:-log_retention_policy.RUNS]:
+    for path in sorted(STATE.glob('20*' + ('-guardian' if args.guardian else 'Z') + '.log'))[:-log_retention_policy.RUNS]:
         path.with_suffix('.json').unlink(missing_ok=True); path.unlink()
     os.close(lock)
     print(json.dumps(result, sort_keys=True))

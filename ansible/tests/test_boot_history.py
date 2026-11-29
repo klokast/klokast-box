@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'ansible/lib'))
 sys.path.insert(0, str(ROOT / 'klokast-dev/lib'))
 import boot_history  # noqa: E402
 import platform_client as client  # noqa: E402
+import authority_fixture  # noqa: E402
 
 ROLE = ROOT / 'ansible/roles/dom0-boot-history'
 A, B, C = ('%s-0000-4000-8000-000000000000' % (letter * 8) for letter in 'abc')
@@ -126,17 +127,20 @@ class Controller(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, 'boot status'):
                 boot_history.current('boxa-dmz')
 
-    def check(self, boots, errors=None, code=0):
+    def check(self, boots, errors=None, code=0, controllers=('boxa',)):
         calls = []
         def run(argv, **kwargs):
             calls.append(argv); return type('R', (), {'returncode': code, 'stdout': '', 'stderr': ''})()
         declared = {'boxa-dom0': 'running', 'boxa-dmz': 'running', 'boxa-iot': 'stopped', 'boxb-dom0': 'running', 'boxb-dmz': 'running'}
-        with patch.object(boot_history, 'require_active'), patch.object(boot_history.subprocess, 'run', run), \
-                patch.object(boot_history.platform_source, 'snapshot', return_value={'instance': {}}), \
+        # With one controller, boxa-ops owns boxa and boxb, which has no controller.
+        view = authority_fixture.view('boxa', authority_fixture.instance(controllers))
+        with patch.object(boot_history.subprocess, 'run', run), \
+                patch.object(boot_history.platform_source, 'snapshot', return_value=view), \
                 patch.object(boot_history.machine_status, 'machines', return_value=declared), \
                 patch.object(boot_history, 'observe', return_value=(boots, errors or {})) as observe:
             value = boot_history.check()
         self.assertNotIn('boxa-iot', observe.call_args.args[0])
+        self.observed = observe.call_args.args[0]
         return value, calls
 
     def test_the_check_writes_each_boot_to_its_own_dom0(self):
@@ -155,11 +159,14 @@ class Controller(unittest.TestCase):
         value, _ = self.check({'boxb-dom0': boot}, code=2)
         self.assertEqual(value['state'], 'failed')
 
-    def test_the_standby_does_not_check(self):
-        with patch.object(boot_history, 'require_active', side_effect=RuntimeError('standby')), \
-                patch.object(boot_history, 'check') as check:
-            self.assertEqual(boot_history.nightly()['state'], 'skipped')
-        check.assert_not_called()
+    def test_each_controller_observes_only_the_boxes_that_it_owns(self):
+        boot = {'boot_id': A, 'booted_at': 1}
+        value, calls = self.check({n: boot for n in ('boxa-dom0', 'boxa-dmz')}, controllers=('boxa', 'boxb'))
+        self.assertEqual(sorted(self.observed), ['boxa-dmz', 'boxa-dom0'])
+        self.assertEqual(calls[0][calls[0].index('--limit') + 1], 'boxa-dom0')
+        with patch.object(boot_history, 'check', return_value={'state': 'complete'}) as check:
+            self.assertEqual(boot_history.nightly(), {'state': 'complete'})
+        check.assert_called_once_with()
 
     def test_the_reader_refuses_unsafe_values(self):
         line = 'boxa-dom0 ' + json.dumps({'event': 'boot', 'boot_id': A, 'at': '2026-01-01T00:00:00Z', 'source': 'boot', 'kernel': '6.18'})
@@ -203,8 +210,7 @@ class Describe(unittest.TestCase):
 class Show(unittest.TestCase):
     def test_selected_machines_come_from_the_declaration(self):
         declared = {'boxa-dom0': 'running', 'boxa-dmz': 'running', 'boxb-dom0': 'running'}
-        with patch.object(boot_history, 'require_active'), \
-                patch.object(boot_history.platform_source, 'snapshot', return_value={'instance': {}}), \
+        with patch.object(boot_history.platform_source, 'snapshot', return_value={'instance': {}}), \
                 patch.object(boot_history.machine_status, 'machines', return_value=declared), \
                 patch.object(boot_history.machine_status, 'run_probe', side_effect=RuntimeError('no answer')):
             with self.assertRaisesRegex(RuntimeError, 'boxc-dmz: not a declared machine'): boot_history.show(['boxc-dmz'])
@@ -218,7 +224,8 @@ class KkBoots(unittest.TestCase):
         calls, out = [], io.StringIO()
         def remote(user, host, command, **kwargs):
             calls.append(command); return {'observed_at': 1, 'machines': machines}
-        with patch.object(client, 'controller', return_value='boxa'), patch.object(client, 'remote', side_effect=remote), \
+        with patch.object(client, 'authority', return_value={'platform_owner': 'boxa'}), \
+                patch.object(client, 'remote', side_effect=remote), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = client.main(['--instance', 'instance', 'boots', *argv])
         return code, out.getvalue(), calls

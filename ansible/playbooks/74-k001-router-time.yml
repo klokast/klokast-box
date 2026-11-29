@@ -14,9 +14,9 @@
           - inventory_hostname == 'k001-router'
           - node_name == 'k001'
 
-    - name: Require active controller authority
+    - name: Require the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
@@ -65,10 +65,10 @@
       changed_when: false
       register: router_time_assignment
 
-    - name: Require the active controller and exact accepted router
+    - name: Require the controller and exact accepted router
       ansible.builtin.assert:
         that:
-          - (router_time_controller.stdout | from_json).active | bool
+          - (router_time_controller.stdout | from_json).configured | bool
           - (router_time_controller.stdout | from_json).configured | bool
           - router_time_controller_ntp.rc == 0
           - router_time_commit.stdout == (router_time_engine.stdout | from_json).commit

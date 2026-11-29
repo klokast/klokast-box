@@ -15,8 +15,17 @@ import air_maintenance
 from vm_service_updates import RUNNER_BUSY
 import ops_replacement_inputs as inputs
 from platform_maintenance import write
-from promote_status import running
 from vm_lifecycle_roles import INFRASTRUCTURE
+
+
+def running(operation, proc=Path('/proc')):
+    """Tell if another local process names this operation in its arguments."""
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid(): continue
+        try:
+            if operation.encode() in (entry / 'cmdline').read_bytes(): return True
+        except OSError: continue
+    return False
 
 
 def selected(record,box,role):

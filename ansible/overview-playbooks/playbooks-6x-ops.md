@@ -108,7 +108,7 @@ playbook when the controller already exists and should stay live.
 ## Controller root growth
 
 Run `ansible/bin/converge-ops-controller --box BOX --grow-root` as `smith` on
-the active controller. Qualify it on the standby before the active controller.
+the owner of the box. Qualify it on one controller before the others.
 The wrapper holds the existing installation lock. Playbook
 `67-ops-root-grow.yml` grows the existing `lv_ops` to at least 100 GiB, waits
 for Xen to report that capacity inside the guest, and then grows partition 3

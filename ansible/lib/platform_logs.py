@@ -1,8 +1,8 @@
 """Controller side of kk logs: scan, expire and fetch log files with the checked-in retention policy.
 
-The local scope is this controller's own state; both controllers apply it, also as standby.
-The platform scope is dom0 and the declared running VMs except the controllers; only the
-active controller applies it, through 76-platform-logs.yml.
+The local scope is this controller's own state. The platform scope is the dom0 and the declared
+VMs, except the controllers, of the boxes that this controller owns; it applies them through
+76-platform-logs.yml. See doc/architecture.md#controller.
 """
 import datetime
 import json
@@ -19,7 +19,6 @@ import log_retention
 
 REPO = Path(__file__).resolve().parents[2]
 PLAYBOOK = REPO / 'ansible/playbooks/76-platform-logs.yml'
-GUARD = '/usr/local/sbin/klokast-controller-guard'
 LOGS = Path(log_retention.SMITH) / 'logs/platform-logs'
 MACHINE = re.compile(r'[a-z][a-z0-9-]{0,62}')
 PLAYBOOK_SECONDS = 1800
@@ -36,19 +35,21 @@ def run_log(action):
     return (LOGS / (stamp + '-' + action + '.log')).open('x')
 
 
-def require_active():
-    result = subprocess.run([GUARD, '--require-active'], capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise RuntimeError('the platform scope needs the active controller: ' +
-                           (result.stderr or result.stdout).strip()[-300:])
-
-
 def platform_machines():
     """Return the declared machines of the platform scope with their declared state."""
     import machine_status
     import platform_source
-    declared = machine_status.machines(platform_source.snapshot()['instance'])
-    return {name: state for name, state in declared.items() if log_retention.role_of(name) != 'ops'}
+    view = platform_source.snapshot()
+    owned = platform_source.owned_boxes(view)
+    declared = machine_status.machines(view['instance'])
+    return {name: state for name, state in declared.items()
+            if log_retention.role_of(name) != 'ops' and machine_status.box_of(name) in owned}
+
+
+def outside(machine):
+    """Explain why a machine is not in the platform scope of this controller."""
+    return (machine + ' is not a declared machine of the boxes that ' + local_machine() +
+            ' owns. The owner of its box keeps its logs: run kk logs there. List them with: kk logs')
 
 
 def playbook(action, machines, log, path=None):
@@ -86,10 +87,9 @@ def local(action, apply=False, files=False):
 
 
 def platform(action, apply=False, files=False, machine=None, log=None):
-    require_active()
     declared = platform_machines()
     if machine is not None and machine not in declared:
-        raise RuntimeError(machine + ' is not a declared machine of the platform scope. List them with: kk logs')
+        raise RuntimeError(outside(machine))
     selected = {machine: declared[machine]} if machine else declared
     stopped = {name: {'machine': name, 'state': 'stopped'} for name, state in selected.items() if state != 'running'}
     running = sorted(name for name in selected if name not in stopped)
@@ -125,10 +125,11 @@ def fetch(machine, path, stream):
             log_retention.check(machine, path)
             with open(path, 'rb') as source: shutil.copyfileobj(source, stream)
             return
-        require_active()
         declared = platform_machines()
-        if declared.get(machine) != 'running':
-            raise RuntimeError(machine + ' is not a running declared machine of the platform scope')
+        if machine not in declared:
+            raise RuntimeError(outside(machine))
+        if declared[machine] != 'running':
+            raise RuntimeError(machine + ' is declared stopped, so it has no log files to copy')
         values, output = playbook('fetch', [machine], log, path)
         try:
             data = output / (machine + '.data')
@@ -142,10 +143,6 @@ def fetch(machine, path, stream):
 def nightly():
     """Apply the policy from the nightly coordinator. The caller's log receives the playbook output."""
     result = {'local': summary_line(local('clean', apply=True))}
-    try: require_active()
-    except RuntimeError:
-        result['platform'] = 'skipped: standby'
-        return result
     values = platform('clean', apply=True, log=sys.stdout)
     result['platform'] = [summary_line(value) for value in values]
     return result

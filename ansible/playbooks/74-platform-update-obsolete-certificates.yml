@@ -23,20 +23,19 @@
           - obsolete_certificate_evidence | map(attribute='path') | list == obsolete_certificate_paths
           - obsolete_certificate_record_dir is match('^/var/lib/klokast/updates/discovery/cleanup/obsolete-certificates-[0-9a-f]{24}$')
 
-    - name: Verify the active controller before the approved cleanup
+    - name: Verify the controller before the approved cleanup
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: obsolete_certificate_controller
 
-    - name: Require active controller authority
+    - name: Require the owner of the box
       ansible.builtin.assert:
         that:
           - (obsolete_certificate_controller.stdout | from_json).configured
-          - (obsolete_certificate_controller.stdout | from_json).active
-          - (obsolete_certificate_controller.stdout | from_json).role == 'active'
+          - (obsolete_certificate_controller.stdout | from_json).configured | bool
 
     - name: Read current checked Nextcloud intent
       ansible.builtin.command:

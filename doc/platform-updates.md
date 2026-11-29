@@ -5,7 +5,8 @@ and VM replacement. [Dom0 updates](dom0-updates.md) describes the diskless
 host bundle and its activation.
 
 Run image preparation as `smith` on the target box's own `<box>-ops`. Run the
-inspection and deployment commands on the active controller. Inspection and
+inspection and deployment commands on the owner of the box, or on its guardian
+for `ops`; see [controller authority](architecture.md#authority). Inspection and
 template tests are explicit operations. They do not replace running VMs.
 Inspection writes evidence under `/var/lib/klokast/updates/discovery`.
 Downloaded inputs and template artifacts use `/var/cache/klokast/updates`.
@@ -31,8 +32,8 @@ and binds `download-sources` to `/var/lib/klokast/download-sources`. The private
 measured transfer results. No daily benchmark runs. See the
 [download source policy](architecture.md#public-download-sources).
 
-Before common lifecycle migration, set up one declared controller from the
-active controller, as `smith`:
+Before common lifecycle migration, set up one declared controller from that
+controller or from its guardian, as `smith`:
 
 ```sh
 cd ~/src/klokast/klokast-box
@@ -48,7 +49,7 @@ reuses the same volume and selection. It refuses unknown disks, changed UUIDs,
 other guest attachments, dom0 mount references, and unfinished replacement.
 After an interruption, run the same command. Do not delete or format the LV.
 For an older controller without a protected assignment, first inspect its root
-LV UUID and `/etc/xen/ops.cfg` SHA-256 through Ansible on the active controller.
+LV UUID and `/etc/xen/ops.cfg` SHA-256 through Ansible on its guardian.
 Pass those exact values as `ops_data_expected_lv_uuid` and
 `ops_data_expected_config_sha256` extra variables. Setup uses the existing
 controller adoption checks before allocation; it never guesses ownership.
@@ -83,7 +84,7 @@ data LV requires operator recovery; automatic setup will not adopt a substitute.
 Root-generation retirement never retires this data LV.
 
 To apply the saved choice to existing, reachable hosts without installing or
-upgrading packages, run `66-alpine-mirrors.yml` from the active controller with
+upgrading packages, run `66-alpine-mirrors.yml` from the owner of each box with
 explicit host limits. It preserves each repository branch and persists only
 the repository file on diskless dom0. Exclude stopped guests; their next
 provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
@@ -105,9 +106,9 @@ provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
 ## Golden-image builds and isolated tests
 
 `ansible/bin/platform-update prepare --box BOX` provides the shared Alpine
-golden image. It requires execution on `BOX-ops`, which can be active or
-standby but cannot be fenced. It does not contact the active controller or
-require an Instance checkout. An absent local controller has no fallback;
+golden image. It requires execution on `BOX-ops`, which must be a declared
+controller. It does not contact another controller or require an Instance
+checkout. An absent local controller has no fallback;
 initial controller provisioning is separate work.
 
 The local controller downloads public inputs and assembles the boot environment
@@ -131,8 +132,8 @@ Provisioning commands request preparation on the target box's existing
 controller. They receive only a bounded public qualification receipt. Use
 `platform-update image-receipt --box BOX --operation-id ID` to export one
 qualified build, and `platform-update image-receipt --box BOX --import` to read
-that receipt from standard input. The matching local controller or the active
-controller can exchange these receipts. Imports validate the box, build ID,
+that receipt from standard input. The matching local controller and the owner
+or guardian of the box can exchange these receipts. Imports validate the box, build ID,
 checksums, qualification, and completed guest cleanup. A conflicting or partial
 local record stops the import. Original receipts remain in place. No image,
 package archive, Instance checkout, credential, or private journal is copied.
@@ -266,7 +267,7 @@ Diagnostic and failed build inputs remain for inspection.
 the declared application image with synthetic data. Neither diagnostic mode
 selects or retires the normal golden image. No build command replaces a
 running VM. The [nightly controller coordinator](platform-deploy.md#routine-controller-replacement)
-can request preparation and replacement for the declared standby. `ops-controller-nightly --services` extends the same scheduled run to shared,
+requests preparation and replacement of the ops VM of each guarded box in its guardian run. `ops-controller-nightly --services` extends the owner run to shared,
 VPN, router and runner guests. Install this cron option only after live qualification. Each
 box prepares one shared image per run. The coordinator skips stopped guests
 and waits for each replacement and reboot check to finish. It checks image
@@ -276,8 +277,8 @@ guests pass, including when the image was reused. Private logs and
 results remain in `/var/lib/klokast/ops-nightly`.
 
 Preparation uses a matching-box inventory and the development controller
-tools. It does not use the active-only `platform-source` or `platform-inventory`
-interfaces. Other inspection commands still require those interfaces.
+tools. It does not use the Instance-backed `platform-source` or
+`platform-inventory` interfaces. Other inspection commands still require those interfaces.
 Controller migration follows
 [controller operations](platform-syscalls.md).
 
@@ -321,7 +322,7 @@ disk and never reseed it from an old root. `--resume`, `--rebuild`, and
 `--retire-older` use the common transaction and retirement paths.
 
 For an unassigned legacy router whose independent-controller migration is
-already accepted, run the explicit baseline playbook on the active controller
+already accepted, run the explicit baseline playbook on the owner of the box
 as `smith`:
 
 ```sh
@@ -423,7 +424,7 @@ still read historical records. Their names and storage paths retain the old
 workflow to start new replacements or cold tests. Pruning native recovery and
 changing commit-based engine identities are separate work.
 
-Before deploying the provisioning extraction, inspect the active controller's
+Before deploying the provisioning extraction, inspect the platform owner's
 journal and each target's protected records through controller automation.
 Do not deploy while a replacement, cold test, or incomplete first installation
 needs the old tooling. Complete it with the previous revision first. Qualify
@@ -530,7 +531,7 @@ A role health check can mark a check with `restart_requires`: the VM cannot
 work until a person does that action. Now only the print check "queue `epson`
 absent" does this, with "power on the printer": the queue setup runs only at
 boot. When `kk status BOX-ROLE` or the nightly run finds such a check on an
-appliance that has run for at least 5 minutes, the active controller stops the appliance, under the
+appliance that has run for at least 5 minutes, the owner of the box stops the appliance, under the
 installation lock, through the fixed dom0 driver. The 5 minutes let the boot
 work end first. The dom0 writes `health-stop.json` next to `installed.json`,
 with the check, its detail and the action, then removes the Xen autostart link
@@ -544,12 +545,12 @@ restores the autostart link, starts the VM, waits up to 5.5 minutes for its boot
 work and runs the health check again. If the cause remains, the check stops the
 VM again. A rebuild or a retirement also removes the record.
 
-The nightly run of the active controller runs the
-[VPN relay check](vpn-egress.md#relay-check) of each declared gateway after its
-updates, then the role health checks: each declared running machine whose role has one, one machine at a
-time. The run record keeps, for each machine, the failed checks, the warnings,
+The owner run of each controller runs the
+[VPN relay check](vpn-egress.md#relay-check) of each declared gateway of its
+boxes after its updates, then the role health checks: each declared running
+machine of its boxes whose role has one, one machine at a time. The run record keeps, for each machine, the failed checks, the warnings,
 the errors and a health stop. A failure there needs attention but does not
-change the update result. The standby skips this part. `kk status` shows the
+change the update result. `kk status` shows the
 result under Updates: a failed check is an item that needs attention, and a
 health stop is a warning with its `kk restart` command.
 
@@ -622,8 +623,8 @@ write does not stop the start or the stop. A boot without a `stop` line, before
 a later boot, means a power loss, a crash or a forced reboot. The `stop` line
 does not prove that the stop completed.
 
-The nightly coordinator of the active controller reads the current boot of each
-declared running machine before the updates, and adds a line when its boot ID
+The owner run of each controller reads the current boot of each declared
+running machine of its boxes before the updates, and adds a line when its boot ID
 is new. The VM history thus has only the last boot before each check, without
 its end. The reason is that a VM root is disposable and that a hook in the VM
 start path could stop a guest from starting. The check also adds a dom0 boot
@@ -638,7 +639,7 @@ The files are append-only evidence for people: no Platform decision reads them.
 They are readable by every account on dom0 and hold no Instance values. No rule
 deletes them. A failed check does not change the update result;
 [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) shows
-it, and `boot-history check` on the active controller repeats it. The controller
+it, and `boot-history check` on the controller repeats it for its boxes. The controller
 validates each returned line; a machine can state only its own current boot.
 [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) shows the
 history. Provisioning installs the one-shot; on an existing dom0 use
@@ -703,10 +704,9 @@ approved sources; do not seed source checkouts from the old root. Preserve
 explicitly allowlisted provider files directly from the stopped same-controller
 root into its new root. This preserves file ownership, permissions and normal
 atomic credential updates without restoring managed `/etc` trees. Retain Git
-keys with the other SSH keys. HA markers are excluded; replacement writes a new
-standby marker that names the current active box. Recheck the live standby and
-active markers before shutdown. Authority handoff remains a separate workflow
-under the [controller model](architecture.md#controller).
+keys with the other SSH keys. Replacement restores no authority marker:
+authority comes from Instance only, under the
+[controller model](architecture.md#controller).
 
 For `air`, the [retained home](airunner.md#retained-home) lists the retained
 state, and the [activity check](airunner.md#runner-activity) protects running
@@ -760,7 +760,7 @@ rules add the controller-specific cases.
 
 ## Shared guest creation and reconstruction
 
-Run on the active controller as `smith`. In these commands, set `ROLE` to
+Run on the owner of the box as `smith`. In these commands, set `ROLE` to
 `bak`, `dmz` or `iot`:
 
 ```sh
@@ -827,9 +827,9 @@ identity changed.
 ## Controller and runner lifecycle migration
 
 Use the [common state and authority contract](architecture.md#routine-service-vm-replacement).
-Run these commands on the active controller as `smith`. Finish legacy controller
-replacement and its reboot check first. Keep active-controller authority and
-credential handoff separate. A target must already have its protected
+Run these commands on the owner of the box as `smith`, or on its guardian for
+`ops`. Finish legacy controller replacement and its reboot check first. Keep
+credential installation separate. A target must already have its protected
 infrastructure assignment; absence does not authorize disk adoption.
 
 ```sh
@@ -867,7 +867,7 @@ migration before enabling routine updates for that new guest.
 
 ## Common VM replacement
 
-From the active controller as `smith`:
+From the owner of the box as `smith`, or from its guardian for `ops`:
 
 ```sh
 ansible/bin/platform-update update --box BOX --role dmz --dry-run-plan
@@ -879,7 +879,7 @@ ansible/bin/platform-update update --box BOX --role dmz --resume OPERATION_ID
 Requests from the MacBook use `kk update BOX-ROLE`; see
 [MacBook commands](../klokast-dev/README.md#runner-and-maintenance-commands).
 That command starts `ansible/bin/vm-image-update start --box BOX --role ROLE`
-on the active controller. The job waits for the shared update lock, then runs
+on the executing controller. The job waits for the shared update lock, then runs
 this same update. With the lock held, a new job fast-forwards the controller
 checkout to upstream `main`. If the checkout moved while the job waited, the
 worker restarts on the new source and checks again; the job keeps its
@@ -903,8 +903,8 @@ accept `--operation`. The job cannot grant `--migrate-root-data`,
 `--discard-root-data`, `--rebuild` or image selection; use the command above
 for those.
 
-The common update command supports `bak`, `dmz`, `iot`, `router`, the standby
-`ops`, declared `air` and declared `vpn-egress` guests. It requests a qualified image from the box's own controller,
+The common update command supports `bak`, `dmz`, `iot`, `router`, the `ops` of
+a guarded box, declared `air` and declared `vpn-egress` guests. It requests a qualified image from the box's own controller,
 or checks the selected existing image. When the installed image and
 [configuration identity](#configuration-identity) both match, the
 update performs health checks only. When only the configuration changed, it
@@ -1005,8 +1005,8 @@ do not edit its snapshot or request.
 If a booted router has passed its frozen identity, storage, configuration and
 reboot checks, but a defect in the frozen read-only network verifier blocks
 acceptance, preserve the running generation. Do not roll back or edit its
-snapshot. Publish the corrected verifier, then run on the active development
-controller:
+snapshot. Publish the corrected verifier, then run on the development
+controller that owns the box:
 
 ```sh
 ansible/bin/platform-update repair-router-verification --box BOX --operation ID

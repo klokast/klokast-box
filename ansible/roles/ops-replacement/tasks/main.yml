@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - inventory_hostname == ops_replace_box ~ '-dom0'
-      - ops_replace_box != ops_replace_active_box
+      - ops_replace_box != ops_replace_guardian_box
       - ops_replace_action in ['adopt', 'replace', 'resume', 'rollback', 'accept']
 
 - name: Check dom0 console recovery before controller disk operations

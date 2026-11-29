@@ -162,7 +162,7 @@ def main(argv=None):
         parser.error('--box is only valid with register or revoke')
     try:
         if os.geteuid() != 0:
-            raise source.SourceError('invoke the installed broker through doas on the active controller')
+            raise source.SourceError('invoke the installed broker through doas on a declared controller')
         source.require_controller()
         if args.action == 'configure':
             raw = sys.stdin.read(65537)

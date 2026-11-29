@@ -8,13 +8,14 @@
 - name: Require a declared controller box
   ansible.builtin.assert:
     that:
-      - node_name in ((ops_data_authority.stdout | from_json).controllers.values() | map(attribute='box') | list)
+      # Each controller owns its own box; see doc/architecture.md#authority.
+      - ((ops_data_authority.stdout | from_json).controllers.owners[node_name] | default('')) == node_name
 
-- name: Use local transport for the verified active controller
+- name: Use local transport for the verified controller
   ansible.builtin.set_fact:
     ansible_connection: local
     ansible_host: localhost
-  when: inventory_hostname == (ops_data_authority.stdout | from_json).controllers.active.hostname
+  when: inventory_hostname == ((ops_data_authority.stdout | from_json).controllers.local ~ '-ops')
 
 - name: Check the declared controller filesystem prerequisites
   ansible.builtin.command: /sbin/apk info -e e2fsprogs e2fsprogs-extra

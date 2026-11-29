@@ -17,7 +17,6 @@ import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 PLAYBOOK = REPO / 'ansible/playbooks/76-boot-history.yml'
-GUARD = '/usr/local/sbin/klokast-controller-guard'
 PLAYBOOK_SECONDS = 600
 # The machine runs these scripts without privilege.
 PROBE = r'''set -eu
@@ -34,12 +33,6 @@ BOOT_ID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 FIELDS = {'hostname': machine_status.NAME, 'boot': BOOT_ID, 'clock': '[0-9]{1,12}', 'uptime': '[0-9]{1,12}'}
 # An update accepts a VM soon after it starts it.
 ACCEPTANCE_SECONDS = 3600
-
-
-def require_active():
-    result = subprocess.run([GUARD, '--require-active'], capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise RuntimeError('the boot history needs the active controller: ' + (result.stderr or result.stdout).strip()[-300:])
 
 
 def current(target):
@@ -70,10 +63,15 @@ def dom0_of(target):
 
 
 def check():
-    """Record the current boot of each declared running machine on the dom0 of its box."""
-    require_active()
-    declared = machine_status.machines(platform_source.snapshot()['instance'])
-    boots, errors = observe([target for target, state in declared.items() if state == 'running'])
+    """Record the current boot of each declared running machine of the owned boxes on the dom0 of its box.
+
+    Each controller writes only the history of the boxes that it owns; see doc/architecture.md#controller.
+    """
+    view = platform_source.snapshot()
+    owned = platform_source.owned_boxes(view)
+    declared = machine_status.machines(view['instance'])
+    boots, errors = observe([target for target, state in declared.items()
+                             if state == 'running' and machine_status.box_of(target) in owned])
     observations = {}
     for target, boot in boots.items(): observations.setdefault(dom0_of(target), {})[target] = boot
     # A dom0 that does not answer cannot store the boots of its box.
@@ -90,9 +88,7 @@ def check():
 
 
 def nightly():
-    """Record the boots from the nightly coordinator. The caller's log receives the playbook output."""
-    try: require_active()
-    except RuntimeError: return {'state': 'skipped', 'reason': 'standby'}
+    """Record the boots from the nightly run of the owner. The caller's log receives the playbook output."""
     return check()
 
 
@@ -154,8 +150,7 @@ def describe(target, boots, live, updates):
 
 
 def show(targets):
-    """Return the boot history of the selected machines, or of all declared machines."""
-    require_active()
+    """Return the boot history of the selected machines, or of all declared machines. Any controller can read it."""
     declared = machine_status.machines(platform_source.snapshot()['instance'])
     unknown = sorted(set(targets) - set(declared))
     if unknown: raise RuntimeError(', '.join(unknown) + ': not a declared machine. List the machines with: kk status')

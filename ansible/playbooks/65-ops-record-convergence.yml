@@ -23,7 +23,7 @@
   hosts: dom0
   gather_facts: false
   tasks:
-    - name: Recheck active controller authority
+    - name: Recheck controller authority
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
       become: false

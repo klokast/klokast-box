@@ -2,7 +2,7 @@
 
 This document describes the mechanisms of the Platform controller on
 `<box>-ops`. The [controller authority model](architecture.md#controller) owns
-active and standby authority, credential custody and fencing. Procedures are in
+the owner, guardian and platform-owner roles, credential custody and fencing. Procedures are in
 [Platform deployment and controller recovery](platform-deploy.md).
 
 ## Local image work
@@ -29,21 +29,17 @@ between controllers for local history or deployment consumers. No input
 archives or image disks are distributed across boxes. If the local `ops` is
 absent, preparation stops; first-controller provisioning is a separate workflow.
 
-The nightly controller coordinator may request image preparation for the
-declared standby at the
-[Instance update time](klokast-instance-specification.md#nightly-update-time).
-The active controller alone coordinates this work; standby scheduled
-invocations skip. See
-[image preparation](platform-updates.md#golden-image-builds-and-isolated-tests).
-After a standby update installs a new image, the next scheduled run first makes
-that standby active through the [planned switch](#planned-switching). See
-[routine controller replacement](platform-deploy.md#routine-controller-replacement).
+The guardian run of the [nightly coordinator](#nightly-coordinator) requests
+image preparation for the ops VM of the guarded box. Preparation runs on the
+controller of that box. See
+[image preparation](platform-updates.md#golden-image-builds-and-isolated-tests)
+and [routine controller replacement](platform-deploy.md#routine-controller-replacement).
 
 ## Credentials
 
 Provision each controller's own provider credentials and development Instance
-Git credentials once. Keep them on that controller during routine switching.
-Install public Tailnet tools on both controllers and Freebox tools only on
+Git credentials once. Keep them on that controller during replacement.
+Install public Tailnet tools on all controllers and Freebox tools only on
 controllers for boxes in France.
 
 ### Public upstream metadata credentials
@@ -60,9 +56,9 @@ Only controller `smith` can invoke it through the dedicated doas rule. Its
 catalog currently contains only `codex-stable`, the public latest-release API
 for `openai/codex`. Callers select a catalog name, not a URL, method or header.
 The command checks matching local controller authority, bounds the response,
-and returns metadata without returning credentials. Both active and standby
-controllers can use this read-only capability for their own image work. It
-grants no deployment, promotion, VPN management or private repository access.
+and returns metadata without returning credentials. Each controller can use
+this read-only capability for its own image work. It grants no deployment,
+controller authority, VPN management or private repository access.
 
 The attacker in scope is a compromised downloader or dependency. It must not
 obtain the token or choose arbitrary authenticated requests. The token is used
@@ -82,31 +78,20 @@ bounded exponential backoff when no time is supplied. There is no background
 worker, exit rotation or cross-box fetch service.
 
 Same-controller replacement preserves this read-only credential. It is not a
-provider mutation credential and can remain on a standby controller. Never copy
+provider mutation credential. Never copy
 it or its cache between controllers. Revoke the affected token in GitHub after
 compromise, then install a new token on that controller. A reconstructed
 controller needs its own credential; an absent cache is safe to rebuild.
 See [metadata token setup and recovery](../klokast-dev/runbooks/27-github-metadata.md).
 
-## Planned switching
-
-Planned switching verifies both controllers, credentials, current repositories
-and recovery access before changing markers. Acquire the existing operation
-and image locks on both controllers in box-name order, with the operation lock
-before the image lock on each box. Demote and verify the old controller before
-activating the destination.
-
-Record progress privately and resume interrupted transitions explicitly. A
-switch that fails before synchronization changes no marker; it is `abandoned`
-and cannot be resumed. A failed transition can leave both controllers inactive.
-
 ## Routine controller replacement
 
 Routine controller replacement preserves the identity of the same controller;
-it is separate from credential rotation. The active peer replaces only the
-standby, using an explicitly selected image built and qualified on the target
-box. Image preparation, authority handoff, and replacement are separate
-operations. Protected infrastructure records on the target dom0 bind the
+it is separate from credential rotation. The guardian of the box replaces its
+ops VM, using an explicitly selected image built and qualified on the target
+box. Image preparation and replacement are separate operations. The guardian
+holds the locks of the target controller during the replacement; see
+[schedule and locks](architecture.md#schedule-and-locks). Protected infrastructure records on the target dom0 bind the
 image, configuration, exact disks, and progress. Unknown disks require an
 explicit one-time adoption record before replacement.
 
@@ -116,7 +101,8 @@ Routine replacement reuses that volume and copies only the small machine
 identity records inside a networkless Xen guest on that box. Dom0 does not
 mount guest filesystems. Never boot both copies of an identity. Reconstruct
 managed configuration from public code and Git-approved Instance. Never restore
-an old active marker. Preserve only the explicit same-controller credential
+an authority marker: authority comes from Instance only. The guest checks that
+the old root has the hostname of the target controller. Preserve only the explicit same-controller credential
 allowlist; never copy another controller's credentials. After replacement boot,
 rollback must preserve newer private state or refuse automatic recovery. Apply
 the [root retirement](#root-retirement) rules after verification. The runner has
@@ -133,10 +119,11 @@ Before the snapshot, each recorded commit must still be on upstream `main`; a
 history rewrite that drops one refuses the operation. A workflow that runs a
 verifier from the live controller checkout also requires that checkout to still
 hold the recorded commits. Recheck current controller authority before
-destructive actions; a historical snapshot cannot authorize a former standby.
+destructive actions; a historical snapshot cannot authorize a controller that
+is no longer the guardian.
 
 If a frozen reader cannot read its own protected pre-boot record because of a
-code defect, the active controller can stage a corrected recovery reader from
+code defect, the guardian can stage a corrected recovery reader from
 approved public code. Use it only to recover and abandon that exact unbooted
 attempt. Keep the frozen request and inputs unchanged. Install corrected boot
 recovery only after recovery completes, then use a new replacement operation.
@@ -144,8 +131,8 @@ recovery only after recovery completes, then use a new replacement operation.
 In development, an already booted router can use the bounded
 [read-only verifier repair](platform-updates.md#repair-a-read-only-router-verifier-in-development)
 when a verifier defect blocks acceptance. Its original request, Instance,
-image, native probes and all mutating recovery code stay frozen. The active
-controller can run corrected read-only verification from a clean published
+image, native probes and all mutating recovery code stay frozen. The owner of
+the box can run corrected read-only verification from a clean published
 public commit, then recheck the original exact configuration before submitting
 checks through the existing frozen native actions. This does not authorize a
 policy change or rollback. Record the verifier commit in the existing private
@@ -180,21 +167,35 @@ cleanup has its own evidence and does not imply success.
 
 ## Nightly coordinator
 
-The nightly coordinator uses existing locks and bounded jobs, waits for their
-completion, and keeps private results. On each controller it also applies the
-[log retention policy](../ansible/ansible.md#log-retention). It may retire old
-resources, prepare a qualified standby image, and replace the standby when its
-build ID or [configuration identity](platform-updates.md#configuration-identity)
-differs. It performs no in-place convergence, authority handoff, credential
-installation, or automatic rollback after boot. An incomplete replacement or
-reboot verification blocks a new replacement and reports its resume command.
-The [nightly schedule](platform-deploy.md#routine-controller-replacement)
-describes its role selection and the planned switch after a standby update.
+`ansible/bin/ops-controller-nightly` has two run kinds. Each one uses existing
+locks and bounded jobs, waits for their completion, and keeps a private record.
+The [schedule](architecture.md#schedule-and-locks) gives their times.
+
+- The owner run records the boots, updates the selected service VMs of the
+  owned boxes, checks the VPN egress relays and the machine health of these
+  boxes, and applies the
+  [log retention policy](../ansible/ansible.md#log-retention). Its record is
+  `/var/lib/klokast/ops-nightly/current.json`.
+- The guardian run (`--guardian`, and `--dom0` to also update the dom0) checks
+  the local Tailnet credentials, then replaces the ops VM of each guarded box
+  when its build ID or
+  [configuration identity](platform-updates.md#configuration-identity) differs.
+  Then it updates the dom0. It does this one box at a time, under the
+  [peer locks](architecture.md#schedule-and-locks). A failed ops VM update stops
+  the dom0 update of that box. Its record is `guardian.json`.
+
+The guardian run waits up to 2 hours for a local owner run. Each run kind keeps
+the last 10 run logs. No run performs in-place convergence, credential
+installation, or automatic rollback after boot. An incomplete replacement, an
+incomplete reboot verification or an unfinished dom0 update blocks new work on
+that box and reports its resume command.
 
 ## Request interfaces
 
 These interfaces let the MacBook and the runner request existing controller
-workflows. They use the existing development controller authority. They add no
+workflows. They use the existing development controller authority. The MacBook
+calculates the executing controller from its Instance checkout with the guard
+code: the owner of the box, or the guardian for `ops` and `dom0`. They add no
 listener, credential, Tailnet rule or persistent state, and they cannot bypass
 the checks of the workflow that they start.
 
@@ -203,47 +204,37 @@ the checks of the workflow that they start.
 ### VM image update requests
 
 The MacBook `kk update BOX-ROLE` and runner `air-update` commands request the
-existing active-controller
-[replacement workflow](platform-updates.md#common-vm-replacement) through SSH.
-They start one bounded `vm-image-update` job on the active controller.
-`kk update BOX-dom0` starts the same kind of job for the
-[dom0 activation](dom0-updates.md#activation); the job applies the dom0
-authority check, which refuses the box of the active controller. `air-update`
-cannot select dom0. They do not grant runner root access or transfer controller
+existing [replacement workflow](platform-updates.md#common-vm-replacement)
+through SSH. They start one bounded `vm-image-update` job on the executing
+controller. `air-update` asks the controller of its own box.
+`kk update BOX-dom0` starts the same kind of job on the guardian for the
+[dom0 activation](dom0-updates.md#activation); the job applies the guardian
+check. `air-update` cannot select dom0. They do not grant runner root access or transfer controller
 credentials. A compromised runner or MacBook can misuse its existing
 development-controller access.
 
 A request selects one declared guest of a common lifecycle role. The controller
 applies the same target check as `platform-update update`: it refuses an
-undeclared guest, a guest declared stopped and the active controller. A request
-cannot select an image, grant first-migration or data-discard consent, or move
-controller authority. `air-update` selects only its own runner.
+undeclared guest, a guest declared stopped and a box that it does not own or
+guard. A request cannot select an image, grant first-migration or data-discard
+consent, or move controller authority. `air-update` selects only its own runner.
 `kk update BOX-ROLE --cancel` stops a job only before it changes the VM or the
 host. The worker checks the request while it waits and once more just before
 its first change, so a cancel cannot interrupt a replacement.
 
-<a id="promotion-requests"></a>
+<a id="status-requests"></a>
 
-### Promotion and status requests
+### Status requests
 
-The MacBook `kk promote BOX-ops` command requests the
-[planned switch](#planned-switching) on the old active controller through SSH.
-
-`kk promote --status` and `kk status` run the read-only
-`ansible/bin/promote-status` command on each declared controller, because each
-controller keeps its own operation records. `kk status` also reads the
-controller guard status, the runner workspace status and
-`vm-image-update list`; it changes no state. For the machine list it runs the
-read-only `ansible/bin/machine-status` command on the active controller. That
-command runs one fixed script on each declared machine, through the existing
-Tailscale SSH path and without privilege escalation. The script reads the
-package database and the modification time of public files. The controller
+`kk status` reads, from each declared controller, the guard status, the
+nightly records, `vm-image-update list` and the credential checks. It reads the
+runner workspace status. It changes no state. It shows the last owner run and
+the last guardian run of each controller. For the machine list it
+runs the read-only `ansible/bin/machine-status` command on the platform owner.
+That command runs one fixed script on each declared machine, through the
+existing Tailscale SSH path and without privilege escalation. The script reads
+the package database and the modification time of public files. The controller
 validates each returned line; a machine can state only its own values.
-`kk status BOX-ROLE` for one appliance is the exception: its health check can
-stop an appliance that cannot work; see the
+`kk status BOX-ROLE` for one appliance is the exception: it runs on the owner of
+the box, and its health check can stop an appliance that cannot work; see the
 [health stop](platform-updates.md#health-stop).
-
-The `promote-status` command returns only the target, operation ID, phase,
-start time, time of the last write, recorded error and process state of each
-unfinished record. Each workflow writes the start time when it creates its
-record. It writes the error only while it holds its operation lock.

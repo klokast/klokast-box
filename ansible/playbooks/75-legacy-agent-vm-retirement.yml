@@ -8,8 +8,8 @@
   vars:
     legacy_agent_apply: false
   pre_tasks:
-    - name: Require the active controller
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the controller
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ legacy_agent_box }}
       delegate_to: localhost
       become: false
       check_mode: false

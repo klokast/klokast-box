@@ -66,7 +66,7 @@ class PlatformBuilderWrapperTest(unittest.TestCase):
             return Mock(returncode=1 if argv[0] == "builder" else 0)
 
         with patch.object(self.mod, "require_tools"), patch.object(
-            self.mod, "require_active_controller"
+            self.mod, "require_box_controller"
         ), patch.object(
             self.mod, "verify_repository", return_value={"repository": "repo", "ref": "main", "commit": "a" * 40}
         ), patch.object(self.mod, "print_plan"), patch.object(
@@ -98,18 +98,25 @@ class PlatformBuilderWrapperTest(unittest.TestCase):
             with self.assertRaises(self.mod.BuilderError):
                 self.mod.safe_child(Path(temporary), "..", "escaped")
 
-    def test_rejects_non_smith_and_inactive_controllers(self):
+    def test_rejects_non_smith_and_the_controllers_of_other_boxes(self):
         with patch.object(self.mod.getpass, "getuser", return_value="agent"):
             with self.assertRaisesRegex(self.mod.BuilderError, "smith"):
-                self.mod.require_active_controller("boxa")
-        completed = Mock(returncode=78, stdout="", stderr="inactive")
-        with patch.object(self.mod.getpass, "getuser", return_value="smith"), patch.object(
-            self.mod.Path, "is_file", return_value=True
-        ), patch.object(self.mod.os, "access", return_value=True), patch.object(
-            self.mod, "run", return_value=completed
-        ):
-            with self.assertRaisesRegex(self.mod.BuilderError, "inactive"):
-                self.mod.require_active_controller("boxa")
+                self.mod.require_box_controller("boxa")
+        refused = Mock(returncode=78, stdout="", stderr="box boxa belongs to boxa-ops; run the operation there")
+        other = Mock(returncode=0, stdout=json.dumps({"configured": True, "box": "boxb"}), stderr="")
+        own = Mock(returncode=0, stdout=json.dumps({"configured": True, "box": "boxa"}), stderr="")
+        for completed, message in ((refused, "belongs to boxa-ops"), (other, "box of this controller [(]boxb[)]"), (own, None)):
+            with self.subTest(message=message), patch.object(self.mod.getpass, "getuser", return_value="smith"), patch.object(
+                self.mod.Path, "is_file", return_value=True
+            ), patch.object(self.mod.os, "access", return_value=True), patch.object(
+                self.mod, "run", return_value=completed
+            ) as run:
+                if message:
+                    with self.assertRaisesRegex(self.mod.BuilderError, message):
+                        self.mod.require_box_controller("boxa")
+                else:
+                    self.mod.require_box_controller("boxa")
+                self.assertEqual(run.call_args.args[0][1:], ["--status", "--json", "--require-box", "boxa"])
 
 
     def test_verifies_and_normalizes_source_metadata(self):

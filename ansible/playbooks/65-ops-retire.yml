@@ -3,17 +3,18 @@
   hosts: dom0
   gather_facts: false
   tasks:
-    - name: Recheck current active controller authority
+    - name: Recheck current controller authority
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
       become: false
       changed_when: false
       register: retirement_authority
-    - name: Require the selected box and current active peer
+    - name: Require the selected box and its current guardian
       ansible.builtin.assert:
         that:
           - inventory_hostname == ops_replace_box ~ '-dom0'
-          - (retirement_authority.stdout | from_json).controllers.active.box == ops_replace_active_box
+          - (retirement_authority.stdout | from_json).controllers.local == ops_replace_guardian_box
+          - (retirement_authority.stdout | from_json).controllers.guardians[ops_replace_box] == ops_replace_guardian_box
     - name: Create protected infrastructure staging and controller records
       ansible.builtin.file:
         path: '/mnt/dom0_data/klokast-infrastructure/{{ item }}'

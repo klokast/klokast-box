@@ -203,7 +203,7 @@ def registry_source_input(args):
     except (OSError, ValueError) as error:
         model.die("verified registry client is unavailable or returned invalid JSON: " + str(error))
     if not isinstance(value, dict) or set(value) - {"installed_routing_profiles", "installed_air_bootstrap"} != {"schema_version", "kind", "source", "registry_path", "registry_sha256", "registry"} or value.get("kind") != "klokast.registry-read.v1" or value.get("schema_version") != 1:
-        model.die("registry source verification failed; use platform-registry on the active controller to inspect the selected source")
+        model.die("registry source verification failed; use platform-registry on this controller to inspect the selected source")
     return value
 
 
@@ -251,7 +251,7 @@ def main():
         return
     if args.command == "apply-shared-guests":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
-        runtime.require_active_controller()
+        runtime.require_box_owner(*compiler.selected_shared_guest_boxes(compiled, args.box or []))
         with runtime.vm_update_installation_lock():
             runtime.run_shared_guests(
                 "apply",
@@ -275,8 +275,8 @@ def main():
         return
     if args.command == "apply-box-access":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
-        runtime.require_active_controller()
         box = compiler.selected_box_access_box(compiled, args.box)
+        runtime.require_box_owner(box)
         runtime.run_box_access(
             "apply", compiled, box, args.magicdns_suffix,
             args.approved_commit, check_mode=args.check,
@@ -289,7 +289,7 @@ def main():
         return
     if args.command == "apply":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
-        runtime.require_active_controller()
+        runtime.require_box_owner(*runtime.authority_boxes(compiled, args.app))
         with runtime.vm_update_installation_lock():
             if not args.app:
                 runtime.run_shared_guests(

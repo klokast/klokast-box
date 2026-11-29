@@ -16,19 +16,19 @@
           - backup_test_layout | default('legacy-root') in ['legacy-root', 'retained-data']
           - backup_test_layout | default('legacy-root') != 'retained-data' or backup_test_candidate_id is defined
 
-    - name: Require the active controller
+    - name: Require the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: backup_test_authority
 
-    - name: Check configured active controller authority
+    - name: Check the owner of the box
       ansible.builtin.assert:
         that:
           - (backup_test_authority.stdout | from_json).configured | bool
-          - (backup_test_authority.stdout | from_json).active | bool
+          - (backup_test_authority.stdout | from_json).configured | bool
 
     - name: Check persistent dom0 storage
       ansible.builtin.command: /bin/mountpoint -q /mnt/dom0_data

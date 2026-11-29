@@ -11,19 +11,19 @@
           - (update_inspect_box, update_inspect_role) in [('k001', 'dmz'), ('k002', 'dmz'), ('k002', 'iot')]
           - inventory_hostname == update_inspect_box ~ '-dom0'
 
-    - name: Verify the active controller before inspection
+    - name: Verify the controller before inspection
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: source_inspection_controller
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (source_inspection_controller.stdout | from_json).configured | bool
-          - (source_inspection_controller.stdout | from_json).active | bool
+          - (source_inspection_controller.stdout | from_json).configured | bool
 
     - name: Create private temporary reader staging
       ansible.builtin.tempfile:

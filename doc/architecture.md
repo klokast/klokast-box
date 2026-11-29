@@ -142,7 +142,7 @@ networking, DHCP, DNS or Tailscale can start. A missing mount must not create
 replacement identity files on the OS root.
 
 An unassigned legacy router needs explicit baseline reconciliation through the
-active controller's Ansible workflow before replacement. Existing controller
+box owner's Ansible workflow before replacement. Existing controller
 authority and installation, topology and router locks govern this action.
 Verify current Instance policy, native state, numeric ownership, the exclusive
 running root, boot artifacts and the independent controller uplink. Record the
@@ -162,7 +162,7 @@ repair that selection. Do not automatically restore an old root or copy old
 state over the data disk. An abandoned migration before this boundary needs
 a new operation and a fresh stopped-source copy; it cannot reuse a stale seed.
 
-The existing active controller owns replacement through Platform authority.
+The owner of the box owns router replacement through Platform authority.
 The common transaction pointer becomes the router boot owner when the first
 replacement is armed, under both common and legacy transaction locks. Legacy
 recovery delegates to that owner, including after pre-start recovery. Legacy
@@ -225,7 +225,7 @@ Infrastructure and control-plane VM.
 
 Role:
 
-- hosts the active or standby Platform controller;
+- hosts the Platform controller of its box; see [controller](#controller);
 - stores controller-private state;
 - hosts privileged Platform automation;
 - holds infrastructure credentials through restricted controller-side mechanisms;
@@ -255,7 +255,7 @@ to reach controller services. The host firewall and Tailnet policy enforce this
 boundary; the shared physical link does not isolate layer-two or link failures.
 Router and dom0 compromise remain accepted Integrity-TCB risks.
 
-The active controller owns this topology change through existing Platform
+The controller of the box owns this topology change through existing Platform
 mutation authority. A network revision preserves disks, identity and authority;
 it changes only network configuration and the protected boot definition.
 Immutable router generation records remain available after a new topology
@@ -279,7 +279,7 @@ workspace and retained home.
 - Xen guest `air` on the `usr` bridge, at the reserved address `192.168.175.11`.
 - Runs Codex and Claude Code as unprivileged `agent`. `neo` provides
   maintenance and recovery; root password login is locked.
-- Uses exactly `tag:airunner`. The active controller enrolls it with a fresh
+- Uses exactly `tag:airunner`. The owner of its box enrolls it with a fresh
   single-use key from the existing broker.
 - The Platform compiler derives its network rules from Instance runner placement.
 - Holds no controller credentials, Instance credentials or controller private
@@ -333,11 +333,11 @@ authority. [VPN egress](vpn-egress.md) describes its design and operations.
   [public downloads](vpn-egress.md#controller-public-downloads). DNS, Tailscale,
   SSH, Instance Git and recovery access stay direct, so a gateway failure cannot
   block the controller that repairs or replaces it. The download transport
-  grants no deployment or promotion authority.
+  grants no deployment or controller authority.
 - Instance `boxes.<box>.routing-profile` selects the public domain list and DNS
   endpoints. Platform rules reject private, loopback, link-local and Tailnet
   destinations before they check the list.
-- The active controller installs the proxy through existing Ansible authority
+- The owner of the box installs the proxy through existing Ansible authority
   and the shared installation lock. It keeps the protected subscription source
   for reconstruction. Enrollment uses a fresh single-use key.
 
@@ -367,11 +367,11 @@ compromised VPN process or provider, and a compromised public list maintainer:
 
 ### Routine service VM replacement
 
-The active controller coordinates image preparation, replacement and checks for
-`bak`, `dmz`, `iot`, `router`, `ops`, declared `air` and declared `vpn-egress`
-guests. Preparation runs on each target box's own controller. These roles share
-replacement, recovery, retirement, image dispatch and scheduling. Controller
-replacement retains its standby-only authority checks.
+The owner of the box coordinates image preparation, replacement and checks for
+`bak`, `dmz`, `iot`, `router`, declared `air` and declared `vpn-egress` guests.
+The guardian of the box does this for `ops`. Preparation runs on each target
+box's own controller. These roles share replacement, recovery, retirement, image
+dispatch and scheduling. See [controller authority](#authority).
 
 The common lifecycle has these rules:
 
@@ -614,7 +614,7 @@ During bootstrap, the controller and admin-agent runtime may initially run on `<
 
 After the first box is ready:
 
-- the active controller normally moves to `<box>-ops`;
+- the controller normally moves to `<box>-ops`;
 - the admin-agent normally runs in `<box>-air`;
 - an approved cloud admin-agent runtime may remain online without controller-private credentials.
 
@@ -738,42 +738,90 @@ See [Platform Map](platform-map.md).
 
 The controller runs on `<box>-ops`. It is the execution locus for privileged
 infrastructure automation, Platform syscalls, infrastructure reconciliation,
-credential brokers and app-scoped workflows. It is also the main custodian of
-active controller credentials.
+credential brokers and app-scoped workflows. Each controller is the custodian
+of its own credentials.
 
-Controller HA is active/standby. The active controller owns Platform-wide
-mutations. Each configured, unfenced box controller, active or standby, also
-owns local image work for its own box: public input downloads, template
-construction, isolated qualification, same-box reuse, and checked cleanup of
-unused images. Local image work requires the matching-box guard, not the active
-controller, Instance credentials or a new account. It does not include
-deployment to running VMs, topology, enrollment, credential brokers or
-controller promotion; those operations require the active-controller guard.
+#### Authority
 
-Instance `controllers` lists the one or two boxes that can hold controller
-authority. It does not name the active box. The root-owned local HA markers
-are the only record of the active controller. Its box must be in the list; the
-other declared box is the standby. A switch changes no Git state. Before
-another controller becomes active, the previous active controller must be
-demoted and verified unable to start supported Platform-wide operations. An
-unreachable peer never causes automatic promotion. No transition may publish
-two active markers. Normal operations require an active marker for a box that
-Instance declares. Promotion does not require the failed controller's files.
+Authority is a function of Instance only. Instance `controllers` lists the one
+to five boxes that have a controller. Instance `platform-owner` names one of
+them. The guard `/usr/local/sbin/klokast-controller-guard` calculates the
+authority from the local Instance checkout each time that it runs. There is no
+local authority marker, no switch and no promotion. To move authority, change
+Instance and publish it.
+
+The guard gives these roles:
+
+| Role | Who | Authority |
+| --- | --- | --- |
+| Owner of a box | The controller of that box. The platform owner for a box that has no controller. | The VMs of the box, except its own ops VM: service VM updates, the router, applications, local image work, VPN egress, box access, health checks, logs and boot history. |
+| Guardian of a box | The next controller in sorted order. The platform owner for a box that has no controller. | The replacement of the ops VM of the box, the dom0 update of the box, and dom0 recovery and boot checks. |
+| Platform owner | The box that Instance `platform-owner` names. | Platform-scope state: the Tailnet policy, Instance edits such as the nightly time, the nightly schedules, and the Platform machine list. |
+| Controller | Each box in Instance `controllers`. | Enrollment and stale-device removal for the machines of its boxes, credential brokers, and read-only status. |
+
+A guest cannot replace itself, and it cannot update the dom0 that it runs on.
+Thus the guardian of a box is always another controller. With one controller,
+the box has no guardian; see [one-box Platform](#one-box-platform).
+
+For two controllers `k001` and `k002`, `k001-ops` owns `k001`, and `k002-ops`
+owns `k002`. `k002-ops` guards `k001`, and `k001-ops` guards `k002`.
+
+An application that has machines on more than one box has one owner: the owner
+of its active-master box applies all of its machines. This is a transition.
+The target is a per-box half for each box, applied by the owner of that box.
+
+The guard flags are `--require-controller`, `--require-box BOX`,
+`--require-guardian BOX`, `--require-platform` and
+`--require-local-image-box BOX`. `--status --json` prints the calculated
+authority. A refusal exits with status 78 and names the controller that has the
+authority.
+
+#### Schedule and locks
+
+Each controller runs its owner run at the
+[Instance update time](klokast-instance-specification.md#nightly-update-time).
+The owner run updates the service VMs of its boxes and then checks them.
+
+Each guardian run has a time slot. The slot starts N × 3 hours after the update
+time. N is the position of the guarded box in sorted controller order, starting
+at 1. For `k001` and `k002` with the update time `19:00`, `k002-ops` guards `k001`
+at `22:00`, and `k001-ops` guards `k002` at `01:00`. Each slot has the
+guardian credentials check, the ops VM replacement and, when it is selected,
+the dom0 update.
+
+The guardian holds the `run.lock` and the `operation.lock` of the guarded
+controller during its run. It holds them through one Tailscale SSH session to
+the guarded controller; the locks open when the session ends. Thus the owner
+run of the guarded box cannot start during an ops VM replacement or a dom0
+update. Image preparation takes only `build.lock`, so these locks cannot
+deadlock. The dom0 operation lock gives the last protection against two dom0
+operations at the same time.
+
+#### Trust and revocation
 
 Controllers are rebuilt from the public implementation repository and the
 private Instance repository. Each controller is an independent credential
 custodian. Do not copy credentials, archives or controller history between
-boxes. Credential possession does not authorize a standby to run supported
-mutations.
+boxes.
 
-Both controllers are in the credential trust boundary. The guard prevents
-accidental concurrent supported operations; it cannot contain a compromised
-controller root account with provider credentials. Suspected compromise
-requires emergency fencing and provider-side credential revocation.
+All controllers are in the credential trust boundary. Each controller has the
+Tailnet credentials today; box-scoped Tailnet credentials are later work. The
+guard prevents accidental concurrent supported operations. It cannot contain a
+compromised controller root account with provider credentials. To remove a
+controller, remove its box from Instance `controllers` and publish Instance.
+Suspected compromise also requires provider-side credential revocation.
 
-[Controller](controller.md) describes local image work, credentials, planned
-switching, replacement, frozen inputs, root retirement, the nightly coordinator
-and the request interfaces. Procedures are in
+#### One-box Platform
+
+A Platform with one box has one controller and no guardian. Its ops VM
+replacement and its dom0 update stop with an error that names the missing
+guardian. The planned guardian is a cloud VPS that the operator creates from the
+MacBook with Terraform, also during bootstrap. It is a controller of the
+Platform, not a box with workloads. This is later work.
+
+[Controller](controller.md) describes local image work, credentials,
+replacement, frozen inputs, root retirement, the nightly coordinator and the
+request interfaces. Procedures are in
 [Platform deployment and controller recovery](platform-deploy.md).
 
 ### Credential broker
@@ -1044,14 +1092,14 @@ The production admin-agent does not inherit those human recovery permissions.
 
 During bootstrap it may temporarily host:
 
-- the active controller;
+- a controller;
 - the admin-agent runtime.
 
 When controller authority moves into `<box>-ops`, the cloud machine must lose controller-private state and controller credentials.
 
 If retained as an admin-agent runtime, it receives only the permissions appropriate to that role and the deployment lifecycle mode.
 
-A cloud host must not continue to present itself as the active controller after its controller role ends.
+A cloud host must not stay in Instance `controllers` after its controller role ends. A cloud guardian of a one-box Platform is a controller; see [one-box Platform](#one-box-platform).
 
 ### 3. Out-of-band access
 
@@ -1115,8 +1163,8 @@ The Platform derives public download sources from each box's validated
 Instance `country`. Source endpoints belong to the public Platform
 implementation. Instance contains the country, not mirror URLs. Generated
 inventory supplies the selected sources to the target's installation tasks.
-Only the selected box's settings and public inputs are needed on a standby
-controller; its private Instance repository is not replicated for downloads.
+Only the selected box's settings and public inputs are needed on the
+controller of that box; its private Instance repository is not replicated for downloads.
 
 Go module downloads use `https://goproxy.cn` for `CN` and
 `https://proxy.golang.org` for other countries. Both use the signed
@@ -1202,7 +1250,7 @@ User-service data remains in application-specific persistent storage and follows
 
 ### Operations journal
 
-Short operational notes and agent handoffs may use the active-controller [operations journal](operations-journal.md).
+Short operational notes and agent handoffs may use the [operations journal](operations-journal.md) of each controller.
 
 The journal provides context only and grants no authority.
 
@@ -1452,7 +1500,7 @@ lifecycle: an owning-controller build in a networkless Xen builder, a read-only
 OS root, management through Xen and external checks only, a fresh identity at
 each rebuild, and no image rollback. Dom0 never mounts the guest filesystem.
 The [appliance image lifecycle](platform-updates.md#appliance-image-lifecycle)
-describes it. The active controller has the authority to stop an appliance that
+describes it. The owner of the box has the authority to stop an appliance that
 its health check finds unusable, and to start it again on `kk restart`; see the
 [health stop](platform-updates.md#health-stop). This authority starts and
 stops the installed image only; it changes no image, disk or identity.
@@ -1498,7 +1546,7 @@ take effect without a guest login.
 
 ### Operator request interfaces
 
-The MacBook `kk update`, `kk promote` and `kk status` commands and the runner
+The MacBook `kk update` and `kk status` commands and the runner
 `air-update` command request existing controller workflows through SSH. They
 use the existing development controller authority. They add no listener,
 credential, Tailnet rule or persistent state, and they cannot bypass the checks
@@ -1531,7 +1579,7 @@ and tags, and no role can select another:
 | `air` | `ts-authkey-airunner` | `tag:airunner` |
 | `ops` | `ts-authkey-ops` | `tag:ops` |
 
-The active controller obtains a single-use key. OAuth credentials stay on the
+The executing controller obtains a single-use key. OAuth credentials stay on the
 controller. Dom0 delivers only that key on a temporary read-only RAM-backed
 Xen disk. The result binds the attempt, configuration checksum and Xen UUID.
 Verify the device ID and UUID through Tailscale SSH before enabling autostart.

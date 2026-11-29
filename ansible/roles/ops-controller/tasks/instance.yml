@@ -49,8 +49,8 @@
       ansible.builtin.shell: |
         set -eu
         umask 077
-        # Both controllers retain their own development Git identity. Supported
-        # publishing still requires active authority; this only selects transport.
+        # Each controller keeps its own development Git identity. Supported
+        # publishing requires the platform owner; this only selects transport.
         controller_box=$(hostname)
         controller_box=${controller_box%-ops}
         if /usr/local/sbin/klokast-controller-guard --require-local-image-box "$controller_box" >/dev/null 2>&1 && [ -s /home/smith/.ssh/github-klokast-instance-write ]; then

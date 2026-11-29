@@ -20,74 +20,104 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class LocalAuthorityTests(unittest.TestCase):
+    """The guard calculates authority from Instance; local image work needs only the identity of the box."""
     def setUp(self):
         loader = SourceFileLoader('local_guard', str(REPO / 'ansible/roles/ops-controller/files/klokast-controller-guard'))
         self.guard = module_from_spec(spec_from_loader(loader.name, loader)); loader.exec_module(self.guard)
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         self.base = Path(temporary.name)
-        self.marker = self.base / 'controller.json'; self.mode = self.base / 'deployment.json'
-        self.record = dict(schema_version=1, hostname='boxa-ops', box='boxa', role='standby', active_box='boxb')
-        self.marker.write_text(json.dumps(self.record))
+        self.mode = self.base / 'deployment.json'; self.instance = self.base / 'klokast-instance.json'
         self.mode.write_text('{"schema_version":1,"lifecycle":"development"}')
-        self.owner = 0
+        self.declare(['boxa', 'boxb'], 'boxa', ['boxa', 'boxb', 'boxc'])
+        self.owner = 0; self.host = 'boxa-ops'
         original = Path.lstat
         def protected(path):
             value = original(path)
             return SimpleNamespace(st_uid=self.owner, st_mode=value.st_mode, st_size=value.st_size)
-        for context in (patch.object(self.guard, 'DEFAULT_MARKER', self.marker),
-                        patch.object(self.guard, 'DEPLOYMENT', self.mode),
-                        patch.object(self.guard.socket, 'gethostname', return_value='boxa-ops'),
+        for context in (patch.object(self.guard, 'DEPLOYMENT', self.mode),
+                        patch.object(self.guard, 'INSTANCE', self.instance),
+                        patch.object(self.guard.socket, 'gethostname', side_effect=lambda: self.host),
                         patch.object(self.guard.os, 'geteuid', return_value=1002),
                         patch.object(self.guard.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='smith')),
                         patch.object(Path, 'lstat', protected), patch.dict(os.environ, {}, clear=True)):
             context.start(); self.addCleanup(context.stop)
 
-    def test_active_and_standby_own_only_their_box(self):
-        for role in ('active', 'standby'):
-            self.marker.write_text(json.dumps(dict(self.record, role=role)))
-            self.assertEqual(self.guard.local_image_status('boxa', self.marker)['local_image_box'], 'boxa')
-            with self.assertRaisesRegex(ValueError, 'unfenced'):
-                self.guard.local_image_status('boxb', self.marker)
+    def declare(self, controllers, platform_owner, boxes):
+        value = {'boxes': {box: {} for box in boxes}, 'controllers': controllers}
+        if platform_owner: value['platform-owner'] = platform_owner
+        self.instance.write_text(json.dumps(value))
 
-    def test_active_authority_requires_a_declared_instance_controller(self):
+    def run_guard(self, *argv):
         import contextlib, io
-        self.marker.write_text(json.dumps(dict(self.record, role='active', active_box='boxa')))
-        instance = self.base / 'klokast-instance.json'
-        for declared, active in ((['boxa', 'boxb'], True), (['boxb'], False),
-                                 ({'active': 'boxa', 'standby': 'boxb'}, False)):
-            instance.write_text(json.dumps({'controllers': declared}))
-            output = io.StringIO()
-            with self.subTest(declared=declared), patch.object(self.guard, 'INSTANCE', instance), \
-                    contextlib.redirect_stdout(output):
-                self.guard.main(['--status', '--json', '--require-active'])
-            self.assertEqual(json.loads(output.getvalue())['active'], active)
+        output, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+            code = self.guard.main(list(argv))
+        return code, output.getvalue(), error.getvalue()
 
-    def test_fenced_unconfigured_and_mismatched_records_refuse(self):
-        for changes in ({'role': 'fenced'}, {'configured': False}, {'hostname': 'boxb-ops'},
-                        {'box': 'boxb'}, {'schema_version': 2}):
-            self.marker.write_text(json.dumps(dict(self.record, **changes)))
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                self.guard.local_image_status('boxa', self.marker)
+    def test_each_controller_prepares_images_only_for_its_own_box(self):
+        self.assertEqual(self.guard.local_image_status('boxa')['local_image_box'], 'boxa')
+        with self.assertRaisesRegex(ValueError, 'requires boxb-ops, not boxa-ops'):
+            self.guard.local_image_status('boxb')
+        # Local image work does not read Instance.
+        self.instance.unlink()
+        self.assertEqual(self.run_guard('--require-local-image-box', 'boxa')[0], 0)
+        self.assertEqual(self.run_guard('--require-local-image-box', 'boxb')[0], 78)
+
+    def test_each_scope_follows_the_owner_the_guardian_and_the_platform_owner(self):
+        # boxa-ops owns boxa and boxc, which has no controller; boxb-ops guards boxa; boxa-ops guards boxb and boxc.
+        for host, argv, code in (('boxa-ops', ('--require-controller',), 0),
+                                 ('boxa-ops', ('--require-box', 'boxa'), 0), ('boxa-ops', ('--require-box', 'boxc'), 0),
+                                 ('boxa-ops', ('--require-box', 'boxb'), 78), ('boxb-ops', ('--require-box', 'boxb'), 0),
+                                 ('boxa-ops', ('--require-guardian', 'boxb'), 0), ('boxa-ops', ('--require-guardian', 'boxc'), 0),
+                                 ('boxa-ops', ('--require-guardian', 'boxa'), 78), ('boxb-ops', ('--require-guardian', 'boxa'), 0),
+                                 ('boxa-ops', ('--require-platform',), 0), ('boxb-ops', ('--require-platform',), 78),
+                                 ('boxa-ops', ('--require-box', 'boxd'), 78), ('boxc-ops', ('--require-controller',), 78)):
+            self.host = host
+            with self.subTest(host=host, argv=argv):
+                self.assertEqual(self.run_guard(*argv)[0], code)
+        self.host = 'boxa-ops'
+        code, output, error = self.run_guard('--require-box', 'boxb')
+        self.assertIn('box boxb belongs to boxb-ops; run the operation there', error)
+        code, output, error = self.run_guard('--status', '--json')
+        value = json.loads(output)
+        self.assertEqual((code, value['schema_version'], value['configured'], value['platform']), (0, 2, True, True))
+        self.assertEqual((value['owned_boxes'], value['guarded_boxes']), (['boxa', 'boxc'], ['boxb', 'boxc']))
+        self.assertEqual(value['guardian_offset_hours'], {'boxa': 6, 'boxb': 3})
+
+    def test_one_controller_has_no_guardian_and_a_missing_platform_owner_refuses(self):
+        self.declare(['boxa'], 'boxa', ['boxa'])
+        code, _output, error = self.run_guard('--require-guardian', 'boxa')
+        self.assertEqual(code, 78); self.assertIn('has no guardian', error)
+        self.assertEqual(self.run_guard('--require-box', 'boxa')[0], 0)
+        self.declare(['boxa', 'boxb'], None, ['boxa', 'boxb'])
+        code, _output, error = self.run_guard('--require-controller')
+        self.assertEqual(code, 78); self.assertIn('Instance has no platform-owner', error)
+        for controllers, owner in ((['boxa', 'boxa'], 'boxa'), (['boxa', 'boxz'], 'boxa'), (['boxa'], 'boxb'),
+                                   ({'active': 'boxa', 'standby': 'boxb'}, 'boxa')):
+            self.declare(controllers, owner, ['boxa', 'boxb'])
+            with self.subTest(controllers=controllers, owner=owner):
+                self.assertEqual(self.run_guard('--require-controller')[0], 78)
 
     def test_protected_identity_and_development_required(self):
         self.owner = 1002
-        with self.assertRaises(ValueError): self.guard.local_image_status('boxa', self.marker)
+        with self.assertRaises(ValueError): self.guard.local_image_status('boxa')
         self.owner = 0
-        self.marker.chmod(0o666)
-        with self.assertRaises(ValueError): self.guard.local_image_status('boxa', self.marker)
-        self.marker.chmod(0o600)
+        self.mode.chmod(0o666)
+        with self.assertRaises(ValueError): self.guard.local_image_status('boxa')
+        self.mode.chmod(0o600)
         self.mode.write_text('{"schema_version":1,"lifecycle":"production"}')
-        with self.assertRaises(ValueError): self.guard.local_image_status('boxa', self.marker)
-        self.mode.unlink(); self.mode.symlink_to(self.marker)
-        with self.assertRaises(ValueError): self.guard.local_image_status('boxa', self.marker)
+        with self.assertRaises(ValueError): self.guard.local_image_status('boxa')
+        self.mode.unlink(); self.mode.symlink_to(self.instance)
+        with self.assertRaises(ValueError): self.guard.local_image_status('boxa')
 
-    def test_no_marker_override_or_other_account(self):
-        with patch.dict(os.environ, {'KLOKAST_CONTROLLER_HA_MARKER': str(self.marker)}), self.assertRaises(ValueError):
-            self.guard.local_image_status('boxa', self.marker)
+    def test_no_other_account_or_host(self):
         with patch.object(self.guard.os, 'geteuid', return_value=0), self.assertRaises(ValueError):
-            self.guard.local_image_status('boxa', self.marker)
+            self.guard.local_image_status('boxa')
         with patch.object(self.guard.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='minion')), self.assertRaises(ValueError):
-            self.guard.local_image_status('boxa', self.marker)
+            self.guard.local_image_status('boxa')
+        self.host = 'boxa-air'
+        with self.assertRaisesRegex(ValueError, 'not a <box>-ops controller'): self.guard.local_image_status('boxa')
+        self.assertEqual(self.run_guard('--require-controller')[0], 78)
 
 
 class PreparationBoundaryTests(unittest.TestCase):

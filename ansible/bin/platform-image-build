@@ -191,12 +191,13 @@ def selected_specs(app_dir, manifest, upstream, selected):
     return result
 
 
-def ensure_controller():
+def ensure_controller(box=None):
+    """Require a declared controller, and the owner of BOX when the build targets a box."""
     if os.environ.get("KLOKAST_IMAGE_BUILD_SKIP_CONTROLLER_GUARD") == "1":
         return
     guard = Path("/usr/local/sbin/klokast-controller-guard")
     if guard.exists():
-        run([str(guard), "--require-active"])
+        run([str(guard), *(["--require-box", box] if box else ["--require-controller"])])
     if getpass.getuser() != "smith":
         die("platform image builds must run from a controller automation account")
 
@@ -319,7 +320,7 @@ def artifact_path(args, spec):
 
 
 def load_images(args, manifest, specs):
-    ensure_controller()
+    ensure_controller(args.box)
     ensure_tools()
     host = target_host(args.box, args.target_role, args.magicdns_suffix)
     for spec in specs:

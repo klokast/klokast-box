@@ -120,18 +120,18 @@ class InstallationBoundaryTests(unittest.TestCase):
         self.assertEqual(activation[0]['ansible.builtin.import_tasks'],
                          '../../platform-update-discovery/tasks/main.yml')
 
-    def test_standby_source_reader_refuses_before_reading_instance(self):
+    def test_undeclared_controller_source_reader_refuses_before_reading_instance(self):
         import subprocess as processes
         with patch.object(source.os, 'geteuid', return_value=1000), \
                 patch.object(source.pwd, 'getpwuid', return_value=SimpleNamespace(pw_name='smith')), \
                 patch.object(source.subprocess, 'run', return_value=processes.CompletedProcess(
-                    [], 1, stdout=json.dumps({'active': False, 'configured': True, 'role': 'standby'}),
-                    stderr='controller is not active')) as guard, \
+                    [], 78, stdout=json.dumps({'schema_version': 2, 'configured': False, 'hostname': 'boxc-ops'}),
+                    stderr='boxc is not in Instance controllers')) as guard, \
                 patch.object(source, 'read_json') as reader:
             with self.assertRaises(source.SourceError):
                 source.snapshot()
         reader.assert_not_called()
-        self.assertIn('--require-active', guard.call_args.args[0])
+        self.assertIn('--require-controller', guard.call_args.args[0])
 
 
 if __name__ == '__main__':

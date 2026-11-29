@@ -92,7 +92,7 @@ REASON_FIELDS=('check','detail','restart_requires')
 def power(kind,box,action,reason=None):
     """Stop an appliance that the health check found unusable, or start it again after that stop.
 
-    The dom0 keeps the stop record. Only the active controller acts, under the installation lock,
+    The dom0 keeps the stop record. Only the owner of the box acts, under the installation lock,
     through the execution inventory: no image changes, so the box need not be local.
     """
     if kind not in KINDS or action not in ('stop','start'):raise RuntimeError('unsupported appliance power action')
@@ -100,7 +100,7 @@ def power(kind,box,action,reason=None):
     if reason is not None and (not isinstance(reason,dict) or set(reason)!=set(REASON_FIELDS) or any(
             not isinstance(reason[k],str) or not 0<len(reason[k])<=400 or not reason[k].isprintable() for k in REASON_FIELDS)):
         raise RuntimeError('invalid health stop reason')
-    platform_resource_runtime.require_active_controller()
+    platform_resource_runtime.require_box_owner(box)
     directory,operation,evidence=operation_context(kind)
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

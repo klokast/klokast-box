@@ -164,14 +164,14 @@ def require_root():
         raise SecretAuthorityError("this command must run as root through the checked sudo wrapper")
 
 
-def require_active_controller():
+def require_controller():
     guard = os.environ.get("KLOKAST_CONTROLLER_GUARD", "/usr/local/sbin/klokast-controller-guard")
     if not os.path.exists(guard) or not os.access(guard, os.X_OK):
         return
-    result = subprocess.run([guard, "--require-active"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    result = subprocess.run([guard, "--require-controller"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
-        raise SecretAuthorityError(f"controller is not active: {detail}")
+        raise SecretAuthorityError(f"this host is not a declared controller: {detail}")
 
 
 def parse_env_file(path):
@@ -383,7 +383,7 @@ def require_declared_action(args):
 
 def cmd_ingest_cloudflare(args):
     require_root()
-    require_active_controller()
+    require_controller()
     require_declared_action(args)
     token = validate_cloudflare_tunnel_token(sys.stdin.read())
     if not args.dry_run:
@@ -394,7 +394,7 @@ def cmd_ingest_cloudflare(args):
 
 def cmd_bootstrap_repo(args):
     require_root()
-    require_active_controller()
+    require_controller()
     require_declared_action(args)
     token = "dry-run-token"
     if not args.dry_run:
@@ -414,7 +414,7 @@ def cmd_bootstrap_repo(args):
 
 def cmd_install(args):
     require_root()
-    require_active_controller()
+    require_controller()
     require_declared_action(args)
     github_token = "dry-run-token"
     cloudflare_token = "eyJkcnlfcnVuIjp0cnVlfQ"

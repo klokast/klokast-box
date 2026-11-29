@@ -298,7 +298,7 @@ router_tailscale_udp_egress_rules:
 # direct Tailscale model.
 router_enable_ipv6_downstream: false
 # The signed overlay repair is the only workflow that can enable this mode.
-# It applies one delegated /64 to the active controller's ops network only.
+# It applies one delegated /64 to the ops network of the selected box only.
 router_enable_ops_ipv6_downstream: false
 router_enable_dnsmasq: true
 

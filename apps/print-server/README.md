@@ -27,7 +27,7 @@ LAN printing requires the box's `rg-lan` capability and private LAN subnet.
 The Platform owns router discovery, forwarding, printer DHCP, and firewall
 policy. The application does not grant itself network access.
 
-Run on the active controller as `smith`, from the public repository:
+Run on the controller that owns the print box as `smith`, from the public repository:
 
 ```sh
 ansible/bin/platform-resources --app print-server --approved-commit "$(git rev-parse HEAD)" apply

@@ -20,6 +20,37 @@ def source_event(operation):
                                      'operation': operation}, sort_keys=True) + '\n')
 
 
+def simulated_host(view):
+    """Return the hostname of the simulated controller.
+
+    Each matrix command runs on the owner of its box, so the matrix names that
+    owner. Without a name, the simulated controller is the platform owner.
+    Only the fixture programs of the disposable view read this name.
+    """
+    return os.environ.get('KLOKAST_ABSENCE_HOST') or json.loads((view / 'controller.json').read_text())['platform_owner'] + '-ops'
+
+
+def guard(view):
+    """Load the checked-in controller guard of the view with a fixed clock and the simulated host."""
+    import importlib.util
+    from datetime import datetime, timezone
+    from importlib.machinery import SourceFileLoader
+    loader = SourceFileLoader('absence_guard', str(view / 'ansible/roles/ops-controller/files/klokast-controller-guard'))
+    spec = importlib.util.spec_from_loader('absence_guard', loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 1, 1, tzinfo=tz or timezone.utc)
+
+    module.datetime = Fixed
+    module.INSTANCE = view / 'private/instance/klokast-instance.json'
+    module.socket = type('Host', (), {'gethostname': staticmethod(lambda: simulated_host(view))})
+    return module
+
+
 @contextmanager
 def replaced(target, name, value):
     # unittest.mock imports asyncio, which each of the many fixture processes would pay for.
@@ -42,7 +73,6 @@ def source_fixture(view):
     import platform_resource_runtime as runtime
     registry = json.loads((view / 'registry.json').read_text())
     inventory = json.loads((view / 'inventory.json').read_text())
-    pair = json.loads((view / 'controller.json').read_text())
     instance = view / 'private/instance'
 
     def projection(argv):
@@ -57,12 +87,13 @@ def source_fixture(view):
                 return json.dumps(value)
         raise AssertionError('source fixture refuses unrecognized command: ' + repr(args))
 
-    active = {'active': True, 'configured': True, 'role': 'active', 'hostname': pair['active']['hostname']}
+    # The real guard computes the authority of the simulated controller from the view Instance.
+    status = guard(view).status()
     built = {'commit': registry['engine']['commit'], 'dirty': False, 'source_sha256': 'a' * 64}
     with ExitStack() as stack:
         for target, name, value in (
                 (source, 'INSTANCE', instance), (source, 'REPO', view),
-                (source, 'require_controller', lambda *args, **kwargs: dict(active)),
+                (source, 'require_controller', lambda *args, **kwargs: dict(status)),
                 (source, 'require_development', lambda *args, **kwargs: None),
                 (source, 'as_controller', lambda argv, *args, **kwargs: projection(argv)),
                 (source, 'implementation', lambda *args, **kwargs: dict(built)),
@@ -76,7 +107,6 @@ def main(program):
     view = Path(os.environ['KLOKAST_ABSENCE_VIEW'])
     argv = sys.argv[1:]
     registry = json.loads((view / 'registry.json').read_text())
-    pair = json.loads((view / 'controller.json').read_text())
     engine = registry['engine']['commit']
 
     def record(boundary, value):
@@ -102,12 +132,11 @@ def main(program):
     if program in ('doas', 'sudo'):
         raise SystemExit('absence fixture refuses privilege or credential operation: ' + repr(argv))
     if program == 'klokast-controller-guard':
-        if set(argv) - {'--status', '--json', '--require-active'}:
-            raise SystemExit('absence fixture refuses controller guard mutation')
-        print(json.dumps(dict(active=True, configured=True)))
-        return
+        if any(value.startswith('--require-local-image') for value in argv):
+            raise SystemExit('absence fixture refuses local image authority: ' + repr(argv))
+        raise SystemExit(guard(view).main(argv))
     if program == 'hostname':
-        print(pair['active']['hostname'])
+        print(simulated_host(view))
         return
     if program == 'git':
         if argv[:1] == ['-C']:

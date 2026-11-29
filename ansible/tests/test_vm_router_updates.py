@@ -33,7 +33,11 @@ class RouterUpdates(unittest.TestCase):
 
     def test_router_selects_native_profile_and_never_podman_probe(self):
         self.assertEqual(vm_service_runtime.profile('router'),'router-alpine-v3')
-        self.assertEqual(vm_service_runtime.target({'instance':{'boxes':{'boxa':{}}}},'boxa','router'),'running')
+        import authority_fixture
+        view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),boxes=('boxa',)))
+        self.assertEqual(vm_service_runtime.target(view,'boxa','router'),'running')
+        with self.assertRaisesRegex(RuntimeError,'belongs to boxb-ops'):
+            vm_service_runtime.target(authority_fixture.view('boxa'),'boxb','router')
         with patch.object(router,'probe',return_value=self.after) as probe:
             self.assertEqual(vm_service_probe.probe('boxa','router'),self.after)
             probe.assert_called_once_with('boxa',repair=False)

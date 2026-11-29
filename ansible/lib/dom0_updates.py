@@ -50,8 +50,8 @@ def busy(value):
 def preflight(box, *, operation=None, view=None):
     """Check the runner that the host reboot stops. Other runners keep working."""
     view = view or platform_source.snapshot()
-    if box not in view['instance']['boxes'] or box not in view['controllers'].values():
-        raise RuntimeError('dom0 update requires a declared controller box')
+    if box not in view['instance']['boxes']:
+        raise RuntimeError('dom0 update requires a declared box')
     if box + '-air' not in view['instance'].get('airunners', []):
         return {'state': 'ready', 'box': box}
     value = air_maintenance.remote(box, 'image-idle')
@@ -88,9 +88,12 @@ def unreachable(error):
 
 
 def authority(box):
+    """Require the guardian of BOX: a dom0 update reboots the whole box, its own controller included."""
     view = platform_source.snapshot()
-    if box not in view['instance']['boxes'] or view['controllers'].get('standby') != box:
-        raise RuntimeError('dom0 update requires the declared standby controller box; move authority off the target first')
+    try:
+        platform_source.require_guardian(view, box)
+    except platform_source.SourceError as error:
+        raise RuntimeError('dom0 update refused: ' + str(error)) from None
     return view
 
 
@@ -238,7 +241,7 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
             raise RuntimeError('dom0 image and operation IDs must have 24 hexadecimal characters')
     if dry_run:
         return {'state': 'planned', 'box': box, 'role': 'dom0', 'image': image,
-                'reboot': True, 'coordinator': view['controllers']['active'], 'one_box_per_run': True}
+                'reboot': True, 'coordinator': view['controllers']['local'], 'one_box_per_run': True}
     os.umask(0o077)
     with contextlib.nullcontext() if lock_held else platform_resource_runtime.vm_update_installation_lock():
         operation = resume or operation or secrets.token_hex(12)

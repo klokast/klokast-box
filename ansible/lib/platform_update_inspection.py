@@ -127,7 +127,7 @@ def scan(refresh=True):
                     command([APPROVED_REPO / "ansible/bin/platform-map", "refresh", "--remote-scope", "dom0"], timeout=600, log=log)
                 mapping = load(MAP)
                 if not fresh(mapping.get("generated_at"), now(), VERIFY_AGE):
-                    raise UpdateError("the Platform map is stale; refresh it on the active controller")
+                    raise UpdateError("the Platform map is stale; refresh it on the platform owner")
                 targets = targets_from_map(mapping)
                 if any(v["runtime"] == "unknown" for v in targets.values()):
                     report["findings"].append(findings("inventory.runtime-unknown", "Xen inventory is incomplete; configured or running VMs may be missing.", "critical"))
@@ -193,7 +193,7 @@ def retention_report():
         try:
             return json.loads(command(helper, timeout=900), object_pairs_hook=unique_object)
         except UpdateError as error:
-            raise UpdateError('retention source verification failed; inspect platform-source retention on the active controller; the installed reader must validate Instance') from error
+            raise UpdateError('retention source verification failed; inspect platform-source retention on this controller; the installed reader must validate Instance') from error
 
     source = read_source()
     report = vm_retention.report(source, optional(STATE / 'current.json'),
@@ -204,7 +204,7 @@ def retention_report():
 
 
 def unmanaged_source_status(box, role):
-    """Use the installed root-only dom0 reader from the active controller."""
+    """Use the installed root-only dom0 reader from the controller that owns the box."""
     if not HOST.fullmatch(box) or role not in vm_no_application.ROLES:
         raise UpdateError('unmanaged source inspection requires one selected shared VM')
     script = 'doas /usr/local/sbin/vm-update-transaction source-status --role ' + role + '\n'

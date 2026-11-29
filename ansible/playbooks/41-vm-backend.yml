@@ -3,7 +3,7 @@
   hosts: vm_dom0
   gather_facts: false
   tasks:
-    - name: Run BAK provisioning on the active controller
+    - name: Run BAK provisioning on the controller
       ansible.builtin.command:
         argv: ['{{ playbook_dir }}/../bin/platform-update', provision, --box, '{{ node_name }}', --role, bak]
       delegate_to: localhost

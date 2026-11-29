@@ -24,14 +24,36 @@ RUN_ROOT = Path('/run/klokast/platform-resources')
 VM_UPDATE_INSTALL_LOCK = Path('/var/lib/klokast/updates/operation.lock')
 
 
-def require_active_controller():
+def require_box_owner(*boxes):
+    """Require that this controller owns each box; see doc/architecture.md#controller."""
     guard = os.environ.get("KLOKAST_CONTROLLER_GUARD", "/usr/local/sbin/klokast-controller-guard")
     if not os.path.exists(guard) or not os.access(guard, os.X_OK):
-        model.die("active-controller guard is missing")
-    result = subprocess.run([guard, "--require-active"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        model.die(f"controller is not active: {detail}")
+        model.die("the controller authority guard is missing: " + guard)
+    if not boxes:
+        model.die("the operation selects no box, so no controller owns it")
+    for box in sorted(set(boxes)):
+        result = subprocess.run([guard, "--require-box", box], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, check=False)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip()
+            model.die(f"this controller cannot change box {box}: {detail}")
+
+
+def authority_boxes(compiled, scope_apps=None):
+    """Return the boxes whose owner must run an apply of the selected apps.
+
+    The owner of the active master box applies a multi-box app, until the app
+    has one half per box; see doc/architecture.md#controller.
+    """
+    if not scope_apps:
+        return compiler.boxes_for_scope(compiled)
+    compiler.boxes_for_scope(compiled, scope_apps)
+    boxes = set()
+    for name in sorted(set(scope_apps)):
+        app = compiled["apps"][name]
+        master = (app.get("placement") or {}).get("active_master")
+        boxes.update([master] if master else app.get("boxes") or [])
+    return sorted(boxes)
 
 
 @contextmanager

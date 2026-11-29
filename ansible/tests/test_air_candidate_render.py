@@ -37,8 +37,11 @@ class RunnerRender(unittest.TestCase):
             (work / 'playbooks').mkdir()
             shutil.copy(ROOT / 'ansible/playbooks/74-air-candidate-render.yml', work / 'playbooks')
             stub = work / 'platform-source'
-            stub.write_text('#!/bin/sh\necho \'{"controllers": {"active": {"box": "k002", "hostname": "k002-ops"},'
-                            ' "standby": {"box": "k001", "hostname": "k001-ops"}}}\'\n')
+            # The platform-source reply of k002-ops, calculated with the guard.
+            import authority_fixture
+            reply = {'schema_version': 2, 'source': 'instance', 'controllers': authority_fixture.controllers(
+                'k002', authority_fixture.instance(('k001', 'k002'), boxes=('k001', 'k002'), platform_owner='k002'))}
+            stub.write_text("#!/bin/sh\necho '" + json.dumps(reply) + "'\n")
             stub.chmod(0o700)
             tasks = work / 'roles/air-candidate/tasks/main.yml'
             tasks.write_text(tasks.read_text().replace('/usr/local/sbin/platform-source', str(stub)))

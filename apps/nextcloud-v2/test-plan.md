@@ -8,12 +8,12 @@ This is a manual development test plan. Automatic application installation
 from Instance, dependency validation, and production application delivery
 are not implemented. See [Platform lifecycle](../../doc/platform-lifecycle.md#application-installation).
 
-All Platform-changing commands run on the active controller, currently
-`boxb-ops`, as `smith`. If starting from a runner, enter the
+All Platform-changing commands run as `smith` on the owner of the
+active-master box, `boxa-ops`. If starting from a runner, enter the
 controller first:
 
 ```sh
-tailscale ssh smith@boxb-ops
+tailscale ssh smith@boxa-ops
 cd ~/src/klokast/klokast-box
 ```
 
@@ -306,7 +306,7 @@ Expected:
 ## Assumptions
 
 - Test boxes are `boxa` active and `boxb` passive.
-- The active controller is `boxb-ops`.
+- The owner of the active-master box is `boxa-ops`.
 - Static-site is the shared-ownership test app because it reuses Nextcloud
   backend TCP `8080`.
 - Immich is the independent coexistence test app because it uses backend TCP

@@ -90,7 +90,8 @@ class PlatformCheckWrapperTest(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("smith@<active-controller>", result.stdout)
+        # Each box has its own controller; the owner checks its box.
+        self.assertIn("dispatching to smith@boxa-ops", result.stdout)
 
     def test_platform_check_preserves_failed_ansible_return_code(self):
         with tempfile.TemporaryDirectory() as tmpdir:

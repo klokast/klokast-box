@@ -3,8 +3,8 @@
   hosts: '{{ ops_network_box }}-router'
   gather_facts: false
   pre_tasks:
-    - name: Require the active controller
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the controller
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ ops_network_box }}
       delegate_to: localhost
       become: false
       changed_when: false

@@ -21,10 +21,10 @@
           - ansible_facts.user_id == 'smith'
           - ansible_facts.hostname is match('^[a-z0-9-]+-ops$')
           - ops_controller_deployment_lifecycle | default('') == 'development'
-    - name: Verify the existing active controller fence
+    - name: Verify the existing controller fence
       tags: [preflight]
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-controller]
       changed_when: false
     - name: Read Instance targets for native recovery preflight
       tags: [preflight]
@@ -121,7 +121,7 @@
       vars:
         policy_retirement: |
           import json, pathlib, subprocess
-          subprocess.run(['/usr/local/sbin/klokast-controller-guard', '--require-active'], check=True)
+          subprocess.run(['/usr/local/sbin/klokast-controller-guard', '--require-controller'], check=True)
           deployment = json.loads(pathlib.Path('/etc/klokast/deployment.json').read_text())
           if deployment.get('lifecycle') != 'development':
               raise SystemExit('policy retirement requires the existing development deployment')

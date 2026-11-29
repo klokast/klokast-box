@@ -14,9 +14,9 @@
           - inventory_hostname == 'k002-dom0'
           - node_name == 'k002'
 
-    - name: Require the active controller
+    - name: Require the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
@@ -60,7 +60,7 @@
     - name: Require signed stopped intent for this exact app VM
       ansible.builtin.assert:
         that:
-          - (torrent_retirement_controller.stdout | from_json).active | bool
+          - (torrent_retirement_controller.stdout | from_json).configured | bool
           - (torrent_retirement_controller.stdout | from_json).configured | bool
           - torrent_retirement_commit.stdout == (torrent_retirement_engine.stdout | from_json).commit
           - (torrent_retirement_source.stdout | from_json).source == 'instance_specification_v1'

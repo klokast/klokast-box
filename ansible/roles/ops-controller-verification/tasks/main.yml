@@ -351,7 +351,7 @@
       {{
         (ops_controller_check_ha_guard.stdout | from_json)
         if not (ops_controller_check_ha_guard.skipped | default(false))
-        else {'active': false, 'role': 'invalid'}
+        else {'configured': false, 'error': 'the controller guard is not installed'}
       }}
 
 - name: Inspect ops controller Tailscale wrappers
@@ -420,7 +420,7 @@
   register: ops_controller_check_secret_stats
   no_log: true
 
-- name: Inspect optional active-controller root-only secret files
+- name: Inspect optional controller root-only secret files
   ansible.builtin.stat:
     path: "{{ item }}"
   loop: "{{ ops_controller_optional_root_secret_files | default([]) }}"
@@ -486,7 +486,7 @@
   loop_control:
     label: "{{ item.item }}"
 
-- name: Require active-controller Tailnet policy credentials to be locked down
+- name: Require controller Tailnet policy credentials to be locked down
   ansible.builtin.assert:
     that:
       - item.stat.exists | default(false)
@@ -496,21 +496,8 @@
       - item.stat.mode == '0600'
     fail_msg: "Ops controller secret file is missing or has unsafe metadata."
   loop: "{{ ops_controller_check_secret_stats.results }}"
-  when: ops_controller_check_ha.active | bool
   loop_control:
     label: "{{ item.item }}"
-  no_log: true
-
-- name: Require independently installed standby credentials to be locked down
-  ansible.builtin.assert:
-    that:
-      - not (item.stat.exists | default(false)) or item.stat.isreg | default(false)
-      - not (item.stat.exists | default(false)) or item.stat.pw_name == 'root'
-      - not (item.stat.exists | default(false)) or item.stat.gr_name == 'root'
-      - not (item.stat.exists | default(false)) or item.stat.mode == '0600'
-    fail_msg: Standby controller credentials have unsafe metadata.
-  loop: "{{ ops_controller_check_secret_stats.results }}"
-  when: not (ops_controller_check_ha.active | bool)
   no_log: true
 
 - name: Assert installed optional controller secrets are locked down
@@ -546,4 +533,4 @@
       - "wrappers={{ ops_controller_tailscale_wrappers | default([]) | length }}"
       - "secret_authority_wrappers={{ ops_controller_secret_authority_wrappers | default([]) | length }}"
       - "secret_files={{ ops_controller_root_secret_files | default([]) | length }}"
-      - "controller_role={{ ops_controller_check_ha.role | default('invalid') }}"
+      - "controller_owns={{ ops_controller_check_ha.owned_boxes | default([]) | join(',') }}"

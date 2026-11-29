@@ -60,7 +60,7 @@ class ResourceCliTest(ResourceTestCase):
 
     def test_mutation_stops_when_commit_or_controller_check_fails(self):
         for command in ('apply', 'apply-shared-guests', 'apply-box-access'):
-            for refused in ('assert_approved_commit', 'require_active_controller'):
+            for refused in ('assert_approved_commit', 'require_box_owner'):
                 with self.subTest(command=command, refused=refused):
                     args = SimpleNamespace(command=command, registry='/unused', app=[],
                         box=['boxa'], shared_guest_role=[], check=False,
@@ -70,7 +70,8 @@ class ResourceCliTest(ResourceTestCase):
                             patch.object(compiler, 'compile_registry', return_value={}), \
                             patch.object(compiler, 'compile_box_registry_plan', return_value={}), \
                             patch.object(runtime, 'assert_approved_commit') as commit, \
-                            patch.object(runtime, 'require_active_controller') as controller, \
+                            patch.object(runtime, 'authority_boxes', return_value=['boxa']), \
+                            patch.object(runtime, 'require_box_owner') as controller, \
                             patch.object(runtime, 'vm_update_installation_lock') as lock, \
                             patch.object(runtime, 'run_ansible') as resources, \
                             patch.object(runtime, 'run_shared_guests') as shared, \
@@ -111,13 +112,16 @@ class ResourceCliTest(ResourceTestCase):
                 patch.object(compiler, 'compile_registry', return_value={}), \
                 patch.object(self.cli, 'requested_apps_present'), \
                 patch.object(runtime, 'assert_approved_commit'), \
-                patch.object(runtime, 'require_active_controller'), \
+                patch.object(runtime, 'authority_boxes', return_value=['boxa']), \
+                patch.object(runtime, 'require_box_owner') as owner, \
                 patch.object(runtime, 'vm_update_installation_lock', side_effect=lock), \
                 patch.object(runtime, 'run_shared_guests', side_effect=checked) as guests, \
                 patch.object(runtime, 'run_ansible', side_effect=checked) as resources:
             self.cli.main()
         guests.assert_called_once()
         resources.assert_called_once()
+        # The owner of each selected box applies the resources.
+        owner.assert_called_once_with('boxa')
         self.assertFalse(held[0])
 
     def test_app_scoped_apply_is_allowed(self):

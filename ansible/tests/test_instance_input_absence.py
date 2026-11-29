@@ -25,15 +25,21 @@ class StableConsumerTest(unittest.TestCase):
             instance = view / 'private/instance'
             instance.mkdir(parents=True)
             (instance / 'klokast-instance.json').write_text(json.dumps({
-                'controllers': ['boxa']}))
+                'boxes': {'boxa': {}, 'boxb': {}}, 'controllers': ['boxa'], 'platform-owner': 'boxa'}))
+            # The fixture calculates authority with the checked-in guard of the view.
+            (view / 'ansible/roles/ops-controller/files').mkdir(parents=True)
+            shutil.copy2(ROOT / 'ansible/roles/ops-controller/files/klokast-controller-guard',
+                         view / 'ansible/roles/ops-controller/files/klokast-controller-guard')
             for name, value in (
                 ('registry', {'engine': {'commit': 'a' * 40}, 'projection': {'registry': {}}}),
                 ('inventory', {}),
-                ('controller', {'active': {'box': 'boxa', 'hostname': 'boxa-ops'}}),
+                ('controller', {'controllers': [{'box_id': 'boxa', 'hostname': 'boxa-ops'}], 'platform_owner': 'boxa'}),
             ):
                 (view / (name + '.json')).write_text(json.dumps(value))
             with source_fixture(view):
-                self.assertEqual(source.snapshot()['controllers'], {'active': 'boxa'})
+                self.assertEqual(source.snapshot()['controllers'],
+                                 {'local': 'boxa', 'platform_owner': 'boxa', 'owners': {'boxa': 'boxa', 'boxb': 'boxa'},
+                                  'guardians': {'boxa': None, 'boxb': 'boxa'}, 'guardian_offset_hours': {'boxa': 3}})
                 with patch.object(source, 'as_controller', return_value='{"valid":false}'):
                     with self.assertRaisesRegex(source.SourceError, 'Instance validation failed'):
                         source.snapshot()
@@ -49,6 +55,7 @@ class StableConsumerTest(unittest.TestCase):
             (view / 'ansible/bin').mkdir(parents=True)
             shutil.copytree(ROOT / 'ansible/lib', view / 'ansible/lib')
             shutil.copy2(ROOT / 'ansible/bin/platform-tailscale-ssh', view / 'ansible/bin/platform-tailscale-ssh')
+            shutil.copytree(ROOT / 'ansible/roles/ops-controller/files', view / 'ansible/roles/ops-controller/files')
             (view / 'private').mkdir()
             entrypoint = view / 'ansible/bin/platform-resources'
             # Use the real runtime. Access to its production lock would fail.
@@ -64,8 +71,8 @@ class StableConsumerTest(unittest.TestCase):
             # prepare only records this executable; this test invokes no Ansible.
             with patch('consumer_absence_commands.shutil.which', side_effect=lambda name:
                        sys.executable if name == 'ansible-inventory' else which(name)):
-                env = prepare(view, {'engine': {'commit': 'a' * 40}}, {},
-                              {'active': {'box': 'boxa', 'hostname': 'boxa-ops'}},
+                env = prepare(view, {'engine': {'commit': 'a' * 40}}, {'boxes': ['boxa']},
+                              {'controllers': [{'box_id': 'boxa', 'hostname': 'boxa-ops'}], 'platform_owner': 'boxa'},
                               {'groups': [], 'magicdns_suffix': 'example.ts.net'})
             result = subprocess.run([sys.executable, str(entrypoint)], env=env,
                                     capture_output=True, text=True, timeout=10)
@@ -155,7 +162,8 @@ class InputAbsenceTest(unittest.TestCase):
             {'name': 'family', 'members': ['operator@example.test']}]}
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                result=module.compare(inventory,registry,Path(tmp),{'active':{'box':'boxb','hostname':'boxb-ops'},'standby':{'box':'boxa','hostname':'boxa-ops'}}, tailnet)
+                control={'controllers':[{'box_id':box,'hostname':box+'-ops'} for box in ('boxa','boxb')],'platform_owner':'boxb','airunners':[]}
+                result=module.compare(inventory,registry,Path(tmp),control, tailnet)
             except ValueError as error:
                 logs='\n'.join(p.read_text() for p in Path(tmp).glob('*.stderr'))
                 self.fail(str(error)+'\n'+logs)

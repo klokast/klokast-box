@@ -94,7 +94,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                     view['installed_routing_profiles'][box] = config['routing_profile']
                 reconcile_vpn_network(box, work, view)
             if role == 'ops' and state.get('journal', {}).get('stage') == 'armed':
-                vm_service_probe.probe(box, role)  # Recheck the live standby and credential custody before stopping it.
+                vm_service_probe.probe(box, role)  # Recheck the live guarded controller and its credential custody before stopping it.
             if role == 'air' and state.get('journal', {}).get('stage') == 'armed':
                 import air_maintenance
                 if config.get('codex_version'):

@@ -1,7 +1,7 @@
 # Apps deployment & repair strategy: thin orchestration
 
 - VMs are created by following versioned Alpine templates: clone, attach, boot, finalize identity.
-- Don't build application images on the target during deploys: build once on the active `<box>-ops` controller with `ansible/bin/platform-image-build`, pin digests in `images.lock.yml`, load the OCI archive onto the target VM, then start containers locally. The controller account needs working rootless Podman subordinate UID/GID ranges; the builder uses Buildah chroot isolation for Alpine/OpenRC controllers with cgroups v1.
+- Don't build application images on the target during deploys: build once on the `<box>-ops` controller of the target box with `ansible/bin/platform-image-build`, pin digests in `images.lock.yml`, load the OCI archive onto the target VM, then start containers locally. The controller account needs working rootless Podman subordinate UID/GID ranges; the builder uses Buildah chroot isolation for Alpine/OpenRC controllers with cgroups v1.
 - Artifact-based, local, deterministic.
 - Ansible is the installer and repair tool; the boxes apply and preserve their own declared runtime state.
 - Apps use their documented health checks. Disposable appliances use external checks and image replacement.

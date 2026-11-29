@@ -143,7 +143,7 @@ Instance. For compromise, revoke first, fence the runner through the existing
 VM lifecycle, and rebuild with a new key. Removing the App installation does
 not revoke its deploy keys; revoke those explicitly at GitHub if the controller
 is unavailable. Same-controller replacement preserves the App credential.
-Controller promotion requires installing that controller's own App credential;
+A new controller requires the installation of its own App credential;
 do not copy credentials between controllers. Keep recovery material in the
 human password manager. Setup and recovery commands are in the
 [runner Git runbook](../klokast-dev/runbooks/26-air-github-app.md).
@@ -196,8 +196,9 @@ gateway when the runner is a declared VPN client, else the direct router path.
 ### Runner closure
 
 Only an operation that stops the runner closes it: a runner replacement or a
-dom0 update. The active controller runs it under the existing VM operation
-lock. Its final activity check, under the runner's workspace lock, writes the
+dom0 update. The controller with that authority runs it under the existing VM
+operation lock: the owner of the box for a runner replacement, the guardian for
+a dom0 update. Its final activity check, under the runner's workspace lock, writes the
 closure: the operation ID and its owner, `air` or `dom0`. The closure refuses
 new connections. It survives root replacement on retained storage and does not
 expire. The operation removes it when it ends, and restores the saved

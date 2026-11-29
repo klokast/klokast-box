@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record or show the boots of the declared machines (kk boots). Run on the active controller as smith."""
+"""Record or show the boots of the declared machines (kk boots). Run on a controller as smith."""
 import argparse,json,os,pwd,re,subprocess,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'lib'))
@@ -11,7 +11,7 @@ s=sub.add_parser('show',help='print the recorded and the current boots as JSON; 
 s.add_argument('machines',nargs='*',metavar='MACHINE')
 a=p.parse_args();os.umask(0o077)
 if pwd.getpwuid(os.geteuid()).pw_name!='smith':
- print('boot-history: run on the active controller as smith',file=sys.stderr);sys.exit(2)
+ print('boot-history: run on a controller as smith',file=sys.stderr);sys.exit(2)
 try:
  if a.action=='check':
   value=boot_history.check();print(json.dumps(value));sys.exit(0 if value['state']=='complete' else 1)

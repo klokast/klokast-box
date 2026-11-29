@@ -14,9 +14,9 @@
           - router_cleanup_token is match('^[0-9a-f]{12}$')
           - router_cleanup_result_dir == '/var/lib/klokast/updates/discovery/router/' ~ router_cleanup_operation
 
-    - name: Require the active controller before inspecting cleanup
+    - name: Require the controller before inspecting cleanup
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false

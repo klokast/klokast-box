@@ -407,7 +407,7 @@ def main():
             any(not 1001<=v<=60000 for v in (args.agent_uid,args.agent_gid))):
         parser.error('migration requires controller root execution and valid numeric ownership')
     if args.simulate_interruption and not args.synthetic: parser.error('failure injection is synthetic-only')
-    run(['/usr/local/sbin/klokast-controller-guard','--require-active'])
+    run(['/usr/local/sbin/klokast-controller-guard','--require-box',args.box])
     result = (retirement(args.box, args.phase, args.agent_uid) if args.phase.startswith('retire-')
               else migrate(args.box,args.phase,args.synthetic,args.agent_uid,args.agent_gid,args.simulate_interruption))
     print(json.dumps(result,sort_keys=True))

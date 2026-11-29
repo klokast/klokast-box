@@ -147,7 +147,7 @@ Interpretation:
 - If local HTTPS fails or no `80`/`443` listener exists, restart NanoKVM and re-check `/etc/kvm/server.yaml` and `/etc/init.d/S95nanokvm`.
 
 If the service is healthy but an operator device cannot open the MagicDNS URL,
-reconcile the policy from the active controller. Keep NanoKVM web access
+reconcile the policy from the platform owner. Keep NanoKVM web access
 limited to `group:operators`; do not add `tag:ops`, `tag:airunner`, or workload
 tags to the web grant.
 

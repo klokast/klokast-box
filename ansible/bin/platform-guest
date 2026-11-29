@@ -46,23 +46,24 @@ def run(argv, *, dry_run=False, capture=False):
     return result
 
 
-def require_active_controller():
+def require_box_owner(box):
+    """Require that this controller owns the box; see doc/architecture.md#controller."""
     guard = Path(
         os.environ.get(
             "KLOKAST_CONTROLLER_GUARD", "/usr/local/sbin/klokast-controller-guard"
         )
     )
     if not guard.exists() or not os.access(guard, os.X_OK):
-        die("active-controller guard is missing")
+        die(f"the controller authority guard is missing: {guard}")
     result = subprocess.run(
-        [guard, "--require-active"],
+        [guard, "--require-box", box],
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
     )
     if result.returncode != 0:
-        die(f"controller is not active: {(result.stderr or result.stdout).strip()}")
+        die(f"this controller cannot change box {box}: {(result.stderr or result.stdout).strip()}")
 
 
 
@@ -105,7 +106,7 @@ def magicdns_suffix():
 
 def converge(args, operation):
     if operation == "apply":
-        require_active_controller()
+        require_box_owner(args.box)
     command = "apply-shared-guests" if operation == "apply" else "verify-shared-guests"
     argv = [
         PLATFORM_RESOURCES,
@@ -128,7 +129,7 @@ def converge(args, operation):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Manage shared Klokast Xen guest lifecycle on the active controller."
+        description="Manage shared Klokast Xen guest lifecycle on the controller that owns the box."
     )
     parser.add_argument("--registry", type=Path, default=DEFAULT_REGISTRY)
     parser.add_argument("--dry-run", action="store_true")

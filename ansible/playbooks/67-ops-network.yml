@@ -3,17 +3,17 @@
   hosts: '{{ ops_network_box }}-ops'
   gather_facts: false
   tasks:
-    - name: Require active controller topology authority
+    - name: Require controller topology authority
       ansible.builtin.command: /usr/local/sbin/platform-source controllers
       delegate_to: localhost
       become: false
       changed_when: false
       register: ops_network_authority
-    - name: Use local transport for the active controller
+    - name: Use local transport for the controller
       ansible.builtin.set_fact:
         ansible_connection: local
         ansible_host: localhost
-      when: inventory_hostname == (ops_network_authority.stdout | from_json).controllers.active.hostname
+      when: inventory_hostname == ((ops_network_authority.stdout | from_json).controllers.local ~ '-ops')
 
 - name: Prepare the protected controller NIC revision
   hosts: '{{ ops_network_box }}-dom0'

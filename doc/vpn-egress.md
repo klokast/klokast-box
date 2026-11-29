@@ -1,6 +1,7 @@
 # Shared VM VPN egress
 
-Run from `~/src/klokast/klokast-box` as `smith` on the active controller.
+Run from `~/src/klokast/klokast-box` as `smith` on the owner of the box; see
+[controller authority](architecture.md#authority).
 [Instance](klokast-instance-specification.md#shared-vm-vpn-egress) declares the
 gateway and its clients. The [architecture](architecture.md#box-vpn-egress)
 owns its authority and trust boundaries. This service is separate from the
@@ -210,8 +211,8 @@ current. Mihomo still tests and selects the relays.
   least half of the relays failed their last test. This earlier renewal needs a
   list at least one hour old. After a renewal, the check runs again.
 - It runs at each start of the service, after a failed controller download
-  through the gateway, before the retry, in the nightly run of the active
-  controller after the updates, and with the `check` and `refresh` commands.
+  through the gateway, before the retry, in the owner run of the box owner
+  after the updates, and with the `check` and `refresh` commands.
   Checks from different triggers wait for each other. One check takes at most
   about 45 seconds, and a check with a renewal at most about 2 minutes. A failed
   check at a start does not stop the service.
@@ -323,8 +324,8 @@ explicit proxy. Client programs need no proxy setting for this traffic.
 `configure` installs the gateway listener, its firewall and the router forward
 rule. The policy rules need a router root replacement after a client
 declaration changes: run `kk update BOX-router` from the MacBook, or
-`ansible/bin/platform-update update --box BOX --role router` on the active
-controller. The router verification checks the table and the rules. Until
+`ansible/bin/platform-update update --box BOX --role router` on the owner of
+the box. The router verification checks the table and the rules. Until
 that replacement, a removed client's web traffic still goes to the gateway,
 which no longer accepts it, so it fails.
 
@@ -335,7 +336,7 @@ again; its gateway access is already denied. An empty client list denies all
 clients. Remove both the capability and gateway object, then run `deploy` to
 stop the gateway and disable autostart. Storage is retained. Disk deletion
 requires a separate explicit retirement decision. Read the root LV UUID from
-`lvs -o lv_name,lv_uuid vg0` on the box dom0, then run on the active controller:
+`lvs -o lv_name,lv_uuid vg0` on the box dom0, then run on the owner of the box:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook \
@@ -350,12 +351,12 @@ as `retired-vpn-egress-<uuid>` under `/mnt/dom0_data/klokast-infrastructure`,
 so a later declaration creates a new gateway. It then removes the offline
 Tailnet identity. Repeat the command after an interruption.
 
-Maintenance uses Tailscale SSH. A remote active controller reaches the gateway
+Maintenance uses Tailscale SSH. A remote controller reaches the gateway
 through its same-box ops VM, as for every guest behind the router; see the
 [overlay management plane](architecture.md#overlay-management-plane) for the
 path and host key rules.
 
-If the proxy fails, repair it over Tailscale from the active controller. Client
+If the proxy fails, repair it over Tailscale from the owner of the box. Client
 requests to the proxy fail; VPN-routed requests have no automatic direct fallback. Do not alter default
 routes to recover the proxy. Restore the pinned private artifacts and rerun
 `deploy` to reconstruct the service. Keep operation results and unresolved
@@ -385,13 +386,13 @@ access, without a second gateway attempt. When the controller cannot read its ow
 access. An undeclared controller uses direct access only.
 
 Each attempt uses a temporary loopback-only SSH forward through the existing
-same-box gateway maintenance path. It runs as the invoking `smith`, also on the
-matching standby, and adds no listener on the gateway's Tailnet interface. Ops
+same-box gateway maintenance path. It runs as the invoking `smith` on the
+controller of the box, and adds no listener on the gateway's Tailnet interface. Ops
 receives no global proxy or VPN DNS setting. Run one other download through the
 same transport explicitly:
 
 ```sh
-# Run as smith on the declared same-box controller, active or standby.
+# Run as smith on the declared same-box controller.
 ansible/bin/platform-vpn-egress with-proxy --box BOX -- curl -fL https://example.com/artifact
 ```
 
@@ -426,7 +427,7 @@ DNS until their own replacement; workload VPN client grants still select gateway
 
 ## Clean reconstruction and retention
 
-Run from the active controller as `smith`:
+Run from the owner of the box as `smith`:
 
 ```sh
 ansible/bin/platform-update update --box k001 --role vpn-egress
@@ -464,7 +465,7 @@ operations need their verified original implementation and inputs.
 
 The existing coordinator supports `--service-role vpn-egress`. Its
 [Ansible-managed default](platform-deploy.md#routine-controller-replacement)
-selects this role on both controllers after live qualification. The standby skips.
-The active controller waits for retirement, image preparation, replacement and
-reboot verification. It adds no relay test round or controller handoff; the
+selects this role on each controller after live qualification. Each owner run
+updates the gateways of its boxes. It waits for retirement, image preparation,
+replacement and reboot verification. It adds no relay test round; the
 nightly [relay check](#relay-check) is a separate step of the same run.

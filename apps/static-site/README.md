@@ -73,11 +73,11 @@ refuses to seed an existing non-empty repository.
 
 Then ingest the runtime Cloudflare secret from the MacBook. The wrapper
 prompts for the token with echo disabled and sends it through stdin to the
-active controller broker:
+broker on the controller that owns the box:
 
 ```sh
 klokast-dev/bin/ingest-static-site-cloudflare-token \
-  --controller boxb-ops \
+  --controller boxa-ops \
   --box boxa \
   --domain www.klokast.ai
 ```

@@ -1,7 +1,7 @@
 # Tailscale automation
 
 Each `<box>-ops` controller owns separate Tailscale OAuth material and
-root-owned wrappers. Run Platform operations on the active controller as `smith`. Follow the authority
+root-owned wrappers. Run box operations as `smith` on the owner of the box, and the Tailnet policy apply on the platform owner. Follow the authority
 boundaries in [Architecture](../../doc/architecture.md) and
 [Platform lifecycle](../../doc/platform-lifecycle.md).
 
@@ -14,8 +14,11 @@ boundaries in [Architecture](../../doc/architecture.md) and
   ~/private/klokast/tailscale-policy.hujson` on the controller.
 - The installed pull and validate wrappers accept only the controller-private
   policy path. Pull supplies comparison evidence; it does not change desired state.
-- Apply development network changes with `ansible/bin/platform-apply network
-  --box BOX`. See [controller operations](../../doc/platform-syscalls.md).
+- Apply the Tailnet policy with `ansible/bin/platform-apply network` on the
+  platform owner. Apply the router access of one box with
+  `ansible/bin/platform-apply network --box BOX` on its owner; on the platform
+  owner, this command also applies the policy first. See
+  [controller operations](../../doc/platform-syscalls.md).
 - `ts-policy-mutate-internal` is an internal root Apply helper. Do not invoke
   it directly or add it to an account's privilege rules.
 

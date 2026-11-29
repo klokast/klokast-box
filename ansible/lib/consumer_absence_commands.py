@@ -44,7 +44,7 @@ def write_program(path, text):
     path.chmod(0o700)
 
 
-def prepare(view, registry, inventory, controller_pair, tailnet, cache=None):
+def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
     """Relocate fixed installation paths, without changing source decisions."""
     bindir = view / 'fixture-bin'
     bindir.mkdir()
@@ -74,7 +74,7 @@ def prepare(view, registry, inventory, controller_pair, tailnet, cache=None):
                 changed = changed.replace(old, new)
             if changed != original:
                 path.write_text(changed)
-    for name, value in (('registry', registry), ('inventory', inventory), ('controller', controller_pair)):
+    for name, value in (('registry', registry), ('inventory', inventory), ('controller', control_plane)):
         (view / (name + '.json')).write_text(json.dumps(value))
     # All source/controller substitutions are scoped to disposable processes.
     for name in ('platform-resources', 'platform-registry', 'platform-inventory', 'platform-print-appliance'):
@@ -117,8 +117,10 @@ def prepare(view, registry, inventory, controller_pair, tailnet, cache=None):
         for member in group['members']:
             members.setdefault(member, {'roles': []})['roles'].append(role)
     instance = {'schema-version': 1,
-                # Instance declares the controller boxes; the simulated marker selects the active one.
-                'controllers': sorted(value['box'] for value in controller_pair.values()),
+                # Instance declares the boxes and the controllers; the simulated controller is the platform owner.
+                'boxes': {box: {} for box in inventory['boxes']},
+                'controllers': sorted(value['box_id'] for value in control_plane['controllers']),
+                'platform-owner': control_plane['platform_owner'],
                 'tailscale': {
         'tailnet-dns-name': tailnet['magicdns_suffix'], 'members': members}}
     (view / 'private/instance').mkdir(exist_ok=True)
@@ -151,9 +153,9 @@ def prepare(view, registry, inventory, controller_pair, tailnet, cache=None):
     return environment
 
 
-def run_commands(view, registry, inventory, controller_pair, tailnet, *, env=None):
+def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None):
     if env is None:
-        env = prepare(view, registry, inventory, controller_pair, tailnet)
+        env = prepare(view, registry, inventory, control_plane, tailnet)
     def private_snapshot():
         return {str(p.relative_to(view / 'private')): (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mode & 0o777)
                 for p in (view / 'private').rglob('*') if p.is_file()}
@@ -164,11 +166,16 @@ def run_commands(view, registry, inventory, controller_pair, tailnet, *, env=Non
     traces.mkdir()
     apps = registry['projection']['registry'].get('apps', {})
     boxes = inventory['boxes']
+    from consumer_absence_dispatch import guard
+    owners = guard(view).authority(json.loads((view / 'private/instance/klokast-instance.json').read_text()))['owners']
 
-    def invoke(label, command, expected='success'):
+    def invoke(label, command, expected='success', box=None):
         trace = traces / (hashlib.sha256(label.encode()).hexdigest() + '.jsonl')
         trace.write_text('')
         command_env = dict(env, KLOKAST_ABSENCE_TRACE=str(trace))
+        if box is not None:
+            # The owner of the box runs the command; see doc/architecture.md#authority.
+            command_env['KLOKAST_ABSENCE_HOST'] = owners[box] + '-ops'
         result = subprocess.run([str(x) for x in command], cwd=view, env=command_env,
                                 text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         log = result.stdout + result.stderr
@@ -207,7 +214,8 @@ def run_commands(view, registry, inventory, controller_pair, tailnet, *, env=Non
         ctl = view / f'apps/{app}/bin/{app}ctl'
         common = ['--box', box]
         if app in ('nextcloud', 'immich', 'nextcloud-v2'):
-            common = pair
+            # The owner of the active-master box applies a multi-box app.
+            common, box = pair, active
         if app in ('local-ingress',):
             common += ['--local-domain', 'home.example.test']
         if app in ('nextcloud', 'static-site'):
@@ -216,7 +224,7 @@ def run_commands(view, registry, inventory, controller_pair, tailnet, *, env=Non
         expectation = 'success' if enabled else 'undeclared'
         if app == 'nextcloud-v2':
             # The normal registry-side wrapper must run, even for absent apps.
-            invoke(app + '/infra-prepare', [ctl, 'infra-prepare', *pair], expectation)
+            invoke(app + '/infra-prepare', [ctl, 'infra-prepare', *pair], expectation, box)
             if not enabled:
                 return
             common += ['--resource-grant', view / 'approved-state/apps/nextcloud-v2/grant.json']
@@ -231,24 +239,24 @@ def run_commands(view, registry, inventory, controller_pair, tailnet, *, env=Non
                 args += ['--local-domain', 'home.example.test']
             if app == 'local-ingress' and operation == 'install':
                 args += ['--tls-cert', view / 'private/test-cert.pem', '--tls-key', view / 'private/test-key.pem']
-            invoke(app + '/' + operation, [ctl, operation, *args], expectation)
+            invoke(app + '/' + operation, [ctl, operation, *args], expectation, box)
         if app in ('household-vpn', 'local-ingress', 'torrent'):
-            invoke(app + '/status', [ctl, 'status', *common], expectation)
+            invoke(app + '/status', [ctl, 'status', *common], expectation, box)
         if app in ('music', 'print-server'):
-            invoke(app + '/preflight', [ctl, 'preflight', *common], expectation)
+            invoke(app + '/preflight', [ctl, 'preflight', *common], expectation, box)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(app_commands, APPS))
     guest = view / 'ansible/bin/platform-guest'
     def box_commands(box):
         for operation in ('list', 'verify', 'apply'):
-            invoke('platform-guest/' + box + '/' + operation, [guest, operation, '--box', box])
+            invoke('platform-guest/' + box + '/' + operation, [guest, operation, '--box', box], box=box)
         for operation in ('start', 'stop'):
             invoke('platform-guest/' + box + '/' + operation,
-                   [guest, operation, '--box', box, '--role', 'bak'], 'write-refusal')
+                   [guest, operation, '--box', box, '--role', 'bak'], 'write-refusal', box)
         for target in ('dom0', 'router', 'podman', 'ops', 'resources'):
             invoke('platform-check/' + box + '/' + target,
-                   [view / 'ansible/bin/platform-check', '--box', box, '--target', target])
+                   [view / 'ansible/bin/platform-check', '--box', box, '--target', target], box=box)
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(box_commands, boxes))
     # The legacy Immich destroy path must refuse before reading or changing files.

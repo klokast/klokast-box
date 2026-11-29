@@ -4,9 +4,9 @@
     that:
       - inventory_hostname == node_name ~ '-dom0'
 
-- name: Require active controller authority before installing router recovery
+- name: Require controller authority before installing router recovery
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
   delegate_to: localhost
   become: false
   changed_when: false

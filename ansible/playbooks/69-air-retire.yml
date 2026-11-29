@@ -9,9 +9,9 @@
   vars:
     ansible_doas_allow_pipelining: true
   tasks:
-    - name: Require active controller authority
+    - name: Require controller authority
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-controller]
       changed_when: false
     - name: Verify synthetic data or retain the stopped legacy service
       ansible.builtin.include_role:

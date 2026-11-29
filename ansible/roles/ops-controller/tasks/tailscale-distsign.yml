@@ -6,7 +6,7 @@
       - platform_download_sources.country is match('^[A-Z]{2}$')
       - platform_download_sources.go_proxy in ['https://proxy.golang.org', 'https://goproxy.cn']
       - platform_download_sources.go_sumdb == 'sum.golang.org'
-    fail_msg: Install the matching development CLI on the active controller and regenerate Instance inventory before installing the verifier.
+    fail_msg: Install the matching development CLI on this controller and regenerate Instance inventory before installing the verifier.
 
 - name: Install the shared Go compiler
   ansible.builtin.import_tasks: go-toolchain.yml

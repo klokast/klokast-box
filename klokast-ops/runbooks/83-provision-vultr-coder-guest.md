@@ -74,7 +74,7 @@ or OpenAI API keys into `/home/ml-agent`.
 ## Later Tailscale Access For Mulan
 
 Mulan does not have a Tailscale login yet. Once she joins the tailnet, update
-`~/private/klokast/tailscale-policy.hujson` from the active controller:
+`~/private/klokast/tailscale-policy.hujson` on the platform owner:
 
 - add her exact login to a dedicated group such as `group:coder-guests`;
 - grant `group:coder-guests` access to `tag:infra` on `tcp:22` and the

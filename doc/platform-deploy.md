@@ -13,8 +13,8 @@ network details.
 
 ## Runner creation and recovery
 
-Run `ansible/bin/airunner provision --box BOX` as `smith` on the active
-controller, after declaring `<box>-air` in Instance. Image preparation runs on
+Run `ansible/bin/airunner provision --box BOX` as `smith` on the owner of the
+box, after declaring `<box>-air` in Instance. Image preparation runs on
 that box's own controller. Creation uses the existing installation lock and
 dom0 assignment lock. It does not require an underlay SSH key or port 22 rule.
 The [architecture](architecture.md#box-air) owns enrollment authority.
@@ -53,7 +53,7 @@ retain their existing Tailscale identity and never run first enrollment.
 
 ## Dom0 provisioning entrypoints
 
-Run `ansible/bin/provision-box --box BOX` on the active controller. It owns
+Run `ansible/bin/provision-box --box BOX` on the owner of the box. It owns
 phase selection, inventory generation, operator gates, Ansible execution,
 logs, and temporary-file cleanup.
 
@@ -122,7 +122,7 @@ its own Instance read key at `/home/smith/.ssh/github-klokast-instance` and
 shows the public key. Register that public key as a read-only deploy key in
 the private GitHub Instance repository. Keep the private key on its controller.
 
-On the active controller, set `KLOKAST_INSTANCE_ORIGIN` to the Instance SSH
+On each controller, set `KLOKAST_INSTANCE_ORIGIN` to the Instance SSH
 origin, for example `git@github.com:OWNER/klokast-instance.git`, then run
 `converge-ops-controller --box BOX`. Convergence clones or fast-forwards
 `~/private/klokast/instance` and validates it with offline `klokast check`.
@@ -136,42 +136,33 @@ Setup does not copy private state or credentials from another controller.
 
 ## Controller recovery
 
-Before full power-off, record `ops-controller-ha status`. Check that the
-standby has current, clean implementation and Instance checkouts, working
-recovery access, and independently provisioned credentials
-([`kk setup --controller BOX-ops --check`](../klokast-dev/README.md#controller-credentials)). Controller recovery follows the
-[controller authority model](architecture.md#controller).
+Controller recovery follows the
+[controller authority model](architecture.md#controller). Before full
+power-off, check that each controller has current, clean implementation and
+Instance checkouts, working recovery access, and independently provisioned
+credentials
+([`kk setup --controller BOX-ops --check`](../klokast-dev/README.md#controller-credentials)).
 
-For a planned handoff, run `ops-controller-ha switchover --old-active OLD
---new-active NEW` from the old active controller, or
-[`kk promote NEW-ops`](../klokast-dev/README.md#runner-and-maintenance-commands)
-from the MacBook. The command checks both
-controllers, waits for the existing operation and image locks, verifies demotion, and
-activates the new controller. It changes no Instance file. Repeat with the reported operation ID after an interruption.
-Routine switching retains independent credentials on both controllers; it does
-not require provider revocation or a new credential installation. Initial setup
-must finish before switching. See the [authority model](architecture.md#controller).
+Authority comes from Instance only. There is no handoff and no promotion. If a
+controller fails, its guardian can still replace its ops VM and update its dom0.
+The owned boxes of the failed controller wait until its replacement is complete.
+
+To remove a controller from the Platform, first revoke its provider clients if
+compromise is possible. Then remove its box from Instance `controllers`, choose
+another `platform-owner` if necessary, and publish Instance. The guard of each
+controller then calculates the new owners and guardians. Install and verify the
+credentials of a new controller on that controller; it does not need files from
+the failed controller. Then run `platform-check-remote --box BOX --target dom0`
+for fresh host inspection. Existing target-side checks still stop operations
+that conflict with pending host transactions.
+
 The public repository check tries the existing temporary `with-proxy`
 transport first when the controller is a declared optional VPN client, then
 direct GitHub access. This adds no persistent proxy setting. Instance
 Git access continues to use that controller's own SSH credential.
 
-Install both public controller contacts on runners with
-`ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i ansible/execution-inventory/hosts
-ansible/playbooks/69-air-controller-contacts.yml` from the active controller.
-The runner image installs the resolver. The resolver reads JSON contacts from `~/.config/klokast/controller-ha.yml`
-without additional Python packages. Contacts are transport hints only. Exactly
-one contacted controller must return a verified Instance-backed active response.
-Zero or conflicting active responses stop dispatch.
-
-For emergency promotion, fence the previous active controller first. Then run
-`ops-controller-ha promote --old-active OLD --new-active NEW --old-active-fenced`.
-The destination checks Git and requires both boxes in Instance `controllers` before activation. Revoke
-the failed controller's provider clients first. Install and verify the new
-controller's independent credentials after activation. It does not need files
-from the failed controller. After completed promotion,
-run `platform-check-remote --box BOX --target dom0` for fresh host inspection. Existing target-side
-checks still stop operations that conflict with pending host transactions.
+The runner `air-update` command asks `<box>-ops` of its own box. It needs no
+contact file.
 
 See [Development controller operations](platform-syscalls.md) for the
 current controller entry points.
@@ -179,15 +170,16 @@ current controller entry points.
 ## Routine controller replacement
 
 Controllers use the [common VM lifecycle](platform-updates.md#controller-and-runner-lifecycle-migration).
-Use `platform-update update --box BOX --role ops` from the active peer. Move
-authority through the planned handoff before replacing a current
-active controller. Do not stop runner VMs as part of controller replacement.
+Use `platform-update update --box BOX --role ops` on the guardian of the box.
+A controller cannot replace its own ops VM. Do not stop runner VMs as part of
+controller replacement.
 
 First migration and routine replacement share image qualification, frozen inputs,
 retained data, reboot checks, recovery and generation retirement with other VMs.
 Use `--retire-older` on the common update command to inspect or apply cleanup.
-Use `converge-ops-controller --box BOX` for explicit configuration changes; verified
-convergence updates the current common assignment without changing its boot request.
+Use `converge-ops-controller --box BOX` on the controller of the box for
+explicit configuration changes; verified convergence updates the current common
+assignment without changing its boot request.
 
 Historical operations recorded by `provision-ops-vm --replace-existing` retain
 that interface for `--resume OPERATION`, `--verify-reboot` and permitted pre-boot
@@ -197,44 +189,32 @@ Complete them before first migration. Common operations use
 `platform-update`. Old commands refuse a controller owned by the common lifecycle.
 Initial controller provisioning without a local controller is separate work.
 
-The Ansible-managed `ops-controller-nightly` cron job runs at the [Instance update time](klokast-instance-specification.md#nightly-update-time) on both
-controllers. The verified standby skips; only the verified active controller
-works on the declared standby. `ops-controller-nightly --dry-run-plan` reports
-the decision without building, converging, or replacing. The coordinator checks
-approved source state, authority, pending operations, recovery and capacity,
-cleans eligible resources, prepares a qualified image on the target's own
-controller, and compares its build ID and the
+### Nightly schedule
+
+Each controller has two Ansible-managed cron jobs. The
+[schedule](architecture.md#schedule-and-locks) gives their times, and the
+[nightly coordinator](controller.md#nightly-coordinator) gives their steps.
+
+- `klokast-ops-controller-nightly` runs the owner run at the
+  [Instance update time](klokast-instance-specification.md#nightly-update-time).
+- `klokast-ops-controller-guardian` runs `ops-controller-nightly --guardian`
+  in the guardian slot. With `ops_controller_nightly_dom0: true`, it adds
+  `--dom0`. A controller that guards no box has no guardian job.
+
+The platform owner installs the schedules of all controllers with
+`ansible/bin/platform-apply nightly`. `ops-controller-nightly --dry-run-plan`
+and `ops-controller-nightly --guardian --dry-run-plan` report the decisions
+without building, converging, or replacing. The coordinator checks approved
+source state, authority, pending operations, recovery and capacity, cleans
+eligible resources, prepares a qualified image on the target's own controller,
+and compares its build ID and the
 [configuration identity](platform-updates.md#configuration-identity) with the
 installed root. It can install an already-built unused image. A configuration
 change alone replaces the root with the same image. An unchanged root gets
-health and cleanup checks only. After the updates, the active controller runs
-the [role health checks](platform-updates.md#health-stop).
+health and cleanup checks only. After the updates, the owner run runs the
+[role health checks](platform-updates.md#health-stop) of the owned boxes.
 
-Before the update, the active controller gives its role to the standby when
-all of these conditions are true:
-
-- its previous recorded run installed and verified a new controller root, for a
-  new image or a new configuration, on this standby (`standby_update` is
-  `replaced`), or completed a new
-  [diskless host bundle](dom0-updates.md#activation) on its box;
-- its HA marker did not change after the start of that run;
-- the standby has a common replacement record and no unfinished operation.
-
-Then it runs the planned switch with a new operation ID. The new active
-controller has the most recent root. It starts its own bounded run, which
-updates the old active controller with the selected service roles. Thus the
-role alternates after each new standby root, and the most recently updated
-controller holds the role. An unchanged root (`unchanged`) or a failed update
-(`failed`) causes no switch on the next night. A switch that stops before
-synchronization changes no marker. It is recorded as `abandoned`, and the old
-active controller continues with the usual update. A switch that stops later
-stops the run and reports the exact resume command. If the new active
-controller cannot start its run, the old active controller records the
-failure and the start command. The started run waits up to 10 minutes for the
-local cron run of its controller. `--dry-run-plan` reports if a switch is due;
-it does not switch.
-
-The coordinator accepts repeatable `--service-role ROLE` selection. This option
+The owner run accepts repeatable `--service-role ROLE` selection. This option
 cannot accompany `--services`, which selects all supported service roles.
 For a new schedule, the Ansible-managed default selects `--service-role vpn-egress`,
 `--service-role dmz`, `--service-role bak`, `--service-role iot`, `--service-role air` and `--service-role router`.
@@ -243,7 +223,7 @@ only after its supervised retained-data qualification. Busy runners are skipped
 before image preparation. Router runs last on each box. Before deploying this schedule to an installed
 box, complete its [retained-state migration qualification](platform-updates.md#router-lifecycle-integration).
 `ops_controller_nightly_service_roles` sets the role list; an
-empty list selects controller updates only. The existing
+empty list selects no service update. The existing
 `ops_controller_nightly_services: true` selects all supported services when no
 role list is set. An explicit nonempty role list cannot accompany that option.
 Each selected
@@ -261,31 +241,31 @@ probes remain disabled; the coordinator adds no continuous health traffic.
 
 A changed image uses the existing replacement and reboot verification commands.
 Incomplete operations block the next scheduled run of that role. Use the exact resume command in the result.
-A failed standby controller update is recorded and the run reports failure, but
-the selected service roles still run. An authority conflict or an incomplete
-credential handoff stops the complete run. Historical controller operations
+A failed ops VM update is recorded in the guardian run and stops the dom0 update
+of that box. It does not stop the owner runs. A failed credential check stops
+the guardian run. Historical controller operations
 can still report `provision-ops-vm --resume` with `--verify-reboot`; common
 operations report `platform-update update --role ROLE --resume OPERATION`. After boot, automatic rollback remains prohibited. Private
 nightly logs and the machine-readable result are under
-`/var/lib/klokast/ops-nightly`; retain at most 14 completed run logs. One
-scheduled run holds `run.lock` at a time; another start stops with exit status
-75 and writes no record. A scheduled run sets `current.json` to `running`, then
-to its result. Each stop, including an exception, an exit inside a helper or
+`/var/lib/klokast/ops-nightly`; each run kind keeps the last 10 completed run
+logs. One scheduled run holds `run.lock` at a time. Another owner run stops with
+exit status 75 and writes no record; a guardian run waits up to 2 hours. A
+scheduled run sets its record, `current.json` or `guardian.json`, to `running`,
+then to its result. Each stop, including an exception, an exit inside a helper or
 the SIGTERM of the 12-hour timeout, records `failed` with the cause. Cron keeps
 earlier errors in `cron.log`. `--dry-run-plan` prints its plan and writes no
-record. `ops-controller-nightly --status` reads the latest scheduled run; a
-`running` record without its process is `interrupted`. Cron starts no
-promotion after a failure and installs no provider credentials; it starts only
-the planned switch above.
+record. `ops-controller-nightly --status [--guardian]` reads the latest run of
+that kind; a `running` record without its process is `interrupted`. Cron
+installs no provider credentials.
 
-For a historical controller operation, qualify reboot persistence from its active peer
+For a historical controller operation, qualify reboot persistence from its guardian
 with the command below. Common replacement includes this check before acceptance:
 
 ```sh
 ansible/bin/provision-ops-vm --box BOX --resume OPERATION --verify-reboot
 ```
 
-This explicit test requires the accepted standby, holds the existing installation
+This explicit test requires the accepted controller of the guarded box, holds the existing installation
 lock, and reboots only that controller. It compares the boot ID, machine identity,
 SSH host key, Instance read key, recovery keys when present, and Tailscale identity before and
 after reboot, then runs the normal health checks. The protected replacement
@@ -379,7 +359,7 @@ selected image IDs: `python3 -m unittest discover -s ansible/tests -p
 
 ## Controller network migration
 
-Run on the active controller as `smith`, from the approved public checkout:
+Run on the controller of the box as `smith`, from the approved public checkout:
 
 ```sh
 ansible/bin/converge-ops-controller --box BOX --network-only --dry-run-plan
@@ -391,8 +371,8 @@ ansible/bin/converge-ops-controller --box BOX --network-only --rollback
 
 The [architecture](architecture.md#box-ops) owns the network and authority
 contract. This command changes an existing controller in place. It does not
-build an image, replace its root, rotate identity, or hand off authority.
-Migrate the standby first, then the active controller. Pause the existing
+build an image, replace its root, rotate identity, or change authority.
+Migrate one controller at a time. Pause the existing
 nightly schedule for the migration window. Complete any accepted replacement's
 reboot verification before changing its network. Preserve its accepted disk.
 
@@ -417,19 +397,18 @@ unaccepted controller network; it refuses an accepted revision. Router cleanup
 has exact file preimages and supports resuming publication after interruption.
 No controller credentials are copied to dom0.
 
-Verify each ops VM after a reboot. Check its Tailnet identity, active/standby
-role, disks, private dom0 access, default routes, DNS, uplink firewall and
+Verify each ops VM after a reboot. Check its Tailnet identity, its guard
+status, disks, private dom0 access, default routes, DNS, uplink firewall and
 workload health. A router outage test is a separate explicit exercise; normal
 migration does not stop the router. Restore the nightly schedule after success.
 Controller health compares public source with the invoking approved checkout
 or the operation's frozen commit. It does not fetch GitHub during a health
 check. Optional VPN downloads must not become a controller health dependency.
-Initial controller bootstrap and active-controller image replacement remain
-separate workflows.
+Initial controller bootstrap remains a separate workflow.
 
 ## Shared guest creation without OpenSSH
 
-Run `platform-update provision --box BOX --role ROLE` on the active controller
+Run `platform-update provision --box BOX --role ROLE` on the owner of the box
 for `bak`, `dmz` or `iot`. Image preparation runs on the target box's own controller.
 The [shared image and enrollment contract](architecture.md#shared-guest-image-and-enrollment)
 owns credentials, identity checks and runtime package policy.

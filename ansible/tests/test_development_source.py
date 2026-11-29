@@ -26,23 +26,6 @@ def wrapper(name):
 
 
 class SourceTests(unittest.TestCase):
-    def test_ha_reader_accepts_current_controller_source(self):
-        ha = wrapper('ops-controller-ha')
-        view = {'controllers': {'active': 'boxa', 'standby': 'boxb'},
-                'instance_sha256': 'a' * 64,
-                'implementation': {'commit': 'b' * 40}}
-        status = source.controllers(view)
-        ha.validate_source_status(status, 'boxa-ops')
-        with self.assertRaises(ValueError):
-            ha.validate_source_status(status, 'boxb-ops')
-        for origin in ('instance', 'contacts', '', None):
-            with self.subTest(origin=origin), self.assertRaises(ValueError):
-                ha.validate_source_status(dict(status, source=origin), 'boxa-ops')
-        duplicate = dict(status, controllers={'active': status['controllers']['active'],
-                                              'standby': status['controllers']['active']})
-        with self.assertRaises(ValueError):
-            ha.validate_source_status(duplicate, 'boxa-ops')
-
     def test_implementation_hashes_regular_files_and_link_text_without_following(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -108,17 +91,20 @@ class SourceTests(unittest.TestCase):
             with patch.object(source,'INSTANCE',Path(directory)), patch.object(source,'require_controller'), patch.object(source,'as_controller',side_effect=render):
                 with self.assertRaisesRegex(source.SourceError,'changed during rendering'):source.snapshot()
 
-    def test_active_marker_must_be_a_declared_controller(self):
+    def test_instance_change_after_the_guard_check_is_rejected(self):
+        import authority_fixture
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'klokast-instance.json'
-            path.write_text('{"controllers":["boxb","boxc"]}')
+            path.write_text(json.dumps(authority_fixture.instance(('boxb', 'boxc'), boxes=('boxa', 'boxb', 'boxc'))))
             sha = __import__('hashlib').sha256(path.read_bytes()).hexdigest()
             rendered = json.dumps({'valid': True, 'kind': 'klokast.registry.v1',
                                    'inputs': [{'path': 'klokast-instance.json', 'sha256': sha}]})
+            # The guard read another Instance: boxa and boxb were the controllers.
+            status = authority_fixture.status('boxa', authority_fixture.instance(('boxa', 'boxb'), boxes=('boxa', 'boxb', 'boxc')))
             with patch.object(source, 'INSTANCE', Path(directory)), \
-                    patch.object(source, 'require_controller', return_value={'hostname': 'boxa-ops'}), \
+                    patch.object(source, 'require_controller', return_value=status), \
                     patch.object(source, 'as_controller', return_value=rendered), \
-                    self.assertRaisesRegex(source.SourceError, 'not declared in Instance controllers'):
+                    self.assertRaisesRegex(source.SourceError, 'Instance changed during the authority check'):
                 source.snapshot()
 
     def test_removed_app_cli_is_rejected_before_source_or_execution(self):
@@ -132,48 +118,60 @@ class SourceTests(unittest.TestCase):
             snapshot.assert_not_called()
             run.assert_not_called()
 
-    def test_apply_network_and_guest_commands_keep_instance_suffix(self):
+    def test_apply_network_and_guest_commands_follow_the_owner_and_the_platform_owner(self):
+        import authority_fixture
         apply = wrapper('platform-apply')
-        view = {'instance': {'boxes': {'site-a': {}},
-                            'tailscale': {'tailnet-dns-name': 'actual.ts.net'}}}
+        instance = authority_fixture.instance(('site-a', 'site-b'), tailscale={'tailnet-dns-name': 'actual.ts.net'})
+        owner = authority_fixture.view('site-a', instance)
+        other = authority_fixture.view('site-b', instance)
+        policy = ['/usr/bin/doas', '/usr/local/sbin/platform-maintenance', 'network']
         base = [source.REPO / 'ansible/bin/platform-resources', '--box', 'site-a',
                 '--magicdns-suffix', 'actual.ts.net']
-        self.assertEqual(apply.prepare(SimpleNamespace(operation='network', box='site-a', role=None), view),
-                         [['/usr/bin/doas', '/usr/local/sbin/platform-maintenance', 'network'],
-                          base + ['apply-box-access']])
+        def prepare(view, operation, box=None, role=None):
+            return apply.prepare(SimpleNamespace(operation=operation, box=box, role=role), view)
+        # site-a-ops is the platform owner: it also applies the Tailnet policy.
+        self.assertEqual(prepare(owner, 'network', 'site-a'), [policy, base + ['apply-box-access']])
+        self.assertEqual(prepare(owner, 'network'), [policy])
+        self.assertEqual(prepare(other, 'network', 'site-b'),
+                         [[base[0], '--box', 'site-b', *base[3:], 'apply-box-access']])
+        with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'network')
+        with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'nightly')
+        self.assertIn('ansible/playbooks/67-ops-nightly.yml', prepare(owner, 'nightly')[0])
         for role in (None, 'bak', 'dmz', 'iot'):
             expected = base + (['--shared-guest-role', role] if role else []) + ['apply-shared-guests']
-            self.assertEqual(apply.prepare(SimpleNamespace(operation='guests', box='site-a', role=role), view),
-                             [expected])
-        with self.assertRaisesRegex(source.SourceError,'not declared'):
-            apply.prepare(SimpleNamespace(operation='network',box='foreign',role=None),view)
-        with self.assertRaisesRegex(source.SourceError, 'require one --box'):
-            apply.prepare(SimpleNamespace(operation='guests', box=None, role=None), view)
-        with self.assertRaisesRegex(source.SourceError, 'does not accept --role'):
-            apply.prepare(SimpleNamespace(operation='network', box='site-a', role='bak'), view)
-        with self.assertRaisesRegex(source.SourceError, 'supported operations'):
-            apply.prepare(SimpleNamespace(operation='app', box=None, role=None), view)
+            self.assertEqual(prepare(owner, 'guests', 'site-a', role), [expected])
+        with self.assertRaisesRegex(source.SourceError, 'belongs to site-a-ops'):prepare(other, 'guests', 'site-a')
+        with self.assertRaisesRegex(source.SourceError, 'not declared'):prepare(owner, 'network', 'foreign')
+        with self.assertRaisesRegex(source.SourceError, 'guests require one --box'):prepare(owner, 'guests')
+        with self.assertRaisesRegex(source.SourceError, 'does not accept --role'):prepare(owner, 'network', 'site-a', 'bak')
+        with self.assertRaisesRegex(source.SourceError, 'supported operations'):prepare(owner, 'app')
 
-    def test_single_controller_projection_has_no_fake_standby(self):
-        result=source.controllers({'controllers':{'active':'site-a'},
-            'instance_sha256':'a'*64,'implementation':{'commit':'b'*40}})
-        self.assertEqual(set(result['controllers']),{'active'})
+    def test_controllers_projection_is_the_calculated_authority(self):
+        import authority_fixture
+        view = authority_fixture.view('site-a', authority_fixture.instance(('site-a',), boxes=('site-a',)),
+                                      instance_sha256='a' * 64, implementation={'commit': 'b' * 40})
+        result = source.controllers(view)
+        self.assertEqual((result['schema_version'], result['source']), (2, 'instance'))
+        self.assertEqual(result['controllers']['guardians'], {'site-a': None})
 
-    def test_markers_select_the_active_box_and_the_other_declared_box_is_standby(self):
+    def test_snapshot_returns_the_authority_that_the_guard_calculated(self):
+        import authority_fixture
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'klokast-instance.json'
-            path.write_text('{"controllers":["boxa","boxb"]}')
+            instance = authority_fixture.instance(('boxa', 'boxb'), boxes=('boxa', 'boxb', 'boxc'), platform_owner='boxb')
+            path.write_text(json.dumps(instance))
             sha = __import__('hashlib').sha256(path.read_bytes()).hexdigest()
             rendered = json.dumps({'valid': True, 'kind': 'klokast.registry.v1',
                                    'inputs': [{'path': 'klokast-instance.json', 'sha256': sha}]})
-            for active, standby in (('boxa', 'boxb'), ('boxb', 'boxa')):
-                with self.subTest(active=active), patch.object(source, 'INSTANCE', Path(directory)), \
-                        patch.object(source, 'require_controller', return_value={'hostname': active + '-ops'}), \
+            for local in ('boxa', 'boxb'):
+                with self.subTest(local=local), patch.object(source, 'INSTANCE', Path(directory)), \
+                        patch.object(source, 'require_controller', return_value=authority_fixture.status(local, instance)), \
                         patch.object(source, 'as_controller', return_value=rendered), \
                         patch.object(source, 'implementation', return_value={'commit': 'b' * 40}):
                     view = source.snapshot()
-                self.assertEqual(view['controllers'], {'active': active, 'standby': standby})
-                self.assertEqual(source.controllers(view)['source'], 'marker')
+                self.assertEqual(view['controllers'], authority_fixture.controllers(local, instance))
+                self.assertEqual(source.owned_boxes(view), ['boxa'] if local == 'boxa' else ['boxb', 'boxc'])
+                self.assertEqual(source.controllers(view)['source'], 'instance')
 
 
 class NetworkRecoveryTests(unittest.TestCase):

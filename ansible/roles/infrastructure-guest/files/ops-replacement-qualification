@@ -115,7 +115,7 @@ def qualify(box, image, receipt, boot, public_key, next_image, next_receipt):
     run(['lvcreate', '--yes', '--size', str(m.ROOT_BYTES) + 'B', '--name', m.LEGACY_DISK.name, '--addtag', tag, 'vg0'])
     old_info = m.infra.lv_info(m.LEGACY_DISK)
     disks = [(str(m.LEGACY_DISK), old_info['lv_uuid'], tag)]
-    base = {'box': box, 'active_box': 'qualification-peer', 'public_key': public_key}
+    base = {'box': box, 'public_key': public_key}
     seed = fixture(work, boot, m.LEGACY_DISK, m.IMAGES / image / 'root', dict(base, action='seed', partition='3'))
     cfg = m.XEN / 'ops.cfg'
     identity = str(uuid.uuid4())
@@ -131,7 +131,7 @@ def qualify(box, image, receipt, boot, public_key, next_image, next_receipt):
         value = {'kind': 'klokast.infrastructure-config.v1', 'box': box, 'role': 'ops', 'bridge': 'br-ops',
                  'address': '192.0.2.11/24', 'gateway': '192.0.2.254', 'bootstrap_source': '192.0.2.1',
                  'public_key': public_key, 'agent_uid': 1004, 'agent_gid': 1004,
-                 'active_box': 'qualification-peer', 'accounts': {'smith': [1002, 1002], 'minion': [1003, 1003]},
+                 'guardian': 'qualification-peer', 'accounts': {'smith': [1002, 1002], 'minion': [1003, 1003]},
                  'engine_commit': str(generation) * 40, 'instance_commit': 'a' * 40}
         write(config, value)
         if generation == 2 and selected_image == image:

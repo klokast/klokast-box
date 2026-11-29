@@ -136,18 +136,14 @@ def command(argv, *, timeout=120, log=None):
 
 
 def require_controller():
+    """Require a declared controller as smith. The router playbooks check the owner of each box."""
     if pwd.getpwuid(os.geteuid()).pw_name != 'smith':
-        raise UpdateError('run router update commands on the active controller as smith')
-    status = json.loads(command(['/usr/local/sbin/klokast-controller-guard', '--status', '--json', '--require-active']),
-                        object_pairs_hook=unique_object)
-    local = socket.gethostname().split('.')[0]
-    if (status.get('active') is not True or status.get('configured') is not True or
-            status.get('role') != 'active' or status.get('hostname') != local or
-            not local.endswith('-ops') or local.startswith(('vultr-', 'hetzner-'))):
-        raise UpdateError('router inspection requires the active box controller')
+        raise UpdateError('run router commands as smith on the owner of the box')
     import platform_source
-    platform_source.require_development()
-    return status
+    try:
+        return platform_source.require_controller()
+    except platform_source.SourceError as error:
+        raise UpdateError(str(error)) from None
 
 
 def approved_engine():

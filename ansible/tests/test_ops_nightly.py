@@ -1,4 +1,4 @@
-"""Nightly decisions must wait for complete replacement and reboot evidence."""
+"""Nightly runs: the owner run updates the owned boxes; the guardian run replaces the guarded ops VM."""
 import contextlib
 import copy
 import json
@@ -9,18 +9,34 @@ from unittest.mock import patch
 from test_infrastructure_guest import load, ROOT
 
 
+def view(local='boxa', controllers=('boxa', 'boxb')):
+    """Return an Instance view where each controller owns itself and the next one in order guards it."""
+    ring = sorted(controllers)
+    boxes = sorted(set(ring) | {'boxa', 'boxb'})
+    guardians = {box: (ring[(ring.index(box) + 1) % len(ring)] if len(ring) > 1 else None) if box in ring else ring[0]
+                 for box in boxes}
+    return {'instance': {'controllers': list(ring), 'boxes': {box: {} for box in boxes}, 'airunners': []},
+            'controllers': {'local': local, 'platform_owner': ring[0],
+                            'owners': {box: box if box in ring else ring[0] for box in boxes},
+                            'guardians': guardians, 'guardian_offset_hours': {}}}
+
+
 class NightlyFixture(unittest.TestCase):
     def setUp(self):
         self.m = load('ops_nightly_test', ROOT / 'ansible/bin/ops-controller-nightly')
         self.observed = {'assignment.json': {}, 'replacement.json': None, 'common': True}
+        self.view = view()
         for target, name, kwargs in (
-            (self.m, 'placement', {'return_value': ('active', 'boxa', 'boxb')}),
+            (self.m, 'command', {'return_value': ''}),
+            (self.m, 'peer_locks', {'side_effect': lambda box: contextlib.nullcontext()}),
             (self.m.inputs, 'revision', {'return_value': 'e' * 40}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
             (self.m.replacement, 'records', {'return_value': self.observed}),
-            (self.m.runpy, 'run_path', {'return_value': {'verify_credentials': lambda *args: None}}),
+            # After replacement.authority: self.mock_authority is the nightly Instance view.
+            (self.m, 'authority', {'side_effect': lambda: self.view}),
             (self.m, 'service_run', {'return_value': {'state':'complete','replaced':True}}),
+            (self.m, 'service_runs', {'return_value': [{'state': 'complete'}]}),
             (self.m, 'log_retention', {'return_value': {'local': {'state': 'reachable'}}}),
             (self.m, 'boot_check', {'return_value': {'state': 'complete', 'observed': 2}}),
             (self.m, 'health_check', {'return_value': {'state': 'complete', 'machines': []}}),
@@ -37,14 +53,27 @@ class NightlyFixture(unittest.TestCase):
         return code, state
 
 
-class NightlyTests(NightlyFixture):
-    def test_migrated_controller_uses_the_same_service_coordinator(self):
-        self.assertTrue(self.m.run()['replaced'])
+class GuardianTests(NightlyFixture):
+    def test_the_guardian_replaces_the_ops_vm_of_the_guarded_box_under_its_locks(self):
+        result = self.m.guardian_run(False, False)
+        self.assertEqual(result['state'], 'complete')
+        self.assertEqual([(r['box'], r['ops_update']) for r in result['guarded']], [('boxb', 'replaced')])
         self.mock_service_run.assert_called_once_with('boxb', 'ops', False, {})
+        self.mock_peer_locks.assert_called_once_with('boxb')
+        self.mock_command.assert_called_once_with(['sh', '-s'], stdin=self.m.CREDENTIALS, timeout=120)
+
+    def test_each_controller_of_a_ring_guards_the_previous_one(self):
+        # guardian(box) is the next controller in sorted order, so each controller guards the previous one.
+        for local, guarded in (('boxa', 'boxc'), ('boxb', 'boxa'), ('boxc', 'boxb')):
+            with self.subTest(local=local):
+                self.mock_service_run.reset_mock()
+                self.view = view(local, ('boxa', 'boxb', 'boxc'))
+                self.m.guardian_run(False, False)
+                self.mock_service_run.assert_called_once_with(guarded, 'ops', False, {})
 
     def test_unmigrated_controller_never_schedules_root_data_migration(self):
         self.observed['common'] = False
-        self.assertTrue(self.m.run()['migration_required'])
+        self.assertTrue(self.m.guardian_run(False, False)['guarded'][0]['ops']['migration_required'])
         self.mock_service_run.assert_not_called()
 
     def test_legacy_pending_replacement_or_reboot_requires_exact_resume(self):
@@ -52,32 +81,97 @@ class NightlyTests(NightlyFixture):
         for state in ({'stage':'booted'}, {'stage':'accepted','reboot_verification':{'status':'required'}},
                       {'stage':'accepted','reboot_verification':{'status':'pending'}}):
             self.observed['replacement.json'] = dict(state,operation_id='a'*24)
-            with self.assertRaisesRegex(RuntimeError, '--resume '+'a'*24): self.m.run()
+            with contextlib.redirect_stderr(None):
+                result = self.m.guardian_run(False, False)
+            self.assertEqual(result['state'], 'failed')
+            self.assertIn('--resume '+'a'*24, result['error'])
         self.mock_service_run.assert_not_called()
 
-    def test_standby_invocation_skips_without_sources_or_jobs(self):
-        self.mock_placement.return_value = ('standby', 'boxa', 'boxb')
-        self.assertEqual(self.m.run()['state'], 'skipped')
-        self.mock_revision.assert_not_called(); self.mock_service_run.assert_not_called()
+    def test_a_controller_that_guards_no_box_skips(self):
+        self.view = view('boxa', ('boxa',))
+        # One controller has no guardian, and here no box without a controller.
+        del self.view['instance']['boxes']['boxb']
+        for key in ('owners', 'guardians'): del self.view['controllers'][key]['boxb']
+        self.assertEqual(self.m.guardian_run(False, False)['state'], 'skipped')
+        self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
 
-    def test_incomplete_credential_handoff_blocks_all_work(self):
-        def fail(*args): raise RuntimeError('handoff incomplete')
-        self.mock_run_path.return_value = {'verify_credentials': fail}
-        with self.assertRaisesRegex(RuntimeError, 'handoff incomplete'): self.m.run()
+    def test_a_credential_failure_blocks_the_replacement(self):
+        self.mock_command.side_effect = RuntimeError('nightly command failed: sh')
+        with contextlib.redirect_stderr(None):
+            result = self.m.guardian_run(False, False)
+        self.assertEqual(result['state'], 'failed')
         self.mock_service_run.assert_not_called()
 
-    def test_failed_standby_update_reports_failure_and_permits_service_roles(self):
+    def test_a_plan_takes_no_peer_lock(self):
+        self.m.guardian_run(False, True)
+        self.mock_service_run.assert_called_once_with('boxb', 'ops', True, {})
+        self.mock_peer_locks.assert_not_called()
+
+    def test_the_dom0_update_follows_the_ops_vm_inside_the_peer_locks(self):
+        import dom0_updates
+        order = []
+        @contextlib.contextmanager
+        def locks(box):
+            order.append('lock ' + box); yield; order.append('unlock ' + box)
+        self.mock_peer_locks.side_effect = locks
+        self.mock_service_run.side_effect = lambda *args: order.append('ops') or {'state': 'complete', 'replaced': False}
+        def execute(box, **kwargs):
+            order.append('dom0 status' if kwargs.get('status') else 'dom0')
+            return {} if kwargs.get('status') else {'state': 'complete', 'box': box}
+        with patch.object(dom0_updates, 'execute', side_effect=execute):
+            result = self.m.guardian_run(True, False)
+        self.assertEqual(order, ['dom0 status', 'lock boxb', 'ops', 'dom0', 'unlock boxb'])
+        self.assertEqual((result['guarded'][0]['ops_update'], result['guarded'][0]['dom0']['state']), ('unchanged', 'complete'))
+
+    def test_a_failed_ops_update_stops_the_dom0_update_of_that_box(self):
+        import dom0_updates
         self.mock_service_run.side_effect = RuntimeError('incomplete VM operation; resume with: X')
-        result = self.m.run()
-        self.assertEqual((result['state'], result['standby']), ('failed', 'boxb'))
+        with patch.object(dom0_updates, 'execute', return_value={}) as execute, contextlib.redirect_stderr(None):
+            result = self.m.guardian_run(True, False)
+        execute.assert_called_once_with('boxb', status=True)
+        self.assertEqual(result['state'], 'failed')
         self.assertIn('resume with: X', result['error'])
-        with tempfile.TemporaryDirectory() as state, patch.object(self.m, 'STATE', Path(state)), \
-                patch.object(self.m, 'service_runs', return_value=[{'state':'complete'}]) as services, \
-                contextlib.redirect_stdout(None):
-            self.assertEqual(self.m.main(['--service-role', 'dmz']), 1)
-            services.assert_called_once_with(False, roles=['dmz'])
-            saved = json.loads((Path(state) / 'current.json').read_text())
-        self.assertEqual((saved['state'], saved['services']), ('failed', [{'state':'complete'}]))
+
+    def test_the_guardian_run_waits_for_the_local_run_and_keeps_its_own_record(self):
+        with patch.object(self.m, 'run_lock', wraps=self.m.run_lock) as lock:
+            code, state = self.scheduled('--guardian')
+        lock.assert_called_once_with(self.m.LOCAL_LOCK_SECONDS)
+        saved = json.loads((state / 'guardian.json').read_text())
+        self.assertEqual((code, saved['kind'], saved['state']), (0, 'guardian', 'complete'))
+        self.assertFalse((state / 'current.json').exists())
+        self.mock_boot_check.assert_not_called(); self.mock_health_check.assert_not_called()
+        self.assertTrue(all(p.name.endswith('-guardian.log') for p in state.glob('20*.log')))
+
+    def test_the_dom0_and_the_services_belong_to_one_run_kind(self):
+        for argv in (['--dom0'], ['--guardian', '--services'], ['--guardian', '--service-role', 'dmz']):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(None), self.assertRaises(SystemExit):
+                self.m.main(argv)
+
+
+class OwnerTests(NightlyFixture):
+    def test_the_owner_run_updates_the_services_of_the_owned_boxes_only(self):
+        self.view = view('boxa', ('boxa', 'boxb', 'boxc'))
+        code, state = self.scheduled('--service-role', 'dmz')
+        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['dmz'])
+        self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
+        saved = json.loads((state / 'current.json').read_text())
+        self.assertEqual((code, saved['kind'], saved['state'], saved['boxes']), (0, 'owner', 'complete', ['boxa']))
+
+    def test_the_platform_owner_guards_the_dom0_of_a_box_without_a_controller(self):
+        import dom0_updates
+        self.view = view('boxa', ('boxa',))
+        with patch.object(dom0_updates, 'execute', return_value={'state': 'complete'}):
+            result = self.m.guardian_run(True, False)
+        self.assertEqual([(r['box'], r['state'], 'ops' in r) for r in result['guarded']], [('boxb', 'complete', False)])
+        self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
+
+    def test_the_platform_owner_also_owns_the_boxes_without_a_controller(self):
+        value = view('boxa', ('boxa',))
+        value['instance']['boxes']['boxc'] = {}
+        value['controllers']['owners']['boxc'] = 'boxa'
+        self.view = value
+        self.assertEqual(self.m.owner_run(type('Args', (), {'services': False, 'service_role': None}), True)['boxes'],
+                         ['boxa', 'boxb', 'boxc'])
 
     def test_dry_run_and_busy_run_never_replace_the_scheduled_record(self):
         code, state = self.scheduled('--dry-run-plan')
@@ -97,7 +191,7 @@ class NightlyTests(NightlyFixture):
                               (term, 'stopped: terminated by signal SIGTERM; inspect the run log'),
                               (bug, 'TypeError: unexpected record')):
             with self.subTest(error=error):
-                self.mock_placement.side_effect = action
+                self.mock_authority.side_effect = action
                 code, state = self.scheduled()
                 saved = json.loads((state / 'current.json').read_text())
                 self.assertEqual((code, saved['state'], saved['error']), (1, 'failed', error))
@@ -109,161 +203,42 @@ class NightlyTests(NightlyFixture):
             self.assertEqual(self.m.status(), {'state': 'none'})
             self.m.inputs.save(Path(directory) / 'current.json', {'state': 'running', 'pid': 2**22 + 7, 'log': 'x'})
             self.assertEqual(self.m.status()['state'], 'interrupted')
-
-    def test_controller_uses_common_dry_plan(self):
-        self.m.run(True)
-        self.mock_service_run.assert_called_once_with('boxb', 'ops', True, {})
+            self.assertEqual(self.m.status('guardian'), {'state': 'none'})
 
 
-class AlternationTests(NightlyFixture):
-    """The controller that the previous run updated becomes active before the update."""
+class PeerLockTests(unittest.TestCase):
     def setUp(self):
-        super().setUp()
-        self.previous = {'state': 'complete', 'standby_update': 'replaced', 'active': 'boxa', 'standby': 'boxb',
-                         'started': '2026-11-14T03:00:00Z'}
-        self.marker = {'role': 'active', 'box': 'boxa', 'updated_at': '2026-11-13T03:10:00Z'}
-        self.standby = {'pending': [], 'installed': {'image': 'f' * 24}}
-        self.services = type('Services', (), {'step': lambda box, role, action: self.standby})
-        for target, name, kwargs in (
-                (self.m.replacement, 'command', {'side_effect': lambda argv, **kw: json.dumps(self.marker)}),
-                (self.m, 'switch_first', {'return_value': {'state': 'switched', 'active': 'boxb', 'standby': 'boxa',
-                                                           'switch': 'c' * 24}})):
-            mock = patch.object(target, name, **kwargs); value = mock.start(); self.addCleanup(mock.stop)
-            setattr(self, 'mock_' + name, value)
-        mock = patch.dict('sys.modules', vm_service_updates=self.services); mock.start(); self.addCleanup(mock.stop)
+        self.m = load('ops_nightly_lock_test', ROOT / 'ansible/bin/ops-controller-nightly')
 
-    def test_passed_standby_update_switches_first_and_runs_no_update(self):
-        result = self.m.run(False, self.previous, None, ('--service-role', 'dmz'))
-        self.assertEqual((result['state'], result['active']), ('switched', 'boxb'))
-        self.mock_switch_first.assert_called_once_with('boxa', 'boxb', ('--service-role', 'dmz'))
-        self.mock_service_run.assert_not_called()
+    def test_the_lock_script_holds_both_locks_until_the_connection_ends(self):
+        import fcntl, os, subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [str(Path(directory) / name) for name in ('run.lock', 'operation.lock')]
+            process = subprocess.Popen(['sh', '-s', '--', '5', *paths], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True)
+            process.stdin.write(self.m.PEER_LOCK_SCRIPT); process.stdin.flush()
+            self.assertEqual(process.stdout.readline().strip(), 'locked')
+            for path in paths:
+                descriptor = os.open(path, os.O_RDWR)
+                with self.assertRaises(BlockingIOError): fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.close(descriptor)
+            process.stdin.close(); process.wait(timeout=10)
+            for path in paths:
+                descriptor = os.open(path, os.O_RDWR)
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB); os.close(descriptor)
+            process.stdout.close(); process.stderr.close()
 
-    def test_verified_dom0_replacement_also_permits_the_next_night_switch(self):
-        previous = dict(self.previous, standby_update='unchanged',
-                        dom0={'state': 'complete', 'replaced': True})
-        self.assertEqual(self.m.run(False, previous)['state'], 'switched')
-        self.mock_service_run.assert_not_called()
+    def test_a_busy_peer_stops_the_wait_with_its_cause(self):
+        import fcntl, os, subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'run.lock')
+            descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(descriptor, fcntl.LOCK_EX)
+            result = subprocess.run(['sh', '-s', '--', '0', path], input=self.m.PEER_LOCK_SCRIPT, text=True,
+                                    capture_output=True, timeout=30)
+            os.close(descriptor)
+        self.assertEqual(result.returncode, 75)
+        self.assertIn('another operation still holds ' + path, result.stderr)
 
-    def test_dom0_selection_survives_controller_handoff(self):
-        from types import SimpleNamespace
-        args = SimpleNamespace(services=False, service_role=['dmz'], dom0=True)
-        self.assertEqual(self.m.forwarded(args), ['--service-role', 'dmz', '--dom0'])
-
-    def test_switch_is_not_due_without_fresh_complete_evidence(self):
-        for change, reason in (({'standby_update': 'failed'}, 'no new standby root (standby update: failed)'),
-                               ({'standby_update': 'unchanged'}, 'no new standby root (standby update: unchanged)'),
-                               ({'state': 'none', 'standby_update': None}, 'no new standby root'),
-                               ({'standby': 'boxc'}, 'another controller pair'),
-                               ({'started': '2026-11-13T03:00:00Z'}, 'authority changed')):
-            with self.subTest(change=change):
-                result = self.m.run(False, dict(self.previous, **change))
-                self.assertEqual(result['alternation']['state'], 'not due')
-                self.assertIn(reason, result['alternation']['reason'])
-                self.assertEqual(result['standby_update'], 'replaced')
-        def unavailable(box, role, action): raise RuntimeError('service step failed: status')
-        with patch.object(self.services, 'step', unavailable):
-            self.assertIn('unavailable: service step failed', self.m.run(False, self.previous)['alternation']['reason'])
-        self.standby['pending'] = [{'operation_id': 'd' * 24}]
-        self.assertIn('unfinished', self.m.run(False, self.previous)['alternation']['reason'])
-        self.mock_switch_first.assert_not_called()
-
-    def test_run_after_a_switch_and_dry_run_never_switch(self):
-        self.assertNotIn('alternation', self.m.run(False, self.previous, 'c' * 24))
-        self.assertEqual(self.m.run(False, self.previous, 'c' * 24)['after_switch'], 'c' * 24)
-        self.assertEqual(self.m.run(True, self.previous)['alternation']['state'], 'due')
-        self.mock_switch_first.assert_not_called()
-
-    def test_abandoned_switch_keeps_the_active_controller_updating(self):
-        self.mock_switch_first.return_value = {'state': 'abandoned', 'operation': 'c' * 24, 'error': 'checkout behind'}
-        result = self.m.run(False, self.previous)
-        self.assertEqual((result['standby'], result['alternation']['state']), ('boxb', 'abandoned'))
-        self.mock_service_run.assert_called_once_with('boxb', 'ops', False, {})
-
-    def test_only_a_new_standby_image_permits_tomorrows_switch(self):
-        self.mock_service_run.return_value = {'state': 'complete', 'replaced': False}
-        self.assertEqual(self.m.run(False, self.previous, 'c' * 24)['standby_update'], 'unchanged')
-        self.mock_service_run.side_effect = RuntimeError('probe failed')
-        self.assertEqual(self.m.run(False, self.previous, 'c' * 24)['standby_update'], 'failed')
-        self.mock_service_run.side_effect = None
-        self.mock_service_run.return_value = {'state': 'skipped', 'reason': 'explicit retained data migration required'}
-        self.assertEqual(self.m.run(False, self.previous, 'c' * 24)['standby_update'], 'skipped')
-
-    def test_scheduled_run_reads_its_previous_record_and_switched_run_skips_services(self):
-        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
-        state = Path(directory.name); self.m.inputs.save(state / 'current.json', self.previous)
-        with patch.object(self.m, 'STATE', state), patch.object(self.m, 'service_runs') as services, \
-                contextlib.redirect_stdout(None):
-            self.assertEqual(self.m.main(['--services']), 0)
-        services.assert_not_called()
-        self.mock_switch_first.assert_called_once_with('boxa', 'boxb', ['--services'])
-        self.assertEqual(json.loads((state / 'current.json').read_text())['state'], 'switched')
-
-    def test_after_switch_run_waits_for_the_local_cron_run_and_records_the_switch(self):
-        with patch.object(self.m, 'run_lock', return_value=None) as lock:
-            code, state = self.scheduled('--after-switch', 'c' * 24)
-        self.assertEqual(code, 75); lock.assert_called_once_with(600)
-        code, state = self.scheduled('--after-switch', 'c' * 24)
-        saved = json.loads((state / 'current.json').read_text())
-        self.assertEqual((code, saved['after_switch'], saved['standby_update']), (0, 'c' * 24, 'replaced'))
-        self.mock_switch_first.assert_not_called()
-        import io
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as error:
-            self.m.main(['--after-switch', 'not-an-operation'])
-        self.assertIn('--after-switch needs one switch operation ID', error.getvalue())
-
-    def test_failed_service_roles_keep_the_standby_evidence(self):
-        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
-        state = Path(directory.name)
-        with patch.object(self.m, 'STATE', state), patch.object(self.m, 'service_runs', side_effect=RuntimeError('dmz')), \
-                contextlib.redirect_stdout(None):
-            self.assertEqual(self.m.main(['--service-role', 'dmz', '--after-switch', 'c' * 24]), 1)
-        saved = json.loads((state / 'current.json').read_text())
-        self.assertEqual((saved['state'], saved['standby_update']), ('failed', 'replaced'))
-
-
-class SwitchFirstTests(unittest.TestCase):
-    def setUp(self):
-        self.m = load('ops_nightly_switch_test', ROOT / 'ansible/bin/ops-controller-nightly')
-        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        for target, name, value in ((self.m.controller_switch, 'ROOT', self.root),
-                                    (self.m.secrets, 'token_hex', lambda size: 'c' * 24)):
-            mock = patch.object(target, name, value); mock.start(); self.addCleanup(mock.stop)
-
-    def switch(self, phase=None):
-        def switchover(argv, **kwargs):
-            self.assertEqual([str(v) for v in argv[1:]], ['switchover', '--old-active', 'boxa', '--new-active', 'boxb',
-                                                          '--operation-id', 'c' * 24])
-            if phase is None: return ''
-            if phase != 'absent':
-                (self.root / ('c' * 24 + '.json')).write_text(json.dumps({'phase': phase, 'error': 'cause'}))
-            raise RuntimeError('nightly command failed: ops-controller-ha')
-        return patch.object(self.m, 'command', side_effect=switchover)
-
-    def test_complete_switch_starts_the_new_active_run_with_the_same_selection(self):
-        with self.switch(), patch.object(self.m.replacement, 'command', return_value='') as remote, \
-                contextlib.redirect_stdout(None):
-            result = self.m.switch_first('boxa', 'boxb', ['--service-role', 'dmz'])
-        self.assertEqual((result['state'], result['active'], result['standby']), ('switched', 'boxb', 'boxa'))
-        self.assertEqual(remote.call_args.args[0], ['tailscale', 'ssh', 'smith@boxb-ops', 'sh', '-s', '--',
-                                                    '--service-role', 'dmz', '--after-switch', 'c' * 24])
-        self.assertIn('start_new_session=True', remote.call_args.kwargs['stdin'])
-
-    def test_abandoned_or_unstarted_switch_keeps_the_old_active(self):
-        for phase in ('abandoned', 'absent'):
-            with self.subTest(phase=phase), self.switch(phase), patch.object(self.m.replacement, 'command') as remote, \
-                    contextlib.redirect_stdout(None), contextlib.redirect_stderr(None):
-                self.assertEqual(self.m.switch_first('boxa', 'boxb', [])['state'], 'abandoned')
-            remote.assert_not_called()
-
-    def test_partial_switch_or_missing_handoff_stops_with_the_exact_command(self):
-        with self.switch('demoted'), contextlib.redirect_stdout(None), \
-                self.assertRaisesRegex(RuntimeError, 'phase demoted; resume it on boxa-ops with: .*--resume ' + 'c' * 24):
-            self.m.switch_first('boxa', 'boxb', [])
-        failure = self.m.subprocess.CalledProcessError(255, 'tailscale')
-        with self.switch(), patch.object(self.m.replacement, 'command', side_effect=failure), contextlib.redirect_stdout(None), \
-                self.assertRaisesRegex(RuntimeError, 'made boxb-ops active.*ops-controller-nightly --services'):
-            self.m.switch_first('boxa', 'boxb', ['--services'])
 
 class DurableRebootTests(unittest.TestCase):
     def setUp(self):
@@ -271,7 +246,7 @@ class DurableRebootTests(unittest.TestCase):
         self.f = fixtures.ReplacementTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
         self.f.replace(); self.f.accept()
         self.evidence = self.f.root / 'reboot.json'
-        self.before = {'guard': {'box': 'boxa', 'role': 'standby', 'active_box': 'boxb'},
+        self.before = {'guard': {'box': 'boxa', 'configured': True, 'guardians': {'boxa': 'boxb'}},
                        'identity': {'tailscale': 'one'}, 'boot_id': 'first'}
         self.evidence.write_text(json.dumps(self.before))
 
@@ -394,7 +369,7 @@ class NightlyBootCheckTests(NightlyFixture):
     def test_the_check_runs_before_the_updates(self):
         order = []
         self.mock_boot_check.side_effect = lambda: order.append('boots') or {'state': 'complete'}
-        self.mock_placement.side_effect = lambda: order.append('update') or ('standby', 'boxa', 'boxb')
+        self.mock_authority.side_effect = lambda: order.append('update') or self.view
         code, state = self.scheduled()
         self.assertEqual((code, order[:2]), (0, ['boots', 'update']))
 
@@ -413,13 +388,13 @@ class NightlyBootCheckTests(NightlyFixture):
 class NightlyHealthTests(NightlyFixture):
     def test_the_checks_run_after_the_updates_and_before_retention(self):
         order = []
-        self.mock_placement.side_effect = lambda: order.append('update') or ('standby', 'boxa', 'boxb')
-        self.mock_relay_check.side_effect = lambda: order.append('relays') or {'state': 'skipped', 'reason': 'standby'}
-        self.mock_health_check.side_effect = lambda: order.append('health') or {'state': 'skipped', 'reason': 'standby'}
+        self.mock_authority.side_effect = lambda: order.append('update') or self.view
+        self.mock_relay_check.side_effect = lambda: order.append('relays') or {'state': 'complete', 'gateways': []}
+        self.mock_health_check.side_effect = lambda: order.append('health') or {'state': 'complete', 'machines': []}
         self.mock_log_retention.side_effect = lambda: order.append('logs') or {}
         code, state = self.scheduled()
         saved = json.loads((state / 'current.json').read_text())
-        self.assertEqual((code, order, saved['health']), (0, ['update', 'relays', 'health', 'logs'], {'state': 'skipped', 'reason': 'standby'}))
+        self.assertEqual((code, order, saved['health']), (0, ['update', 'relays', 'health', 'logs'], {'state': 'complete', 'machines': []}))
 
     def test_a_failed_check_keeps_the_update_result_and_also_runs_after_a_failed_update(self):
         self.mock_health_check.side_effect = RuntimeError('no answer')
@@ -427,7 +402,7 @@ class NightlyHealthTests(NightlyFixture):
         saved = json.loads((state / 'current.json').read_text())
         self.assertEqual((code, saved['health']), (0, {'state': 'failed', 'error': 'RuntimeError: no answer'}))
         self.mock_health_check.side_effect = None
-        self.mock_placement.side_effect = RuntimeError('update failed')
+        self.mock_authority.side_effect = RuntimeError('update failed')
         code, state = self.scheduled()
         self.assertEqual((code, json.loads((state / 'current.json').read_text())['health']['state']), (1, 'complete'))
 
@@ -440,31 +415,28 @@ class NightlyRelayCheckTests(unittest.TestCase):
     def setUp(self):
         self.m = load('ops_nightly_relay_test', ROOT / 'ansible/bin/ops-controller-nightly')
 
-    def test_each_declared_gateway_is_checked_once_and_a_failure_is_recorded(self):
-        boxes = {'boxa': {'vpn-egress': {'clients': ['boxa-ops']}}, 'boxb': {}, 'boxc': {'vpn-egress': {'clients': []}}}
+    def test_each_gateway_of_the_owned_boxes_is_checked_once_and_a_failure_is_recorded(self):
+        boxes = {'boxa': {'vpn-egress': {'clients': ['boxa-ops']}}, 'boxb': {'vpn-egress': {'clients': []}},
+                 'boxc': {'vpn-egress': {'clients': []}}}
+        snapshot = {'instance': {'boxes': boxes},
+                    'controllers': {'local': 'boxa', 'owners': {'boxa': 'boxa', 'boxb': 'boxb', 'boxc': 'boxa'}}}
         calls = []
         def command(argv, **kwargs):
             calls.append([str(v) for v in argv])
             if argv[-1] == 'boxc': raise RuntimeError('nightly command failed')
             return ''
-        with patch.object(self.m.subprocess, 'run', return_value=self.m.subprocess.CompletedProcess([], 0)), \
-                patch.object(self.m.platform_source, 'snapshot', return_value={'instance': {'boxes': boxes}}), \
+        with patch.object(self.m.platform_source, 'snapshot', return_value=snapshot), \
                 patch.object(self.m, 'command', side_effect=command):
             result = self.m.relay_check()
+        # boxb belongs to boxb-ops, which checks its own gateway.
         self.assertEqual([c[1:] for c in calls], [['check', '--box', 'boxa'], ['check', '--box', 'boxc']])
         self.assertTrue(all(c[0].endswith('ansible/bin/platform-vpn-egress') for c in calls))
         self.assertEqual([(r['box'], r['state']) for r in result['gateways']], [('boxa', 'complete'), ('boxc', 'failed')])
 
-    def test_a_standby_checks_no_gateway(self):
-        with patch.object(self.m.subprocess, 'run', return_value=self.m.subprocess.CompletedProcess([], 3)), \
-                patch.object(self.m, 'command') as command:
-            self.assertEqual(self.m.relay_check(), {'state': 'skipped', 'reason': 'standby'})
-        command.assert_not_called()
-
 
 class NightlyLogRetentionTests(NightlyFixture):
     def test_retention_runs_also_after_a_failed_update(self):
-        self.mock_placement.side_effect = RuntimeError('update failed')
+        self.mock_authority.side_effect = RuntimeError('update failed')
         code, state = self.scheduled()
         saved = json.loads((state / 'current.json').read_text())
         self.assertEqual((code, saved['state'], saved['logs']), (1, 'failed', {'local': {'state': 'reachable'}}))
@@ -478,20 +450,23 @@ class NightlyLogRetentionTests(NightlyFixture):
 
     def test_an_exit_skips_retention(self):
         def die(*args): raise SystemExit(1)
-        self.mock_placement.side_effect = die
+        self.mock_authority.side_effect = die
         code, state = self.scheduled()
         self.assertEqual(code, 1)
         self.mock_log_retention.assert_not_called()
 
-    def test_only_the_last_runs_of_the_policy_stay(self):
+    def test_only_the_last_runs_of_each_kind_stay(self):
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         state = Path(directory.name)
         for day in range(1, 13):
-            (state / ('202611%02dT000000.000000Z.log' % day)).write_text('old')
-            (state / ('202611%02dT000000.000000Z.json' % day)).write_text('{}')
+            for suffix in ('Z', 'Z-guardian'):
+                (state / ('202611%02dT000000.000000%s.log' % (day, suffix))).write_text('old')
+                (state / ('202611%02dT000000.000000%s.json' % (day, suffix))).write_text('{}')
         with patch.object(self.m, 'STATE', state), contextlib.redirect_stdout(None), contextlib.redirect_stderr(None):
             self.m.main([])
-        self.assertEqual(len(list(state.glob('20*.log'))), self.m.log_retention_policy.RUNS)
+        self.assertEqual(len(list(state.glob('20*Z.log'))), self.m.log_retention_policy.RUNS)
+        # The owner run keeps the guardian records; the next guardian run trims them.
+        self.assertEqual(len(list(state.glob('20*-guardian.log'))), 12)
 
 
 if __name__ == '__main__': unittest.main()

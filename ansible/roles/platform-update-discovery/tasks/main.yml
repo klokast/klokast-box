@@ -1,11 +1,11 @@
 ---
-- name: Verify explicit active-controller role before installing discovery
+- name: Verify explicit controller role before installing discovery
   ansible.builtin.command:
     argv:
       - /usr/local/sbin/klokast-controller-guard
       - --status
       - --json
-      - --require-active
+      - --require-controller
   register: platform_update_controller
   changed_when: false
 
@@ -13,7 +13,7 @@
   ansible.builtin.assert:
     that:
       - (platform_update_controller.stdout | from_json).configured | bool
-      - (platform_update_controller.stdout | from_json).active | bool
+      - (platform_update_controller.stdout | from_json).configured | bool
 
 - name: Reserve the update state parent for root-owned execution records
   ansible.builtin.file:

@@ -195,16 +195,16 @@ def record_baseline(peer, address):
 
 def require_controller():
     if getpass.getuser() != "smith":
-        raise CheckError("run as smith on the active controller")
+        raise CheckError("run as smith on a declared controller")
     result = subprocess.run(
-        [GUARD, "--status", "--json", "--require-active"],
+        [GUARD, "--status", "--json", "--require-controller"],
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
     )
     if result.returncode != 0:
-        raise CheckError("this is not the active controller")
+        raise CheckError("this is not a declared controller")
     return json.loads(result.stdout)["box"]
 
 

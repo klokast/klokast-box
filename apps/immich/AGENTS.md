@@ -64,7 +64,7 @@ Do not use unpinned `latest`, `release`, or `v2` tags for deployment.
 
 ## Automation Entry Point
 
-Use `apps/immich/bin/immichctl` on the active development controller. Declare
+Use `apps/immich/bin/immichctl` on the development controller that owns the active-master box. Declare
 Immich present and its placement in Instance before installation. Pass box names,
 not VM hostnames:
 

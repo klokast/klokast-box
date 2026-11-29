@@ -57,7 +57,7 @@ class FreeboxCredentialInstallerTest(unittest.TestCase):
             patch.object(self.installer, "load_broker", return_value=self.broker),
             patch.object(self.broker, "CREDENTIAL", credential),
             patch.object(self.broker, "PENDING_CREDENTIAL", pending),
-            patch.object(self.broker, "require_root_active"),
+            patch.object(self.broker, "require_root_controller"),
             patch.object(self.broker, "Transport", return_value=object()),
             patch.object(self.broker, "discover", return_value=self.discovery),
             patch.object(self.broker, "ensure_root_dir"),

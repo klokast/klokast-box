@@ -42,20 +42,22 @@ def selection(box, image):
 
 
 def authority(box, *, retirement=False):
+    """Require the guardian of BOX, which replaces BOX-ops; see doc/architecture.md#controller.
+
+    Retirement of old controller generations needs the same guardian authority.
+    """
     import platform_source
-    platform_source.require_controller()
-    source = json.loads(command(['/usr/local/sbin/platform-source', 'controllers']))
-    pair = source['controllers']
-    local = socket.gethostname().split('.')[0]
-    if (pwd.getpwuid(os.geteuid()).pw_name != 'smith' or
-            pair['active']['hostname'] != local or (not retirement and (pair.get('standby', {}).get('box') != box or local == box + '-ops')) or
-            (retirement and box not in {v['box'] for v in pair.values() if isinstance(v, dict)})):
-        raise RuntimeError('replace only the standby controller from its active peer as smith; hand off authority first')
-    return pair['active']['box']
+    if pwd.getpwuid(os.geteuid()).pw_name != 'smith':
+        raise RuntimeError('replace a controller as smith')
+    view = platform_source.snapshot()
+    try:
+        return platform_source.require_guardian(view, box)
+    except platform_source.SourceError as error:
+        raise RuntimeError(str(error)) from None
 
 
 def records(box):
-    """Read bounded protected records through the active controller inventory."""
+    """Read bounded protected records through the controller inventory."""
     script = "python3 -c 'import json,pathlib; b=pathlib.Path(\"/mnt/dom0_data/klokast-infrastructure/ops\"); print(json.dumps(dict({n: json.loads((b/n).read_text()) if (b/n).exists() else None for n in (\"assignment.json\",\"replacement.json\")}, common=(b.parent.parent/\"klokast-vm-updates/active/ops.json\").exists())))'"
     with tempfile.TemporaryDirectory(prefix='ops-records-') as temporary:
         command(['ansible', '-i', REPO / 'ansible/execution-inventory/hosts', box + '-dom0',
@@ -69,10 +71,10 @@ def execute(args, *, lock_held=False):
     import platform_resource_runtime as runtime
     import platform_resource_model as model
     with (contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock()):
-        active = authority(args.box, retirement=args.action == 'retire')
+        guardian = authority(args.box, retirement=args.action == 'retire')
         if records(args.box).get('common'):
             raise RuntimeError('common lifecycle owns this controller; use platform-update update --box '+args.box+' --role ops')
-        variables = {'ops_replace_box': args.box, 'ops_replace_active_box': active,
+        variables = {'ops_replace_box': args.box, 'ops_replace_guardian_box': guardian,
                      'ops_replace_dry_run': args.dry_run_plan, 'ops_replace_action': args.action, 'ops_replace_image': args.image or '',
                      'ops_replace_verify_reboot': args.verify_reboot,
                      'ops_replace_operation': args.resume or args.rollback or '',
@@ -105,7 +107,7 @@ print(json.dumps({'accounts':{n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] 
                 'kind': 'klokast.infrastructure-config.v1', 'box': args.box, 'role': 'ops',
                 'bridge': topology['bridge'], 'address': topology['vm_ipv4_address'] + '/' + str(topology['router_ipv4_prefix']),
                 'gateway': topology['router_ipv4_address'], 'bootstrap_dns': model.bootstrap_dns(box_config), 'bootstrap_source': topology['dom0_ipv4_address'],
-                'agent_uid': 1004, 'agent_gid': 1004, 'active_box': active, 'accounts': accounts['accounts'], 'identity_before': accounts['identity'],
+                'agent_uid': 1004, 'agent_gid': 1004, 'guardian': guardian, 'accounts': accounts['accounts'], 'identity_before': accounts['identity'],
                 'engine_commit': command(['git', 'rev-parse', 'HEAD']).strip(),
                 'instance_commit': command(['git', '-C', Path.home() / 'private/klokast/instance', 'rev-parse', 'HEAD']).strip()}
             if variables['ops_replace_configuration']['engine_commit'] != view['implementation']['commit']:
@@ -124,7 +126,7 @@ print(json.dumps({'accounts':{n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] 
                     raise RuntimeError('unfinished replacement requires --resume ' + pending['operation_id'])
                 work, frozen = inputs.recover(pending)
                 frozen.update({key: variables[key] for key in ('ops_replace_action', 'ops_replace_operation',
-                               'ops_replace_active_box', 'ops_replace_verify_reboot')})
+                               'ops_replace_guardian_box', 'ops_replace_verify_reboot')})
                 frozen['ops_replace_inputs_sha256'] = pending['inputs_sha256']
                 variables = frozen
                 execution_repo, inventory = work / 'public', work / 'inventory/hosts.json'
@@ -204,7 +206,7 @@ def main(argv=None):
     parser.add_argument('--image')
     parser.add_argument('--next-image', help='second qualified image for isolated replacement qualification')
     parser.add_argument('--verify-reboot', action='store_true',
-                        help='with --resume, reboot an accepted standby and verify its preserved identity')
+                        help='with --resume, reboot an accepted replacement and verify its preserved identity')
     parser.add_argument('--expected-lv-uuid')
     parser.add_argument('--expected-config-sha256')
     parser.add_argument('--dry-run-plan', action='store_true')
@@ -217,7 +219,7 @@ def main(argv=None):
     if args.next_image and not args.qualify_replacement:
         parser.error('--next-image is only valid with isolated replacement qualification')
     if args.verify_reboot and not args.resume:
-        parser.error('--verify-reboot requires --resume of an accepted standby operation')
+        parser.error('--verify-reboot requires --resume of an accepted replacement operation')
     if args.adopt_existing:
         if not args.expected_lv_uuid or not re.fullmatch('[0-9a-f]{64}', args.expected_config_sha256 or ''):
             parser.error('adoption requires --expected-lv-uuid and --expected-config-sha256 from reviewed live inspection')
@@ -229,7 +231,7 @@ def main(argv=None):
                           'next_image': args.next_image,
                           'verify_reboot': args.verify_reboot,
                           'operation': args.resume or args.rollback,
-                          'execution': 'matching local controller as smith' if args.qualify_replacement else 'active peer as smith',
+                          'execution': 'matching local controller as smith' if args.qualify_replacement else 'guardian controller as smith',
                           'image_preparation': 'separate; no build or download during replacement',
                           'record': '/mnt/dom0_data/klokast-infrastructure/ops/replacement.json',
                           'rollback': 'refuse after replacement boot unless newer private state is reconciled',

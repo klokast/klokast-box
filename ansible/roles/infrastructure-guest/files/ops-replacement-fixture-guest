@@ -60,8 +60,9 @@ def main():
                 with (root / filename).open('a') as stream: stream.write(lines)
             write(root / 'etc/fstab', '/dev/xvda3 / ext4 defaults 0 1\n', mode=0o644)
             write(root / 'etc/hostname', request['box'] + '-ops\n', mode=0o644)
+            # A retired authority marker of an old generation; the replacement must not restore it.
             marker = dict(schema_version=1, configured=True, box=request['box'], hostname=request['box'] + '-ops',
-                          role='standby', active_box=request['active_box'])
+                          role='active', active_box=request['box'])
             write(root / 'etc/klokast/controller-ha.json', json.dumps(marker))
             write(root / 'etc/klokast/deployment.json', '{"schema_version":1,"lifecycle":"development"}')
             write(root / 'var/lib/tailscale/tailscaled.state', '{"synthetic-replacement-test":true}')
@@ -95,9 +96,8 @@ def main():
                 raise RuntimeError('Instance read key was changed')
             if (root / 'etc/machine-id').read_text().strip() != '00000000000000000000000000000042':
                 raise RuntimeError('machine identity was changed')
-            marker = json.loads((root / 'etc/klokast/controller-ha.json').read_text())
-            if marker['role'] != 'standby' or marker['active_box'] != request['active_box']:
-                raise RuntimeError('obsolete active authority was restored')
+            if (root / 'etc/klokast/controller-ha.json').exists() or (root / 'etc/klokast/controller-ha.json').is_symlink():
+                raise RuntimeError('the retired controller authority marker was restored')
             if (root / 'etc/klokast/tailscale-policy.env').exists() or (root / 'usr/local/bin/codex').exists():
                 raise RuntimeError('provider credentials or Codex runtime entered the replacement')
             write(path, request['next'] + '\n', 1002, 1002)

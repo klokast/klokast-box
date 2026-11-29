@@ -15,6 +15,10 @@ sys.path.insert(0, str(ROOT / 'ansible/lib'))
 import platform_client as client
 import dom0_updates
 import vm_image_update
+import authority_fixture
+
+# boxb-ops guards boxa and boxa-ops guards boxb: no controller reboots its own box.
+AUTHORITY = authority_fixture.GUARD_MODULE.authority(authority_fixture.instance(('boxa', 'boxb')))
 
 OPERATION = 'a' * 24
 
@@ -23,30 +27,27 @@ class ManualDom0(unittest.TestCase):
     def args(self, **values):
         return argparse.Namespace(**dict(dict(instance='fixture', detach=False, cancel=False), **values))
 
-    def run_update(self, args, box, remote, active):
+    def run_update(self, args, box, remote, authority=AUTHORITY):
         output = io.StringIO()
-        with patch.object(client, 'controller', side_effect=active), \
-                patch.object(client, 'declared_controllers', return_value=['boxa', 'boxb']), \
+        with patch.object(client, 'authority', return_value=authority), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
                 patch.object(client, 'remote', side_effect=remote), contextlib.redirect_stdout(output):
             code = client.dom0_update(args, box)
         return code, output.getvalue()
 
-    def test_switch_then_start_the_job_on_the_verified_peer(self):
+    def test_the_guardian_checks_the_box_and_starts_the_job(self):
         calls = []
         def remote(user, host, argv, **kwargs):
             calls.append((host, argv))
-            if 'switchover' in argv:return {'state': 'complete', 'active': 'boxb'}
             if 'start' in argv:return {'state': 'complete', 'operation': OPERATION, 'request': 'new', 'reason': 'update verified'}
             if 'status' in argv:return {'state': 'complete', 'operation': 'b' * 24}
             return {'state': 'ready'}
-        code, output = self.run_update(self.args(), 'boxa', remote, ['boxa', 'boxb'])
+        code, output = self.run_update(self.args(), 'boxa', remote)
         self.assertEqual(code, 0, output)
+        self.assertEqual([host for host, _argv in calls], ['boxb-ops'] * 3)
         self.assertEqual(calls[0][1][1:], ['status', '--box', 'boxa', '--role', 'dom0'])
         self.assertIn('dom0-preflight', calls[1][1])
-        self.assertIn('switchover', calls[2][1])
-        self.assertEqual(calls[3][0], 'boxb-ops')
-        self.assertEqual(calls[3][1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
+        self.assertEqual(calls[2][1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
         lines = [line[9:] for line in output.splitlines()]
         self.assertEqual(lines[:2], ['Checking that no agent session is open on boxa-air.', 'All checks passed.'])
         self.assertIn('boxb-ops starting the boxa-dom0 update, job ' + OPERATION + '. Ctrl-C or a closed terminal does not stop the job. Resume following it: '
@@ -62,7 +63,7 @@ class ManualDom0(unittest.TestCase):
             if 'status' in argv:return {'state': 'failed', 'operation': 'b' * 24}
             return {'state': 'ready'}
         output = io.StringIO()
-        with patch.object(client, 'controller', return_value='boxb'), \
+        with patch.object(client, 'authority', return_value=AUTHORITY), \
                 patch.object(client, 'declared_boxes', return_value=['boxa', 'boxb']), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
                 patch.object(client, 'remote', side_effect=remote), contextlib.redirect_stdout(output):
@@ -83,31 +84,28 @@ class ManualDom0(unittest.TestCase):
         self.assertIn('kk reboot accepts only a BOX-dom0 target', error.getvalue())
         remote.assert_not_called()
 
-    def test_busy_runner_prevents_switch_and_update(self):
-        with patch.object(client, 'controller', return_value='boxa'), \
+    def test_busy_runner_prevents_the_update(self):
+        with patch.object(client, 'authority', return_value=AUTHORITY), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa'])), \
                 patch.object(client, 'remote', side_effect=[{'state': 'absent'}, RuntimeError('waiting Claude main:8')]) as remote:
             with self.assertRaisesRegex(RuntimeError, 'main:8'), contextlib.redirect_stdout(io.StringIO()):
                 client.dom0_update(self.args(), 'boxa')
             self.assertEqual(remote.call_count, 2)
 
-    def test_failed_switch_never_updates(self):
-        answers = iter([{'state': 'absent'}, {'state': 'ready'}, {'state': 'failed'}])
-        calls = []
-        def remote(user, host, argv, **kwargs):
-            calls.append(argv);return next(answers)
-        with self.assertRaisesRegex(RuntimeError, 'switch is incomplete'):
-            self.run_update(self.args(), 'boxa', remote, ['boxa'])
-        self.assertEqual(len(calls), 3)
+    def test_a_one_box_platform_has_no_guardian(self):
+        one = authority_fixture.GUARD_MODULE.authority(authority_fixture.instance(('boxa',), boxes=('boxa',)))
+        with patch.object(client, 'remote') as remote, self.assertRaisesRegex(ValueError, 'boxa has no guardian'):
+            self.run_update(self.args(), 'boxa', remote, one)
+        remote.assert_not_called()
 
-    def test_standby_needs_no_switch(self):
+    def test_the_other_controller_guards_the_second_box(self):
         answers = iter([{'state': 'absent'}, {'state': 'ready'}, {'state': 'complete', 'operation': OPERATION}])
-        calls = []
+        hosts = []
         def remote(user, host, argv, **kwargs):
-            calls.append(argv);return next(answers)
-        code, output = self.run_update(self.args(), 'boxa', remote, ['boxb'])
+            hosts.append(host);return next(answers)
+        code, output = self.run_update(self.args(), 'boxb', remote)
         self.assertEqual(code, 0, output)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(hosts, ['boxa-ops'] * 3)
 
     def test_repeated_request_restarts_the_failed_job_without_the_runner_check(self):
         # A reboot can have stopped the runner; the job itself checks it when needed.
@@ -120,7 +118,7 @@ class ManualDom0(unittest.TestCase):
         def remote(user, host, argv, **kwargs):
             calls.append(argv);return next(states)
         with patch.object(client.time, 'sleep'):
-            code, output = self.run_update(self.args(), 'boxa', remote, ['boxb'])
+            code, output = self.run_update(self.args(), 'boxa', remote)
         self.assertEqual(code, 0, output)
         self.assertNotIn('dom0-preflight', json.dumps(calls))
         self.assertEqual(calls[1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
@@ -135,7 +133,7 @@ class ManualDom0(unittest.TestCase):
             if 'start' in argv:return {'state': 'updating', 'operation': OPERATION}
             return {'state': 'ready'}
         with patch.object(client.time, 'sleep', side_effect=KeyboardInterrupt):
-            code, output = self.run_update(self.args(), 'boxa', remote, ['boxb'])
+            code, output = self.run_update(self.args(), 'boxa', remote)
         self.assertEqual(code, 130)
         self.assertIn('Stopped following. The update continues on boxb-ops. Check it: kk status boxa-dom0', output)
 
@@ -446,35 +444,6 @@ class Dom0Job(unittest.TestCase):
                 self.assertEqual((record['request'], record['reboot']), ('new', True))
                 self.assertNotEqual(record['operation'], OPERATION)
                 self.assertEqual(json.loads(path.read_text())['state'], 'failed')
-
-    def test_no_active_controller_names_the_result_of_each_controller(self):
-        def remote(_user, host, _argv, **_kwargs):
-            if host == 'boxa-ops':
-                raise RuntimeError('boxa-ops: controller is not active: hostname=boxa-ops role=standby active=false active_box=boxb')
-            raise RuntimeError('boxb-ops: @@@@\nWARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.')
-        with patch.object(client, 'declared_controllers', return_value=['boxa', 'boxb']), \
-                patch.object(client, 'remote', side_effect=remote):
-            with self.assertRaises(RuntimeError) as caught:client.controller('fixture')
-        message = str(caught.exception)
-        self.assertIn('no active controller', message)
-        self.assertIn('\n  boxa-ops: controller is not active: hostname=boxa-ops role=standby', message)
-        self.assertIn('\n  boxb-ops: Host key verification failed.', message)
-        self.assertIn('ssh smith@BOX-ops true', message)
-
-    def test_one_active_controller_is_selected(self):
-        def remote(_user, host, _argv, **_kwargs):
-            if host == 'boxa-ops':raise client.subprocess.TimeoutExpired('ssh', 90)
-            return {'active': True, 'role': 'active', 'hostname': 'boxb-ops'}
-        with patch.object(client, 'declared_controllers', return_value=['boxa', 'boxb']), \
-                patch.object(client, 'remote', side_effect=remote):
-            self.assertEqual(client.controller('fixture'), 'boxb')
-
-    def test_two_active_controllers_stop_the_command(self):
-        with patch.object(client, 'declared_controllers', return_value=['boxa', 'boxb']), \
-                patch.object(client, 'remote', side_effect=lambda _u, host, _a, **_k:
-                             {'active': True, 'role': 'active', 'hostname': host}):
-            with self.assertRaisesRegex(RuntimeError, 'more than one controller reports that it is active'):
-                client.controller('fixture')
 
     def test_worker_records_the_failure(self):
         _calls, record = self.worker(RuntimeError('an agent session or other work is open on boxa-air'))

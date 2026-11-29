@@ -6,18 +6,18 @@
   become: true
   become_method: doas
   tasks:
-    - name: Verify active controller authority
+    - name: Verify the owner of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-controller]
       become: false
       changed_when: false
       register: update_cron_retire_controller
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (update_cron_retire_controller.stdout | from_json).configured | bool
-          - (update_cron_retire_controller.stdout | from_json).active | bool
+          - (update_cron_retire_controller.stdout | from_json).configured | bool
 
     - name: Remove retired VM update jobs
       ansible.builtin.cron:

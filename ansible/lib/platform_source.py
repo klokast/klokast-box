@@ -52,23 +52,63 @@ def command(argv):
     result = subprocess.run([str(v) for v in argv], capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=120, check=False,
                             env={key: value for key, value in os.environ.items()
-                                 if key not in {'KLOKAST_CONTROLLER_HA_MARKER', 'PYTHONPATH', 'PYTHONHOME'}})
+                                 if key not in {'PYTHONPATH', 'PYTHONHOME'}})
     if result.returncode:
         raise SourceError('command failed: ' + str(argv[0]) + ': ' + result.stderr[-2048:].strip())
     return result.stdout
 
 
 def require_controller():
+    """Require a declared controller. Each operation then checks its own scope; see doc/architecture.md#controller."""
     if pwd.getpwuid(os.geteuid()).pw_name not in {'smith', 'root'}:
-        raise SourceError('run on the active controller as smith')
-    status = json.loads(command([GUARD, '--status', '--json', '--require-active']), object_pairs_hook=unique)
+        raise SourceError('run on a declared controller as smith')
+    status = json.loads(command([GUARD, '--status', '--json', '--require-controller']), object_pairs_hook=unique)
     local = socket.gethostname().split('.')[0]
-    if (status.get('configured') is not True or status.get('active') is not True or
-            status.get('role') != 'active' or status.get('hostname') != local or
-            not local.endswith('-ops') or local.startswith(('vultr-', 'hetzner-'))):
-        raise SourceError('operation requires the configured active box controller')
+    if (status.get('configured') is not True or status.get('hostname') != local or
+            status.get('box') + '-ops' != local or status.get('schema_version') != 2):
+        raise SourceError('operation requires a configured box controller')
     require_development()
     return status
+
+
+def require_owner(view, box):
+    """Require that this controller owns BOX: its guests, its VM images and its checks."""
+    authority = view['controllers']
+    if box not in authority['owners']:
+        raise SourceError('box ' + box + ' is not declared in Instance')
+    if authority['owners'][box] != authority['local']:
+        raise SourceError('box ' + box + ' belongs to ' + authority['owners'][box] + '-ops; run the operation there')
+    return authority['local']
+
+
+def owned_boxes(view):
+    """Return the boxes that this controller owns, in order."""
+    authority = view['controllers']
+    return sorted(box for box, owner in authority['owners'].items() if owner == authority['local'])
+
+
+def require_guardian(view, box):
+    """Require that this controller guards BOX: it replaces BOX-ops and updates BOX-dom0."""
+    authority = view['controllers']
+    if box not in authority['guardians']:
+        raise SourceError('box ' + box + ' is not declared in Instance')
+    guardian = authority['guardians'][box]
+    if guardian is None:
+        raise SourceError('box ' + box + ' has no guardian: a Platform with one controller box cannot replace its '
+                          'ops VM or update its dom0 yet')
+    if guardian != authority['local']:
+        raise SourceError('the ops VM and the dom0 of ' + box + ' belong to its guardian ' + guardian +
+                          '-ops; run the operation there')
+    return guardian
+
+
+def require_platform(view):
+    """Require the Instance platform-owner, for the Platform-scope operations."""
+    authority = view['controllers']
+    if authority['platform_owner'] != authority['local']:
+        raise SourceError('Platform-scope operations belong to the platform-owner ' + authority['platform_owner'] +
+                          '-ops; run the operation there')
+    return authority['local']
 
 
 def require_local_image(box):
@@ -76,8 +116,7 @@ def require_local_image(box):
     status = json.loads(command([GUARD, '--status', '--json', '--require-local-image-box', box]),
                         object_pairs_hook=unique)
     if (status.get('local_image_box') != box or status.get('box') != box or
-            status.get('hostname') != box + '-ops' or status.get('configured') is not True or
-            status.get('role') not in ('active', 'standby')):
+            status.get('hostname') != box + '-ops' or status.get('configured') is not True):
         raise SourceError('local image authority does not match the requested box')
     return status
 
@@ -121,13 +160,14 @@ def snapshot():
     instance = json.loads(raw, object_pairs_hook=unique)
     if (INSTANCE / 'klokast-instance.json').read_bytes() != raw:
         raise SourceError('Instance changed during rendering; retry the operation')
-    # The markers select the active controller; Instance only declares the boxes.
-    declared, active = instance.get('controllers', []), status['hostname'][:-4]
-    if active not in declared:
-        raise SourceError('the active controller ' + active + '-ops is not declared in Instance controllers')
-    pair = {'active': active, **{'standby': box for box in declared if box != active}}
+    # The guard read the same Instance file; refuse a view that changed between the two reads.
+    if (status['controllers'] != sorted(instance.get('controllers', [])) or
+            status['platform_owner'] != instance.get('platform-owner') or sorted(status['owners']) != sorted(instance['boxes'])):
+        raise SourceError('Instance changed during the authority check; retry the operation')
+    authority = {'local': status['box'], 'platform_owner': status['platform_owner'], 'owners': status['owners'],
+                 'guardians': status['guardians'], 'guardian_offset_hours': status['guardian_offset_hours']}
     return {'instance': instance, 'instance_sha256': sha, 'rendered': registry,
-            'implementation': implementation(), 'controllers': pair}
+            'implementation': implementation(), 'controllers': authority}
 
 
 def registry_status(view=None):
@@ -139,10 +179,9 @@ def registry_status(view=None):
 
 def controllers(view=None):
     view = view or snapshot()
-    pair = {role: {'box': box, 'hostname': box + '-ops'} for role, box in view['controllers'].items()}
-    return {'schema_version': 1, 'kind': 'klokast.controller-identity-status.v1',
-            'source': 'marker', 'instance_sha256': view['instance_sha256'],
-            'engine_commit': view['implementation']['commit'], 'controllers': pair}
+    return {'schema_version': 2, 'kind': 'klokast.controller-authority-status.v2',
+            'source': 'instance', 'instance_sha256': view['instance_sha256'],
+            'engine_commit': view['implementation']['commit'], 'controllers': view['controllers']}
 
 
 def retention(view=None):

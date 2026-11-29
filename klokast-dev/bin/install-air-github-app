@@ -9,7 +9,7 @@ import subprocess
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--controller', required=True, help='active <box>-ops hostname')
+    parser.add_argument('--controller', required=True, help='<box>-ops hostname of a declared controller')
     parser.add_argument('--app-id', required=True, type=int)
     parser.add_argument('--installation-id', required=True, type=int)
     parser.add_argument('--pem', required=True, type=Path)

@@ -11,19 +11,19 @@
       - router_template_transfer_parts | length >= 3
       - router_template_transfer_parts | length <= 1553
 
-- name: Require the active controller before allocating template resources
+- name: Require the controller before allocating template resources
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
   delegate_to: localhost
   become: false
   register: router_template_controller
   changed_when: false
 
-- name: Verify active-controller status
+- name: Verify controller status
   ansible.builtin.assert:
     that:
       - (router_template_controller.stdout | from_json).configured | bool
-      - (router_template_controller.stdout | from_json).active | bool
+      - (router_template_controller.stdout | from_json).configured | bool
 
 - name: Require persistent dom0 storage
   ansible.builtin.command: /bin/mountpoint -q /mnt/dom0_data

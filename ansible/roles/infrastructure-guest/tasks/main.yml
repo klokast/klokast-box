@@ -8,9 +8,9 @@
       - infrastructure_config.box == infrastructure_box
       - infrastructure_config.role == infrastructure_role
 
-- name: Check active controller authority before cloning
+- name: Check controller authority before cloning
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+    argv: [/usr/local/sbin/klokast-controller-guard, "{{ '--require-guardian' if infrastructure_role == 'ops' else '--require-box' }}", '{{ infrastructure_box }}']
   delegate_to: localhost
   become: false
   changed_when: false

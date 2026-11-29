@@ -2,7 +2,7 @@
 
 First install the static-site GitHub App credential with the
 [GitHub App procedure](25-github-app.md). Instance must declare the static-site
-application present on the selected box. Use the configured active controller.
+application present on the selected box. Use the controller that owns that box.
 
 Get the raw token for the selected Cloudflare Tunnel. Keep the token private.
 Do not paste a token or a private key into chat.
@@ -21,7 +21,7 @@ input to the installed controller credential broker. Paste the raw token,
 not a full connector installation command. The broker checks Instance placement
 before it writes the root-only token file.
 
-Verify redacted broker status as `smith` on the active controller:
+Verify redacted broker status as `smith` on that controller:
 
 ```sh
 ansible/bin/secret-authority static-site status --redacted

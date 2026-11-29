@@ -14,8 +14,6 @@ PRESERVE = (
     'home/smith/private/klokast/dom0-console.yml',
     'home/smith/private/klokast/platform-resources.yml',
     'home/smith/private/klokast/platform-users.yml',
-    'home/smith/private/klokast/controller-ha.yml',
-    'home/smith/private/klokast/controller-switch',
     'home/smith/private/klokast/air-maintenance',
     'home/smith/private/klokast/air-workspace',
     'home/smith/private/klokast/openclaw-vpn.yml',

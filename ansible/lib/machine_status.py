@@ -122,15 +122,10 @@ def machines(instance):
     The same role on different boxes is listed together, for comparison.
     """
     rows = {}
-    controllers = instance['controllers']
     for box in sorted(instance['boxes']):
         rows[('dom0', box)] = 'running'
         for role in sorted(PROFILES):
-            if role == 'ops':
-                # The update target check refuses the active controller; status shows both.
-                if box in controllers: rows[(role, box)] = 'running'
-                continue
-            try: rows[(role, box)] = vm_service_runtime.target({'instance': instance}, box, role)
+            try: rows[(role, box)] = vm_service_runtime.declared_state(instance, box, role)
             except RuntimeError: continue
     return {box + '-' + role: rows[(role, box)] for role, box in sorted(rows)}
 
@@ -251,6 +246,12 @@ def probe(target):
 def role_of(target):
     """Return the role of a machine name, also a role with a hyphen in its name."""
     return next((role for role in ('dom0', *PROFILES) if target.endswith('-' + role)), None)
+
+
+def box_of(target):
+    """Return the box of a <box>-<role> machine name, also an appliance name such as <box>-print."""
+    role = role_of(target) or target.rsplit('-', 1)[-1]
+    return target[:-len(role) - 1]
 
 
 def add_updates(row, histories):
@@ -413,7 +414,7 @@ def appliance_record(target):
 
 
 def appliance_power(target, action, check=None):
-    """Run the stop or start command of the appliance tool on this active controller."""
+    """Run the stop or start command of the appliance tool on the controller that owns its box."""
     role = target.rsplit('-', 1)[-1]
     reason = None if check is None else json.dumps(
         {'check': check['name'], 'detail': check['detail'], 'restart_requires': check['restart_requires']})
@@ -495,17 +496,15 @@ def health_summary(row):
 
 
 def nightly():
-    """Run the health check of each machine that has one, from the nightly run of the active controller.
+    """Run the health check of each machine that has one on the boxes that this controller owns.
 
-    The machines are checked one at a time, so their probes never overlap. A check that finds an
-    appliance unusable stops it, as kk status does.
+    The nightly run of the owner calls it. The machines are checked one at a time, so their probes
+    never overlap. A check that finds an appliance unusable stops it, as kk status does.
     """
-    guard = subprocess.run(['/usr/local/sbin/klokast-controller-guard', '--require-active'], capture_output=True, text=True,
-                           timeout=60)
-    if guard.returncode: return {'state': 'skipped', 'reason': 'standby'}
     view = platform_source.snapshot()
+    owned = platform_source.owned_boxes(view)
     results = []
-    for target in health_targets(view['instance'], resource_plan()):
+    for target in [t for t in health_targets(view['instance'], resource_plan()) if box_of(t) in owned]:
         try: results.append(health_summary(report(target)))
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             results.append({'target': target, 'state': 'unknown', 'failed': [], 'warnings': [], 'error': str(error)[-300:]})

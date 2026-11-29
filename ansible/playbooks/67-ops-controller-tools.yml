@@ -14,9 +14,9 @@
       register: tools_operator
       changed_when: false
 
-    - name: Verify the active execution controller
+    - name: Read the authority of the execution controller
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json]
       delegate_to: localhost
       become: false
       run_once: true
@@ -28,11 +28,16 @@
         that:
           - tools_operator.stdout == 'smith'
           - (tools_executor.stdout | from_json).configured | bool
-          - (tools_executor.stdout | from_json).active | bool
+          # The owner of the target box or its guardian installs the tools. A schema 1 guard is the
+          # active/standby guard that this convergence replaces; its active controller can install it.
+          - >-
+            ((tools_executor.stdout | from_json).schema_version | default(1) == 2 and
+             inventory_hostname[:-4] in ((tools_executor.stdout | from_json).owned_boxes + (tools_executor.stdout | from_json).guarded_boxes))
+            or ((tools_executor.stdout | from_json).schema_version | default(1) == 1 and (tools_executor.stdout | from_json).active | default(false) | bool)
           - ansible_play_hosts_all | length == 1
           - ops_controller_deployment_lifecycle | default('') == 'development'
           - not ops_controller_prune_package_drift | bool
-        fail_msg: Run as smith on the active controller, select one controller and development mode, and leave package pruning disabled.
+        fail_msg: Run as smith on the owner or the guardian of the target controller box, select one controller and development mode, and leave package pruning disabled.
 
     - name: Check the target before changing installed tools
       ansible.builtin.import_tasks: ../roles/ops-controller/tasks/development-preflight.yml

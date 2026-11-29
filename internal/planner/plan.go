@@ -111,8 +111,9 @@ type Access struct {
 }
 
 type ControlPlane struct {
-	Controllers []Controller `json:"controllers"`
-	Airunners   []string     `json:"airunners"`
+	Controllers   []Controller `json:"controllers"`
+	PlatformOwner string       `json:"platform_owner"`
+	Airunners     []string     `json:"airunners"`
 }
 
 type Controller struct {
@@ -254,7 +255,8 @@ func Resolve(snapshot contract.Snapshot) Projection {
 			Access: accessForCapabilities(box.Connectivity),
 		})
 	}
-	// The active controller is runtime state of the controller markers, not desired state.
+	// Instance alone selects controller authority; see doc/architecture.md#authority.
+	result.ControlPlane.PlatformOwner = snapshot.Instance.PlatformOwner
 	boxes := slices.Sorted(slices.Values(snapshot.Instance.Controllers))
 	for _, box := range boxes {
 		result.ControlPlane.Controllers = append(result.ControlPlane.Controllers, Controller{BoxID: box, Hostname: box + "-ops"})

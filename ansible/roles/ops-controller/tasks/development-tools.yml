@@ -129,6 +129,20 @@
     group: root
     mode: '0755'
 
+# Instance declarations select controller authority; see doc/architecture.md#controller.
+- name: Remove the retired active/standby marker, switch tools and switch records
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: absent
+  loop:
+    - /etc/klokast/controller-ha.json
+    - /usr/local/sbin/ops-controller-ha
+    - /usr/local/sbin/promote-status
+    - /usr/local/lib/klokast/promote_status.py
+    - /usr/local/lib/klokast/controller_switch.py
+    - /home/smith/private/klokast/controller-ha.yml
+    - /home/smith/private/klokast/controller-switch
+
 - name: Set the development deployment property once
   ansible.builtin.copy:
     dest: /etc/klokast/deployment.json

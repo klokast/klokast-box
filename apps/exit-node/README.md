@@ -18,7 +18,7 @@ provide a free DMZ address for each box:
 ```
 
 Run on the selected box's own controller as `smith`, from the public
-repository. The box's controller must also be the active controller:
+repository. That controller must own the box:
 
 ```sh
 ansible/bin/platform-resources --app exit-node --approved-commit "$(git rev-parse HEAD)" apply

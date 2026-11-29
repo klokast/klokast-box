@@ -15,7 +15,7 @@ Options:
   --pem PATH              Local GitHub App private-key PEM file.
   --app-id ID             Integer GitHub App ID.
   --installation-id ID    Integer GitHub App installation ID.
-  --controller HOST       Active controller. Required unless KLOKAST_OPS_CONTROLLER is set.
+  --controller HOST       The controller that receives the credentials. Required unless KLOKAST_OPS_CONTROLLER is set.
   --skip-token-check      Skip the final GitHub installation-token mint check.
 EOF
 }
@@ -52,12 +52,10 @@ valid_controller() {
 }
 
 resolve_controller() {
-  if [ "$1" = auto ]; then
-    repo_root="${KLOKAST_REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd -P)}"
-    "$repo_root/ansible/bin/ops-controller-ha" resolve-active
-  else
-    printf '%s\n' "$1"
-  fi
+  # Each controller holds its own credentials; see doc/architecture.md#controller.
+  [ "$1" != auto ] || die "name the controller with --controller BOX-ops; run this command once for each controller"
+  printf '%s
+' "$1"
 }
 
 pem=""

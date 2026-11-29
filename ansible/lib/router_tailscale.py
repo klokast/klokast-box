@@ -1,6 +1,6 @@
 """Freeze one signed upstream Tailscale archive for a VM template build.
 
-The resolver runs on the active controller. It has no guest, enrollment, or
+The resolver runs on a controller. It has no guest, enrollment, or
 installation authority. APK packages and this upstream component stay separate.
 """
 

@@ -306,12 +306,12 @@ def replace(box, image_id=None, config_path=None, receipt=None, operation=None, 
                  'lv_tag': 'klokast-ops-' + op, 'root_lv': '/dev/vg0/ops_' + op,
                  'root_partition': '', 'work': str(work), 'artifacts': candidate['artifacts'],
                  'requested_configuration': configuration, 'previous': old,
-                 'configuration': dict(configuration, replacement={'active_box': configuration['active_box'],
+                 'configuration': dict(configuration, replacement={'guardian': configuration['guardian'],
                                        'old_root_partition': old['root_partition'], 'accounts': configuration['accounts']})}
         if old.get('data_volume'):
             state['data_volume'] = old['data_volume']
             state['configuration']['ops_data_uuid'] = old['data_volume']['filesystem_uuid']
-        for field in ('active_box', 'engine_commit', 'instance_commit', 'accounts', 'identity_before', 'input_snapshot'):
+        for field in ('guardian', 'engine_commit', 'instance_commit', 'accounts', 'identity_before', 'input_snapshot'):
             state['configuration'].pop(field, None)
         shutil.copyfile(receipt, work / 'receipt.json'); (work / 'receipt.json').chmod(0o600)
         if pending.exists(): write(Path(read(pending)['work']) / 'recovery.json', read(pending))
@@ -417,14 +417,15 @@ def reboot_record(box, operation, evidence, complete=False):
     require_disk(state); require_boot(state)
     if not require_live(state): raise RuntimeError('reboot verification requires the running accepted disk')
     value = read(evidence)
-    if (value.get('guard', {}).get('role') != 'standby' or value['guard'].get('box') != box or
-            not value.get('identity') or not value.get('boot_id')):
+    # The guard status of the controller names its box; Instance names its guardian.
+    if (value.get('guard', {}).get('configured') is not True or value['guard'].get('box') != box or
+            not value['guard'].get('guardians', {}).get(box) or not value.get('identity') or not value.get('boot_id')):
         raise RuntimeError('reboot identity evidence is incomplete')
     saved = state.get('reboot_verification', {})
     if complete:
         before = saved.get('before')
         if (saved.get('status') != 'pending' or before['boot_id'] == value['boot_id'] or
-                before['identity'] != value['identity'] or before['guard']['active_box'] != value['guard']['active_box']):
+                before['identity'] != value['identity'] or before['guard']['guardians'][box] != value['guard']['guardians'][box]):
             raise RuntimeError('reboot identity or new boot proof differs; resume verification')
         state['reboot_verification'] = dict(saved, status='complete', after=value)
     elif saved.get('status') != 'pending':

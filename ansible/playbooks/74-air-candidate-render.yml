@@ -1,5 +1,5 @@
 ---
-# Called by vm_control_configuration.runner_files on the active controller.
+# Called by vm_control_configuration.runner_files on the controller of the runner's box.
 # Inventory host variables select SSH and doas for a runner and take precedence
 # over the connection and become keywords; play variables take precedence over
 # them, so the render runs only on the controller as the calling user.

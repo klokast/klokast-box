@@ -5,18 +5,18 @@
   become: true
   become_method: doas
   pre_tasks:
-    - name: Verify active controller authority before changing dom0 recovery
+    - name: Verify controller authority before changing dom0 recovery
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false
       register: update_recovery_controller
 
-    - name: Require the configured active controller
+    - name: Require a configured controller
       ansible.builtin.assert:
         that:
           - (update_recovery_controller.stdout | from_json).configured | bool
-          - (update_recovery_controller.stdout | from_json).active | bool
+          - (update_recovery_controller.stdout | from_json).configured | bool
   roles:
     - role: vm-update-recovery

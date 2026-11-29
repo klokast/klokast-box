@@ -85,7 +85,7 @@ def verify_policy(box, guest, work):
 
 
 def execute(box):
-    platform_source.require_controller();runtime.require_active_controller()
+    platform_source.require_controller();runtime.require_box_owner(box)
     with runtime.vm_update_installation_lock():
         if service.authority(box,'router')!='running':raise RuntimeError('router baseline requires declared running state')
         engine=inputs.revision(REPO,True);instance=inputs.revision(inputs.INSTANCE,True)

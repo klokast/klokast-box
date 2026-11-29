@@ -97,10 +97,10 @@ def validate(value):
             raise RuntimeError('invalid frozen VPN creation input assignment')
     if replacement is not None:
         if (value['role'] != 'ops' or not isinstance(replacement, dict) or
-                set(replacement) != {'active_box', 'old_root_partition', 'accounts'} or
-                not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', replacement['active_box']) or
-                replacement['active_box'] == value['box'] or replacement['old_root_partition'] not in ('', '3')):
-            raise RuntimeError('replacement requires the peer active controller and a recorded root layout')
+                set(replacement) != {'guardian', 'old_root_partition', 'accounts'} or
+                not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', replacement['guardian']) or
+                replacement['guardian'] == value['box'] or replacement['old_root_partition'] not in ('', '3')):
+            raise RuntimeError('replacement requires the guardian controller of another box and a recorded root layout')
         accounts = replacement['accounts']
         if (not isinstance(accounts, dict) or set(accounts) != {'smith', 'minion'} or
                 any(not isinstance(v, list) or len(v) != 2 or any(type(i) is not int or not 1001 <= i <= 60000 for i in v)

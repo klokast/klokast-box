@@ -172,7 +172,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 try:
                     fcntl.flock(catalog_lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as error:
-                    raise RuntimeError('active controller image preparation or cleanup is still running; retry this service update after it completes') from error
+                    raise RuntimeError('image preparation or cleanup is still running on this controller; retry this service update after it completes') from error
                 vm_local_images.import_receipt(catalog/'builds',box,receipt)
             if failed:
                 # The fenced generation stays stopped. Its frozen inputs hold the

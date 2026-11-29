@@ -103,15 +103,12 @@ def failure(argv, code, log):
 
 
 def require_controller():
-    status = json.loads(command([GUARD, "--status", "--json", "--require-active"]), object_pairs_hook=unique_object)
-    if status.get("active") is not True or status.get("configured") is not True or status.get("role") != "active":
-        raise UpdateError("VM update inspection requires the explicitly active controller")
-    local = socket.gethostname().split(".")[0]
-    if status.get("hostname") != local or not local.endswith("-ops") or local.startswith(("vultr-", "hetzner-")):
-        raise UpdateError("run this command on the active box controller as smith")
+    """Require a declared controller as smith. Each box operation checks its own scope; see doc/architecture.md#controller."""
     if os.geteuid() == 0 or __import__("pwd").getpwuid(os.geteuid()).pw_name != "smith":
-        raise UpdateError("run platform-update as smith on the active controller")
-    platform_source.require_development()
-    return status
+        raise UpdateError("run platform-update as smith on a declared controller")
+    try:
+        return platform_source.require_controller()
+    except platform_source.SourceError as error:
+        raise UpdateError(str(error)) from None
 
 

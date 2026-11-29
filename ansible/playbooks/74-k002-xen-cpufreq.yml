@@ -13,8 +13,8 @@
           - ansible_play_hosts_all == ['k002-dom0']
           - node_name == 'k002'
 
-    - name: Require active controller authority
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+    - name: Require the guardian of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-guardian {{ node_name }}
       delegate_to: localhost
       become: false
       changed_when: false

@@ -16,8 +16,6 @@ kk update BOX-ROLE --cancel
 kk update --all
 kk reboot BOX-dom0 [--detach | --cancel]
 kk restart BOX-ROLE
-kk promote BOX-ops [--resume OPERATION_ID]
-kk promote [BOX-ops] --status
 kk logs [list MACHINE [--expired] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
 kk doctor [--install]
@@ -112,9 +110,9 @@ instructions. Foundation automation follows [User Services](../doc/architecture.
 
 ## Runner and maintenance commands
 
-Use `kk update BOX-dom0` for a manual host update, including a controller
-switch when required. It reboots the entire box when the image changed. The
-update runs as a controller job: Ctrl-C or a closed terminal stops only the
+Use `kk update BOX-dom0` for a manual host update. The guardian of the box
+runs it, so no controller reboots its own box. It reboots the entire box when
+the image changed. The update runs as a controller job: Ctrl-C or a closed terminal stops only the
 display. Run `kk update BOX-dom0` again to follow the job, or to restart it
 after a failure. See the
 [dom0 update procedure](../doc/dom0-updates.md#activation)
@@ -122,22 +120,23 @@ for session checks and recovery.
 
 Use `kk reboot BOX-dom0` to reboot a box on its accepted boot generation, for
 example to test that it starts again by itself. It uses the same checks,
-controller switch and controller job as `kk update BOX-dom0`. Then it verifies
+guardian and controller job as `kk update BOX-dom0`. Then it verifies
 the identity and Tailscale, starts the declared VMs that do not run, waits
 until each declared VM is online, and checks the host health. It installs
 nothing.
 Run `kk reboot BOX-dom0` again to follow the job, or to restart it after a
 failure.
 
-Use `kk update BOX-ROLE` to request a safe image update of one VM from the
-active controller, for example `kk update k001-dmz`. `ROLE` is `air`, `bak`,
+Use `kk update BOX-ROLE` to request a safe image update of one VM, for example
+`kk update k001-dmz`. The owner of the box runs the job; for `ops` and `dom0`,
+the guardian of the box runs it. `kk` calculates both from your Instance
+checkout; see [controller authority](../doc/architecture.md#authority). `ROLE` is `air`, `bak`,
 `dmz`, `iot`, `router`, `vpn-egress` or `ops`. All roles use the same
 controller job and the same [replacement workflow](../doc/platform-updates.md#common-vm-replacement)
 as the nightly schedule. The job replaces the VM root when its image or its
 [configuration](../doc/platform-updates.md#configuration-identity) changed;
 otherwise it runs health checks only.
-`BOX-ops` selects the standby controller; the active controller refuses its
-own replacement. The command shows the stages and prints one line when the
+A controller cannot replace its own ops VM. The command shows the stages and prints one line when the
 stage changes, until the job ends. Press Ctrl-C to stop following, or use
 `--detach` to return after the request. Use `kk status BOX-ROLE` to inspect
 progress. The controller job survives MacBook disconnection.
@@ -168,14 +167,11 @@ controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).
 
 Use `kk update --all` to update every declared machine, one job after the
-other. The command reads the declared machines from the active controller,
-prints the plan and starts it at once. It updates one box at a time: the
-VMs in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`,
-the router last), then the controller, then the dom0. The standby box is first and the active box is
-last. Before the controller of the active box, `kk promote` makes the updated
-standby active, so a run switches the active controller once. Each step is
-the `kk update BOX-ROLE` or `kk promote BOX-ops` command, with its checks and
-output. It replaces a machine only when its image or its configuration
+other. The command reads the declared machines from the platform owner,
+prints the plan and starts it at once. It updates one box at a time, in box
+order: the VMs in the order of the nightly run (`bak`, `dmz`, `iot`,
+`vpn-egress`, `air`, the router last), then the ops VM, then the dom0. Each
+step is the `kk update BOX-ROLE` command, with its checks and output. It replaces a machine only when its image or its configuration
 changed, and a dom0 update with a new image reboots its box. Machines that are
 declared stopped are not in the plan. The first step that does not complete
 stops the run, for example a runner that stays busy. Correct the cause, then
@@ -185,32 +181,17 @@ checks only. Ctrl-C stops the run; the current job continues on the controller.
 
 Use `kk status` to list the machines. The controller target check remains
 the authority for each request: it refuses a machine that is declared stopped
-and the active controller. To update the active controller, first make the
-standby active with `kk promote BOX-ops`.
+and a box that the controller does not own or guard.
 
-Use `kk promote BOX-ops` to make that declared controller the active one.
-`kk promote k001-ops` runs the
-[planned controller switch](../doc/platform-deploy.md#controller-recovery) on
-the other controller. The runners are not promoted: each runner keeps its own
-workspace, and `kk air` opens the runner that you select. The command prints an
-operation ID; use `--resume OPERATION_ID` after an interruption. `kk status` shows the
-observed state of each controller and runner. `kk promote --status` lists the
-unfinished operations that each declared controller records: target,
-operation ID, start time, time of the last recorded progress, state and
-detail. The state is `running`, `failed` (the record contains the error) or
-`interrupted` (the process stopped and recorded no error). The command also
-prints the resume command of each operation that is not running. Add
-`BOX-ops` to show one controller. A record made before this command existed has
-an unknown start time. The public checkout of each controller must contain
-the `promote-status` command. An application with a primary box
-must supply its own client command with the same form:
-`kk app APPLICATION promote BOX`. See
-[request authority](../doc/controller.md#promotion-requests).
+Each runner keeps its own workspace, and `kk air` opens the runner that you
+select. An application with a primary box must supply its own client command,
+for example `kk app APPLICATION promote BOX`. See
+[request authority](../doc/controller.md#request-interfaces).
 
 Use `kk status` for a read-only summary. Updates also shows the result of the
-nightly [role health checks](../doc/platform-updates.md#health-stop) of the
-active controller. The report starts with Machines,
-then Credentials, Applications, Controllers, Runners, Promotions and Updates.
+nightly [role health checks](../doc/platform-updates.md#health-stop) of each
+controller. The report starts with Machines,
+then Credentials, Applications, Controllers, Runners and Updates.
 Applications shows one column per declared box, from Instance placement.
 `present` identifies an active placement; `passive` identifies a standby in an
 active-passive placement. Other boxes show `absent`. These are declarations,
@@ -227,15 +208,15 @@ Credentials shows each reachable controller's checks, as in
 `kk setup --controller BOX-ops --check`: `present`, `missing` for a required
 credential, or `absent` for an optional one. Every controller shows every row;
 the detail tells when an optional credential is not needed on that box.
-Controllers shows each declared controller's role, whether the active
-controller uses the same Instance desired state as your Instance checkout,
-and the last completed controller switch time. That time comes from the final
-write of a completed switch record on either reachable controller; it is
-`unknown` when neither has a completed record. It is not the marker change time.
+Controllers shows, for each declared controller, its guard state, the boxes
+that it owns (OWNS) and the boxes that it guards (GUARDS). The platform owner
+shows `platform owner`. A controller whose guard calculates another authority
+than your Instance checkout needs attention: fast-forward its Instance
+checkout.
 Runners shows each runner, if its `main` workspace is present, its attached
 clients, its running work and the operation that closed it. Updates combines unfinished update jobs
-with the latest scheduled run of each reachable controller. It also shows the
-active controller's scheduled switch and standby update result. Help contains
+with the latest owner run and the latest guardian run of each reachable
+controller, with the ops VM and dom0 result of each guarded box. Help contains
 resume commands and failed run log paths. Summary lists each item that needs
 attention, just before the report time footer. All times are UTC.
 
@@ -243,7 +224,7 @@ The machines are each dom0 and each declared VM of the `kk update` roles.
 Machines with a common image profile form one group, with a blank line before
 each group. Groups sort by their lowest reported package count, in ascending
 order. Groups with no reported count come last. Within a group, machines sort
-by role and then by target name. For each machine the active controller reads
+by role and then by target name. For each machine the platform owner reads
 the last update time, the Alpine release and the explicit package count.
 This count includes installed packages named in `/etc/apk/world`, plus
 Tailscale, Codex and Claude Code when installed outside APK. Dependencies are
@@ -278,9 +259,9 @@ example a print appliance whose printer was off at boot, it stops the VM. The
 status then names the action. Do it, then run `kk restart BOX-ROLE`; see the
 [health stop](../doc/platform-updates.md#health-stop). Each check is `OK`, `WARNING`, `FAILED` or `SKIPPED`; a
 failed check needs attention. The exit status is `0` when no item needs attention and `1` when an item
-needs attention or a source cannot be read. `kk promote --status` uses the
-same exit status. The update jobs come from `vm-image-update list` on the
-active controller: for each target, the latest job when it is not complete.
+needs attention or a source cannot be read. The update jobs come from
+`vm-image-update list` on each controller: for each target, the latest job when
+it is not complete.
 
 Use `kk boots` to show when the machines started, or `kk boots MACHINE...` for
 selected machines, for example `kk boots k001-dom0 k002-router`. Without a
@@ -307,8 +288,8 @@ files, the size, the expired files, the unregistered files and the large files.
 Then it shows the largest groups and the operations journal of each
 controller. The controllers apply the
 [log retention policy](../ansible/ansible.md#log-retention); `kk` holds no rule.
-Each controller reports its own files. The active controller reports dom0 and
-the other VMs. The exit status is `1` when an item needs attention.
+Each controller reports its own files. The owner of each box reports its dom0
+and its other VMs. The exit status is `1` when an item needs attention.
 
 ```sh
 kk logs                                   # report
@@ -341,8 +322,8 @@ wait for it.
 
 ## Controller credentials
 
-Each controller holds its own provider and Git credentials. A planned switch
-refuses a destination that lacks one of them. Use
+Each controller holds its own provider and Git credentials. The guardian run
+stops when the Tailnet credentials of its controller fail their check. Use
 `kk setup --controller BOX-ops --check` to show the report of one controller.
 The read-only `controller-credentials status` command on that controller
 makes the report; it shows no secret.

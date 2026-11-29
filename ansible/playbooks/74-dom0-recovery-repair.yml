@@ -4,7 +4,7 @@
   gather_facts: false
   tasks:
     - name: Require active peer authority
-      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-active
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-guardian {{ node_name }}
       delegate_to: localhost
       become: false
       changed_when: false

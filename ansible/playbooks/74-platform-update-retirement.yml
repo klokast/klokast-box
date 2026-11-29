@@ -1,5 +1,5 @@
 ---
-- name: Retire automatic VM update schedules on the active controller
+- name: Retire automatic VM update schedules on the controller
   hosts: localhost
   connection: local
   gather_facts: false
@@ -15,9 +15,9 @@
   become_method: doas
   any_errors_fatal: true
   pre_tasks:
-    - name: Require the active controller before changing installed readers
+    - name: Require the controller before changing installed readers
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-active]
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false

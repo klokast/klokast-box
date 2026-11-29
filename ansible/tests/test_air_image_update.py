@@ -5,12 +5,14 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import ANY,Mock,patch
+import authority_fixture
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'lib'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import live_tmux_guard  # noqa: F401  Before the workspace code.
@@ -127,7 +129,7 @@ class MacCommands(unittest.TestCase):
         import argparse
         for target in ('boxa-print','boxb-air','boxa','air'):
             args=argparse.Namespace(instance='/fixture',target=target,detach=True)
-            with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'controller') as controller:
+            with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor') as controller:
                 with self.assertRaisesRegex(ValueError,'BOX-ROLE target on a declared box'):self.client.image_update(args)
                 controller.assert_not_called()
     def test_each_common_role_selects_the_same_controller_job(self):
@@ -135,7 +137,7 @@ class MacCommands(unittest.TestCase):
         for role in self.client.ROLES:
             args=argparse.Namespace(instance='/fixture',target='box-a-'+role,detach=True)
             with patch.object(self.client,'declared_boxes',return_value=['box-a']), \
-                    patch.object(self.client,'controller',return_value='boxb'),patch.object(self.client,'remote',return_value={'state':'waiting'}) as remote:
+                    patch.object(self.client,'executor',return_value='boxb'),patch.object(self.client,'remote',return_value={'state':'waiting'}) as remote:
                 self.client.image_update(args)
             command=remote.call_args.args[2]
             self.assertTrue(command[0].endswith('/ansible/bin/vm-image-update'))
@@ -147,7 +149,7 @@ class MacCommands(unittest.TestCase):
                             ({'request':'restarted','previous':'interrupted'},'boxb-ops restarting the interrupted boxa-air update, job '+'b'*24),
                             ({'request':'joined'},'boxb-ops already runs the boxa-air update, job '+'b'*24),
                             ({'request':'new'},'boxb-ops starting the boxa-air update, job '+'b'*24)):
-            with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'controller',return_value='boxb'), \
+            with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
                     patch.object(self.client,'remote',return_value=dict(answer,state='waiting',operation='b'*24,requested_at=at)) as remote, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.client.image_update(args)
@@ -160,7 +162,7 @@ class MacCommands(unittest.TestCase):
     def test_cancel_requests_the_waiting_job_and_excludes_resume(self):
         import contextlib,io
         record={'state':'cancelled','operation':'b'*24,'reason':'cancelled on request before the update changed the VM'}
-        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'controller',return_value='boxb'), \
+        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
                 patch.object(self.client,'remote',return_value=record) as remote,contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.client.main(['--instance','/fixture','update','boxa-air','--cancel']),0)
         self.assertEqual(remote.call_args.args[2][1:],['cancel','--box','boxa','--role','air'])
@@ -177,7 +179,7 @@ class MacCommands(unittest.TestCase):
         import contextlib,io
         running={'state':'updating','operation':'b'*24,'progress':'image build: run the boot tests','cancel_requested':True}
         stopped={'state':'cancelled','operation':'b'*24,'reason':'cancelled on request before the update changed the VM'}
-        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'controller',return_value='boxb'), \
+        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
                 patch.object(self.client,'remote',side_effect=[running,stopped]) as remote,patch.object(self.client.time,'sleep'), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.client.main(['--instance','/fixture','update','boxa-dmz','--cancel']),0)
@@ -189,56 +191,24 @@ class MacCommands(unittest.TestCase):
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
                         'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxc':{}},
-               'controllers':['boxa','boxb'],'airunners':['boxb-air','cloud-ops']}
+               'controllers':['boxa','boxb'],'platform-owner':'boxa','airunners':['boxb-air','cloud-ops']}
         (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
         return value
     def test_missing_or_unknown_target_names_the_status_command(self):
         import contextlib,io
-        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all. List the machines with: kk status'),(['promote'],'List the machines with: kk status'),
+        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all. List the machines with: kk status'),
                                   (['update','boxa-air','--list'],'unrecognized arguments: --list'),
                                   (['update','boxa-air','--status'],'unrecognized arguments: --status'),
-                                  (['promote','--list'],'unrecognized arguments: --list')):
+                                  (['promote','boxb-ops'],"invalid choice: 'promote'")):
             error=io.StringIO()
             with contextlib.redirect_stderr(error),self.assertRaises(SystemExit):self.client.main(arguments)
             self.assertIn(message,error.getvalue())
         with tempfile.TemporaryDirectory() as directory:
             self.instance(directory)
             with self.assertRaisesRegex(ValueError,'kk status'):self.client.update_target(directory,'boxa-print')
-    def promote(self,directory,*arguments):
-        import contextlib,io
-        output=io.StringIO()
-        with contextlib.redirect_stdout(output),contextlib.redirect_stderr(output):code=self.client.main(['--instance',directory,'promote',*arguments])
-        return code,output.getvalue()
-    def promotable(self,directory):
+    def declared(self,directory):
         value=self.instance(directory);value.update(tailscale={'tailnet-dns-name':'example.ts.net'},airunners=['boxa-air','boxb-air'])
         value['schema-version']=1;(Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
-    def test_promote_switches_from_the_live_active_controller(self):
-        done={'operation':'c'*24,'state':'complete','active':'boxb'}
-        with tempfile.TemporaryDirectory() as directory,patch.object(self.client,'controller',return_value='boxa'), \
-                patch.object(self.client,'remote',return_value=done) as remote:
-            self.promotable(directory);code,output=self.promote(directory,'boxb-ops')
-            self.assertEqual(code,0,output);self.assertEqual(remote.call_args.args[:2],('smith','boxa-ops'))
-            command=remote.call_args.args[2]
-            self.assertEqual(command[:6],['/home/smith/src/klokast/klokast-box/ansible/bin/ops-controller-ha','switchover',
-                '--old-active','boxa','--new-active','boxb'])
-            self.assertIn('kk promote boxb-ops --resume '+command[-1],output)
-            remote.reset_mock();code,output=self.promote(directory,'boxa-ops')
-            self.assertEqual(code,0);self.assertIn('already the active controller',output);remote.assert_not_called()
-            # A resume does not need one live active controller.
-            with patch.object(self.client,'controller',side_effect=RuntimeError('no active')):
-                code,output=self.promote(directory,'boxb-ops','--resume','d'*24)
-            self.assertEqual(code,0,output);self.assertEqual(remote.call_args.args[2][-2:],['--operation-id','d'*24])
-            remote.return_value={'state':'complete','active':'boxa'}
-            code,output=self.promote(directory,'boxb-ops');self.assertEqual(code,2);self.assertIn('not verified',output)
-    def test_promote_accepts_only_a_declared_controller(self):
-        with tempfile.TemporaryDirectory() as directory,patch.object(self.client,'controller',return_value='boxa'), \
-                patch.object(self.client,'remote') as remote,patch.object(self.client.air,'probe') as probe:
-            self.promotable(directory)
-            # Each runner keeps its own workspace, so no runner is promoted.
-            for target in ('boxc-ops','boxb-air','boxa-air','boxa-dmz','boxa'):
-                code,output=self.promote(directory,target);self.assertEqual(code,2);self.assertIn('List the machines with: kk status',output)
-            with self.assertRaises(SystemExit):self.promote(directory)
-            remote.assert_not_called();probe.assert_not_called()
     def test_applications_show_vm_names_box_placement_and_only_usable_clients(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'klokast-instance.json'
@@ -306,19 +276,19 @@ class MacCommands(unittest.TestCase):
         render(rows)
 
     def test_status_summarizes_controllers_runners_and_unfinished_operations(self):
-        import contextlib,io
+        import contextlib,io,authority_fixture
         guard=['/usr/local/sbin/klokast-controller-guard','--status','--json']
         base='/home/smith/src/klokast/klokast-box/ansible/bin/'
-        answers={('boxa-ops',tuple(guard)):{'hostname':'boxa-ops','active':True,'role':'active','active_box':'boxa'},
-                 ('boxb-ops',tuple(guard)):{'hostname':'boxb-ops','active':False,'role':'standby','active_box':'boxa'},
-                 ('boxa-ops',(base+'promote-status','--last-switch')):{'completed_at':1762935300},
-                 ('boxb-ops',(base+'promote-status','--last-switch')):{'completed_at':None},
-                 ('boxa-ops',(base+'promote-status',)):[],('boxb-ops',(base+'promote-status',)):[],
-                 ('boxa-ops',(base+'vm-image-update','list')):[],
-                 ('boxa-ops',(base+'ops-controller-nightly','--status')):{'state':'complete','started':'2026-11-14T03:00:01Z',
+        answers={('boxa-ops',(base+'vm-image-update','list')):[],('boxb-ops',(base+'vm-image-update','list')):[],
+                 ('boxa-ops',(base+'ops-controller-nightly','--status')):{'state':'complete','kind':'owner','started':'2026-11-14T03:00:01Z',
                      'finished':'2026-11-14T04:12:09Z','log':'/var/lib/klokast/ops-nightly/x.log'},
-                 ('boxb-ops',(base+'ops-controller-nightly','--status')):{'state':'skipped','reason':'verified standby','box':'boxb',
-                     'started':'2026-11-14T03:00:00Z','finished':'2026-11-14T03:00:04Z'},
+                 ('boxa-ops',(base+'ops-controller-nightly','--status','--guardian')):{'state':'complete','kind':'guardian',
+                     'started':'2026-11-14T06:00:01Z','finished':'2026-11-14T06:40:00Z',
+                     'guarded':[{'box':'boxb','state':'complete','ops_update':'unchanged'},
+                                {'box':'boxc','state':'complete','dom0':{'state':'skipped','reason':'not qualified'}}]},
+                 ('boxb-ops',(base+'ops-controller-nightly','--status')):{'state':'complete','kind':'owner',
+                     'started':'2026-11-14T03:00:00Z','finished':'2026-11-14T03:20:04Z'},
+                 ('boxb-ops',(base+'ops-controller-nightly','--status','--guardian')):{'state':'none'},
                  ('boxa-ops',(base+'machine-status','list')):{'observed_at':1794560000,'machines':[
                      {'target':'boxa-dom0','declared':'running','state':'reachable','updated_at':1791430986,'alpine':'3.23.6','packages':95},
                      {'target':'boxa-dmz','declared':'running','state':'reachable','updated_at':1794543961,'alpine':'3.24.4','packages':143},
@@ -328,6 +298,8 @@ class MacCommands(unittest.TestCase):
             if argv==['/usr/local/sbin/platform-source','controllers']:
                 return {'instance_sha256':used.get('sha256') or __import__('hashlib').sha256(
                     (Path(directory)/'klokast-instance.json').read_bytes()).hexdigest()}
+            if argv==guard and (host,tuple(argv)) not in answers:
+                return authority_fixture.status(host[:-4],json.loads((Path(directory)/'klokast-instance.json').read_text()))
             value=answers[(host,tuple(argv))]
             if isinstance(value,Exception):raise value
             return value
@@ -344,86 +316,86 @@ class MacCommands(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory,patch.object(self.client,'remote',side_effect=remote), \
                 patch.object(self.client.air,'probe',side_effect=lambda box:probes[box]), \
                 patch.object(self.client.controller_setup,'report',side_effect=report):
-            self.promotable(directory);value=json.loads((Path(directory)/'klokast-instance.json').read_text())
+            self.declared(directory);value=json.loads((Path(directory)/'klokast-instance.json').read_text())
             value['apps']={'music':{'desired-state':'present','placement':{'mode':'multi-box','boxes':['boxa']}},
                            'nextcloud':{'desired-state':'absent'}}
             (Path(directory)/'klokast-instance.json').write_text(json.dumps(value));code,output=run(directory)
             self.assertEqual(code,0,output);lines=output.splitlines()
             self.assertEqual(lines[0],'---------------------- kk status ----------------------')
             self.assertEqual([line for line in lines if line.startswith('# ')],
-                ['# Machines','# Credentials','# Applications','# Controllers','# Runners','# Promotions','# Updates','# Help','# Summary'])
+                ['# Machines','# Credentials','# Applications','# Controllers','# Runners','# Updates','# Help','# Summary'])
             self.assertEqual(output.count('UTC'),1)
-            self.assertIn('- Last controller switch: 2025-11-12 08:15',lines)
             self.assertEqual(lines[-3],'- No problem found.')
-            for line in ('boxa-ops  active','boxb-ops  standby','TARGET     STATE      LAST UPDATE       ALPINE  PACKAGES',
+            # boxa-ops owns its box and boxc, which has no controller; each controller guards the other one.
+            self.assertTrue(any(re.fullmatch(r'boxa-ops +configured, platform owner +boxa,boxc +boxb,boxc',l) for l in lines),output)
+            self.assertTrue(any(re.fullmatch(r'boxb-ops +configured +boxb +boxa',l) for l in lines),output)
+            for line in ('TARGET     STATE      LAST UPDATE       ALPINE  PACKAGES',
                          'boxa-dom0  reachable  2026-10-08 03:43  3.23.6  95','boxa-dmz   reachable  2026-11-13 04:26  3.24.4  143',
                          'boxb-iot   stopped    -                 -       -','NAME       boxa     boxb    boxc    COMMAND',
                          'present  Tailscale policy and enrollment client  fixture',
                          'nextcloud  absent   absent  absent  -',
                          '- `kk status TARGET` for details',
                          'boxa-air  available  none       0        0','boxb-air  available  present    2        1',
-                         'boxa-ops  2026-11-14 03:00  2026-11-14 04:12  complete',
-                         'boxb-ops  2026-11-14 03:00  2026-11-14 03:00  skipped - verified standby',
-                         '## boxb-ops',
-                         '- No unfinished promote operation.','- No problem found.',
-                         '- Instance: boxa-ops uses the same desired state as your Instance checkout.'):
+                         '- Guardian run of boxa-ops on boxb: boxb-ops unchanged.',
+                         '- Guardian run of boxa-ops on boxc: boxc-dom0 skipped (not qualified).',
+                         '- Instance: boxa-ops uses the same desired state as your Instance checkout.',
+                         '- Instance: boxb-ops uses the same desired state as your Instance checkout.'):
                 self.assertIn(line,lines)
+            for pattern in (r'boxa-ops +owner +2026-11-14 03:00 +2026-11-14 04:12 +complete',
+                            r'boxa-ops +guardian +2026-11-14 06:00 +2026-11-14 06:40 +complete',
+                            r'boxb-ops +owner +2026-11-14 03:00 +2026-11-14 03:20 +complete',
+                            r'boxb-ops +guardian +- +- +none - No run recorded\.'):
+                self.assertTrue(any(re.fullmatch(pattern,l) for l in lines),pattern+'\n'+output)
             self.assertRegex(lines[-1],r'^------------- [A-Z][a-z]{2} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC -------------$')
             # Each problem is shown and makes the exit status 1.
             credentials['boxa-ops']=False;used['sha256']='0'*64
             answers[('boxb-ops',tuple(guard))]=RuntimeError('boxb-ops: connection timed out')
-            answers[('boxb-ops',(base+'promote-status',))]=RuntimeError('boxb-ops: connection timed out')
-            answers[('boxa-ops',(base+'promote-status',))]=[{'role':'ops','operation':'a'*24,'updated_at':1762935300,
-                'target':'boxb-ops','phase':'synchronized','created_at':1762935240,'error':'standby demotion failed','running':False}]
             answers[('boxa-ops',(base+'vm-image-update','list'))]=[
                 {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':1762935240,'detail':'service step failed'},
-                {'target':'boxa-dom0','operation':'e'*24,'state':'interrupted','created_at':1762935240,'reboot':True},
-                {'target':'boxb-iot','operation':'d'*24,'state':'updating','created_at':1762935240,'detail':'preparing the image'}]
+                {'target':'boxb-dom0','operation':'e'*24,'state':'interrupted','created_at':1762935240,'reboot':True},
+                {'target':'boxc-iot','operation':'d'*24,'state':'updating','created_at':1762935240,'detail':'preparing the image'}]
             answers[('boxa-ops',(base+'ops-controller-nightly','--status'))]={'state':'interrupted','started':'2026-11-14T03:00:01Z',
-                'log':'/var/lib/klokast/ops-nightly/x.log','error':'the run stopped before it recorded a result; inspect the run log',
-                'alternation':{'state':'abandoned','error':'boxb-ops Instance repository must match its live upstream main branch'}}
+                'log':'/var/lib/klokast/ops-nightly/x.log','error':'the run stopped before it recorded a result; inspect the run log'}
+            answers[('boxa-ops',(base+'ops-controller-nightly','--status','--guardian'))]={'state':'failed',
+                'started':'2026-11-14T06:00:01Z','finished':'2026-11-14T06:10:00Z','error':'boxb: incomplete VM operation',
+                'guarded':[{'box':'boxb','state':'failed','error':'incomplete VM operation'}]}
             answers[('boxa-ops',(base+'machine-status','list'))]['machines'][1]={'target':'boxa-dmz','declared':'running',
                 'state':'unreachable','error':'no answer in 30 seconds'}
             probes['boxa']={'available':False,'workspace':False,'maintenance':True,'attached':0,'busy_pids':[],'error':'SSH connection failed'}
             code,output=run(directory);self.assertEqual(code,1,output);lines=output.splitlines()
-            self.assertIn('boxb-ops  unreachable',lines)
+            self.assertTrue(any(re.fullmatch(r'boxb-ops +unreachable +- +-',l) for l in lines),output)
             self.assertIn('- boxb-ops is unreachable. Cause: boxb-ops: connection timed out',lines)
             self.assertIn('boxa-air  unreachable  unknown    -        -     SSH connection failed',lines)
-            self.assertIn('- `kk promote boxb-ops --resume '+'a'*24+'` to resume',lines)
-            self.assertIn('boxa-dmz   2025-11-12 08:14  -         failed - '+'c'*24+' - service step failed',lines)
-            self.assertIn('- `kk update boxa-dmz` to restart job '+'c'*24,lines);self.assertNotIn('`kk update boxb-iot`',output)
-            self.assertIn('- `kk reboot boxa-dom0` to restart job '+'e'*24,lines)
+            self.assertTrue(any(re.fullmatch(r'boxa-dmz +boxa-ops +2025-11-12 08:14 +failed - '+'c'*24+' - service step failed',l)
+                                for l in lines),output)
+            self.assertIn('- `kk update boxa-dmz` to restart job '+'c'*24,lines);self.assertNotIn('`kk update boxc-iot`',output)
+            self.assertIn('- `kk reboot boxb-dom0` to restart job '+'e'*24,lines)
             self.assertIn('boxa-dmz   unreachable  -                 -       -',lines)
             self.assertIn('- boxa-dmz is unreachable. Cause: no answer in 30 seconds',lines)
             self.assertIn('  - `boxa-ops:/var/lib/klokast/ops-nightly/x.log`',lines)
             self.assertIn('- Not shown: the controller is unreachable.',lines)
             self.assertIn('- `kk setup --controller boxa-ops` for missing credentials',lines)
-            self.assertIn('- Controller switch before this run: abandoned; boxa-ops stayed active. Cause: boxb-ops Instance '
-                          'repository must match its live upstream main branch',lines)
+            self.assertIn('- Guardian run of boxa-ops on boxb: failed: incomplete VM operation.',lines)
             self.assertIn('- Instance: boxa-ops uses another desired state than your Instance checkout, so the reports '
                           'can be out of date. Run git pull in your Instance checkout. If they still differ, update the '
                           'controller copy: git -C /home/smith/private/klokast/instance pull --ff-only',lines)
             # The summary names each problem instead of a bare count.
             summary=lines[lines.index('# Summary')+2:-2]
-            self.assertEqual(summary,['- 11 items need attention:',
+            self.assertEqual(summary,['- 10 items need attention:',
                 '  - boxb-ops is unreachable.',
                 '  - boxa-dmz is unreachable (no answer in 30 seconds).',
-                '  - boxa-ops misses a required credential, so it cannot become the active controller.',
+                '  - boxa-ops misses a required credential.',
                 '  - boxa-ops uses another Instance than your checkout.',
                 '  - boxa-air is unreachable.',
-                '  - The promote records of boxb-ops are not shown.',
-                '  - The promotion of boxb-ops (operation '+'a'*24+') is failed.',
                 '  - The boxa-dmz update is failed: service step failed',
-                '  - The boxa-dom0 reboot is interrupted.',
-                '  - The scheduled update of boxa-ops interrupted: the run stopped before it recorded a result; inspect the run log',
-                '  - The controller switch before the scheduled run was abandoned.'])
-            # Without one active controller, the job records are not read.
-            answers[('boxa-ops',tuple(guard))]={'hostname':'boxa-ops','active':False,'role':'standby','active_box':'boxb'}
+                '  - The boxb-dom0 reboot is interrupted.',
+                '  - The nightly owner run of boxa-ops interrupted: the run stopped before it recorded a result; inspect the run log',
+                '  - The nightly guardian run of boxa-ops failed: boxb: incomplete VM operation',
+                '  - The guardian run of boxa-ops failed on boxb.'],output)
+            # A controller whose guard reads another Instance needs attention.
+            answers[('boxb-ops',tuple(guard))]=dict(authority_fixture.status('boxb',value),owned_boxes=['boxb','boxc'])
             code,output=run(directory);self.assertEqual(code,1)
-            self.assertIn('Exactly one active controller is required; 0 found. Reconcile controller authority.',output)
-            self.assertIn('Jobs not shown: no single active controller.',output)
-            self.assertIn('interrupted - the run stopped',output)
-            self.assertNotIn('Controller switch before this run',output)
+            self.assertIn('boxb-ops reads another controller authority than your Instance checkout.',output)
     def test_old_controller_placement_names_the_checkout_to_update(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'klokast-instance.json'
@@ -431,51 +403,33 @@ class MacCommands(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'old controllers form.*git -C '+directory+' pull --ff-only'):
                 self.client.declared_controllers(directory)
             path.write_text(json.dumps({'controllers':['boxa','boxa']}))
-            with self.assertRaisesRegex(ValueError,'klokast-instance.json: controllers must list one or two distinct boxes'):
+            with self.assertRaisesRegex(ValueError,'klokast-instance.json: controllers must list distinct boxes'):
                 self.client.declared_controllers(directory)
             path.write_text(json.dumps({'controllers':['boxb','boxa']}))
             self.assertEqual(self.client.declared_controllers(directory),['boxa','boxb'])
 
-    def test_nightly_alternation_lines_name_the_switch_and_the_standby_result(self):
-        cases=(({'after_switch':'c'*24,'standby':'boxa','standby_update':'replaced'},[],
-                ['- Controller switch before this run: complete (operation '+'c'*24+'); it made boxb-ops active.',
-                 '- Standby update of boxa-ops: replaced. The next scheduled run can make it active first.']),
-               ({'alternation':{'state':'not due','reason':'the previous scheduled run installed no new standby image '
-                                 '(standby update: unchanged)'},'standby':'boxa','standby_update':'unchanged'},[],
-                ['- Controller switch before this run: not due (the previous scheduled run installed no new standby image '
-                 '(standby update: unchanged)).','- Standby update of boxa-ops: unchanged.']),
-               ({'state':'skipped','reason':'verified standby'},[],[]))
-        for run,issues,expected in cases:
-            output=io.StringIO()
-            with self.subTest(run=run),contextlib.redirect_stdout(output):
-                self.assertEqual(self.client.show_alternation(run,'boxb'),issues)
-            self.assertEqual(output.getvalue().splitlines(),expected)
+    def test_the_owner_runs_vm_work_and_the_guardian_runs_ops_and_dom0_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.declared(directory)
+            for box,role,expected in (('boxa','dmz','boxa'),('boxb','air','boxb'),('boxc','iot','boxa'),
+                                      ('boxa','ops','boxb'),('boxb','dom0','boxa'),('boxc','dom0','boxa')):
+                with self.subTest(target=box+'-'+role):
+                    self.assertEqual(self.client.executor(directory,box,role),expected)
+            value=json.loads((Path(directory)/'klokast-instance.json').read_text())
+            value.update(controllers=['boxa'])
+            (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
+            with self.assertRaisesRegex(ValueError,'boxa has no guardian'):self.client.executor(directory,'boxa','ops')
 
-    def test_promote_status_lists_the_unfinished_operations_of_each_controller(self):
-        failed={'role':'ops','operation':'a'*24,'updated_at':1762935300,'target':'boxb-ops','phase':'publishing',
-                'created_at':1762935240,'error':'Instance upstream advanced','running':False}
-        stopped={'role':'air','operation':'b'*24,'updated_at':1762935400,'target':'boxb-air','phase':'closing',
-                 'created_at':None,'error':None,'running':False}
-        active=dict(stopped,operation='c'*24,target='boxa-air',running=True)
-        def remote(user,host,argv,**kw):
-            self.assertEqual((user,argv),('smith',['/home/smith/src/klokast/klokast-box/ansible/bin/promote-status']))
-            if host=='boxb-ops':raise RuntimeError('boxb-ops: connection timed out')
-            return [stopped,failed,active]
-        with tempfile.TemporaryDirectory() as directory,patch.object(self.client,'remote',side_effect=remote):
-            self.promotable(directory);code,output=self.promote(directory,'--status')
-            self.assertEqual(code,1,output);lines=output.splitlines()
-            self.assertEqual(lines[1].split()[:2],['TARGET','OPERATION'])
-            self.assertRegex(lines[2],'^boxb-ops  a{24}  2025-11-12 08:14  2025-11-12 08:15  failed       phase publishing, recorded on boxa-ops: Instance upstream advanced$')
-            self.assertRegex(lines[3],'^boxb-air  b{24}  unknown           2025-11-12 08:16  interrupted  phase closing, recorded on boxa-ops; no error is recorded$')
-            self.assertRegex(lines[4],'^boxa-air  c{24}  .*  running      phase closing, recorded on boxa-ops$')
-            self.assertIn('  kk promote boxb-ops --resume '+'a'*24,lines);self.assertIn('  kk promote boxb-air --resume '+'b'*24,lines)
-            self.assertNotIn('  kk promote boxa-air --resume '+'c'*24,lines)
-            self.assertIn('kk promote: boxb-ops: its records are not shown',output)
-            code,output=self.promote(directory,'boxb-air','--status')
-            self.assertNotIn('a'*24,output);self.assertIn('b'*24,output)
-        with tempfile.TemporaryDirectory() as directory,patch.object(self.client,'remote',return_value=[]):
-            self.promotable(directory);code,output=self.promote(directory,'--status')
-            self.assertEqual(code,0);self.assertIn('No unfinished promote operation.',output)
+    def test_guardian_lines_name_each_guarded_box(self):
+        run={'state':'failed','guarded':[{'box':'boxb','state':'complete','ops_update':'replaced',
+                                          'dom0':{'state':'complete'}},
+                                         {'box':'boxc','state':'failed','error':'unfinished dom0 update'}]}
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(self.client.show_guardian(run,'boxa'),['The guardian run of boxa-ops failed on boxc.'])
+        self.assertEqual(output.getvalue().splitlines(),
+                         ['- Guardian run of boxa-ops on boxb: boxb-ops replaced; boxb-dom0 complete.',
+                          '- Guardian run of boxa-ops on boxc: failed: unfinished dom0 update.'])
 
 class ControllerJobs(unittest.TestCase):
     def setUp(self):
@@ -485,8 +439,9 @@ class ControllerJobs(unittest.TestCase):
         for obj,name,kwargs in ((self.job.cycle,'ROOT',{'new':Path(temporary.name)}),
                 (self.job.inputs,'update_checkout',{'return_value':'e'*40}),
                 (self.job.cycle.source,'require_controller',{'return_value':None}),
-                (self.job.cycle.source,'snapshot',{'return_value':{'controllers':{'active':'boxa','standby':'boxb'},'instance':{'airunners':['boxa-air','boxb-air'],'controllers':['boxa','boxb'],
-                    'boxes':{'boxa':{},'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}}}}})):
+                (self.job.cycle.source,'snapshot',{'return_value':authority_fixture.view('boxa',authority_fixture.instance(
+                    airunners=['boxa-air','boxb-air'],
+                    boxes=('boxa','boxb')) | {'boxes':{'boxa':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxb':{}}})})):
             m=patch.object(obj,name,**kwargs);m.start();self.addCleanup(m.stop)
     def test_status_reports_the_published_stage_only_while_updating(self):
         import platform_maintenance
@@ -544,8 +499,9 @@ class ControllerJobs(unittest.TestCase):
         self.assertEqual(result.returncode,1);self.assertIn('start selects the job of the target',result.stderr)
     def test_request_uses_the_common_target_authority(self):
         with patch.object(self.job.subprocess,'Popen') as launch:
-            with self.assertRaisesRegex(RuntimeError,'hand off authority first'):self.job.start('boxa','ops')
-            with self.assertRaisesRegex(RuntimeError,'declared stopped'):self.job.start('boxb','iot')
+            with self.assertRaisesRegex(RuntimeError,'belong to its guardian boxb-ops'):self.job.start('boxa','ops')
+            with self.assertRaisesRegex(RuntimeError,'belongs to boxb-ops'):self.job.start('boxb','dmz')
+            with self.assertRaisesRegex(RuntimeError,'declared stopped'):self.job.start('boxa','iot')
             with self.assertRaisesRegex(RuntimeError,'not declared'):self.job.start('boxc','dmz')
             launch.assert_not_called()
             record=self.job.start('boxb','ops')

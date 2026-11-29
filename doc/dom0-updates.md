@@ -62,7 +62,8 @@ packaged `udhcpc.conf`, so `udhcpc` writes the WAN DHCP resolvers to
 
 ## Activation
 
-Run from the active peer controller as `smith`:
+Run from the guardian of the box as `smith`; see
+[controller authority](architecture.md#authority):
 
 ```sh
 ansible/bin/platform-update update --box BOX --role dom0 --image BUILD_ID --dry-run-plan
@@ -73,7 +74,7 @@ ansible/bin/platform-update update --box BOX --role dom0 --verify-reboot
 ```
 
 A human can run `kk update BOX-dom0` from the MacBook. The command starts a
-`vm-image-update` job for role `dom0` on the active controller. The job runs
+`vm-image-update` job for role `dom0` on the guardian of the box. The job runs
 the recorded workflow above with `--manual-dom0`. It uses the
 [request authority](controller.md#vm-image-update-requests) of VM image
 updates; it adds no credential or controller authority.
@@ -98,14 +99,13 @@ first opens a runner that an ended dom0 update left closed. Updating the
 runner's own box interrupts that runner, including the agent that started the
 command. Run this command from the MacBook after closing the affected sessions.
 
-### Controller switchover
+### Guardian
 
-The active controller's box is never an activation target. If the target holds
-the active controller, the command first promotes the declared peer through
-`ops-controller-ha switchover` and verifies its authority. It leaves that peer
-active. No switch back is required. If the switch stops, use
-`kk promote --status` and finish its recorded operation before retrying the
-update.
+A controller never activates the dom0 of its own box. The guardian of the box
+runs the activation, so the executing controller stays available during the
+reboot. The guardian check refuses every other controller. A box that has no
+controller has the platform owner as guardian. A one-box Platform has no
+guardian; see [one-box Platform](architecture.md#one-box-platform).
 
 ### Job stages and display
 
@@ -203,7 +203,7 @@ creates a new operation record and installs no new bundle. It compares the
 guests before the shutdown with the guests that run when the test starts, not
 with the guests of the acceptance: a VM update gives a guest a new Xen UUID.
 From the MacBook, `kk reboot BOX-dom0` runs it as a controller job, with the
-same session check and controller switch as `kk update BOX-dom0`.
+same session check and guardian as `kk update BOX-dom0`.
 
 ### Abandon and console recovery
 
@@ -245,7 +245,7 @@ does not repartition the disk.
 ## FAT boot repair
 
 For a FAT dirty flag or boot filesystem warning, run the boot maintenance
-playbook from the active controller before resuming a reboot test:
+playbook from the guardian of the box before resuming a reboot test:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv \
@@ -277,6 +277,6 @@ This procedure does not reboot the host or close runner sessions.
 
 Enable `ops_controller_nightly_dom0: true` through the existing nightly
 playbook after hardware qualification. It adds `--dom0` and preserves VM role
-selection and the Instance UTC schedule. Only the standby box can update, and
-dom0 runs after VM work. A successful host replacement permits the existing
-planned handoff on the next night. Unqualified boxes skip scheduled activation.
+selection and the Instance UTC schedule. It applies to the guardian job: the
+dom0 of each guarded box updates in its guardian slot, after the ops VM of that
+box. Unqualified boxes skip scheduled activation.

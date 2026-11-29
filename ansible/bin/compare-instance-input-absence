@@ -58,13 +58,24 @@ def value_at(value, field):
     return value
 
 
-def compare(inventory, registry, output, controller_pair, tailnet):
+def compare(inventory, registry, output, control_plane, tailnet):
+    """Compare the consumers with and without the legacy inputs.
+
+    CONTROL_PLANE is the planner projection: the declared controllers and the
+    platform owner. The simulated controller of each command is the owner of
+    its box; see doc/architecture.md#authority.
+    """
     projection = registry['projection']
     digest = lambda v: hashlib.sha256(canonical(v).encode()).hexdigest()
     if digest(inventory['inventory']) != inventory['inventory_sha256'] or registry.get('valid') is not True:
         raise ValueError('review projections are invalid')
-    if set(controller_pair) != {'active','standby'} or sorted(v['box'] for v in controller_pair.values()) != inventory['boxes'] or any(set(v) != {'box','hostname'} or v['hostname'] != v['box']+'-ops' for v in controller_pair.values()):
-        raise ValueError('controller pair differs from the checked instance box set')
+    controllers = control_plane.get('controllers') or []
+    boxes = [value.get('box_id') for value in controllers]
+    if (not controllers or boxes != sorted(set(boxes)) or not set(boxes) <= set(inventory['boxes'])
+            or any(set(v) != {'box_id','hostname'} or v['hostname'] != v['box_id']+'-ops' for v in controllers)
+            or control_plane.get('platform_owner') not in boxes):
+        raise ValueError('the control plane differs from the checked instance box set')
+    control_plane = {'controllers': controllers, 'platform_owner': control_plane['platform_owner']}
     results = []
     settings_results = []
     tracked = subprocess.check_output(['git','-C',str(REPO),'ls-files','-z']).decode().split('\0')
@@ -85,11 +96,11 @@ def compare(inventory, registry, output, controller_pair, tailnet):
             private = view/'private';private.mkdir(mode=0o700)
             if not absent:
                 # Deliberately unusable shadows prove these cannot supply settings.
-                for name in ('deployment.yml','platform-resources.yml','controller-ha.yml'):
+                for name in ('deployment.yml','platform-resources.yml'):
                     (private/name).write_text('not a legacy authority\n')
             (view/'inventory.json').write_text(canonical(inventory)+'\n')
             (view/'registry.json').write_text(canonical(registry)+'\n')
-            (view/'controller.json').write_text(canonical(controller_pair)+'\n')
+            (view/'controller.json').write_text(canonical(control_plane)+'\n')
             prelude = '''#!/usr/bin/env python3
 import importlib.util,json,sys,os
 from pathlib import Path
@@ -103,7 +114,7 @@ def module(name,path):
 inventory=json.loads((root/'inventory.json').read_text())
 registry=json.loads((root/'registry.json').read_text())
 '''
-            env = prepare(view, registry, inventory, controller_pair, tailnet, Path(temporary) / 'inventory-cache')
+            env = prepare(view, registry, inventory, control_plane, tailnet, Path(temporary) / 'inventory-cache')
             compiler = view / 'ansible/bin/platform-resources'
             dynamic = view / 'ansible/execution-inventory/hosts'
             map_reader = view/'mapping'
@@ -117,19 +128,11 @@ print(json.dumps(value,sort_keys=True))
 ''');map_reader.chmod(0o700)
             controller = view/'controller'
             controller.write_text(prelude+'''
-reader=module('controllers','ansible/bin/ops-controller-ha')
-pair=json.loads((root/'controller.json').read_text())
 from consumer_absence_dispatch import source_fixture
 import platform_source
 with source_fixture(root):
     status=platform_source.controllers()
-reader.getpass.getuser=lambda:'smith'
-reader.socket.gethostname=lambda:pair['active']['hostname']
-reader.CONTROLLER_CONFIG=root/'private/controller-ha.yml'
-def forbidden(*args): raise SystemExit('normal controller resolution read a contact file')
-reader.load_config=forbidden
-reader.run=lambda *args,**kwargs:SimpleNamespace(returncode=0,stdout=json.dumps(status),stderr='')
-reader.main(['resolve-active'])
+print(status['controllers']['platform_owner']+'-ops')
 ''');controller.chmod(0o700)
             guest = view/'guest-reader'
             guest.write_text(prelude+'''
@@ -155,8 +158,8 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
                        'mapping':invoke([map_reader],'mapping'),
                        'controller':invoke([controller],'controller',False),
                        'platform-guest':invoke([guest],'platform-guest',False)}
-            if consumers['controller'] != controller_pair['active']['hostname']:
-                raise ValueError('normal controller resolution differs from the checked instance pair')
+            if consumers['controller'] != control_plane['platform_owner'] + '-ops':
+                raise ValueError('the platform-owner resolution differs from the checked control plane')
             consumers['routers']={box:invoke([compiler,'--box',box,'show-box-access-vars'],'router-'+box) for box in inventory['boxes']}
             app_views={}
             for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud','nextcloud-v2','static-site','immich'):
@@ -173,7 +176,7 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
             # Settings and command traces have separate digests. A change in
             # test dispatch must not appear to change Instance settings.
             settings_results.append(settings)
-            commands = run_commands(view, registry, inventory, controller_pair, tailnet, env=env)
+            commands = run_commands(view, registry, inventory, control_plane, tailnet, env=env)
             consumers['controller-commands'] = commands
             for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud','nextcloud-v2','static-site','immich','platform-check'):
                 consumers[app] = {name: record for name, record in commands['commands'].items()
@@ -209,9 +212,7 @@ def main():
     try:
         args.output_directory.mkdir(parents=True,mode=0o700)
         plan=json.loads(args.plan.read_text())
-        control=plan['projection']['control_plane']
-        pair={role:{'box':control[role+'_controller']['box_id'],'hostname':control[role+'_controller']['hostname']} for role in ('active','standby')}
-        result=compare(json.loads(args.inventory_projection.read_text()),json.loads(args.registry_projection.read_text()),args.output_directory,pair,plan['projection']['tailnet'])
+        result=compare(json.loads(args.inventory_projection.read_text()),json.loads(args.registry_projection.read_text()),args.output_directory,plan['projection']['control_plane'],plan['projection']['tailnet'])
         (args.output_directory/'result.json').write_text(canonical(result)+'\n')
         print(canonical(result))
     except (OSError,ValueError,KeyError,subprocess.CalledProcessError) as error:
