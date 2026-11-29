@@ -34,7 +34,6 @@
       ansible.builtin.assert:
         that:
           - (router_initial_controller.stdout | from_json).configured | bool
-          - (router_initial_controller.stdout | from_json).configured | bool
           - router_initial_grant.engine_commit == (router_initial_engine.stdout | from_json).commit
 
     - name: Stage the fresh grant for the exact immutable preparation request

@@ -23,7 +23,6 @@
       ansible.builtin.assert:
         that:
           - (update_clock_controller_guard.stdout | from_json).configured | bool
-          - (update_clock_controller_guard.stdout | from_json).configured | bool
 
     - name: Read controller UTC epoch
       ansible.builtin.command:

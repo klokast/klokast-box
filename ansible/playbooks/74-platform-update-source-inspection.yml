@@ -23,7 +23,6 @@
       ansible.builtin.assert:
         that:
           - (source_inspection_controller.stdout | from_json).configured | bool
-          - (source_inspection_controller.stdout | from_json).configured | bool
 
     - name: Create private temporary reader staging
       ansible.builtin.tempfile:

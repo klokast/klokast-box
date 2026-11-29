@@ -23,7 +23,6 @@
   ansible.builtin.assert:
     that:
       - (router_template_controller.stdout | from_json).configured | bool
-      - (router_template_controller.stdout | from_json).configured | bool
 
 - name: Require persistent dom0 storage
   ansible.builtin.command: /bin/mountpoint -q /mnt/dom0_data

@@ -17,7 +17,6 @@
   ansible.builtin.assert:
     that:
       - (router_verification_inputs_controller.stdout | from_json).configured | bool
-      - (router_verification_inputs_controller.stdout | from_json).configured | bool
 
 - name: Read current compiled router access and DHCP intent
   ansible.builtin.command:

@@ -13,7 +13,6 @@
   ansible.builtin.assert:
     that:
       - (platform_update_controller.stdout | from_json).configured | bool
-      - (platform_update_controller.stdout | from_json).configured | bool
 
 - name: Reserve the update state parent for root-owned execution records
   ansible.builtin.file:

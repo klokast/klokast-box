@@ -63,7 +63,9 @@ or boot commands. See [router provisioning and recovery](platform-updates.md#pro
 for retained records and the deployment gate for the extracted installer.
 
 Run SSD wipe/bootstrap phases separately from shared guest phases 41–43.
-Establish the target controller before shared guest creation.
+Establish the target controller before shared guest creation. No phase
+installs the [shared VM boot recovery](../ansible/overview-playbooks/playbooks-7x-platform-map.md#shared-vm-boot-recovery)
+that dom0 updates require; install it before shared guest creation.
 
 BAK phase 41, DMZ phase 42 and IoT phase 43 use
 `platform-update provision --box BOX --role ROLE` with `bak`, `dmz` or `iot`.

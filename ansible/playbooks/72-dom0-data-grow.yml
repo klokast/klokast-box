@@ -3,9 +3,9 @@
   hosts: vm_dom0
   gather_facts: false
   pre_tasks:
-    - name: Require the owner of the box
+    - name: Require the guardian of the box
       ansible.builtin.command:
-        argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ node_name }}']
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-guardian, '{{ node_name }}']
       delegate_to: localhost
       become: false
       changed_when: false

@@ -165,6 +165,42 @@ reduce the speed of a box whose firmware already uses turbo. Run it again after
 a reinstallation of k002. `doas xenpm get-cpufreq-para 0` on dom0 shows the
 result.
 
+## Dom0 clock
+
+`74-platform-update-dom0-time.yml` is the only declaration of the k001-dom0
+clock state: the boot service `klokast-dom0-xen-clocksource`, which selects
+the Xen clocksource because the TSC clock of k001 drifted, and `ntpd` with
+`time.cloudflare.com`. The `lbu` overlay keeps this state through dom0
+updates. Set `update_time_box`; `update_time_clocksource: xen` is accepted
+only for k001. The guardian of the box runs it.
+`74-platform-update-dom0-clock-diagnostic.yml` and
+`74-platform-update-dom0-ntp-query.yml` read the clock state and public NTP
+replies, and change nothing. Moving this state into the dom0 declaration is
+open work.
+
+## Shared VM boot recovery
+
+`74-platform-update-recovery.yml` installs the `vm-update-recovery` role: the
+boot recovery service `klokast-vm-update-recovery`, which must succeed before
+`xendomains` starts the guests. Dom0 updates require this service and refresh
+its files, but no `provision-box` phase installs it. Run it once on a new
+dom0, from the guardian of the box, before shared guest creation.
+
+## Unused router preparation cleanup
+
+`74-router-preparation-cleanup-plan.yml` reads the exact unused resources of a
+router preparation that was never accepted. `74-router-preparation-cleanup-retire.yml`
+retires them under a short grant for that plan. Set `router_cleanup_box`,
+`router_cleanup_operation` and `router_cleanup_token`. They operate on the
+legacy native router transactions; remove them with that path.
+
+## Dom0 data growth
+
+`72-dom0-data-grow.yml` grows the existing dom0 data volume and its ext4
+filesystem to `dom0_data_lv_size`, without shrinking or formatting it. It uses
+the `dom0-storage` role without the other Xen host tasks of
+`23-dom0-xen-host.yml`. The guardian of the box runs it.
+
 ## VM inspection setup
 
 `74-platform-update-discovery.yml` creates private inspection directories.
