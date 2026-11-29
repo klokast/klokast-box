@@ -41,6 +41,7 @@ class ImageUpdate(unittest.TestCase):
 
     def test_status_of_one_machine_shows_its_times_packages_and_update_job(self):
         code,out,calls=self.run_status([self.MACHINE,{'state':'absent','box':'k001','role':'air'}])
+        self.assertEqual(out.splitlines()[0],'---------------------- k001-air ----------------------')
         self.assertEqual(code,0,out)
         self.assertEqual(out.count('UTC'),1)
         self.assertEqual([c[0].rsplit('/',1)[1:]+c[1:] for c in calls],[['machine-status','show','--target','k001-air'],

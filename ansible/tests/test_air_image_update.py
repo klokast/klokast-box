@@ -261,6 +261,7 @@ class MacCommands(unittest.TestCase):
             with patch.object(self.client,'remote') as remote,contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(self.client.target_status(directory,'print'),0)
             remote.assert_not_called();self.assertIn('Application: print-server',output.getvalue())
+            self.assertEqual(output.getvalue().splitlines()[0],'---------------------- print-server ----------------------')
             for placement,states in (({'mode':'single-box','box':'k002'},['absent','present']),
                                      ({'mode':'multi-box','boxes':['k001','k002']},['present','present']),
                                      ({'mode':'active-passive','active':'k002','passive':'k001'},['passive','present'])):

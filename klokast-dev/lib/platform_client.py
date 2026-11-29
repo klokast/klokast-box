@@ -162,6 +162,11 @@ def promote_status(instance,target=None,*,announce=True):
     return len(notes)+len([r for r in rows if r[4]!='running'])
 
 
+def banner(title):
+    """Print the report header: the target name, or the command name for a report on all targets."""
+    print('---------------------- '+title+' ----------------------',flush=True)
+
+
 def section(title):
     print('\n# '+title+'\n',flush=True)
 
@@ -187,7 +192,7 @@ def summary(issues,notes=()):
 def platform_status(instance):
     """Print a read-only report, from machines to operations and attention points."""
     issues=[];help_lines=[];logs=[]
-    print('---------------------- kk status ----------------------',flush=True)
+    banner('kk status')
     controller_rows=[('TARGET','STATE')];active=[];causes=[];reachable=[];switch_times=[]
     for box in declared_controllers(instance):
         try:
@@ -466,10 +471,9 @@ def show_machines(report):
 
 def target_status(instance,target):
     """Print the details of one application or one machine."""
-    print('---------------------- kk status ----------------------',flush=True)
     for name,state,client in applications(instance):
         if target not in (name,application_name(name)):continue
-        section('Application')
+        banner(name);section('Application')
         bullet('Application: '+name);bullet('Declared state: '+state)
         bullet('MacBook command: '+('kk app '+name if client else 'none'))
         if client:
@@ -478,6 +482,7 @@ def target_status(instance,target):
         report_footer()
         return 0
     if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError('status needs a machine or application name. '+LIST_HINT)
+    banner(target)
     active=controller(instance)
     # A role health check can include Ansible runs and public requests through the machine. It can
     # also stop an appliance that it finds unusable.
@@ -493,7 +498,7 @@ def restart(args):
     active=controller(args.instance)
     say('starting '+target+' through '+active+'-ops. Its boot work and the health check take up to 6 minutes.')
     machine=remote('smith',active+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','restart','--target',target],timeout=900)
-    print('---------------------- kk status ----------------------',flush=True)
+    banner(target)
     return machine_report(active,target,machine)
 
 
