@@ -786,8 +786,9 @@ function of Instance only:
   [Instance update time](klokast-instance-specification.md#nightly-update-time),
   one after the other, in sorted box order.
 - Each window is 6 hours long. With more than 4 boxes, the window length is
-  24 hours divided by the number of boxes, rounded down. The guard refuses an
-  Instance with more than 12 boxes, because a window must be 2 hours or more.
+  24 hours divided by the number of boxes, rounded down, and 2 hours or more.
+  With more than 12 boxes, the windows continue into the next 24 hours, so the
+  windows of some boxes overlap.
 - The owner run of a box starts at the start of its window. It updates the
   service VMs of that box and then checks them.
 - The guardian run of a box starts at the middle of its window. It checks the

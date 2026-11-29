@@ -22,9 +22,10 @@ SCHEMA_VERSION = 2
 DEPLOYMENT = Path('/etc/klokast/deployment.json')
 INSTANCE = Path('/home/smith/private/klokast/instance/klokast-instance.json')
 BOX = re.compile(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
-# Each box has its own maintenance window, so that no two boxes stop their services at
+# Each box has its own maintenance window, so that boxes do not stop their services at
 # the same time. The box at sorted position N starts N windows after the Instance nightly
-# time. The owner run starts the window; the guardian run starts at its middle.
+# time. The owner run starts the window; the guardian run starts at its middle, so a
+# window has at least 2 hours.
 WINDOW_HOURS = 6
 MINIMUM_WINDOW_HOURS = 2
 
@@ -61,11 +62,9 @@ def authority(instance):
             guardians[box] = ring[(ring.index(box) + 1) % len(ring)] if len(ring) > 1 else None
         else:
             owners[box] = guardians[box] = owner
-    # All windows fit in one day: 6 hours for up to 4 boxes, shorter with more boxes.
-    window = min(WINDOW_HOURS, 24 // len(owners))
-    if window < MINIMUM_WINDOW_HOURS:
-        raise ValueError('Instance declares ' + str(len(owners)) + ' boxes; at most ' + str(24 // MINIMUM_WINDOW_HOURS) +
-                         ' boxes fit in daily maintenance windows of ' + str(MINIMUM_WINDOW_HOURS) + ' hours or more')
+    # 6 hours for up to 4 boxes, shorter with more boxes. Above 12 boxes, the windows
+    # continue on the next day of the cycle, so some boxes share the same hours.
+    window = max(MINIMUM_WINDOW_HOURS, min(WINDOW_HOURS, 24 // len(owners)))
     maintenance = {box: {'owner': index * window,
                          'guardian': index * window + window // 2 if guardians[box] else None}
                    for index, box in enumerate(sorted(owners))}

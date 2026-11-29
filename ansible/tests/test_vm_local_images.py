@@ -87,14 +87,15 @@ class LocalAuthorityTests(unittest.TestCase):
                          (6, {'boxa': {'owner': 0, 'guardian': 3}, 'boxb': {'owner': 6, 'guardian': 9},
                               'boxc': {'owner': 12, 'guardian': 15}}))
 
-    def test_a_platform_with_more_boxes_than_maintenance_windows_refuses(self):
-        boxes = ['box' + chr(97 + i) for i in range(13)]
+    def test_above_12_boxes_the_2_hour_windows_overlap_on_the_next_day(self):
+        boxes = ['box' + chr(97 + i) for i in range(14)]
         self.declare(['boxa', 'boxb'], 'boxa', boxes)
-        code, _output, error = self.run_guard('--require-controller')
-        self.assertEqual(code, 78)
-        self.assertIn('Instance declares 13 boxes; at most 12 boxes fit in daily maintenance windows of 2 hours or more', error)
-        self.declare(['boxa', 'boxb'], 'boxa', boxes[:12])
-        self.assertEqual(self.run_guard('--require-controller')[0], 0)
+        code, output, _error = self.run_guard('--status', '--json')
+        value = json.loads(output)
+        self.assertEqual((code, value['maintenance_window_hours']), (0, 2))
+        # The 13th box starts 24 hours after the first one: at the same time of day.
+        self.assertEqual([value['maintenance_hours'][b]['owner'] for b in ('boxa', 'boxl', 'boxm', 'boxn')], [0, 22, 24, 26])
+        self.assertEqual(value['maintenance_hours']['boxm']['guardian'], 25)
 
     def test_one_controller_has_no_guardian_and_a_missing_platform_owner_refuses(self):
         self.declare(['boxa'], 'boxa', ['boxa'])

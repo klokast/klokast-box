@@ -514,6 +514,11 @@ class MaintenanceWindowTests(NightlyFixture):
         value = self.m.window(self.view, 'boxh', 'guardian', self.at('2026-11-30T01:05Z'))
         self.assertEqual((value['start'], value['end'], value['on_schedule']),
                          ('2026-11-30T00:00:00Z', '2026-11-30T03:00:00Z', True))
+        # Above 12 boxes, an offset of 24 hours or more starts at the same time of day as an earlier box.
+        self.view['controllers']['maintenance_hours']['boxh'] = {'owner': 24, 'guardian': 25}
+        value = self.m.window(self.view, 'boxh', 'guardian', self.at('2026-11-30T04:02Z'))
+        self.assertEqual((value['scheduled'], value['start'], value['end'], value['on_schedule']),
+                         ('2026-11-30T04:00:00Z', '2026-11-30T03:00:00Z', '2026-11-30T06:00:00Z', True))
 
     def test_the_record_shows_a_run_that_ends_after_its_window(self):
         for end, overran in (('2000-01-01T00:00:00Z', True), ('2999-01-01T00:00:00Z', False)):
