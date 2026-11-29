@@ -93,3 +93,4 @@ screenshots/
 # ------------------------------
 .direnv/
 .codex/
+.claude/settings.local.json
