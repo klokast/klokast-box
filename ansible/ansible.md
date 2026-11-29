@@ -33,7 +33,7 @@ ansible
 │   └── converge-ops-controller       # Converge an existing in-Platform ops controller VM
 │   ├── converge-ops-airunner         # Converge a legacy AI runner container during migration
 │   └── airunner                      # Provision, verify, migrate and retire native Alpine runners
-│   └── vm-image-update               # Start or read one bounded VM image update job, or list the unfinished jobs (kk update, kk status, air-update)
+│   └── vm-image-update               # Start or read one bounded VM image update job, or list the latest job of each target (kk update, kk status, air-update)
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
 │   └── boot-history                  # Record or show the boots of the declared machines (kk boots)
 │   └── platform-logs                 # Scan, expire or fetch Platform log files with the retention policy (kk logs)

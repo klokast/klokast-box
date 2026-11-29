@@ -57,19 +57,23 @@ def save(path,record):
     write(path,record)
 
 
-def unfinished():
-    """List the latest job of each target when that job is not complete."""
+ENDED=('complete','cancelled','failed')
+
+
+def latest():
+    """List the latest job of each target, with its start and, when it ended, its end."""
     cycle.source.require_controller()
-    latest={}
+    found={}
     for path in cycle.ROOT.glob('*/image-job.json'):
         record=json.loads(path.read_text());key=(record['box'],record.get('role','air'))
-        if key not in latest or record['created_at']>latest[key]['created_at']:latest[key]=record
+        if key not in found or record['created_at']>found[key]['created_at']:found[key]=record
     rows=[]
-    for (box,role),record in sorted(latest.items()):
-        if record['state'] in ('complete','cancelled'):continue
+    for (box,role),record in sorted(found.items()):
         # A waiting or updating record without its worker process was interrupted.
-        state=record['state'] if record['state']=='failed' or running(record['operation']) else 'interrupted'
-        rows.append(dict(target=box+'-'+role,operation=record['operation'],state=state,created_at=int(record['created_at']),
+        state=record['state'] if record['state'] in ENDED or running(record['operation']) else 'interrupted'
+        # save() writes changed_at at each state change, so an ended job keeps the time at which it ended.
+        ended={'finished_at':int(record['changed_at'])} if state in ENDED and 'changed_at' in record else {}
+        rows.append(dict(target=box+'-'+role,operation=record['operation'],state=state,created_at=int(record['created_at']),**ended,
             detail=str(record.get('error') or record.get('reason') or '')[:500],**({'reboot':True} if record.get('reboot') else {})))
     return rows
 

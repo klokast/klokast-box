@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from test_infrastructure_guest import load, ROOT
 
 
@@ -133,6 +133,28 @@ class GuardianTests(NightlyFixture):
         self.assertEqual(order, ['dom0 status', 'lock boxb', 'ops', 'dom0', 'unlock boxb'])
         self.assertEqual((result['guarded'][0]['ops_update'], result['guarded'][0]['dom0']['state']), ('unchanged', 'complete'))
 
+    def test_the_run_record_holds_the_start_end_and_result_of_each_machine_update(self):
+        import dom0_updates
+        saves = []
+        result = {}
+        updates = self.m.MachineUpdates(result, lambda: saves.append(copy.deepcopy(result['machines'])))
+        with patch.object(dom0_updates, 'execute', side_effect=lambda box, **kw: {} if kw.get('status') else
+                          {'state': 'skipped', 'reason': 'not qualified'}):
+            self.m.guardian_run('boxb', True, False, updates)
+        self.assertEqual([(m['target'], m['state'], m.get('reason')) for m in result['machines']],
+                         [('boxb-ops', 'complete', None), ('boxb-dom0', 'skipped', 'not qualified')])
+        self.assertTrue(all(m['started'] <= m['finished'] for m in result['machines']))
+        # The record is saved when each update starts, so a running run shows its machine.
+        self.assertEqual(saves[0], [{'target': 'boxb-ops', 'started': result['machines'][0]['started'], 'state': 'running'}])
+        self.assertEqual(len(saves), 4)
+        # A failed update keeps its error; the run stops before the dom0.
+        result.clear(); updates = self.m.MachineUpdates(result, lambda: None)
+        self.mock_service_run.side_effect = RuntimeError('incomplete VM operation')
+        with patch.object(dom0_updates, 'execute', return_value={}), contextlib.redirect_stderr(None):
+            self.m.guardian_run('boxb', True, False, updates)
+        self.assertEqual([(m['target'], m['state'], m['error']) for m in result['machines']],
+                         [('boxb-ops', 'failed', 'RuntimeError: incomplete VM operation')])
+
     def test_a_failed_ops_update_stops_the_dom0_update_of_that_box(self):
         import dom0_updates
         self.mock_service_run.side_effect = RuntimeError('incomplete VM operation; resume with: X')
@@ -163,7 +185,7 @@ class OwnerTests(NightlyFixture):
     def test_the_owner_run_updates_the_services_of_its_owned_box_only(self):
         self.view = view('boxa', ('boxa', 'boxb', 'boxc'))
         code, state = self.scheduled('--service-role', 'dmz')
-        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['dmz'])
+        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['dmz'], updates=ANY)
         self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
         saved = json.loads((state / 'owner-boxa.json').read_text())
         self.assertEqual((code, saved['kind'], saved['box'], saved['state'], saved['boxes']), (0, 'owner', 'boxa', 'complete', ['boxa']))
@@ -217,8 +239,11 @@ class OwnerTests(NightlyFixture):
     def test_status_reports_a_run_that_stopped_without_a_record_as_interrupted(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)):
             self.assertEqual(self.m.status('owner', 'boxa'), {'state': 'none'})
-            self.m.inputs.save(Path(directory) / 'owner-boxa.json', {'state': 'running', 'pid': 2**22 + 7, 'log': 'x'})
-            self.assertEqual(self.m.status('owner', 'boxa')['state'], 'interrupted')
+            self.m.inputs.save(Path(directory) / 'owner-boxa.json', {'state': 'running', 'pid': 2**22 + 7, 'log': 'x',
+                'machines': [{'target': 'boxa-bak', 'state': 'complete'}, {'target': 'boxa-dmz', 'state': 'running'}]})
+            value = self.m.status('owner', 'boxa')
+            self.assertEqual(value['state'], 'interrupted')
+            self.assertEqual([m['state'] for m in value['machines']], ['complete', 'interrupted'])
             self.assertEqual(self.m.status('owner', 'boxb'), {'state': 'none'})
             self.assertEqual(self.m.status('guardian', 'boxa'), {'state': 'none'})
 

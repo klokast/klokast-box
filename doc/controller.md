@@ -188,7 +188,11 @@ times.
   controller does not guard.
 
 Each record contains the window of the run and shows if the run started on
-schedule and ended in its window. A run waits up to 2 hours for another run of
+schedule and ended in its window. For each machine that the run updates, the
+record keeps the start, the end and the result, with the error of a failed
+update. The run saves its record when each machine update starts and ends, so
+the record of a running or a stopped run shows the machine that it was
+updating. A run waits up to 2 hours for another run of
 this controller. Each run kind and box keeps the last 10 run logs. No run performs in-place convergence, credential
 installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
@@ -232,9 +236,10 @@ its first change, so a cancel cannot interrupt a replacement.
 
 `kk status` reads, from each declared controller, the guard status, the
 nightly records, `vm-image-update list` and the credential checks. It reads the
-runner workspace status. It changes no state. It shows the last owner run of each owned box and
-the last guardian run of each guarded box, with a warning for a run outside its
-window. For the machine list it
+runner workspace status. It changes no state. From the jobs and the nightly
+records it shows the latest update of each machine. It names each failed
+owner run or guardian run, with a warning for a run outside its window. For
+the machine list it
 runs the read-only `ansible/bin/machine-status` command on the platform owner.
 That command runs one fixed script on each declared machine, through the
 existing Tailscale SSH path and without privilege escalation. The script reads

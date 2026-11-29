@@ -550,9 +550,9 @@ The owner run of a box runs the
 box after its updates, then the role health checks: each declared running
 machine of that box whose role has one, one machine at a time. The run record keeps, for each machine, the failed checks, the warnings,
 the errors and a health stop. A failure there needs attention but does not
-change the update result. `kk status` shows the
-result under Updates: a failed check is an item that needs attention, and a
-health stop is a warning with its `kk restart` command.
+change the update result. In the `kk status` Summary, a failed check is an
+item that needs attention, and a health stop is a warning with its
+`kk restart` command.
 
 ## Replacement contract
 
@@ -608,7 +608,7 @@ that does not stop the update. `machine-status` validates it before display.
 The files are readable by every account on dom0, so they hold component names
 and never Instance values. No rule deletes them
 ([log retention](../ansible/ansible.md#log-retention)).
-[`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) shows it.
+[`kk status BOX-ROLE`](../klokast-dev/README.md#runner-and-maintenance-commands) shows it.
 
 ### Boot history
 
@@ -893,8 +893,8 @@ each later cancel refuses. A cancelled job leaves no VM transaction; a
 completed image build stays available for a later request. Read the job with
 `vm-image-update status --box BOX --role ROLE`; it shows `cancel_requested`
 until the job stops.
-`vm-image-update list` shows, for each target, the latest job when it is not
-complete.
+`vm-image-update list` shows the latest job of each target: its state, its
+start and, when it ended, its end.
 Its private record and log are in
 `~/private/klokast/air-maintenance/OPERATION_ID/`. `vm-image-update start`
 [selects the job](../klokast-dev/README.md#runner-and-maintenance-commands)

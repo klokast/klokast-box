@@ -255,7 +255,7 @@ class MacCommands(unittest.TestCase):
                 rows.append(row)
         def render(rows):
             output=io.StringIO()
-            with contextlib.redirect_stdout(output):issues=self.client.show_machines({'machines':rows})
+            with contextlib.redirect_stdout(output):issues=self.client.show_machines({'machines':rows},{'owners':{},'guardians':{}},{},set())
             self.assertEqual(issues,['boxa-iot is unreachable (no answer).'])
             blocks=output.getvalue().split('\n\n')
             self.assertEqual(blocks[0].split()[0],'TARGET')
@@ -279,11 +279,17 @@ class MacCommands(unittest.TestCase):
         import contextlib,io,authority_fixture
         guard=['/usr/local/sbin/klokast-controller-guard','--status','--json']
         base='/home/smith/src/klokast/klokast-box/ansible/bin/'
-        answers={('boxa-ops',(base+'vm-image-update','list')):[],('boxb-ops',(base+'vm-image-update','list')):[],
+        answers={('boxa-ops',(base+'vm-image-update','list')):[],('boxb-ops',(base+'vm-image-update','list')):[
+                     {'target':'boxa-dom0','operation':'a'*24,'state':'complete','created_at':1763974800,'finished_at':1763978400,
+                      'detail':'update of boxa-dom0 is complete'}],
                  # One record per run kind and box: boxa-ops owns boxa and boxc and guards boxb and boxc.
                  ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxa')):{'state':'complete','kind':'owner',
                      'started':'2026-11-14T03:00:01Z','finished':'2026-11-14T04:12:09Z','log':'/var/lib/klokast/ops-nightly/x.log',
-                     'window':{'start':'2026-11-14T03:00:00Z','end':'2026-11-14T09:00:00Z','on_schedule':True,'overran':False}},
+                     'window':{'start':'2026-11-14T03:00:00Z','end':'2026-11-14T09:00:00Z','on_schedule':True,'overran':False},
+                     # An older nightly update of boxa-dom0 does not hide the newer job.
+                     'machines':[{'target':'boxa-dmz','started':'2026-11-14T03:10:00Z','finished':'2026-11-14T03:40:00Z','state':'complete'},
+                                 {'target':'boxa-dom0','started':'2025-11-01T03:10:00Z','finished':'2025-11-01T03:40:00Z','state':'failed',
+                                  'error':'old'}]},
                  ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxc')):{'state':'none'},
                  ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxb','--guardian')):{'state':'complete','kind':'guardian',
                      'started':'2026-11-14T12:00:01Z','finished':'2026-11-14T12:40:00Z',
@@ -328,37 +334,33 @@ class MacCommands(unittest.TestCase):
             self.assertEqual(code,0,output);lines=output.splitlines()
             self.assertEqual(lines[0],'---------------------- kk status ----------------------')
             self.assertEqual([line for line in lines if line.startswith('# ')],
-                ['# Machines','# Credentials','# Applications','# Controllers','# Runners','# Updates','# Help','# Summary'])
+                ['# Machines','# Credentials','# Applications','# Controllers','# Runners','# Help','# Summary'])
             self.assertEqual(output.count('UTC'),1)
             self.assertEqual(lines[-3],'- No problem found.')
             # boxa-ops owns its box and boxc, which has no controller; each controller guards the other one.
-            self.assertTrue(any(re.fullmatch(r'boxa-ops +configured, platform owner +boxa,boxc +boxb,boxc',l) for l in lines),output)
-            self.assertTrue(any(re.fullmatch(r'boxb-ops +configured +boxb +boxa',l) for l in lines),output)
-            for line in ('TARGET     STATE      LAST UPDATE       ALPINE  PACKAGES',
-                         'boxa-dom0  reachable  2026-10-08 03:43  3.23.6  95','boxa-dmz   reachable  2026-11-13 04:26  3.24.4  143',
-                         'boxb-iot   stopped    -                 -       -','NAME       boxa     boxb    boxc    COMMAND',
+            self.assertIn('TARGET    STATE                       GUARDS',lines)
+            self.assertIn('boxa-ops  configured, platform owner  boxb,boxc',lines)
+            self.assertIn('boxb-ops  configured                  boxa',lines)
+            for line in ('TARGET     ALPINE  PACKAGES  UPDATE STARTED    UPDATE FINISHED   STATUS',
+                         'boxa-dom0  3.23.6  95        2025-11-24 09:00  2025-11-24 10:00  update complete',
+                         'boxa-dmz   3.24.4  143       2026-11-14 03:10  2026-11-14 03:40  update complete',
+                         'boxb-iot   -       -         -                 -                 stopped; no update run recorded',
+                         'NAME       boxa     boxb    boxc    COMMAND',
                          'present  Tailscale policy and enrollment client  fixture',
                          'nextcloud  absent   absent  absent  -',
                          '- `kk status TARGET` for details',
                          'boxa-air  available  none       0        0','boxb-air  available  present    2        1',
-                         '- Guardian run of boxa-ops on boxb: boxb-ops unchanged.',
-                         '- Guardian run of boxa-ops on boxc: boxc-dom0 skipped (not qualified).',
                          '- Instance: boxa-ops uses the same desired state as your Instance checkout.',
                          '- Instance: boxb-ops uses the same desired state as your Instance checkout.'):
                 self.assertIn(line,lines)
-            for pattern in (r'boxa-ops +owner +boxa +2026-11-14 03:00 +2026-11-14 04:12 +complete',
-                            r'boxa-ops +owner +boxc +- +- +none - No run recorded\.',
-                            r'boxa-ops +guardian +boxb +2026-11-14 12:00 +2026-11-14 12:40 +complete',
-                            r'boxa-ops +guardian +boxc +2026-11-14 18:00 +2026-11-14 18:05 +complete',
-                            r'boxb-ops +owner +boxb +2026-11-14 09:00 +2026-11-14 09:20 +complete',
-                            r'boxb-ops +guardian +boxa +- +- +none - No run recorded\.'):
-                self.assertTrue(any(re.fullmatch(pattern,l) for l in lines),pattern+'\n'+output)
+            self.assertNotIn('Guardian run of',output);self.assertNotIn('LAST UPDATE',output)
             self.assertRegex(lines[-1],r'^------------- [A-Z][a-z]{2} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC -------------$')
             # Each problem is shown and makes the exit status 1.
             credentials['boxa-ops']=False;used['sha256']='0'*64
             answers[('boxb-ops',tuple(guard))]=RuntimeError('boxb-ops: connection timed out')
             answers[('boxa-ops',(base+'vm-image-update','list'))]=[
-                {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':1762935240,'detail':'service step failed'},
+                {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':1794000000,'finished_at':1794000600,
+                 'detail':'service step failed'},
                 {'target':'boxb-dom0','operation':'e'*24,'state':'interrupted','created_at':1762935240,'reboot':True},
                 {'target':'boxc-iot','operation':'d'*24,'state':'updating','created_at':1762935240,'detail':'preparing the image'}]
             answers[('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxa'))]={'state':'interrupted','started':'2026-11-14T03:00:01Z',
@@ -371,19 +373,18 @@ class MacCommands(unittest.TestCase):
                 'state':'unreachable','error':'no answer in 30 seconds'}
             probes['boxa']={'available':False,'workspace':False,'maintenance':True,'attached':0,'busy_pids':[],'error':'SSH connection failed'}
             code,output=run(directory);self.assertEqual(code,1,output);lines=output.splitlines()
-            self.assertTrue(any(re.fullmatch(r'boxb-ops +unreachable +- +-',l) for l in lines),output)
+            self.assertTrue(any(re.fullmatch(r'boxb-ops +unreachable +-',l) for l in lines),output)
             self.assertIn('- boxb-ops is unreachable. Cause: boxb-ops: connection timed out',lines)
             self.assertIn('boxa-air  unreachable  unknown    -        -     SSH connection failed',lines)
-            self.assertTrue(any(re.fullmatch(r'boxa-dmz +boxa-ops +2025-11-12 08:14 +failed - '+'c'*24+' - service step failed',l)
-                                for l in lines),output)
+            # The records of the unreachable boxb-ops are not read.
+            self.assertIn('boxa-dom0  3.23.6  95        -                 -                 update record not read',lines)
             self.assertIn('- `kk update boxa-dmz` to restart job '+'c'*24,lines);self.assertNotIn('`kk update boxc-iot`',output)
             self.assertIn('- `kk reboot boxb-dom0` to restart job '+'e'*24,lines)
-            self.assertIn('boxa-dmz   unreachable  -                 -       -',lines)
+            self.assertIn('boxa-dmz   -       -         2026-11-06 21:20  2026-11-06 21:30  unreachable; update failed: service step failed',lines)
             self.assertIn('- boxa-dmz is unreachable. Cause: no answer in 30 seconds',lines)
             self.assertIn('  - `boxa-ops:/var/lib/klokast/ops-nightly/x.log`',lines)
             self.assertIn('- Not shown: the controller is unreachable.',lines)
             self.assertIn('- `kk setup --controller boxa-ops` for missing credentials',lines)
-            self.assertIn('- Guardian run of boxa-ops on boxb: failed: incomplete VM operation.',lines)
             self.assertIn('- Instance: boxa-ops uses another desired state than your Instance checkout, so the reports '
                           'can be out of date. Run git pull in your Instance checkout. If they still differ, update the '
                           'controller copy: git -C /home/smith/private/klokast/instance pull --ff-only',lines)
@@ -391,15 +392,15 @@ class MacCommands(unittest.TestCase):
             summary=lines[lines.index('# Summary')+2:-2]
             self.assertEqual(summary,['- 10 items need attention:',
                 '  - boxb-ops is unreachable.',
-                '  - boxa-dmz is unreachable (no answer in 30 seconds).',
-                '  - boxa-ops misses a required credential.',
-                '  - boxa-ops uses another Instance than your checkout.',
-                '  - boxa-air is unreachable.',
                 '  - The boxa-dmz update is failed: service step failed',
                 '  - The boxb-dom0 reboot is interrupted.',
                 '  - The nightly owner run of boxa on boxa-ops interrupted: the run stopped before it recorded a result; inspect the run log',
                 '  - The nightly guardian run of boxb on boxa-ops failed: boxb: incomplete VM operation',
                 '  - The guardian run of boxa-ops failed on boxb.',
+                '  - boxa-dmz is unreachable (no answer in 30 seconds).',
+                '  - boxa-ops misses a required credential.',
+                '  - boxa-ops uses another Instance than your checkout.',
+                '  - boxa-air is unreachable.',
                 # A run outside its window can overlap the maintenance of another box.
                 '- Warning: The nightly guardian run of boxb on boxa-ops started outside its maintenance window. '
                 'If cron started it, run `ansible/bin/platform-apply nightly` on the platform owner.',
@@ -433,16 +434,11 @@ class MacCommands(unittest.TestCase):
             (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
             with self.assertRaisesRegex(ValueError,'boxa has no guardian'):self.client.executor(directory,'boxa','ops')
 
-    def test_guardian_lines_name_each_guarded_box(self):
+    def test_guardian_problems_name_each_failed_box(self):
         run={'state':'failed','guarded':[{'box':'boxb','state':'complete','ops_update':'replaced',
                                           'dom0':{'state':'complete'}},
                                          {'box':'boxc','state':'failed','error':'unfinished dom0 update'}]}
-        output=io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertEqual(self.client.show_guardian(run,'boxa'),['The guardian run of boxa-ops failed on boxc.'])
-        self.assertEqual(output.getvalue().splitlines(),
-                         ['- Guardian run of boxa-ops on boxb: boxb-ops replaced; boxb-dom0 complete.',
-                          '- Guardian run of boxa-ops on boxc: failed: unfinished dom0 update.'])
+        self.assertEqual(self.client.guardian_issues(run,'boxa'),['The guardian run of boxa-ops failed on boxc.'])
 
 class ControllerJobs(unittest.TestCase):
     def setUp(self):
@@ -478,19 +474,20 @@ class ControllerJobs(unittest.TestCase):
         self.assertEqual(record['progress'],'checking the health')
         self.assertEqual([text for _at,text in record['stages']],['all 3 VMs are online','checking the health'])
 
-    def test_list_shows_the_latest_unfinished_job_of_each_target(self):
+    def test_list_shows_the_latest_job_of_each_target(self):
         def job(operation,**fields):
             directory=self.job.cycle.ROOT/operation;directory.mkdir()
             (directory/'image-job.json').write_text(json.dumps(dict(operation=operation,**fields)))
         job('a'*24,box='boxa',state='failed',error='old failure',created_at=1.5)            # superseded by a later job
-        job('b'*24,box='boxa',state='complete',reason='update verified',created_at=2.5)
+        job('b'*24,box='boxa',state='complete',reason='update verified',created_at=2.5,changed_at=9.5)
         job('c'*24,box='boxa',role='dmz',state='failed',error='x'*600,reason='stage',created_at=3.5)
         job('d'*24,box='boxb',role='iot',state='updating',reason='preparing the image',created_at=4.5)
         job('e'*24,box='boxb',role='bak',state='waiting',reason='checking the lock',created_at=5.5)
         (self.job.cycle.ROOT/('f'*24)).mkdir()                                                  # maintenance record without a job
         with patch.object(self.job,'running',side_effect=lambda operation:operation=='d'*24):
-            rows=self.job.unfinished()
+            rows=self.job.latest()
         self.assertEqual(rows,[
+            {'target':'boxa-air','operation':'b'*24,'state':'complete','created_at':2,'finished_at':9,'detail':'update verified'},
             {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':3,'detail':'x'*500},
             {'target':'boxb-bak','operation':'e'*24,'state':'interrupted','created_at':5,'detail':'checking the lock'},
             {'target':'boxb-iot','operation':'d'*24,'state':'updating','created_at':4,'detail':'preparing the image'}])
@@ -892,7 +889,7 @@ class PendingImageJob(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'nothing to cancel'):run('complete')
             self.assertEqual(run('waiting')['state'],'cancelled')
             with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'):
-                self.assertEqual(job.unfinished(),[])
+                self.assertEqual([r['state'] for r in job.latest()],['cancelled'])
             # A job that has not stopped yet keeps the request; it stops at its next check.
             self.assertTrue(run('waiting',live=True)['cancel_requested'])
             # A running image build ends first; the request stops the job before the VM changes.

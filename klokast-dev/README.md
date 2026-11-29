@@ -188,10 +188,8 @@ select. An application with a primary box must supply its own client command,
 for example `kk app APPLICATION promote BOX`. See
 [request authority](../doc/controller.md#request-interfaces).
 
-Use `kk status` for a read-only summary. Updates also shows the result of the
-nightly [role health checks](../doc/platform-updates.md#health-stop) of each
-controller. The report starts with Machines,
-then Credentials, Applications, Controllers, Runners and Updates.
+Use `kk status` for a read-only summary. The report starts with Machines,
+then Credentials, Applications, Controllers and Runners.
 Applications shows one column per declared box, from Instance placement.
 `present` identifies an active placement; `passive` identifies a standby in an
 active-passive placement. Other boxes show `absent`. These are declarations,
@@ -208,16 +206,16 @@ Credentials shows each reachable controller's checks, as in
 `kk setup --controller BOX-ops --check`: `present`, `missing` for a required
 credential, or `absent` for an optional one. Every controller shows every row;
 the detail tells when an optional credential is not needed on that box.
-Controllers shows, for each declared controller, its guard state, the boxes
-that it owns (OWNS) and the boxes that it guards (GUARDS). The platform owner
+Controllers shows, for each declared controller, its guard state and the boxes
+that it guards (GUARDS). Each controller owns its own box. The platform owner
 shows `platform owner`. A controller whose guard calculates another authority
 than your Instance checkout needs attention: fast-forward its Instance
 checkout.
 Runners shows each runner, if its `main` workspace is present, its attached
-clients, its running work and the operation that closed it. Updates combines unfinished update jobs
-with the latest owner run of each owned box and the latest guardian run of each
-guarded box of each reachable controller, with the ops VM and dom0 result of
-each guarded box. A run that started outside its
+clients, its running work and the operation that closed it. A failed or
+interrupted update job, a failed nightly run and a failed nightly
+[role health check](../doc/platform-updates.md#health-stop) need attention. A
+nightly run that started outside its
 [maintenance window](../doc/architecture.md#schedule-and-locks), or that ended
 after it, gives a warning. Help contains
 resume commands and failed run log paths. Summary lists each item that needs
@@ -228,17 +226,23 @@ Machines with a common image profile form one group, with a blank line before
 each group. Groups sort by their lowest reported package count, in ascending
 order. Groups with no reported count come last. Within a group, machines sort
 by role and then by target name. For each machine the platform owner reads
-the last update time, the Alpine release and the explicit package count.
+the Alpine release and the explicit package count.
 This count includes installed packages named in `/etc/apk/world`, plus
 Tailscale, Codex and Claude Code when installed outside APK. Dependencies are
 excluded unless they are also explicit packages. Upstream tool versions come
 from their version commands. The summary and target details use the same list.
-The time of the last update is the newest entry of the
-[update history](../doc/platform-updates.md#update-history) of the machine. A
-dom0 without an entry shows `-`. A VM without an entry, or whose dom0 is
-unreachable, shows the last change of its root file system identity or of its
-package database. The command does not contact a machine that is declared
-stopped.
+UPDATE STARTED and UPDATE FINISHED show the latest update of the machine: the
+newest `kk update` or `kk reboot` job, or the newest update of the machine in a
+[nightly run](../doc/controller.md#nightly-coordinator), whichever started
+last. The controller that runs the work keeps the record: the guardian for the
+ops VM and the dom0, the owner for the other machines. STATUS shows the result
+of that update: `update complete`, `update running`, `update waiting`,
+`update cancelled`, `update skipped:`, `update interrupted` or
+`update failed:` with the message, or `no update run recorded`. It shows
+`update record not read` when the controller with the record did not answer.
+A machine that is not reachable shows its state first, for example
+`unreachable; update complete`. The command does not contact a machine that is
+declared stopped.
 
 Use `kk status TARGET` for the details of one machine or one application. For
 a machine it shows the time of the last update, the time at which the image
@@ -263,8 +267,7 @@ status then names the action. Do it, then run `kk restart BOX-ROLE`; see the
 [health stop](../doc/platform-updates.md#health-stop). Each check is `OK`, `WARNING`, `FAILED` or `SKIPPED`; a
 failed check needs attention. The exit status is `0` when no item needs attention and `1` when an item
 needs attention or a source cannot be read. The update jobs come from
-`vm-image-update list` on each controller: for each target, the latest job when
-it is not complete.
+`vm-image-update list` on each controller: the latest job of each target.
 
 Use `kk boots` to show when the machines started, or `kk boots MACHINE...` for
 selected machines, for example `kk boots k001-dom0 k002-router`. Without a

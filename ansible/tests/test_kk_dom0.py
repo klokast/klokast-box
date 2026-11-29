@@ -411,7 +411,7 @@ class Dom0Job(unittest.TestCase):
                             'containers': [{'target': 'boxa-dmz', 'container': 'web-proxy'}]}}
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            issues = client.show_machines(report) + client.show_containers(report['drift'])
+            issues = client.show_machines(report, {'owners': {}, 'guardians': {}}, {}, set()) + client.show_containers(report['drift'])
         self.assertEqual(issues, ['boxa-dom0 runs the VM old, which the Platform does not declare.',
                                   'boxa-dmz runs the container web-proxy, which no declared application lists.'])
         for issue in issues:self.assertIn(issue, output.getvalue())

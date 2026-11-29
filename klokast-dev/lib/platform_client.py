@@ -1,5 +1,6 @@
 """MacBook commands for Platform updates, reboots, status and boot history."""
 import argparse
+import calendar
 import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
@@ -139,34 +140,34 @@ def summary(issues,notes=()):
 def controller_states(instance):
     """Read the guard of each declared controller. Return the table rows, the reachable boxes, the problems and their causes."""
     value=authority(instance)
-    rows=[('TARGET','STATE','OWNS','GUARDS')];reachable=[];issues=[];causes=[]
+    rows=[('TARGET','STATE','GUARDS')];reachable=[];issues=[];causes=[]
     for box in declared_controllers(instance):
         host=box+'-ops'
         try:
             state=remote('smith',host,['/usr/local/sbin/klokast-controller-guard','--status','--json'])
             if not isinstance(state,dict) or state.get('hostname')!=host:raise RuntimeError('invalid controller status')
         except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append(host+' is unreachable.');rows.append((host,'unreachable','-','-'))
+            issues.append(host+' is unreachable.');rows.append((host,'unreachable','-'))
             causes.append(host+' is unreachable. Cause: '+str(error)[-300:]);continue
         reachable.append(box)
         if state.get('configured') is not True or state.get('schema_version')!=2:
             issues.append(host+' is not a configured controller: '+str(state.get('error') or 'its guard is out of date'))
-            rows.append((host,'not configured','-','-'));continue
+            rows.append((host,'not configured','-'));continue
         expected=(sorted(b for b,o in value['owners'].items() if o==box),sorted(b for b,g in value['guardians'].items() if g==box))
         if (state.get('owned_boxes'),state.get('guarded_boxes'))!=expected:
             issues.append(host+' reads another controller authority than your Instance checkout.')
+        # Each controller owns its own box, so the table names only the boxes that it guards.
         rows.append((host,'configured'+(', platform owner' if state.get('platform') else ''),
-                     ','.join(state.get('owned_boxes') or []) or '-',','.join(state.get('guarded_boxes') or []) or '-'))
+                     ','.join(state.get('guarded_boxes') or []) or '-'))
     return value,rows,reachable,issues,causes
 
 
-def nightly_rows(box,kind,target,run):
-    """Return the table row, the problems and the warnings of the last nightly KIND run of BOX-ops on TARGET."""
+def nightly_issues(box,kind,target,run):
+    """Return the problems and the warnings of the last nightly KIND run of BOX-ops on TARGET."""
     when=lambda v:v[:16].replace('T',' ') if isinstance(v,str) else '-'
     issues=[];warnings=[]
     name='The nightly '+kind+' run of '+target+' on '+box+'-ops'
-    detail=str(run.get('error') or run.get('reason') or ('No run recorded.' if run['state']=='none' else ''))
-    row=(box+'-ops',kind,target,when(run.get('started')),when(run.get('finished')),run['state']+(' - '+detail if detail else ''))
+    detail=str(run.get('error') or run.get('reason') or '')
     if run['state'] in ('failed','interrupted'):
         issues.append(name+' '+run['state']+(': '+detail[-200:] if detail else '.'))
     # Each box has its own maintenance window; see doc/architecture.md#schedule-and-locks.
@@ -180,14 +181,78 @@ def nightly_rows(box,kind,target,run):
     boots=run.get('boots') if kind=='owner' and isinstance(run.get('boots'),dict) else {}
     if boots.get('state')=='failed':
         issues.append('The boot check of '+target+' on '+box+'-ops failed: '+str(boots.get('error') or boots.get('errors'))[-200:])
-    return row,issues,warnings
+    return issues,warnings
+
+
+def epoch(value):
+    """Return the seconds of a nightly record time such as 2026-11-29T19:00:01Z, or None."""
+    try:return calendar.timegm(time.strptime(value,'%Y-%m-%dT%H:%M:%SZ'))
+    except (TypeError,ValueError):return None
+
+
+def update_feedback(state,detail):
+    """Describe the result of the last update of a machine for the STATUS column."""
+    text={'none':'no update run recorded','complete':'update complete','failed':'update failed',
+          'interrupted':'update interrupted','cancelled':'update cancelled','skipped':'update skipped',
+          'waiting':'update waiting','updating':'update running','running':'update running'}.get(state,'update '+state)
+    # A complete or running update has no message to show; the details are in `kk status TARGET`.
+    return text+(': '+detail[:200] if detail and state in ('failed','interrupted','skipped') else '')
+
+
+def read_updates(value,reachable):
+    """Read the update jobs and the nightly runs of each reachable controller.
+
+    Return the latest update of each machine as {target: (started, finished, state, detail)}, the
+    controllers whose records were not read, and the problems, warnings, help lines, logs and causes.
+    """
+    # An unreachable controller has records that are not read too.
+    latest={};unread={*value['owners'].values(),*value['guardians'].values()}-{None,*reachable}
+    issues=[];warnings=[];help_lines=[];logs=[];causes=[]
+    def offer(target,started,finished,state,detail):
+        if target not in latest or (started or 0)>(latest[target][0] or 0):latest[target]=(started,finished,state,detail)
+    for box in reachable:
+        # Each controller runs the jobs of the boxes that it owns and of the box that it guards.
+        try:
+            jobs=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','list'],timeout=60)
+            if not isinstance(jobs,list) or any(not isinstance(j,dict) for j in jobs):raise RuntimeError('invalid job list')
+            for job in jobs:
+                target,operation,state=(str(job.get(k)) for k in ('target','operation','state'))
+                work='reboot' if job.get('reboot') else 'update'
+                offer(target,job.get('created_at'),job.get('finished_at'),state,str(job.get('detail') or ''))
+                if state in ('failed','interrupted'):
+                    issues.append('The '+target+' '+work+' is '+state+(': '+str(job['detail'])[-200:] if job.get('detail') else '.'))
+                    help_lines.append('`kk '+work+' '+target+'` to restart job '+operation)
+        except (RuntimeError,subprocess.SubprocessError) as error:
+            unread.add(box);issues.append('The update jobs of '+box+'-ops are not shown.')
+            causes.append('Update jobs not read from '+box+'-ops. Cause: '+str(error)[-300:])
+        # One owner run per owned box and one guardian run per guarded box.
+        selected=[('owner',b,[]) for b,o in sorted(value['owners'].items()) if o==box]
+        selected+=[('guardian',b,['--guardian']) for b,g in sorted(value['guardians'].items()) if g==box]
+        for kind,target,extra in selected:
+            try:
+                run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status','--box',target,*extra],timeout=60)
+                if not isinstance(run,dict) or not isinstance(run.get('state'),str):raise RuntimeError('invalid nightly run record')
+                if run.get('log') and run['state'] in ('failed','interrupted'):logs.append(box+'-ops:'+str(run['log']))
+            except (RuntimeError,subprocess.SubprocessError) as error:
+                unread.add(box);issues.append('The nightly '+kind+' run of '+target+' on '+box+'-ops is not shown.')
+                causes.append('Nightly '+kind+' run of '+target+' not read from '+box+'-ops. Cause: '+str(error)[-300:]);continue
+            problems,warned=nightly_issues(box,kind,target,run);issues+=problems;warnings+=warned
+            for machine in run.get('machines') or []:
+                if isinstance(machine,dict) and isinstance(machine.get('target'),str):
+                    offer(machine['target'],epoch(machine.get('started')),epoch(machine.get('finished')),
+                          str(machine.get('state')),str(machine.get('error') or machine.get('reason') or ''))
+            if kind=='owner':
+                problems,warned=nightly_health(run,box);issues+=problems;warnings+=warned
+            else:issues+=guardian_issues(run,box)
+    return latest,unread,issues,warnings,help_lines,logs,causes
 
 
 def platform_status(instance):
     """Print a read-only report, from machines to operations and attention points."""
-    issues=[];help_lines=[];logs=[]
     banner('kk status')
-    value,controller_rows,reachable,found,causes=controller_states(instance)
+    value,controller_rows,reachable,issues,causes=controller_states(instance)
+    # The Machines table shows the result of the last update of each machine.
+    updates,unread,found,warning_notes,help_lines,logs,update_causes=read_updates(value,reachable)
     issues+=found
     section('Machines')
     drift=None
@@ -197,12 +262,13 @@ def platform_status(instance):
     else:
         try:
             report=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
-            issues+=show_machines(report);drift=report.get('drift')
+            issues+=show_machines(report,value,updates,unread);drift=report.get('drift')
             if report.get('drift_error'):
                 issues.append('The running VMs and containers are not compared with the declaration.')
                 bullet('Not compared with the declaration: '+str(report['drift_error'])[-300:])
         except (RuntimeError,subprocess.SubprocessError,TypeError,AttributeError) as error:
             issues.append('The machine list is not shown.');bullet('Not shown: '+str(error)[-300:])
+    for cause in update_causes:bullet(cause)
     section('Credentials')
     for box in declared_controllers(instance):
         print('\n## '+box+'-ops\n',flush=True)
@@ -241,45 +307,6 @@ def platform_status(instance):
         rows.append((box+'-air','available' if status['available'] else 'unavailable',workspace,str(status['attached']),
                      str(len(status['busy_pids'])),'; '.join(detail)))
     if runners:table(rows)
-    section('Updates')
-    rows=[];notes=[];nightly=[];warning_notes=[];records={}
-    for box in reachable:
-        # Each controller runs the jobs of the boxes that it owns and of the box that it guards.
-        try:
-            jobs=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','list'],timeout=60)
-            if not isinstance(jobs,list) or any(not isinstance(j,dict) for j in jobs):raise RuntimeError('invalid job list')
-            for job in jobs:
-                target,operation,state=(str(job.get(k)) for k in ('target','operation','state'))
-                work='reboot' if job.get('reboot') else 'update'
-                rows.append((target,box+'-ops',utc(job.get('created_at')),
-                    ' - '.join(v for v in (state,operation,str(job.get('detail') or '')) if v)))
-                if state in ('failed','interrupted'):
-                    issues.append('The '+target+' '+work+' is '+state+(': '+str(job['detail'])[-200:] if job.get('detail') else '.'))
-                    help_lines.append('`kk '+work+' '+target+'` to restart job '+operation)
-        except (RuntimeError,subprocess.SubprocessError) as error:
-            issues.append('The update jobs of '+box+'-ops are not shown.');notes.append('Jobs not shown for '+box+'-ops: '+str(error)[-300:])
-        # One owner run per owned box and one guardian run per guarded box.
-        selected=[('owner',b,[]) for b,o in sorted(value['owners'].items()) if o==box]
-        selected+=[('guardian',b,['--guardian']) for b,g in sorted(value['guardians'].items()) if g==box]
-        for kind,target,extra in selected:
-            try:
-                run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status','--box',target,*extra],timeout=60)
-                if not isinstance(run,dict) or not isinstance(run.get('state'),str):raise RuntimeError('invalid nightly run record')
-                if run.get('log') and run['state'] in ('failed','interrupted'):logs.append(box+'-ops:'+str(run['log']))
-            except (RuntimeError,subprocess.SubprocessError) as error:
-                issues.append('The nightly '+kind+' run of '+target+' on '+box+'-ops is not shown.')
-                notes.append('Nightly '+kind+' run of '+target+' not shown for '+box+'-ops: '+str(error)[-300:]);continue
-            row,problems,warned=nightly_rows(box,kind,target,run);nightly.append(row);issues+=problems;warning_notes+=warned
-            records.setdefault(box,[]).append((kind,target,run))
-    if rows:table([('TARGET','CONTROLLER','STARTED','STATUS'),*rows]);print()
-    else:bullet('No update job recorded.')
-    if nightly:table([('CONTROLLER','RUN','BOX','STARTED','FINISHED','STATUS'),*nightly])
-    for note in notes:bullet(note)
-    for box,runs in records.items():
-        for kind,target,run in runs:
-            if kind=='owner':
-                found,warned=show_nightly_health(run,box);issues+=found;warning_notes+=warned
-            else:issues+=show_guardian(run,box)
     section('Help')
     bullet('`kk status TARGET` for details')
     for line in help_lines:bullet(line)
@@ -291,24 +318,21 @@ def platform_status(instance):
     return 1 if issues else 0
 
 
-def show_nightly_health(run,box):
-    """Print the result of the nightly health checks of one owner run. Return the problems and the warnings."""
+def nightly_health(run,box):
+    """Return the problems and the warnings of the nightly health checks of one owner run."""
     health=run.get('health') if isinstance(run.get('health'),dict) else None
     if health is None:return [],[]
     if health.get('state')=='failed':
-        bullet('Nightly health checks of '+box+'-ops: failed. Cause: '+str(health.get('error'))[-300:])
-        return ['The nightly health checks of '+box+'-ops failed.'],[]
+        return ['The nightly health checks of '+box+'-ops failed: '+str(health.get('error'))[-200:]],[]
     if health.get('state')!='complete':return [],[]
-    issues,notes,checked=[],[],[]
+    issues,notes=[],[]
     for machine in health.get('machines') or []:
-        target=str(machine.get('target'));checked.append(target)
+        target=str(machine.get('target'))
         for problem in [*(machine.get('failed') or []),*[str(machine[k]) for k in ('error','health_error','health_stop_error') if machine.get(k)]]:
             issues.append('Nightly health check of '+target+': '+str(problem)[-200:])
         stop=machine.get('health_stop')
         if isinstance(stop,dict):
             notes.append(target+' is stopped until you '+str(stop.get('restart_requires'))+'. Then run: kk restart '+target)
-    bullet('Nightly health checks of '+box+'-ops: '+(', '.join(checked) or 'no machine has one')+
-           ('; all passed' if not issues and not notes else '')+'. `kk status TARGET` runs them again.')
     return issues,notes
 
 
@@ -331,21 +355,10 @@ def show_instance_source(instance,box):
     return [box+'-ops uses another Instance than your checkout.']
 
 
-def show_guardian(run,box):
-    """Print the result of the last guardian run of one controller. Return the problems found."""
-    issues=[]
-    for entry in run.get('guarded') or []:
-        if not isinstance(entry,dict):continue
-        target=str(entry.get('box'))
-        parts=[]
-        if entry.get('ops_update'):parts.append(target+'-ops '+str(entry['ops_update']))
-        dom0=entry.get('dom0') if isinstance(entry.get('dom0'),dict) else None
-        if dom0:parts.append(target+'-dom0 '+str(dom0.get('state'))+(' ('+str(dom0['reason'])+')' if dom0.get('reason') else ''))
-        if entry.get('state')=='failed':
-            parts.append('failed: '+str(entry.get('error'))[-300:])
-            issues.append('The guardian run of '+box+'-ops failed on '+target+'.')
-        bullet('Guardian run of '+box+'-ops on '+target+': '+('; '.join(parts) or str(entry.get('state')))+'.')
-    return issues
+def guardian_issues(run,box):
+    """Return the problems of the last guardian run of one controller."""
+    return ['The guardian run of '+box+'-ops failed on '+str(entry.get('box'))+'.'
+            for entry in run.get('guarded') or [] if isinstance(entry,dict) and entry.get('state')=='failed']
 
 
 def applications(instance):
@@ -407,8 +420,12 @@ def show_containers(drift):
     return found
 
 
-def show_machines(report):
-    """Print one line for each declared machine. Return the problems found."""
+def show_machines(report,value,updates,unread):
+    """Print one line for each declared machine with the result of its last update. Return the problems found.
+
+    updates maps each machine to its latest update job or nightly machine update; unread names the
+    controllers whose records were not read.
+    """
     machines=report.get('machines')
     if not isinstance(machines,list) or any(not isinstance(m,dict) for m in machines):raise RuntimeError('invalid machine list')
     groups={}
@@ -418,12 +435,24 @@ def show_machines(report):
     def group_order(profile):
         counts=[m['packages'] for m in groups[profile] if type(m.get('packages')) is int]
         return (min(counts) if counts else float('inf'),profile)
-    rows=[('TARGET','STATE','LAST UPDATE','ALPINE','PACKAGES')]
+    def status(m):
+        target=str(m.get('target'))
+        if target in updates:
+            started,finished,state,detail=updates[target]
+            feedback=update_feedback(state,detail)
+        else:
+            started=finished=None
+            # The guardian keeps the records of the ops VM and the dom0 of a box, the owner the others.
+            role=m.get('role',target.rsplit('-',1)[-1]);box=target[:-len(role)-1]
+            keeper=(value['guardians'] if role in ('ops','dom0') else value['owners']).get(box)
+            feedback='update record not read' if keeper in unread else 'no update run recorded'
+        when=lambda v:utc(v) if type(v) is int else '-'
+        return when(started),when(finished),(feedback if m.get('state')=='reachable' else str(m.get('state'))+'; '+feedback)
+    rows=[('TARGET','ALPINE','PACKAGES','UPDATE STARTED','UPDATE FINISHED','STATUS')]
     for profile in sorted(groups,key=group_order):
         rows.append(())
         for m in sorted(groups[profile],key=lambda m:(m.get('role',''),str(m.get('target')))):
-            rows.append((str(m.get('target')),str(m.get('state')),utc(m['updated_at']) if m.get('state')=='reachable' and m.get('updated_at') is not None else '-',
-                         str(m.get('alpine','-')),str(m.get('packages','-'))))
+            rows.append((str(m.get('target')),str(m.get('alpine','-')),str(m.get('packages','-')),*status(m)))
     table(rows)
     failed=[m for m in machines if m.get('state')=='unreachable']
     for m in failed:bullet(str(m.get('target'))+' is unreachable. Cause: '+str(m.get('error'))[-300:])
