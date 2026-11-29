@@ -39,7 +39,8 @@ class StableConsumerTest(unittest.TestCase):
             with source_fixture(view):
                 self.assertEqual(source.snapshot()['controllers'],
                                  {'local': 'boxa', 'platform_owner': 'boxa', 'owners': {'boxa': 'boxa', 'boxb': 'boxa'},
-                                  'guardians': {'boxa': None, 'boxb': 'boxa'}, 'guardian_offset_hours': {'boxa': 3}})
+                                  'guardians': {'boxa': None, 'boxb': 'boxa'}, 'maintenance_window_hours': 6,
+                                  'maintenance_hours': {'boxa': {'owner': 0, 'guardian': None}, 'boxb': {'owner': 6, 'guardian': 9}}})
                 with patch.object(source, 'as_controller', return_value='{"valid":false}'):
                     with self.assertRaisesRegex(source.SourceError, 'Instance validation failed'):
                         source.snapshot()

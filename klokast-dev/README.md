@@ -215,8 +215,11 @@ than your Instance checkout needs attention: fast-forward its Instance
 checkout.
 Runners shows each runner, if its `main` workspace is present, its attached
 clients, its running work and the operation that closed it. Updates combines unfinished update jobs
-with the latest owner run and the latest guardian run of each reachable
-controller, with the ops VM and dom0 result of each guarded box. Help contains
+with the latest owner run of each owned box and the latest guardian run of each
+guarded box of each reachable controller, with the ops VM and dom0 result of
+each guarded box. A run that started outside its
+[maintenance window](../doc/architecture.md#schedule-and-locks), or that ended
+after it, gives a warning. Help contains
 resume commands and failed run log paths. Summary lists each item that needs
 attention, just before the report time footer. All times are UTC.
 

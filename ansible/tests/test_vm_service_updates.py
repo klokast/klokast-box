@@ -613,8 +613,8 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly,'boot_check',return_value={}),patch.object(self.nightly,'log_retention',return_value={}), \
              patch.object(self.nightly,'relay_check',return_value={}),patch.object(self.nightly,'health_check',return_value={}), \
              patch.object(self.nightly,'service_runs',side_effect=RuntimeError('service reboot incomplete')):
-            self.assertEqual(self.nightly.main(['--services']),1)
-            self.assertEqual(json.loads((Path(temporary)/'current.json').read_text())['state'],'failed')
+            self.assertEqual(self.nightly.main(['--box','boxa','--services']),1)
+            self.assertEqual(json.loads((Path(temporary)/'owner-boxa.json').read_text())['state'],'failed')
 
     def test_pending_operation_stops_before_upstream_work(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \

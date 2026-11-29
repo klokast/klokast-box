@@ -166,9 +166,9 @@ Access authority is defined in [RG LAN printing](architecture.md#rg-lan-printing
 ## Nightly update time
 
 `nightly-update-time` is an optional daily UTC time in `HH:MM` format, from
-`00:00` through `23:59`. Omission selects `03:00`. Each controller runs its
-owner run at this time. The guardian runs start later; see
-[schedule and locks](architecture.md#schedule-and-locks).
+`00:00` through `23:59`. Omission selects `03:00`. The maintenance window of
+the first box in sorted order starts at this time. The windows of the other
+boxes follow; see [schedule and locks](architecture.md#schedule-and-locks).
 
 Use `kk setup --update-time 04:30` to save, commit, push and apply the time.
 Use `kk status --update-time` to read the saved time. These commands select

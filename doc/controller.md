@@ -167,25 +167,29 @@ cleanup has its own evidence and does not imply success.
 
 ## Nightly coordinator
 
-`ansible/bin/ops-controller-nightly` has two run kinds. Each one uses existing
-locks and bounded jobs, waits for their completion, and keeps a private record.
-The [schedule](architecture.md#schedule-and-locks) gives their times.
+`ansible/bin/ops-controller-nightly --box BOX` has two run kinds. Each run
+works on one box, uses existing locks and bounded jobs, waits for their
+completion, and keeps a private record. The
+[maintenance window](architecture.md#schedule-and-locks) of the box gives the
+times.
 
-- The owner run records the boots, updates the selected service VMs of the
-  owned boxes, checks the VPN egress relays and the machine health of these
-  boxes, and applies the
+- The owner run records the boots, updates the selected service VMs of the box,
+  checks its VPN egress relay and its machine health, and applies the
   [log retention policy](../ansible/ansible.md#log-retention). Its record is
-  `/var/lib/klokast/ops-nightly/current.json`.
+  `/var/lib/klokast/ops-nightly/owner-BOX.json`. It refuses a box that this
+  controller does not own.
 - The guardian run (`--guardian`, and `--dom0` to also update the dom0) checks
-  the local Tailnet credentials, then replaces the ops VM of each guarded box
-  when its build ID or
+  the local Tailnet credentials, then replaces the ops VM of the box when its
+  build ID or
   [configuration identity](platform-updates.md#configuration-identity) differs.
-  Then it updates the dom0. It does this one box at a time, under the
+  Then it updates the dom0. It does this under the
   [peer locks](architecture.md#schedule-and-locks). A failed ops VM update stops
-  the dom0 update of that box. Its record is `guardian.json`.
+  the dom0 update. Its record is `guardian-BOX.json`. It refuses a box that this
+  controller does not guard.
 
-The guardian run waits up to 2 hours for a local owner run. Each run kind keeps
-the last 10 run logs. No run performs in-place convergence, credential
+Each record contains the window of the run and shows if the run started on
+schedule and ended in its window. A run waits up to 2 hours for another run of
+this controller. Each run kind and box keeps the last 10 run logs. No run performs in-place convergence, credential
 installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
 that box and reports its resume command.
@@ -228,8 +232,9 @@ its first change, so a cancel cannot interrupt a replacement.
 
 `kk status` reads, from each declared controller, the guard status, the
 nightly records, `vm-image-update list` and the credential checks. It reads the
-runner workspace status. It changes no state. It shows the last owner run and
-the last guardian run of each controller. For the machine list it
+runner workspace status. It changes no state. It shows the last owner run of each owned box and
+the last guardian run of each guarded box, with a warning for a run outside its
+window. For the machine list it
 runs the read-only `ansible/bin/machine-status` command on the platform owner.
 That command runs one fixed script on each declared machine, through the
 existing Tailscale SSH path and without privilege escalation. The script reads

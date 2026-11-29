@@ -545,10 +545,10 @@ restores the autostart link, starts the VM, waits up to 5.5 minutes for its boot
 work and runs the health check again. If the cause remains, the check stops the
 VM again. A rebuild or a retirement also removes the record.
 
-The owner run of each controller runs the
-[VPN relay check](vpn-egress.md#relay-check) of each declared gateway of its
-boxes after its updates, then the role health checks: each declared running
-machine of its boxes whose role has one, one machine at a time. The run record keeps, for each machine, the failed checks, the warnings,
+The owner run of a box runs the
+[VPN relay check](vpn-egress.md#relay-check) of the declared gateway of that
+box after its updates, then the role health checks: each declared running
+machine of that box whose role has one, one machine at a time. The run record keeps, for each machine, the failed checks, the warnings,
 the errors and a health stop. A failure there needs attention but does not
 change the update result. `kk status` shows the
 result under Updates: a failed check is an item that needs attention, and a

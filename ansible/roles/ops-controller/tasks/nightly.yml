@@ -28,25 +28,31 @@
 - name: Preserve the installed nightly role selection unless explicitly changed
   ansible.builtin.set_fact:
     ops_controller_saved_nightly: "{{ ops_controller_existing_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly') | list }}"
-# The guardian run of this controller starts later in the night than the owner run of the box it
-# guards; the Instance controllers select the offset. See doc/architecture.md#controller.
-- name: Read the guardian time slot of each controller
+# Each box has its own maintenance window; the Instance boxes and nightly time select it.
+# See doc/architecture.md#schedule-and-locks.
+- name: Read the maintenance windows of the boxes
   ansible.builtin.command: /usr/local/sbin/platform-source controllers
   delegate_to: localhost
   become: false
   changed_when: false
   check_mode: false
   register: ops_controller_nightly_authority
-- name: Select the guardian time slot of this controller
+- name: Select the boxes and the windows of this controller
   ansible.builtin.set_fact:
-    ops_controller_guardian_offset: "{{ (ops_controller_nightly_authority.stdout | from_json).controllers.guardian_offset_hours[inventory_hostname[:-4]] | default(-1) | int }}"
+    ops_controller_authority: "{{ (ops_controller_nightly_authority.stdout | from_json).controllers }}"
     ops_controller_nightly_disabled: "{{ not (ops_controller_nightly_enabled | default(not (ops_controller_saved_nightly | join('') is match('^#'))) | bool) }}"
+    ops_controller_nightly_hour: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[0] | int }}"
+    ops_controller_nightly_minute: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[1] | int }}"
+- name: Select the owned and the guarded boxes of this controller
+  ansible.builtin.set_fact:
+    ops_controller_owned_boxes: "{{ ops_controller_authority.owners | dict2items | selectattr('value', 'equalto', inventory_hostname[:-4]) | map(attribute='key') | sort }}"
+    ops_controller_guarded_boxes: "{{ ops_controller_authority.guardians | dict2items | selectattr('value', 'equalto', inventory_hostname[:-4]) | map(attribute='key') | sort }}"
 - name: Select the existing all-services setting
   ansible.builtin.set_fact:
     ops_controller_nightly_all: "{{ ops_controller_nightly_services | default(ops_controller_nightly_service_roles is not defined and (ops_controller_saved_nightly | join(' ') is search('--services'))) }}"
 - name: Select the qualified service roles for nightly updates
   ansible.builtin.set_fact:
-    ops_controller_nightly_selected_roles: "{{ ops_controller_nightly_service_roles | default([] if ops_controller_nightly_all | bool else (ops_controller_saved_nightly | join(' ') | regex_findall('--service-role ([a-z-]+)') if ops_controller_saved_nightly | length else ['vpn-egress', 'dmz', 'bak', 'iot', 'air', 'router'])) }}"
+    ops_controller_nightly_selected_roles: "{{ ops_controller_nightly_service_roles | default([] if ops_controller_nightly_all | bool else (ops_controller_saved_nightly | join(' ') | regex_findall('--service-role ([a-z-]+)') | unique if ops_controller_saved_nightly | length else ['vpn-egress', 'dmz', 'bak', 'iot', 'air', 'router'])) }}"
 - name: Require valid and exclusive nightly service selection
   ansible.builtin.assert:
     that:
@@ -56,26 +62,43 @@
       - ops_controller_nightly_selected_roles | difference(['bak', 'dmz', 'iot', 'vpn-egress', 'router', 'air']) | length == 0
       - not (ops_controller_nightly_all | bool and ops_controller_nightly_selected_roles | length > 0)
     fail_msg: Use supported service roles, or all-services selection with an empty role list.
-- name: Run the owner updates of the selected service roles at the Instance UTC time
+- name: Run the owner updates of the selected service roles of each owned box in its window
   ansible.builtin.cron:
-    name: klokast-ops-controller-nightly
+    name: klokast-ops-controller-nightly-{{ item }}
     user: smith
-    minute: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[1] | int }}"
-    hour: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[0] | int }}"
+    minute: "{{ ops_controller_nightly_minute }}"
+    hour: "{{ (ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[item].owner) % 24 }}"
     disabled: "{{ ops_controller_nightly_disabled }}"
     job: >-
-      /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly {{ '--services' if ops_controller_nightly_all | bool else ops_controller_nightly_selected_roles | map('regex_replace', '^', '--service-role ') | join(' ') }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
+      /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --box {{ item }} {{ '--services' if ops_controller_nightly_all | bool else ops_controller_nightly_selected_roles | map('regex_replace', '^', '--service-role ') | join(' ') }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
     state: present
-- name: Run the guardian update of the guarded ops VM, and of its dom0 when selected, in the guardian slot
+  loop: "{{ ops_controller_owned_boxes }}"
+- name: Run the guardian update of each guarded ops VM, and of its dom0 when selected, in the middle of its window
   ansible.builtin.cron:
-    name: klokast-ops-controller-guardian
+    name: klokast-ops-controller-guardian-{{ item }}
     user: smith
-    minute: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[1] | int }}"
-    hour: "{{ ((ops_controller_nightly_time | default('03:00')).split(':')[0] | int + ([ops_controller_guardian_offset | int, 0] | max)) % 24 }}"
+    minute: "{{ ops_controller_nightly_minute }}"
+    hour: "{{ (ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[item].guardian) % 24 }}"
     disabled: "{{ ops_controller_nightly_disabled }}"
     job: >-
-      /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --guardian {{ '--dom0' if ops_controller_nightly_dom0 | default('--dom0' in (ops_controller_saved_nightly | join(' '))) | bool else '' }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
-    state: "{{ 'absent' if ops_controller_guardian_offset | int < 0 else 'present' }}"
+      /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --guardian --box {{ item }} {{ '--dom0' if ops_controller_nightly_dom0 | default('--dom0' in (ops_controller_saved_nightly | join(' '))) | bool else '' }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
+    state: present
+  loop: "{{ ops_controller_guarded_boxes }}"
+- name: Remove the nightly jobs of boxes that this controller no longer owns or guards
+  ansible.builtin.cron:
+    name: "{{ item }}"
+    user: smith
+    state: absent
+  loop: >-
+    {{ ops_controller_existing_cron.stdout_lines | select('match', '^#Ansible: klokast-ops-controller-(nightly|guardian)')
+    | map('regex_replace', '^#Ansible: ', '') | difference(
+      ops_controller_owned_boxes | map('regex_replace', '^', 'klokast-ops-controller-nightly-') | list
+      + ops_controller_guarded_boxes | map('regex_replace', '^', 'klokast-ops-controller-guardian-') | list) }}
+- name: Remove the retired run records of the controller-wide runs
+  ansible.builtin.file:
+    path: /var/lib/klokast/ops-nightly/{{ item }}
+    state: absent
+  loop: [current.json, guardian.json]
 - name: Keep the existing cron service enabled
   ansible.builtin.service:
     name: crond
@@ -85,10 +108,27 @@
   ansible.builtin.command: crontab -u smith -l
   register: ops_controller_applied_cron
   changed_when: false
-- name: Verify the daily UTC schedule
+- name: Verify the number of nightly jobs
   ansible.builtin.assert:
     that:
-      - ops_controller_applied_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly') | reject('search', '--guardian') | list | length == 1
-      - ops_controller_applied_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly --guardian') | list | length == (0 if ops_controller_guardian_offset | int < 0 else 1)
-      - "ops_controller_applied_cron.stdout is search('(?m)^#?' ~ ((ops_controller_nightly_time | default('03:00')).split(':')[1] | int | string) ~ ' ' ~ ((ops_controller_nightly_time | default('03:00')).split(':')[0] | int | string) ~ ' [*] [*] [*] ')"
-    fail_msg: The installed nightly schedule does not match the Instance UTC time.
+      - ops_controller_applied_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly --box ') | list | length == ops_controller_owned_boxes | length
+      - ops_controller_applied_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly --guardian --box ') | list | length == ops_controller_guarded_boxes | length
+    fail_msg: The installed nightly jobs do not match the owned and the guarded boxes of this controller.
+- name: Verify the owner run time of each owned box
+  ansible.builtin.assert:
+    that:
+      - >-
+        ops_controller_applied_cron.stdout is search('(?m)^#?' ~ ops_controller_nightly_minute ~ ' '
+        ~ ((ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[item].owner) % 24)
+        ~ ' [*] [*] [*] .*/ops-controller-nightly --box ' ~ item ~ ' ')
+    fail_msg: The owner run of {{ item }} does not start at the start of its maintenance window.
+  loop: "{{ ops_controller_owned_boxes }}"
+- name: Verify the guardian run time of each guarded box
+  ansible.builtin.assert:
+    that:
+      - >-
+        ops_controller_applied_cron.stdout is search('(?m)^#?' ~ ops_controller_nightly_minute ~ ' '
+        ~ ((ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[item].guardian) % 24)
+        ~ ' [*] [*] [*] .*/ops-controller-nightly --guardian --box ' ~ item ~ ' ')
+    fail_msg: The guardian run of {{ item }} does not start in the middle of its maintenance window.
+  loop: "{{ ops_controller_guarded_boxes }}"

@@ -72,9 +72,13 @@ else:
  cron=subprocess.run(['crontab','-u','smith','-l'],capture_output=True,text=True,timeout=30)
  if cron.returncode not in (0,1):raise RuntimeError('cannot inspect the controller nightly schedule')
  lines=[v for v in cron.stdout.splitlines() if '/usr/local/sbin/ops-controller-nightly' in v]
- # One owner run and at most one guardian run; see doc/architecture.md#controller.
- jobs=[v for v in lines if '--guardian' not in v];guardian=[v for v in lines if '--guardian' in v]
- if len(jobs)>1 or len(guardian)>1:raise RuntimeError('controller has multiple nightly schedules of one kind')
+ # One owner job per owned box and one guardian job per guarded box; see doc/architecture.md#schedule-and-locks.
+ jobs=[v for v in lines if '--guardian' not in v]
+ def selection(line):
+  words=shlex.split(line.lstrip().lstrip('#'))[5:]  # Each box has its own start time.
+  return tuple(w for i,w in enumerate(words) if w!='--box' and (i==0 or words[i-1]!='--box'))
+ if len({selection(v) for v in jobs})>1 or len({v.lstrip().startswith('#') for v in lines})>1:
+  raise RuntimeError('the nightly jobs of this controller differ in role selection or enablement')
  words=shlex.split(jobs[0]) if jobs else []
  roles=[words[i+1] for i,v in enumerate(words) if v=='--service-role' and i+1<len(words)]
  if any(v not in ('bak','dmz','iot','vpn-egress','router','air') for v in roles):raise RuntimeError('nightly role selection differs')

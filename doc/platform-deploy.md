@@ -195,15 +195,19 @@ Each controller has two Ansible-managed cron jobs. The
 [schedule](architecture.md#schedule-and-locks) gives their times, and the
 [nightly coordinator](controller.md#nightly-coordinator) gives their steps.
 
-- `klokast-ops-controller-nightly` runs the owner run at the
-  [Instance update time](klokast-instance-specification.md#nightly-update-time).
-- `klokast-ops-controller-guardian` runs `ops-controller-nightly --guardian`
-  in the guardian slot. With `ops_controller_nightly_dom0: true`, it adds
-  `--dom0`. A controller that guards no box has no guardian job.
+- `klokast-ops-controller-nightly-BOX` runs the owner run of each owned box at
+  the start of the maintenance window of that box.
+- `klokast-ops-controller-guardian-BOX` runs `ops-controller-nightly --guardian`
+  for each guarded box at the middle of its window. With
+  `ops_controller_nightly_dom0: true`, it adds `--dom0`. A controller that
+  guards no box has no guardian job.
+
+The convergence removes the jobs of a box that the controller no longer owns
+or guards.
 
 The platform owner installs the schedules of all controllers with
-`ansible/bin/platform-apply nightly`. `ops-controller-nightly --dry-run-plan`
-and `ops-controller-nightly --guardian --dry-run-plan` report the decisions
+`ansible/bin/platform-apply nightly`. `ops-controller-nightly --box BOX --dry-run-plan`
+and `ops-controller-nightly --box BOX --guardian --dry-run-plan` report the decisions
 without building, converging, or replacing. The coordinator checks approved
 source state, authority, pending operations, recovery and capacity, cleans
 eligible resources, prepares a qualified image on the target's own controller,
@@ -247,15 +251,15 @@ the guardian run. Historical controller operations
 can still report `provision-ops-vm --resume` with `--verify-reboot`; common
 operations report `platform-update update --role ROLE --resume OPERATION`. After boot, automatic rollback remains prohibited. Private
 nightly logs and the machine-readable result are under
-`/var/lib/klokast/ops-nightly`; each run kind keeps the last 10 completed run
-logs. One scheduled run holds `run.lock` at a time. Another owner run stops with
-exit status 75 and writes no record; a guardian run waits up to 2 hours. A
-scheduled run sets its record, `current.json` or `guardian.json`, to `running`,
+`/var/lib/klokast/ops-nightly`; each run kind and box keeps the last 10 completed run
+logs. One scheduled run holds `run.lock` at a time. Another run waits up to 2
+hours, then stops with exit status 75 and writes no record. A
+scheduled run sets its record, `owner-BOX.json` or `guardian-BOX.json`, to `running`,
 then to its result. Each stop, including an exception, an exit inside a helper or
 the SIGTERM of the 12-hour timeout, records `failed` with the cause. Cron keeps
 earlier errors in `cron.log`. `--dry-run-plan` prints its plan and writes no
-record. `ops-controller-nightly --status [--guardian]` reads the latest run of
-that kind; a `running` record without its process is `interrupted`. Cron
+record. `ops-controller-nightly --status --box BOX [--guardian]` reads the latest run of
+that kind and box; a `running` record without its process is `interrupted`. Cron
 installs no provider credentials.
 
 For a historical controller operation, qualify reboot persistence from its guardian

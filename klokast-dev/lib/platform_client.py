@@ -160,20 +160,27 @@ def controller_states(instance):
     return value,rows,reachable,issues,causes
 
 
-def nightly_rows(box,owner,guardian):
-    """Return the table rows and the problems of the two nightly runs of one controller."""
+def nightly_rows(box,kind,target,run):
+    """Return the table row, the problems and the warnings of the last nightly KIND run of BOX-ops on TARGET."""
     when=lambda v:v[:16].replace('T',' ') if isinstance(v,str) else '-'
-    rows=[];issues=[]
-    for kind,run in (('owner',owner),('guardian',guardian)):
-        if run is None:continue
-        detail=str(run.get('error') or run.get('reason') or ('No run recorded.' if run['state']=='none' else ''))
-        rows.append((box+'-ops',kind,when(run.get('started')),when(run.get('finished')),run['state']+(' - '+detail if detail else '')))
-        if run['state'] in ('failed','interrupted'):
-            issues.append('The nightly '+kind+' run of '+box+'-ops '+run['state']+(': '+detail[-200:] if detail else '.'))
-    boots=owner.get('boots') if isinstance(owner,dict) and isinstance(owner.get('boots'),dict) else {}
+    issues=[];warnings=[]
+    name='The nightly '+kind+' run of '+target+' on '+box+'-ops'
+    detail=str(run.get('error') or run.get('reason') or ('No run recorded.' if run['state']=='none' else ''))
+    row=(box+'-ops',kind,target,when(run.get('started')),when(run.get('finished')),run['state']+(' - '+detail if detail else ''))
+    if run['state'] in ('failed','interrupted'):
+        issues.append(name+' '+run['state']+(': '+detail[-200:] if detail else '.'))
+    # Each box has its own maintenance window; see doc/architecture.md#schedule-and-locks.
+    window=run.get('window') if isinstance(run.get('window'),dict) else {}
+    if window.get('on_schedule') is False:
+        warnings.append(name+' started outside its maintenance window. If cron started it, run '
+                        '`ansible/bin/platform-apply nightly` on the platform owner.')
+    if window.get('overran'):
+        warnings.append(name+' ended after its maintenance window ('+when(window.get('end'))+' UTC). '
+                        'It can overlap the maintenance of the next box.')
+    boots=run.get('boots') if kind=='owner' and isinstance(run.get('boots'),dict) else {}
     if boots.get('state')=='failed':
-        issues.append('The boot check of '+box+'-ops failed: '+str(boots.get('error') or boots.get('errors'))[-200:])
-    return rows,issues
+        issues.append('The boot check of '+target+' on '+box+'-ops failed: '+str(boots.get('error') or boots.get('errors'))[-200:])
+    return row,issues,warnings
 
 
 def platform_status(instance):
@@ -251,26 +258,28 @@ def platform_status(instance):
                     help_lines.append('`kk '+work+' '+target+'` to restart job '+operation)
         except (RuntimeError,subprocess.SubprocessError) as error:
             issues.append('The update jobs of '+box+'-ops are not shown.');notes.append('Jobs not shown for '+box+'-ops: '+str(error)[-300:])
-        runs={}
-        for kind,extra in (('owner',[]),('guardian',['--guardian'])):
+        # One owner run per owned box and one guardian run per guarded box.
+        selected=[('owner',b,[]) for b,o in sorted(value['owners'].items()) if o==box]
+        selected+=[('guardian',b,['--guardian']) for b,g in sorted(value['guardians'].items()) if g==box]
+        for kind,target,extra in selected:
             try:
-                run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status',*extra],timeout=60)
+                run=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/ops-controller-nightly','--status','--box',target,*extra],timeout=60)
                 if not isinstance(run,dict) or not isinstance(run.get('state'),str):raise RuntimeError('invalid nightly run record')
-                runs[kind]=run
                 if run.get('log') and run['state'] in ('failed','interrupted'):logs.append(box+'-ops:'+str(run['log']))
             except (RuntimeError,subprocess.SubprocessError) as error:
-                issues.append('The nightly '+kind+' run of '+box+'-ops is not shown.')
-                notes.append('Nightly '+kind+' run not shown for '+box+'-ops: '+str(error)[-300:])
-        found,problems=nightly_rows(box,runs.get('owner'),runs.get('guardian'));nightly+=found;issues+=problems
-        records[box]=runs
+                issues.append('The nightly '+kind+' run of '+target+' on '+box+'-ops is not shown.')
+                notes.append('Nightly '+kind+' run of '+target+' not shown for '+box+'-ops: '+str(error)[-300:]);continue
+            row,problems,warned=nightly_rows(box,kind,target,run);nightly.append(row);issues+=problems;warning_notes+=warned
+            records.setdefault(box,[]).append((kind,target,run))
     if rows:table([('TARGET','CONTROLLER','STARTED','STATUS'),*rows]);print()
     else:bullet('No update job recorded.')
-    if nightly:table([('CONTROLLER','RUN','STARTED','FINISHED','STATUS'),*nightly])
+    if nightly:table([('CONTROLLER','RUN','BOX','STARTED','FINISHED','STATUS'),*nightly])
     for note in notes:bullet(note)
     for box,runs in records.items():
-        if 'owner' in runs:
-            found,warned=show_nightly_health(runs['owner'],box);issues+=found;warning_notes+=warned
-        if 'guardian' in runs:issues+=show_guardian(runs['guardian'],box)
+        for kind,target,run in runs:
+            if kind=='owner':
+                found,warned=show_nightly_health(run,box);issues+=found;warning_notes+=warned
+            else:issues+=show_guardian(run,box)
     section('Help')
     bullet('`kk status TARGET` for details')
     for line in help_lines:bullet(line)

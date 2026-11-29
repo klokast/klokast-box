@@ -778,16 +778,39 @@ authority.
 
 #### Schedule and locks
 
-Each controller runs its owner run at the
-[Instance update time](klokast-instance-specification.md#nightly-update-time).
-The owner run updates the service VMs of its boxes and then checks them.
+An update stops the services of a box. Thus each box has its own maintenance
+window, and the windows of two boxes do not overlap. The window of a box is a
+function of Instance only:
 
-Each guardian run has a time slot. The slot starts N × 3 hours after the update
-time. N is the position of the guarded box in sorted controller order, starting
-at 1. For `k001` and `k002` with the update time `19:00`, `k002-ops` guards `k001`
-at `22:00`, and `k001-ops` guards `k002` at `01:00`. Each slot has the
-guardian credentials check, the ops VM replacement and, when it is selected,
-the dom0 update.
+- The windows start at the
+  [Instance update time](klokast-instance-specification.md#nightly-update-time),
+  one after the other, in sorted box order.
+- Each window is 6 hours long. With more than 4 boxes, the window length is
+  24 hours divided by the number of boxes, rounded down. The guard refuses an
+  Instance with more than 12 boxes, because a window must be 2 hours or more.
+- The owner run of a box starts at the start of its window. It updates the
+  service VMs of that box and then checks them.
+- The guardian run of a box starts at the middle of its window. It checks the
+  guardian credentials, replaces the ops VM of the box and, when it is
+  selected, updates the dom0 of the box.
+
+For `k001` and `k002` with the update time `19:00`:
+
+| Time (UTC) | Run |
+| --- | --- |
+| 19:00 | `k001-ops` updates `k001`. |
+| 22:00 | `k002-ops` replaces `k001-ops`. |
+| 01:00 | `k002-ops` updates `k002`. |
+| 04:00 | `k001-ops` replaces `k002-ops`. |
+
+Each controller has one cron job for each box that it owns and one for each box
+that it guards. The platform owner installs them with
+`ansible/bin/platform-apply nightly`; run it again after a change to Instance
+`boxes`, `controllers` or the update time. There is no other stored schedule
+state. Each run records its window. `kk status` gives a warning when a run
+starts outside its window, which shows a stale schedule or a manual run, and
+when a run ends after its window. A window is not a lock: a run that ends late
+can overlap the window of the next box.
 
 The guardian holds the `run.lock` and the `operation.lock` of the guarded
 controller during its run. It holds them through one Tailscale SSH session to

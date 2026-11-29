@@ -495,14 +495,14 @@ def health_summary(row):
     return value
 
 
-def nightly():
-    """Run the health check of each machine that has one on the boxes that this controller owns.
+def nightly(boxes):
+    """Run the health check of each machine that has one on BOXES that this controller owns.
 
-    The nightly run of the owner calls it. The machines are checked one at a time, so their probes
+    The nightly owner run of a box calls it after the updates of that box. The machines are checked one at a time, so their probes
     never overlap. A check that finds an appliance unusable stops it, as kk status does.
     """
     view = platform_source.snapshot()
-    owned = platform_source.owned_boxes(view)
+    owned = set(boxes) & set(platform_source.owned_boxes(view))
     results = []
     for target in [t for t in health_targets(view['instance'], resource_plan()) if box_of(t) in owned]:
         try: results.append(health_summary(report(target)))

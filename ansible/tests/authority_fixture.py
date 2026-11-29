@@ -35,7 +35,8 @@ def controllers(local, value=None):
     """Return the `controllers` part of a platform_source snapshot, for the controller of box LOCAL."""
     calculated = GUARD_MODULE.authority(value or instance())
     return {'local': local, 'platform_owner': calculated['platform_owner'], 'owners': calculated['owners'],
-            'guardians': calculated['guardians'], 'guardian_offset_hours': calculated['guardian_offset_hours']}
+            'guardians': calculated['guardians'], 'maintenance_window_hours': calculated['maintenance_window_hours'],
+            'maintenance_hours': calculated['maintenance_hours']}
 
 
 def view(local='boxa', value=None, **extra):

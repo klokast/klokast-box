@@ -165,7 +165,8 @@ def snapshot():
             status['platform_owner'] != instance.get('platform-owner') or sorted(status['owners']) != sorted(instance['boxes'])):
         raise SourceError('Instance changed during the authority check; retry the operation')
     authority = {'local': status['box'], 'platform_owner': status['platform_owner'], 'owners': status['owners'],
-                 'guardians': status['guardians'], 'guardian_offset_hours': status['guardian_offset_hours']}
+                 'guardians': status['guardians'], 'maintenance_window_hours': status['maintenance_window_hours'],
+                 'maintenance_hours': status['maintenance_hours']}
     return {'instance': instance, 'instance_sha256': sha, 'rendered': registry,
             'implementation': implementation(), 'controllers': authority}
 

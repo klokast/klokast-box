@@ -189,20 +189,23 @@ class Nightly(unittest.TestCase):
                 patch.object(machine_status,'resource_plan',return_value={}), \
                 patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
                 patch.object(machine_status,'report',side_effect=report):
-            value=machine_status.nightly()
+            value=machine_status.nightly(['k001','k002'])
         self.assertEqual(order,['k001-air','k001-vpn-egress','k002-print'])
         air,vpn,printer=value['machines']
         self.assertEqual((air['failed'],air['warnings']),(['Workspace: tmux is missing'],['Disk /: 91% used']))
         self.assertEqual((vpn['state'],vpn['error']),('unknown','no answer'))
         self.assertEqual(printer['health_stop']['restart_requires'],'power on the printer')
-        # With two controllers, each one checks only the machines of its own box.
+        # With two controllers, each one checks only the machines of the box of the run that it owns.
         order.clear()
         with patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k002',('k001','k002'))), \
                 patch.object(machine_status,'resource_plan',return_value={}), \
                 patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
                 patch.object(machine_status,'report',side_effect=report):
-            self.assertEqual([m['target'] for m in machine_status.nightly()['machines']],['k002-print'])
-        self.assertEqual(order,['k002-print'])
+            self.assertEqual([m['target'] for m in machine_status.nightly(['k001','k002'])['machines']],['k002-print'])
+            self.assertEqual(order,['k002-print'])
+            order.clear()
+            self.assertEqual(machine_status.nightly(['k001'])['machines'],[])
+        self.assertEqual(order,[])
 
     @staticmethod
     def view(local,controllers):

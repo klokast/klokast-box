@@ -53,7 +53,7 @@ POLICY = (
     Rule(('ops',), '/var/lib/klokast/updates/discovery/dom0-builds', 'runs', LOG, 'dom0 image builds'),
     Rule(('ops',), '/var/lib/klokast/updates/discovery/dom0-operations', 'runs', LOG, 'dom0 update operations'),
     Rule(('ops',), '/var/lib/klokast/updates/recovery', 'audit', LOG, 'update recovery records'),
-    Rule(('ops',), '/var/lib/klokast/ops-nightly', 'audit', LOG, 'nightly runs; the coordinator keeps the last 10 of each run kind'),
+    Rule(('ops',), '/var/lib/klokast/ops-nightly', 'audit', LOG, 'nightly runs; the coordinator keeps the last 10 of each run kind and box'),
     Rule(('ops',), JOURNAL, 'age', ANY, 'files in the journal that are not entries'),
     Rule(('ops',), JOURNAL, 'audit', ENTRY, 'journal entries; no rule deletes them'),
     Rule(('ops',), SMITH, 'age', LOG, 'loose controller logs'),

@@ -82,7 +82,19 @@ class LocalAuthorityTests(unittest.TestCase):
         value = json.loads(output)
         self.assertEqual((code, value['schema_version'], value['configured'], value['platform']), (0, 2, True, True))
         self.assertEqual((value['owned_boxes'], value['guarded_boxes']), (['boxa', 'boxc'], ['boxb', 'boxc']))
-        self.assertEqual(value['guardian_offset_hours'], {'boxa': 6, 'boxb': 3})
+        # Each box has its own window; the guardian run starts at its middle.
+        self.assertEqual((value['maintenance_window_hours'], value['maintenance_hours']),
+                         (6, {'boxa': {'owner': 0, 'guardian': 3}, 'boxb': {'owner': 6, 'guardian': 9},
+                              'boxc': {'owner': 12, 'guardian': 15}}))
+
+    def test_a_platform_with_more_boxes_than_maintenance_windows_refuses(self):
+        boxes = ['box' + chr(97 + i) for i in range(13)]
+        self.declare(['boxa', 'boxb'], 'boxa', boxes)
+        code, _output, error = self.run_guard('--require-controller')
+        self.assertEqual(code, 78)
+        self.assertIn('Instance declares 13 boxes; at most 12 boxes fit in daily maintenance windows of 2 hours or more', error)
+        self.declare(['boxa', 'boxb'], 'boxa', boxes[:12])
+        self.assertEqual(self.run_guard('--require-controller')[0], 0)
 
     def test_one_controller_has_no_guardian_and_a_missing_platform_owner_refuses(self):
         self.declare(['boxa'], 'boxa', ['boxa'])

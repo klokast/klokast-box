@@ -280,15 +280,20 @@ class MacCommands(unittest.TestCase):
         guard=['/usr/local/sbin/klokast-controller-guard','--status','--json']
         base='/home/smith/src/klokast/klokast-box/ansible/bin/'
         answers={('boxa-ops',(base+'vm-image-update','list')):[],('boxb-ops',(base+'vm-image-update','list')):[],
-                 ('boxa-ops',(base+'ops-controller-nightly','--status')):{'state':'complete','kind':'owner','started':'2026-11-14T03:00:01Z',
-                     'finished':'2026-11-14T04:12:09Z','log':'/var/lib/klokast/ops-nightly/x.log'},
-                 ('boxa-ops',(base+'ops-controller-nightly','--status','--guardian')):{'state':'complete','kind':'guardian',
-                     'started':'2026-11-14T06:00:01Z','finished':'2026-11-14T06:40:00Z',
-                     'guarded':[{'box':'boxb','state':'complete','ops_update':'unchanged'},
-                                {'box':'boxc','state':'complete','dom0':{'state':'skipped','reason':'not qualified'}}]},
-                 ('boxb-ops',(base+'ops-controller-nightly','--status')):{'state':'complete','kind':'owner',
-                     'started':'2026-11-14T03:00:00Z','finished':'2026-11-14T03:20:04Z'},
-                 ('boxb-ops',(base+'ops-controller-nightly','--status','--guardian')):{'state':'none'},
+                 # One record per run kind and box: boxa-ops owns boxa and boxc and guards boxb and boxc.
+                 ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxa')):{'state':'complete','kind':'owner',
+                     'started':'2026-11-14T03:00:01Z','finished':'2026-11-14T04:12:09Z','log':'/var/lib/klokast/ops-nightly/x.log',
+                     'window':{'start':'2026-11-14T03:00:00Z','end':'2026-11-14T09:00:00Z','on_schedule':True,'overran':False}},
+                 ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxc')):{'state':'none'},
+                 ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxb','--guardian')):{'state':'complete','kind':'guardian',
+                     'started':'2026-11-14T12:00:01Z','finished':'2026-11-14T12:40:00Z',
+                     'guarded':[{'box':'boxb','state':'complete','ops_update':'unchanged'}]},
+                 ('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxc','--guardian')):{'state':'complete','kind':'guardian',
+                     'started':'2026-11-14T18:00:01Z','finished':'2026-11-14T18:05:00Z',
+                     'guarded':[{'box':'boxc','state':'complete','dom0':{'state':'skipped','reason':'not qualified'}}]},
+                 ('boxb-ops',(base+'ops-controller-nightly','--status','--box','boxb')):{'state':'complete','kind':'owner',
+                     'started':'2026-11-14T09:00:00Z','finished':'2026-11-14T09:20:04Z'},
+                 ('boxb-ops',(base+'ops-controller-nightly','--status','--box','boxa','--guardian')):{'state':'none'},
                  ('boxa-ops',(base+'machine-status','list')):{'observed_at':1794560000,'machines':[
                      {'target':'boxa-dom0','declared':'running','state':'reachable','updated_at':1791430986,'alpine':'3.23.6','packages':95},
                      {'target':'boxa-dmz','declared':'running','state':'reachable','updated_at':1794543961,'alpine':'3.24.4','packages':143},
@@ -341,10 +346,12 @@ class MacCommands(unittest.TestCase):
                          '- Instance: boxa-ops uses the same desired state as your Instance checkout.',
                          '- Instance: boxb-ops uses the same desired state as your Instance checkout.'):
                 self.assertIn(line,lines)
-            for pattern in (r'boxa-ops +owner +2026-11-14 03:00 +2026-11-14 04:12 +complete',
-                            r'boxa-ops +guardian +2026-11-14 06:00 +2026-11-14 06:40 +complete',
-                            r'boxb-ops +owner +2026-11-14 03:00 +2026-11-14 03:20 +complete',
-                            r'boxb-ops +guardian +- +- +none - No run recorded\.'):
+            for pattern in (r'boxa-ops +owner +boxa +2026-11-14 03:00 +2026-11-14 04:12 +complete',
+                            r'boxa-ops +owner +boxc +- +- +none - No run recorded\.',
+                            r'boxa-ops +guardian +boxb +2026-11-14 12:00 +2026-11-14 12:40 +complete',
+                            r'boxa-ops +guardian +boxc +2026-11-14 18:00 +2026-11-14 18:05 +complete',
+                            r'boxb-ops +owner +boxb +2026-11-14 09:00 +2026-11-14 09:20 +complete',
+                            r'boxb-ops +guardian +boxa +- +- +none - No run recorded\.'):
                 self.assertTrue(any(re.fullmatch(pattern,l) for l in lines),pattern+'\n'+output)
             self.assertRegex(lines[-1],r'^------------- [A-Z][a-z]{2} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC -------------$')
             # Each problem is shown and makes the exit status 1.
@@ -354,10 +361,11 @@ class MacCommands(unittest.TestCase):
                 {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':1762935240,'detail':'service step failed'},
                 {'target':'boxb-dom0','operation':'e'*24,'state':'interrupted','created_at':1762935240,'reboot':True},
                 {'target':'boxc-iot','operation':'d'*24,'state':'updating','created_at':1762935240,'detail':'preparing the image'}]
-            answers[('boxa-ops',(base+'ops-controller-nightly','--status'))]={'state':'interrupted','started':'2026-11-14T03:00:01Z',
+            answers[('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxa'))]={'state':'interrupted','started':'2026-11-14T03:00:01Z',
                 'log':'/var/lib/klokast/ops-nightly/x.log','error':'the run stopped before it recorded a result; inspect the run log'}
-            answers[('boxa-ops',(base+'ops-controller-nightly','--status','--guardian'))]={'state':'failed',
-                'started':'2026-11-14T06:00:01Z','finished':'2026-11-14T06:10:00Z','error':'boxb: incomplete VM operation',
+            answers[('boxa-ops',(base+'ops-controller-nightly','--status','--box','boxb','--guardian'))]={'state':'failed',
+                'started':'2026-11-14T13:30:01Z','finished':'2026-11-14T15:10:00Z','error':'boxb: incomplete VM operation',
+                'window':{'start':'2026-11-14T09:00:00Z','end':'2026-11-14T15:00:00Z','on_schedule':False,'overran':True},
                 'guarded':[{'box':'boxb','state':'failed','error':'incomplete VM operation'}]}
             answers[('boxa-ops',(base+'machine-status','list'))]['machines'][1]={'target':'boxa-dmz','declared':'running',
                 'state':'unreachable','error':'no answer in 30 seconds'}
@@ -389,9 +397,14 @@ class MacCommands(unittest.TestCase):
                 '  - boxa-air is unreachable.',
                 '  - The boxa-dmz update is failed: service step failed',
                 '  - The boxb-dom0 reboot is interrupted.',
-                '  - The nightly owner run of boxa-ops interrupted: the run stopped before it recorded a result; inspect the run log',
-                '  - The nightly guardian run of boxa-ops failed: boxb: incomplete VM operation',
-                '  - The guardian run of boxa-ops failed on boxb.'],output)
+                '  - The nightly owner run of boxa on boxa-ops interrupted: the run stopped before it recorded a result; inspect the run log',
+                '  - The nightly guardian run of boxb on boxa-ops failed: boxb: incomplete VM operation',
+                '  - The guardian run of boxa-ops failed on boxb.',
+                # A run outside its window can overlap the maintenance of another box.
+                '- Warning: The nightly guardian run of boxb on boxa-ops started outside its maintenance window. '
+                'If cron started it, run `ansible/bin/platform-apply nightly` on the platform owner.',
+                '- Warning: The nightly guardian run of boxb on boxa-ops ended after its maintenance window '
+                '(2026-11-14 15:00 UTC). It can overlap the maintenance of the next box.'],output)
             # A controller whose guard reads another Instance needs attention.
             answers[('boxb-ops',tuple(guard))]=dict(authority_fixture.status('boxb',value),owned_boxes=['boxb','boxc'])
             code,output=run(directory);self.assertEqual(code,1)
