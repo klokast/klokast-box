@@ -36,17 +36,15 @@ a runner through Mosh. Each runner keeps its own workspace and its own Codex and
 Claude Code discussions. No command moves a discussion to another runner.
 Select the Instance with `KLOKAST_INSTANCE` or `kk --instance PATH air`. Use
 `kk air --status` to inspect availability, closure, attached clients and
-running work. `kk air --prefer k002,k001`
-saves this device's order and clears its previous selection. `kk air --box BOX`
-requires that declared native runner and never falls back. The default order
-is `k002`, then `k001`, then other declared native runners by name.
+running work. `kk air` opens the
+[preferred runner](../../doc/airunner.md#preferred-runner) and uses a backup
+runner only while the preferred one is not usable. `kk air --box BOX`
+requires that declared native runner and never falls back.
 
-The launcher reconnects to the remembered workspace when it is available.
-It skips a runner that a replacement or dom0 update has
+The launcher skips a runner that a replacement or dom0 update has
 [closed](../../doc/airunner.md#runner-closure), and tells which operation
-closed it. That runner also refuses the connection itself. Preferences and
-selection stay in `~/.config/klokast/air.json` (or `$XDG_CONFIG_HOME/klokast/air.json`), scoped by
-the Instance Tailnet. Connections do not copy discussions or authentication.
+closed it. That runner also refuses the connection itself. The launcher keeps
+no device state. Connections do not copy discussions or authentication.
 Use the MacBook's existing OpenSSH configuration and Tailnet access for `agent`.
 Before the first connection to a new runner, run `ssh agent@BOX-air true` on
 the MacBook and complete OpenSSH's first-connection setup. The launcher's

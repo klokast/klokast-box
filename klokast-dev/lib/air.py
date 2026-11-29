@@ -1,7 +1,6 @@
-"""Device-local selection and OpenSSH/Mosh transport for native runners."""
+"""Preferred runner selection and OpenSSH/Mosh transport for native runners."""
 import argparse
-import contextlib
-import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,10 +8,18 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 HELPER = '/usr/local/bin/klokast-air-workspace'
 BOX = re.compile(r'[a-z][a-z0-9-]{0,30}')
+# Countries that are not in the published lists of supported countries, read on 2026-11-29:
+# https://www.anthropic.com/supported-countries and https://developers.openai.com/api/docs/supported-countries
+# Only these countries were checked. Update a client when its provider changes its list.
+LLM_CLIENTS = {
+    'claude': {'provider': 'Anthropic', 'home': 'US',
+               'unsupported': frozenset('AF BY CN CU HK IR KP MO RU SY VE'.split())},
+    'codex': {'provider': 'OpenAI', 'home': 'US',
+              'unsupported': frozenset('BY CN CU HK IR KP MO RU SY VE'.split())},
+}
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
        '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2']
 
@@ -55,36 +62,30 @@ def declarations(path):
     return suffix, sorted(boxes)
 
 
-def config_path():
-    return Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'klokast/air.json'
+def preference(instance, boxes):
+    """Return the runner boxes, preferred first, and the reason for each place.
 
-
-@contextlib.contextmanager
-def settings(suffix):
-    path = config_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR, 0o600)
-    with os.fdopen(fd, 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        value = read_json(path) if path.exists() else {'schema_version': 1, 'instances': {}}
-        if value.get('schema_version') != 1 or not isinstance(value.get('instances'), dict):
-            raise ValueError('unsupported device air settings; inspect ' + str(path))
-        item = value['instances'].setdefault(suffix, {'prefer': ['k002', 'k001'], 'last': None})
-        if (not isinstance(item.get('prefer'), list) or
-                any(not isinstance(b, str) or not BOX.fullmatch(b) for b in item['prefer']) or
-                (item.get('last') is not None and not BOX.fullmatch(item['last']))):
-            raise ValueError('invalid device runner preference or selection')
-        yield item
-        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.air-', delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(value, stream, sort_keys=True)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        try:
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+    A runner in a country that an LLM provider does not support goes last. When all
+    clients come from one country, a runner in that country goes first. A stable hash
+    of the Tailnet name and the box orders the rest, so the choice stays the same on
+    each device and each run.
+    """
+    clients = instance.get('airunner-llms', [])
+    if not isinstance(clients, list) or any(c not in LLM_CLIENTS for c in clients):
+        raise ValueError('Instance airunner-llms names an unknown LLM client; supported: ' + ', '.join(sorted(LLM_CLIENTS)))
+    homes = {LLM_CLIENTS[c]['home'] for c in clients}
+    suffix = instance['tailscale']['tailnet-dns-name']
+    def place(box):
+        country = instance['boxes'][box].get('country', '')
+        blocked = sorted(LLM_CLIENTS[c]['provider'] for c in clients if country in LLM_CLIENTS[c]['unsupported'])
+        if blocked:
+            return 2, 'backup only: ' + ' and '.join(blocked) + ' do not support ' + (country or 'its country')
+        if len(homes) == 1 and country in homes:
+            return 0, 'in ' + country + ', the country of the LLM providers'
+        return 1, 'supported by the LLM providers' if clients else 'no LLM client is declared'
+    rank = {box: (place(box)[0], hashlib.sha256((suffix + '\0' + box).encode()).hexdigest()) for box in boxes}
+    ordered_boxes = sorted(boxes, key=rank.__getitem__)
+    return ordered_boxes, {box: place(box)[1] for box in boxes}
 
 
 def probe(box):
@@ -122,10 +123,6 @@ def unavailable_reason(status):
         'the controller Platform check')
 
 
-def ordered(boxes, preference, last):
-    return list(dict.fromkeys(b for b in [last, *preference, *sorted(boxes)] if b in boxes))
-
-
 def closed_reason(status):
     """Name the operation that closed a runner; it opens again when that operation ends."""
     held = status.get('reservation') or {}
@@ -134,41 +131,31 @@ def closed_reason(status):
             'Check it with: kk status').format(kind, held.get('operation', 'unknown'))
 
 
-def choose(boxes, preference, last, explicit=None, inspect=probe):
-    """Select the explicit runner, else the remembered one, else the first usable one by preference.
+def choose(order, explicit=None, inspect=probe):
+    """Select the explicit runner, else the first usable runner in the preferred order.
 
-    Each runner keeps its own workspace. Return the runner and whether it reconnects to an existing workspace.
+    Each runner keeps its own workspace. A backup runner is used only while the preferred one is not usable.
     """
-    if explicit and explicit not in boxes:
+    if explicit and explicit not in order:
         raise ValueError('runner is not declared in Instance: ' + explicit)
-    observed = {}
-    def status(box):
-        if box not in observed:
-            observed[box] = inspect(box)
-        return observed[box]
-    if not explicit and last in boxes and not status(last)['workspace']:
-        last = None
     errors = []
-    for box in [explicit] if explicit else ordered(boxes, preference, last):
-        value = status(box)
+    for box in [explicit] if explicit else order:
+        value = inspect(box)
         if value['available'] and not value['maintenance']:
             for error in errors:
                 print('kk air: skipped ' + error, file=sys.stderr)
-            return box, bool(value['workspace']) and box in (last, explicit)
+            return box
         errors.append(box + '-air: ' + (unavailable_reason(value) if not value['available'] else closed_reason(value)))
     raise ValueError(('runner is not usable; ' if explicit else 'no usable runner; ') + '; '.join(errors))
 
 
-def attach(box, reconnect=False):
+def attach(box):
     if not shutil.which('mosh'):
         raise ValueError('Mosh is missing; run kk doctor --install')
     print('Connecting to ' + box + '-air (tmux main)', flush=True)
     # Mosh invokes OpenSSH, including the operator device's existing config.
-    argv = ['mosh', '--ssh=ssh -o ConnectTimeout=8', 'agent@' + box + '-air',
-            '--', HELPER, 'open']
-    if reconnect:
-        argv.append('--reconnect')
-    return subprocess.run(argv, check=False).returncode
+    return subprocess.run(['mosh', '--ssh=ssh -o ConnectTimeout=8', 'agent@' + box + '-air',
+                           '--', HELPER, 'open'], check=False).returncode
 
 
 def main(argv=None):
@@ -176,28 +163,14 @@ def main(argv=None):
     parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''))
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--box')
-    group.add_argument('--prefer', help='save this device preference, for example k002,k001')
     group.add_argument('--status', action='store_true')
     args = parser.parse_args(argv)
     try:
-        suffix, boxes = declarations(args.instance)
-        with settings(suffix) as current:
-            if args.prefer is not None:
-                preference = args.prefer.split(',')
-                if (not preference or len(set(preference)) != len(preference) or
-                        any(b not in boxes for b in preference)):
-                    raise ValueError('--prefer requires unique declared boxes separated by commas')
-                current.update(prefer=preference, last=None,device_preference=True)
-                print('Saved device preference: ' + ','.join(preference) + '; cleared remembered runner')
-                return 0
-            preference, last = current['prefer'][:], current.get('last')
-            if not current.get('device_preference'):
-                declared=read_json(Path(args.instance).expanduser()/'klokast-instance.json')['airunners']
-                default=next((n[:-4] for n in declared if n.endswith('-air')),None)
-                preference=list(dict.fromkeys([default,*preference])) if default else preference
+        boxes = declarations(args.instance)[1]
+        order, reasons = preference(read_json(Path(args.instance).expanduser() / 'klokast-instance.json'), boxes)
         if args.status:
-            print('Device preference: ' + ','.join(preference) + '; selected: ' + (last or 'none'))
-            for box in ordered(boxes, preference, last):
+            print('Preferred runner: ' + order[0] + '-air (' + reasons[order[0]] + ')')
+            for box in order:
                 status = probe(box)
                 if status.get('error'):
                     print('{}-air available=False closed=unknown workspace=unknown attached=unknown work=unknown error={}'.format(
@@ -214,13 +187,8 @@ def main(argv=None):
             return 0
         if not shutil.which('mosh'):
             raise ValueError('Mosh is missing; run kk doctor --install')
-        box, reconnect = choose(boxes, preference, last, args.box)
-        # Save before attach so a dropped client can reconnect. A failed probe on
-        # the next invocation still permits the normal fallback.
-        with settings(suffix) as current:
-            current['last'] = box
-        return attach(box, reconnect)
-    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        return attach(choose(order, args.box))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
         print('kk air: ' + str(error), file=sys.stderr)
         return 2
 

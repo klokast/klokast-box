@@ -343,11 +343,14 @@ func (c *checker) validateInstance(instance InstanceDocument, providers map[stri
 			generated[name] = box
 		}
 	}
-	// The controller markers select the active box; Instance declares only the boxes.
+	// Controller authority is a function of these declarations; see doc/architecture.md#controller.
 	for index, box := range instance.Controllers {
 		if _, ok := instance.Boxes[box]; !ok {
 			c.add(fmt.Sprintf("%s$.controllers[%d]", InstancePath, index), "reference.box", "controller references an unknown box")
 		}
+	}
+	if instance.PlatformOwner != "" && !slices.Contains(instance.Controllers, instance.PlatformOwner) {
+		c.add(InstancePath+"$.platform-owner", "reference.controller", "platform-owner must be a box in controllers")
 	}
 	for index, id := range instance.Airunners {
 		location := fmt.Sprintf("%s$.airunners[%d]", InstancePath, index)

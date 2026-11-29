@@ -25,11 +25,13 @@ type InstanceDocument struct {
 		DNSName string                    `json:"tailnet-dns-name"`
 		Members map[string]MemberDocument `json:"members"`
 	} `json:"tailscale"`
-	Boxes        map[string]BoxDocument         `json:"boxes"`
-	Controllers  []string                       `json:"controllers"`
-	Airunners    []string                       `json:"airunners"`
-	Apps         map[string]AppBindingDocument  `json:"apps"`
-	InactiveApps map[string]InactiveAppDocument `json:"inactive-apps,omitempty"`
+	Boxes         map[string]BoxDocument         `json:"boxes"`
+	Controllers   []string                       `json:"controllers"`
+	PlatformOwner string                         `json:"platform-owner,omitempty"`
+	Airunners     []string                       `json:"airunners"`
+	AirunnerLLMs  []string                       `json:"airunner-llms,omitempty"`
+	Apps          map[string]AppBindingDocument  `json:"apps"`
+	InactiveApps  map[string]InactiveAppDocument `json:"inactive-apps,omitempty"`
 }
 
 type MemberDocument struct {

@@ -219,6 +219,44 @@ func TestAirunnerRuntimeIdentityContract(t *testing.T) {
 	}
 }
 
+func TestPlatformOwnerAndAirunnerLLMs(t *testing.T) {
+	root := prepareInstance(t, "two", func(root string) {
+		mutateInstanceJSON(t, root, func(value map[string]any) {
+			value["platform-owner"] = "boxb"
+			value["airunner-llms"] = []any{"claude", "codex"}
+		})
+	})
+	report, err := Check(root, testEngine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Valid {
+		t.Fatalf("declared platform-owner and LLM clients were rejected: %#v", report.Diagnostics)
+	}
+	tests := []struct {
+		name   string
+		mutate func(map[string]any)
+		code   string
+	}{
+		{"owner-not-controller", func(value map[string]any) {
+			value["controllers"] = []any{"boxa"}
+			value["platform-owner"] = "boxb"
+		}, "reference.controller"},
+		{"owner-unknown", func(value map[string]any) { value["platform-owner"] = "Box-A" }, "schema.invalid"},
+		{"llm-unknown", func(value map[string]any) { value["airunner-llms"] = []any{"gemini"} }, "schema.invalid"},
+		{"llm-duplicate", func(value map[string]any) { value["airunner-llms"] = []any{"codex", "codex"} }, "schema.invalid"},
+		{"llm-empty", func(value map[string]any) { value["airunner-llms"] = []any{} }, "schema.invalid"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := prepareInstance(t, "two", func(root string) {
+				mutateInstanceJSON(t, root, test.mutate)
+			})
+			requireCode(t, root, test.code)
+		})
+	}
+}
+
 func TestEmbeddedCloudProviderCatalog(t *testing.T) {
 	providers, err := loadCloudProviders()
 	if err != nil {

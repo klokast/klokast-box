@@ -153,9 +153,33 @@ human password manager. Setup and recovery commands are in the
 Each runner has its own `agent` tmux workspace and its own Codex and Claude Code
 discussions on its retained home. No command moves a discussion or a workspace
 to another runner, and no runner trusts data from another runner. `kk air`
-opens the runner that the device preference or `kk air --box BOX` selects; it
-skips a [closed](#runner-closure) runner. An image replacement saves the
-workspace of its runner and restores it on the same runner.
+opens the [preferred runner](#preferred-runner), or the runner that
+`kk air --box BOX` selects; it skips a [closed](#runner-closure) runner. An
+image replacement saves the workspace of its runner and restores it on the
+same runner.
+
+### Preferred runner
+
+`kk air` connects to the preferred runner. It uses a backup runner only while
+the preferred runner is unreachable or closed, and it goes back to the
+preferred runner on the next connection. Thus the work stays on one runner.
+The Platform selects the preferred runner from Instance, with these rules:
+
+1. A runner on a box in a country that a provider of an
+   [`airunner-llms`](klokast-instance-specification.md#ai-runner-placement)
+   client does not support is a backup only. For example, Anthropic (`claude`)
+   and OpenAI (`codex`) do not support China (`CN`) or Hong Kong (`HK`).
+2. If all the clients come from providers of one country, a runner on a box in
+   that country comes first. For example, Chinese LLM clients select a runner
+   in China.
+3. A hash of the Tailnet name and the box name orders the other runners. The
+   result is the same on each device and on each run. A new runner takes the
+   first place only when its hash comes first.
+
+The client catalog in `klokast-dev/lib/air.py` names each provider, its
+country and the countries that it does not support, with the date of the
+check. The selection keeps no state. `kk air --status` shows the preferred
+runner, the cause of its selection and the state of each runner.
 
 ### Health report
 

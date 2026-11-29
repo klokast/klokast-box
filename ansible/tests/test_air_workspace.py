@@ -31,27 +31,64 @@ class SelectionTest(unittest.TestCase):
     def status(self, **kwargs):
         return dict(dict(available=True, workspace=False, maintenance=False), **kwargs)
 
-    def choose(self, values, last=None, explicit=None):
-        return air.choose(['k001', 'k002'], ['k002', 'k001'], last, explicit, values.__getitem__)
+    def choose(self, values, explicit=None):
+        return air.choose(['k002', 'k001'], explicit, values.__getitem__)
 
-    def test_defaults_and_fallback(self):
+    def instance(self, countries, llms=None, suffix='fixture.ts.net'):
+        value = {'tailscale': {'tailnet-dns-name': suffix}, 'boxes': {b: {'country': c} for b, c in countries.items()}}
+        if llms is not None: value['airunner-llms'] = llms
+        return value
+
+    def test_preferred_first_and_backup_only_when_it_is_not_usable(self):
         values = {'k001': self.status(), 'k002': self.status()}
-        self.assertEqual(self.choose(values), ('k002', False))
+        self.assertEqual(self.choose(values), 'k002')
         values['k002']['available'] = False
-        self.assertEqual(self.choose(values), ('k001', False))
+        with patch('sys.stderr', new_callable=io.StringIO) as notice:
+            self.assertEqual(self.choose(values), 'k001')
+        self.assertIn('skipped k002-air', notice.getvalue())
+        values['k002']['available'] = True
+        self.assertEqual(self.choose(values), 'k002')
         with self.assertRaisesRegex(ValueError, 'unavailable|probe failed'):
+            values['k002']['available'] = False
             self.choose(values, explicit='k002')
 
-    def test_remembered_workspace_reconnects_and_a_closed_runner_is_skipped(self):
-        values = {'k001': self.status(workspace=True), 'k002': self.status()}
-        self.assertEqual(self.choose(values, last='k001'), ('k001', True))
-        values['k001'].update(maintenance=True, reservation={'operation': 'a' * 24, 'owner': 'dom0'})
+    def test_a_closed_runner_is_skipped(self):
+        values = {'k001': self.status(), 'k002': self.status()}
+        values['k002'].update(maintenance=True, reservation={'operation': 'a' * 24, 'owner': 'dom0'})
         with patch('sys.stderr', new_callable=io.StringIO) as notice:
-            self.assertEqual(self.choose(values, last='k001'), ('k002', False))
-        self.assertIn('skipped k001-air: closed for dom0 update operation ' + 'a' * 24, notice.getvalue())
+            self.assertEqual(self.choose(values), 'k001')
+        self.assertIn('skipped k002-air: closed for dom0 update operation ' + 'a' * 24, notice.getvalue())
 
-    def test_missing_remembered_workspace_uses_preference(self):
-        self.assertEqual(self.choose({'k001': self.status(), 'k002': self.status()}, last='k001'), ('k002', False))
+    def test_unsupported_country_goes_last_whatever_the_hash(self):
+        for suffix in ('one.ts.net', 'two.ts.net', 'three.ts.net', 'four.ts.net'):
+            order, reasons = air.preference(self.instance({'k001': 'CN', 'k002': 'FR'}, ['claude', 'codex'], suffix),
+                                            ['k001', 'k002'])
+            self.assertEqual(order, ['k002', 'k001'])
+        self.assertIn('Anthropic and OpenAI do not support CN', reasons['k001'])
+        order, reasons = air.preference(self.instance({'k001': 'AF', 'k002': 'FR'}, ['codex']), ['k001', 'k002'])
+        self.assertEqual(reasons['k001'], 'supported by the LLM providers')
+        order, _ = air.preference(self.instance({'k001': 'AF', 'k002': 'FR'}, ['claude']), ['k001', 'k002'])
+        self.assertEqual(order, ['k002', 'k001'])
+
+    def test_provider_country_comes_first(self):
+        order, reasons = air.preference(self.instance({'k001': 'FR', 'k002': 'US', 'k003': 'DE'}, ['claude', 'codex']),
+                                        ['k001', 'k002', 'k003'])
+        self.assertEqual(order[0], 'k002')
+        self.assertEqual(reasons['k002'], 'in US, the country of the LLM providers')
+
+    def test_stable_hash_selects_among_equal_runners(self):
+        value = self.instance({'k001': 'FR', 'k002': 'DE', 'k003': 'IT'}, ['claude'])
+        first = air.preference(value, ['k001', 'k002', 'k003'])[0]
+        self.assertEqual(air.preference(value, ['k003', 'k001', 'k002'])[0], first)
+        self.assertEqual(sorted(first), ['k001', 'k002', 'k003'])
+        # A new runner takes the first place only when its own hash wins.
+        grown = air.preference(dict(value, boxes=dict(value['boxes'], k004={'country': 'ES'})),
+                               ['k001', 'k002', 'k003', 'k004'])[0]
+        self.assertEqual([b for b in grown if b != 'k004'], first)
+
+    def test_unknown_client_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'unknown LLM client'):
+            air.preference(self.instance({'k001': 'FR'}, ['gemini']), ['k001'])
 
     def test_explicit_requires_declaration(self):
         with self.assertRaisesRegex(ValueError, 'not declared'):
@@ -64,31 +101,13 @@ class SelectionTest(unittest.TestCase):
                                     '; it opens again when that operation ends'):
             self.choose(values, explicit='k001')
 
-    def test_config_scopes_device_and_tailnet_and_clears_selection(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, XDG_CONFIG_HOME=temporary):
-            with air.settings('first.ts.net') as value:
-                value.update(prefer=['k001', 'k002'], last='k001')
-            with air.settings('second.ts.net') as value:
-                self.assertEqual(value, {'prefer': ['k002', 'k001'], 'last': None})
-            with air.settings('first.ts.net') as value:
-                self.assertEqual(value['last'], 'k001')
-            instance = Path(temporary) / 'instance'
-            instance.mkdir()
-            (instance / 'klokast-instance.json').write_text(json.dumps({'schema-version': 1,
-                'tailscale': {'tailnet-dns-name': 'first.ts.net'}, 'boxes': {'k001': {}, 'k002': {}},
-                'airunners': ['k002-air', 'k001-air']}))
-            self.assertEqual(air.main(['--instance', str(instance), '--prefer', 'k002,k001']), 0)
-            with air.settings('first.ts.net') as value:
-                self.assertIsNone(value['last'])
-            self.assertEqual(air.config_path().stat().st_mode & 0o777, 0o600)
-
     def test_mosh_preserves_ssh_configuration_and_clients(self):
         with patch.object(air.shutil, 'which', return_value='/usr/bin/mosh'), patch.object(air.subprocess, 'run') as run:
             run.return_value.returncode = 0
-            self.assertEqual(air.attach('k001', True), 0)
+            self.assertEqual(air.attach('k001'), 0)
             args = run.call_args.args[0]
             self.assertIn('agent@k001-air', args)
-            self.assertIn('--reconnect', args)
+            self.assertEqual(args[-2:], [air.HELPER, 'open'])
             self.assertNotIn('-d', args)
             self.assertFalse(any('ProxyCommand' in value for value in args))
 
@@ -122,7 +141,8 @@ class SelectionTest(unittest.TestCase):
             instance.mkdir()
             (instance / 'klokast-instance.json').write_text(json.dumps({
                 'schema-version': 1, 'tailscale': {'tailnet-dns-name': 'fixture.ts.net'},
-                'boxes': {'k001': {}, 'k002': {}}, 'airunners': ['k001-air', 'k002-air']}))
+                'boxes': {'k001': {'country': 'CN'}, 'k002': {'country': 'FR'}}, 'airunners': ['k001-air', 'k002-air'],
+                'airunner-llms': ['claude', 'codex']}))
             values = {
                 'k001': dict(self.status(), attached=1, busy_pids=[]),
                 'k002': dict(self.status(), attached=0, busy_pids=[]),
@@ -133,6 +153,7 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual(air.main(['--instance', str(instance), '--status']), 0)
             self.assertIn('closed=True workspace=False attached=1 work=0 closed_by=replacement-id', output.getvalue())
             self.assertIn('error=required runner command is missing: mosh-server', output.getvalue())
+            self.assertTrue(output.getvalue().startswith('Preferred runner: k002-air (supported by the LLM providers)'))
 
 
 class WorkspaceTest(unittest.TestCase):

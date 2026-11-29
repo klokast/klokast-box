@@ -676,13 +676,29 @@
         "$ref": "#/$defs/box-id"
       }
     },
+    "platform-owner": {
+      "description": "The controller box that runs the Platform-scope operations, for example the Tailnet policy writes. It must be in controllers.",
+      "$ref": "#/$defs/box-id"
+    },
     "airunners": {
-      "description": "Unique runner names. The first native <box>-air is the preferred default; the controller operational record selects the one current workspace. Legacy <box>-ops-airunner and supported <cloud>-ops remain valid declarations.",
+      "description": "Unique runner names. The order selects nothing; kk air selects the preferred runner. Legacy <box>-ops-airunner and supported <cloud>-ops remain valid declarations.",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
         "$ref": "#/$defs/id"
+      }
+    },
+    "airunner-llms": {
+      "description": "The LLM clients that the AI runners use. kk air selects the preferred runner from the countries that their providers support.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "claude",
+          "codex"
+        ]
       }
     },
     "apps": {

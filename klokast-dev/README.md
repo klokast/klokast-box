@@ -19,7 +19,7 @@ kk restart BOX-ROLE
 kk promote BOX-ops [--resume OPERATION_ID]
 kk promote [BOX-ops] --status
 kk logs [list MACHINE [--expired] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
-kk air [--box BOX | --prefer BOX,BOX | --status]
+kk air [--box BOX | --status]
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
 kk setup --controller BOX-ops [--check]

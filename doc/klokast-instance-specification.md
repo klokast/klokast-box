@@ -20,6 +20,8 @@ and placement modes. A deployment can have one box and no standby controller.
 `["boxa", "boxb"]`. These boxes can hold controller authority. The list does
 not select the active controller; local HA markers do. See the
 [controller authority model](architecture.md#controller).
+`platform-owner` names the controller box that runs the Platform-scope
+operations. It must be in `controllers`.
 Applications can be present. Application-owned deployment code consumes the
 resources and app-scoped inputs supplied by the Platform. A missing supported
 implementation is an error; it does not permit arbitrary privileged code.
@@ -84,12 +86,13 @@ runner placement registry. `<box>-air` declares an optional Platform Xen guest
 on a known box, including a box without a controller. Supported `<cloud>-ops`
 runner names remain valid. During migration, `<box>-ops-airunner` is also valid
 on the active or standby controller. The legacy and VM names can coexist.
-The first native runner is the preferred default placement. Inventory and
-resource projections sort membership names; they do not select the running
-workspace. All declared runners are required for checks. Device preferences
-remain local. The controller's operational placement record determines the
-one valid running workspace and overrides preferences during maintenance;
-see [workspace continuity](architecture.md#box-air).
+Inventory and resource projections sort membership names. All declared
+runners are required for checks. The list order selects nothing; `kk air`
+selects the [preferred runner](airunner.md#preferred-runner).
+
+`airunner-llms` lists the LLM clients that the runners use: `claude`, `codex`
+or both. [`kk air`](airunner.md#preferred-runner) uses it to select the
+preferred runner. It does not yet select the runner packages.
 
 The Platform owns guest allocation, the reserved `usr` address, enrollment,
 network policy, image construction and lifecycle; see
