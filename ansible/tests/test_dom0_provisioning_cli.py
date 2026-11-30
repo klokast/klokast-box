@@ -138,6 +138,18 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
                 self.assertFalse(any(c["kind"] == "ansible-playbook" for c in self.calls))
                 self.assertTrue(any(c["kind"] == "tailscale" and c["argv"][0] == "ssh" for c in self.calls))
 
+    def test_dom0_phase_installs_vm_boot_recovery_before_guests(self):
+        # Dom0 updates and guest boot need this recovery; no guest step may be its only installer.
+        result = self.run_cli("provision-box", ["--from", "28", "--to", "28"])
+        self.assert_ok(result)
+        [call] = self.plays()
+        self.assertEqual(call["phase"], 28)
+        self.assertIn(str(self.ansible / "playbooks/28-dom0-vm-boot-recovery.yml"), call["argv"])
+        self.assertEqual(call["argv"][call["argv"].index("--limit") + 1], "fixture-dom0")
+        playbook = (REPO / "ansible/playbooks/28-dom0-vm-boot-recovery.yml").read_text()
+        self.assertIn("--require-guardian", playbook)
+        self.assertIn("role: vm-update-recovery", playbook)
+
     def run_cli(self, name="bootstrap-dom0", args=(), input="", env=None):
         self.records.write_text("")
         selector = "--node" if name == "bootstrap-dom0" else "--box"
@@ -174,7 +186,7 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         full = self.run_cli("provision-box", ["--dry-run-plan"])
         self.assert_ok(full)
         self.assertEqual(self.phases(full), [
-            *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 30, 31,
+            *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 28, 30, 31,
             40, 41, 42, 43, 68, 69,
         ])
 

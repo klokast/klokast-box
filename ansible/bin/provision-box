@@ -186,7 +186,7 @@ case "$INVENTORY" in
   *) INVENTORY="$PWD/$INVENTORY" ;;
 esac
 
-PHASES=(10 11 12 13 14 20 21 22 23 24 25 26 27 30 31 40 41 42 43 68 69)
+PHASES=(10 11 12 13 14 20 21 22 23 24 25 26 27 28 30 31 40 41 42 43 68 69)
 PLAYBOOKS=(
   "playbooks/10-bootstrap-access.yml"
   "playbooks/11-bootstrap-disk-layout.yml"
@@ -201,6 +201,7 @@ PLAYBOOKS=(
   "playbooks/25-dom0-verify-xen-boot.yml"
   "playbooks/26-dom0-network-bridges.yml"
   "playbooks/27-dom0-reboot-into-bridges.yml"
+  "playbooks/28-dom0-vm-boot-recovery.yml"
   "playbooks/30-vm-router-alpine-build.yml"
   "playbooks/31-vm-router.yml"
   "playbooks/40-vm-golden-image.yml"
@@ -224,6 +225,7 @@ DESCRIPTIONS=(
   "verify Xen dom0 boot"
   "persist dom0 network bridges"
   "reboot into the persisted bridge runtime"
+  "install the shared VM boot recovery before any guest exists"
   "verify WAN bridge and prepare the common router disk"
   "accept and verify the router VM"
   "build the Podman VM golden image"
@@ -335,7 +337,7 @@ write_state() {
 phase_limit() {
   case "$1" in
     10|11|12|13|14) printf '%s\n' "$BOOTSTRAP_HOST" ;;
-    20|21|22|23|24|25|26|27) printf '%s\n' "$DOM0_HOST" ;;
+    20|21|22|23|24|25|26|27|28) printf '%s\n' "$DOM0_HOST" ;;
     30|31|40|41|42|43|68|69) printf '%s\n' "$BOX" ;;
     *) die "no limit configured for phase $1" ;;
   esac

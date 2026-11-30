@@ -178,14 +178,6 @@ only for k001. The guardian of the box runs it.
 replies, and change nothing. Moving this state into the dom0 declaration is
 open work.
 
-## Shared VM boot recovery
-
-`74-platform-update-recovery.yml` installs the `vm-update-recovery` role: the
-boot recovery service `klokast-vm-update-recovery`, which must succeed before
-`xendomains` starts the guests. Dom0 updates require this service and refresh
-its files, but no `provision-box` phase installs it. Run it once on a new
-dom0, from the guardian of the box, before shared guest creation.
-
 ## Unused router preparation cleanup
 
 `74-router-preparation-cleanup-plan.yml` reads the exact unused resources of a

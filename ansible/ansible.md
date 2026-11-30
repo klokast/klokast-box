@@ -214,7 +214,8 @@ remote-terminal path to the controller; they do not perform Platform operations 
 4. The controller runs `ansible/bin/provision-box --box BOX`. Its phase runner
    owns inventory, operator gates, logs, and cleanup.
 5. Bootstrap phases prepare Alpine diskless boot. Dom0 phases establish its
-   identity, local console recovery access, Xen, and storage.
+   identity, local console recovery access, Xen, storage, and the shared VM
+   boot recovery.
 6. Router phases install and verify the protected router assignment.
 7. Shared guest phases clone versioned templates and finalize networking,
    identity, and rootless Podman.

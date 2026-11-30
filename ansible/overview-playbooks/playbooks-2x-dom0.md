@@ -87,3 +87,20 @@ Reboot dom0 into the persisted bridge configuration before starting WAN-dependen
 - Wait for Tailscale SSH to drop and reconnect.
 - Assert the boot ID changed.
 - Verify the default route uses `br-wan` and the WAN bridge has a physical port.
+
+# 28-dom0-vm-boot-recovery.yml
+Install the shared VM boot recovery before the first guest exists. Dom0 updates
+and guest replacement require it.
+- Require the guardian of the box. A box that has no controller has the
+  platform owner as its owner and its guardian.
+- `vm-update-recovery`: require `/mnt/dom0_data`, install
+  `vm-update-transaction` with `vm_update_engine.py` and `vm_update_native.py`,
+  install the oneshot `klokast-vm-update-recovery`, make `xendomains` need it,
+  and enable it. Persist these files with `lbu`, then verify that the archive
+  contains the boot chain and does not contain `/mnt/dom0_data`.
+- The helper requires a running Xen dom0. Thus this phase runs after the Xen
+  reboot of phase 24, not in phase 23. The oneshot starts at the next dom0 boot.
+- Dom0 updates and service VM steps replace these files when their
+  implementation changes. To repair a dom0 that has no boot chain, run
+  `ansible/bin/provision-box --box BOX --from 28 --to 28` on the guardian of
+  the box.
