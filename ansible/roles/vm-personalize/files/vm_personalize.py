@@ -75,7 +75,9 @@ def validate(request):
     if any(request['runtime'][k] < 1000 for k in ('uid', 'gid')):
         raise PersonalizeError('runtime ownership must not use reserved system identities')
     packages = request['packages']
-    required = {'linux-virt'} if request.get('image_profile') == 'air-alpine-v1' else {'linux-virt', 'podman'}
+    # Only the shared guest and controller images host containers.
+    containers = request.get('image_profile', 'shared-alpine-v1') in ('shared-alpine-v1', 'ops-alpine-v1')
+    required = {'linux-virt', 'podman'} if containers else {'linux-virt'}
     if (not isinstance(packages, dict) or not required <= packages.keys() or
             not 3 <= len(packages) <= 512 or
             any(not isinstance(k, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9+_.-]*', k) or

@@ -111,6 +111,21 @@ class Personalization(unittest.TestCase):
                          ['networking', 'nftables', 'tailscale'])
         self.assertFalse((self.root / 'etc/containers').exists())
 
+    def test_only_container_host_profiles_require_podman(self):
+        request = copy.deepcopy(self.request)
+        request['packages'] = {'linux-virt': '1-r0', 'tailscale': '2-r0', 'openresolv': '3-r0'}
+        for name in p.CONTAINER_FILES:
+            del request['files'][name]
+        for profile in (None, 'shared-alpine-v1', 'ops-alpine-v1', 'air-alpine-v1', 'vpn-egress-alpine-v1'):
+            changed = copy.deepcopy(request)
+            if profile is not None: changed['image_profile'] = profile
+            with self.subTest(profile=profile):
+                if profile in ('air-alpine-v1', 'vpn-egress-alpine-v1'):
+                    p.validate(changed)
+                else:
+                    with self.assertRaisesRegex(p.PersonalizeError, 'complete frozen package set'):
+                        p.validate(changed)
+
     def test_personalization_fixture_matches_the_approved_file_set(self):
         sys.path.insert(0, str(REPO / 'ansible/lib'))
         import vm_template_inputs
