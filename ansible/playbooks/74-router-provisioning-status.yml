@@ -26,8 +26,18 @@
       register: router_provision_status
       changed_when: false
 
+    - name: Refuse legacy provisioning of a router that the common VM transaction owns
+      ansible.builtin.assert:
+        that: [(router_provision_status.stdout | from_json).owner is not defined]
+        fail_msg: >-
+          The router of {{ router_provision_box }} belongs to the common VM transaction
+          (operation {{ (router_provision_status.stdout | from_json).operation_id | default('unknown') }}).
+          Legacy router provisioning does not apply. Use
+          `platform-update update --box {{ router_provision_box }} --role router`.
+
     - name: Require the exact protected status response
       ansible.builtin.assert:
+        fail_msg: The legacy router engine returned an unexpected provisioning status for {{ router_provision_box }}.
         that:
           - (router_provision_status.stdout | from_json).kind == 'klokast.router-command-result.v1'
           - (router_provision_status.stdout | from_json).box == router_provision_box

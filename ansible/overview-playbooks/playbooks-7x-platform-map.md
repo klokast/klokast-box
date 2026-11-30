@@ -178,14 +178,6 @@ only for k001. The guardian of the box runs it.
 replies, and change nothing. Moving this state into the dom0 declaration is
 open work.
 
-## Unused router preparation cleanup
-
-`74-router-preparation-cleanup-plan.yml` reads the exact unused resources of a
-router preparation that was never accepted. `74-router-preparation-cleanup-retire.yml`
-retires them under a short grant for that plan. Set `router_cleanup_box`,
-`router_cleanup_operation` and `router_cleanup_token`. They operate on the
-legacy native router transactions; remove them with that path.
-
 ## Dom0 data growth
 
 `72-dom0-data-grow.yml` grows the existing dom0 data volume and its ext4

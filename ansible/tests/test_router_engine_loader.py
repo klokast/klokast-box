@@ -217,11 +217,22 @@ class LoaderTests(unittest.TestCase):
                  mock.patch.object(self.loader.sys,'path',list(self.loader.sys.path)):
                 self.loader.load(engine)
                 imported.assert_called_once_with('router_executor'); imported.reset_mock()
-                # Historical engine manifests keep their original closed set.
+                # Historical engine manifests keep their original closed set:
+                # with the retired preparation cleanup, and also without
+                # router_baseline.
+                retired = version/'router_preparation_cleanup.py'
+                retired.write_bytes(b'# exact source\n')
+                manifest['files'][retired.name]=hashlib.sha256(retired.read_bytes()).hexdigest()
+                self.loader.load(engine)
+                imported.assert_called_once_with('router_executor'); imported.reset_mock()
                 baseline = version/'router_baseline.py'
                 baseline.unlink(); manifest['files'].pop(baseline.name)
                 self.loader.load(engine)
                 imported.assert_called_once_with('router_executor'); imported.reset_mock()
+                retired.unlink(); manifest['files'].pop(retired.name)
+                with self.assertRaises(RuntimeError):self.loader.load(engine)
+                retired.write_bytes(b'# exact source\n')
+                manifest['files'][retired.name]=hashlib.sha256(retired.read_bytes()).hexdigest()
                 baseline.write_bytes(b'# exact source\n')
                 with self.assertRaises(RuntimeError):self.loader.load(engine)
                 manifest['files'][baseline.name]=hashlib.sha256(baseline.read_bytes()).hexdigest()

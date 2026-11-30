@@ -13,6 +13,10 @@ import sys
 
 BASE = Path('/mnt/dom0_data/klokast-router-updates')
 ENGINES = Path('/usr/local/lib/klokast/router-updates')
+# An installed engine keeps the closed module set of its commit. A dom0 update
+# installs this dispatcher without a new engine, so the dispatcher also loads
+# engines from before router_baseline and from before the retirement of the
+# unused preparation cleanup.
 HISTORICAL_MODULES = frozenset(name + '.py' for name in ('router_executor', 'router_dom0', 'router_native', 'router_records',
     'router_initial_installation', 'router_transaction', 'router_generations', 'router_generation_device', 'router_personalize',
     'router_overlay_ipv6',
@@ -25,7 +29,8 @@ HISTORICAL_MODULES = frozenset(name + '.py' for name in ('router_executor', 'rou
     'router_cold_filesystem', 'router_cold_test_state', 'router_cold_identity',
     'router_cold_recovery', 'router_cold_health', 'router_cold_supervisor',
     'router_cold_return', 'router_cold_cycle'))
-MODULES = HISTORICAL_MODULES | {'router_baseline.py'}
+MODULES = (HISTORICAL_MODULES | {'router_baseline.py'}) - {'router_preparation_cleanup.py'}
+INSTALLED_MODULE_SETS = (HISTORICAL_MODULES, HISTORICAL_MODULES | {'router_baseline.py'}, MODULES)
 
 
 def secure(path, directory=False):
@@ -86,13 +91,6 @@ def engine_for(action, operation):
                 value.get('operation_id') != operation):
             raise RuntimeError('cold router operation has no exact metadata bundle')
         engine = value.get('engine_commit')
-    elif action in ('preparation-cleanup-plan','abort-preparation','preparation-cleanup-worker'):
-        if not isinstance(operation,str) or not re.fullmatch('[0-9a-f]{24}',operation):
-            raise RuntimeError('unused preparation cleanup requires an exact operation selector')
-        value = read(BASE / 'operations' / operation / 'request.json')
-        if value.get('kind') != 'klokast.router-replacement-preparation.v1' or value.get('operation_id') != operation:
-            raise RuntimeError('unused cleanup has no exact replacement preparation source')
-        engine = value.get('engine_commit')
     elif action in ('stage-cutover', 'prepare-copy', 'run', 'worker', 'signal-enrollment', 'candidate-status', 'accept', 'completion-status', 'cleanup-plan', 'retire-completed', 'cleanup-worker', 'qualify-rollout'):
         if not isinstance(operation, str) or not re.fullmatch('[0-9a-f]{24}', operation):
             raise RuntimeError('router command requires an exact operation selector')
@@ -116,7 +114,7 @@ def load(engine):
     manifest = read(directory / 'manifest.json')
     if (set(manifest) != {'kind', 'engine_commit', 'files'} or manifest['kind'] != 'klokast.router-engine-files.v1' or
             manifest['engine_commit'] != engine or not isinstance(manifest['files'], dict) or
-            set(manifest['files']) not in (HISTORICAL_MODULES, MODULES)):
+            set(manifest['files']) not in INSTALLED_MODULE_SETS):
         raise RuntimeError('router engine has an incomplete fixed module manifest')
     if {p.name for p in directory.iterdir()} != set(manifest['files']) | {'manifest.json'}:
         raise RuntimeError('router engine directory contains an unexpected module, package, or bytecode cache')
@@ -184,7 +182,7 @@ def common_owner(action):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('common-contract', 'check-storage', 'assignment-status', 'map-status', 'accepted-manifest', 'accepted-source', 'completion-status', 'cleanup-plan', 'retire-completed', 'cleanup-worker', 'preparation-cleanup-plan', 'abort-preparation', 'preparation-cleanup-worker', 'rollout-status', 'verify-recovery-chain', 'provisioning-status', 'verify-boot-assignment', 'candidate-status',
+    parser.add_argument('action', choices=('common-contract', 'check-storage', 'assignment-status', 'map-status', 'accepted-manifest', 'accepted-source', 'completion-status', 'cleanup-plan', 'retire-completed', 'cleanup-worker', 'rollout-status', 'verify-recovery-chain', 'provisioning-status', 'verify-boot-assignment', 'candidate-status',
         'recover', 'boot-recover', 'fence-autostart',
         'cold-capture-metadata', 'cold-allocate-backup', 'cold-request-stage',
         'cold-run', 'cold-worker', 'cold-status', 'cold-signal-return',
@@ -196,7 +194,7 @@ def main(argv=None):
     parser.add_argument('--operation-id')
     parser.add_argument('--cleanup-token')
     args = parser.parse_args(argv)
-    if (args.cleanup_token is not None) != (args.action in ('retire-completed', 'cleanup-worker', 'abort-preparation', 'preparation-cleanup-worker')):
+    if (args.cleanup_token is not None) != (args.action in ('retire-completed', 'cleanup-worker')):
         raise RuntimeError('cleanup selector is required only for exact retirement')
     box = os.uname().nodename.split('.')[0].removesuffix('-dom0')
     if (os.geteuid() != 0 or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box) or
