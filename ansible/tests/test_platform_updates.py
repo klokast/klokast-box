@@ -346,6 +346,30 @@ class SafetyRulesTests(unittest.TestCase):
             with self.subTest(profile=profile, container_tests=container_tests), self.assertRaises(u.UpdateError):
                 u.no_application_release(*evidence(profile, container_tests))
 
+    def test_only_container_host_releases_require_podman(self):
+        manifest = [{'name': name, 'version': '1-r0', 'origin': name, 'architecture': 'x86_64',
+                     'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha256': 'd' * 64}
+                    for name in ('linux-virt', 'openresolv', 'tailscale')]
+        def evidence(profile):
+            inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40, 'profile': profile,
+                      'branch': 'v3.24', 'architecture': 'x86_64', 'packages': manifest}
+            inputs['inputs_sha256'] = u.digest(inputs)
+            def tests(names):
+                return dict.fromkeys(u.image_tests(names, ()), True)
+            candidate = {'success': True, 'accepted': False, 'inputs_sha256': inputs['inputs_sha256'],
+                         'tests': {'package_closure': True, 'no_machine_identity': True},
+                         'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
+                         'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
+                         'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS)}}
+            return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
+                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)}, {'success': True})
+        # The VPN gateway runs no containers.
+        release = u.no_application_release(*evidence('vpn-egress-alpine-v1'))
+        self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
+        for profile in ('shared-alpine-v1', 'ops-alpine-v1'):
+            with self.subTest(profile=profile), self.assertRaisesRegex(u.UpdateError, 'package identities differ'):
+                u.no_application_release(*evidence(profile))
+
 
 class ControllerTests(unittest.TestCase):
     def test_prepare_accepts_complete_stage_evidence_and_refuses_missing_or_failed_stage(self):

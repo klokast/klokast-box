@@ -488,8 +488,10 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     if router:
         verify_router_qualification(inputs, candidate)
     names = [row["name"] for row in manifest]
+    # Only the shared guest and controller images host containers.
     required_packages = ({'linux-virt','dhcpcd','dnsmasq','nftables'} if router else
-                         {'linux-virt'} if release['profile'] == 'air-alpine-v1' else {'linux-virt','podman'})
+                         {'linux-virt','podman'} if release['profile'] in ('shared-alpine-v1', 'ops-alpine-v1') else
+                         {'linux-virt'})
     if (len(names) != len(set(names)) or
             not required_packages <= set(names) or
             release["packages"] != {row["name"]: row["version"] for row in manifest}):
