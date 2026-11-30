@@ -287,8 +287,7 @@ class SafetyRulesTests(unittest.TestCase):
                      'boot_test': {'success': True, 'tests': dict.fromkeys((
                          'boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
                          'nftables_kernel', 'retained_data_copy', 'retained_data_stage',
-                         'retained_identity', 'retained_partition', 'personalization',
-                         'backup_restore'), True)}}
+                         'retained_identity', 'retained_partition', 'personalization'), True)}}
         normal = {'success': True, 'tests': dict.fromkeys((
             'openrc_boot', 'cgroup_v2', 'kernel_modules', 'tailscale_offline',
             'default_rootless_podman'), True)}
@@ -296,8 +295,10 @@ class SafetyRulesTests(unittest.TestCase):
             'personalized_boot', 'configuration', 'retained_mount', 'runtime_identity',
             'tailscale_retained_state', 'firewall', 'default_rootless_podman',
             'packages_unchanged'), True)}
-        maintenance = {'success': True}
-        release = u.no_application_release(inputs, candidate, normal, personalized, maintenance)
+        release = u.no_application_release(inputs, candidate, normal, personalized)
+        self.assertEqual(release['kind'], 'klokast.vm-release.v3')
+        self.assertEqual(set(release['component_sha256']), {'candidate', 'openrc', 'personalized'})
+        self.assertNotIn('backup_restore', release['tests'])
         self.assertEqual(release['application_tests'], {'status': 'not-run', 'executed': False})
         self.assertEqual(release['package_manifest'], manifest)
         for change in ({'application_tests': {'status': 'passed', 'executed': False}},
@@ -305,17 +306,36 @@ class SafetyRulesTests(unittest.TestCase):
                        {'package_manifest': manifest[:-1]},
                        {'packages': {'podman': '1-r0'}},
                        {'artifacts': {'root': release['artifacts']['root']}},
-                       {'component_sha256': {**release['component_sha256'], 'openrc': '0' * 64}}):
+                       {'component_sha256': {**release['component_sha256'], 'openrc': '0' * 64}},
+                       {'component_sha256': {**release['component_sha256'], 'maintenance_restore': '0' * 64}},
+                       {'kind': 'klokast.vm-release.v2'}):
             with self.subTest(change=change), self.assertRaises(u.UpdateError):
                 u.validate_no_application_release({**release, **change}, inputs, candidate,
-                                                   normal, personalized, maintenance)
+                                                   normal, personalized, None)
         with self.assertRaises(u.UpdateError):
             u.validate_no_application_release(release, {**inputs, 'branch': 'v3.23'},
-                                               candidate, normal, personalized, maintenance)
+                                               candidate, normal, personalized, None)
         failed_boot = copy.deepcopy(candidate)
         failed_boot['boot_test']['tests']['kernel_modules'] = False
         with self.assertRaises(u.UpdateError):
-            u.no_application_release(inputs, failed_boot, normal, personalized, maintenance)
+            u.no_application_release(inputs, failed_boot, normal, personalized)
+        # An image qualified before v3 keeps its v2 record with the old restore evidence.
+        old = copy.deepcopy(candidate)
+        old['boot_test']['tests']['backup_restore'] = True
+        old['boot_test']['maintenance_restore'] = {'success': True}
+        legacy = u.no_application_release(inputs, old, normal, personalized, legacy=True)
+        self.assertEqual(legacy['kind'], 'klokast.vm-release.v2')
+        self.assertIs(legacy['tests']['backup_restore'], True)
+        self.assertEqual(legacy['component_sha256']['maintenance_restore'], u.digest({'success': True}))
+        with self.assertRaises(u.UpdateError):
+            u.no_application_release(inputs, old, normal, personalized)
+        for change in ({'maintenance_restore': {'success': False}}, {'maintenance_restore': None},
+                       {'tests': candidate['boot_test']['tests']}):
+            bad = copy.deepcopy(old)
+            bad['boot_test'].update(change)
+            if bad['boot_test']['maintenance_restore'] is None: del bad['boot_test']['maintenance_restore']
+            with self.subTest(legacy=change), self.assertRaises(u.UpdateError):
+                u.no_application_release(inputs, bad, normal, personalized, legacy=True)
 
     def test_runner_release_without_podman_has_no_container_tests(self):
         self.assertEqual(u.image_tests(u.NO_APPLICATION_TESTS, {'linux-virt', 'podman'}), u.NO_APPLICATION_TESTS)
@@ -339,7 +359,7 @@ class SafetyRulesTests(unittest.TestCase):
                                        'native_tools': {'codex_version': '1.2.3', 'codex_sha256': 'f' * 64,
                                                         'sandbox': True, 'native_tools': True}}}
             return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)}, {'success': True})
+                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)})
         release = u.no_application_release(*evidence('air-alpine-v1', False))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
         for profile, container_tests in (('air-alpine-v1', True), ('shared-alpine-v1', False)):
@@ -386,8 +406,7 @@ class ControllerTests(unittest.TestCase):
                      'missing-partition', 'failed-partition', 'missing-openrc', 'failed-openrc',
                      'changed-openrc-input', 'missing-openrc-cleanup', 'missing-personalization', 'failed-personalization',
                      'missing-profile', 'failed-profile', 'changed-profile-receipt', 'missing-profile-cleanup',
-                     'missing-backup', 'failed-backup', 'missing-maintenance', 'failed-maintenance',
-                     'changed-maintenance-receipt', 'missing-maintenance-cleanup'):
+                     'old-backup-restore'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 def command(argv, **kwargs):
@@ -402,7 +421,7 @@ class ControllerTests(unittest.TestCase):
                                        'candidate_sha256': u.digest(candidate), 'artifacts': candidate['artifacts']})
                             return '{}'
                         tests = dict.fromkeys(('boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
-                                               'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization', 'backup_restore'), True)
+                                               'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization'), True)
                         if mode == 'missing-stage':
                             del tests['retained_data_stage']
                         if mode == 'failed-stage':
@@ -419,10 +438,9 @@ class ControllerTests(unittest.TestCase):
                             del tests['personalization']
                         if mode == 'failed-personalization':
                             tests['personalization'] = False
-                        if mode == 'missing-backup':
-                            del tests['backup_restore']
-                        if mode == 'failed-backup':
-                            tests['backup_restore'] = False
+                        if mode == 'old-backup-restore':
+                            # The removed restore test must not qualify a new image.
+                            tests['backup_restore'] = True
                         candidate = {'kind': 'klokast.vm-template-candidate.v1', 'accepted': False,
                                      'success': True, 'box': 'boxa', 'validation': 'base-boot-tested',
                                      'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
@@ -452,16 +470,6 @@ class ControllerTests(unittest.TestCase):
                         if mode == 'changed-profile-receipt': profile['receipt_sha256'] = '0' * 64
                         candidate['boot_test']['personalization_stage'] = prepared
                         if mode != 'missing-profile': candidate['boot_test']['personalized_test'] = profile
-                        restored = {'kind': 'klokast.vm-backup-restore-result.v1', 'request_sha256': '3' * 64,
-                                    'complete_disk_restored': True, 'root_filesystem_checked': True, 'backup_unchanged': True,
-                                    'source_freshness_verified': False, 'application_consistency_verified': False, 'adoption_accepted': False}
-                        restored['receipt_sha256'] = u.digest(restored)
-                        if mode == 'changed-maintenance-receipt': restored['receipt_sha256'] = '0' * 64
-                        if mode != 'missing-maintenance':
-                            candidate['boot_test']['maintenance_restore'] = {
-                                'kind': 'klokast.vm-backup-restore-guest.v1', 'operation_id': operation,
-                                'inputs_sha256': inputs['inputs_sha256'], 'request_sha256': '3' * 64,
-                                'success': mode != 'failed-maintenance', 'restore': restored}
                         if mode == 'diagnostic': candidate['boot_test']['application_test'] = {'tested': True}
                         directory = root / 'builds' / operation
                         (directory / 'candidate.json').write_text(json.dumps(candidate))
@@ -472,8 +480,6 @@ class ControllerTests(unittest.TestCase):
                             if filename == 'test-lifecycle.json' and mode != 'missing-profile-cleanup':
                                 record['personalize_domain'] = 'vm-personalize-' + operation
                                 record['profile_domain'] = 'vm-profile-' + operation
-                            if filename == 'test-lifecycle.json' and mode != 'missing-maintenance-cleanup':
-                                record['restore_domain'] = 'vm-restore-' + operation
                             (directory / filename).write_text(json.dumps(record))
                     return '{}'
                 with patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \

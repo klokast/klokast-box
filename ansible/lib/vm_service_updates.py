@@ -225,7 +225,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 from platform_updates import no_application_release
                 candidate=receipt['files']['candidate.json'];boot=candidate['boot_test']
                 no_application_release(receipt['files']['inputs.json'],candidate,boot.get('openrc_test',{}),
-                    boot.get('personalized_test',{}),boot.get('maintenance_restore',{}),require_infrastructure_storage=True)
+                    boot.get('personalized_test',{}),require_infrastructure_storage=True)
             config.update(box=box,role=role,image=image,before=before,engine_commit=revision,instance_commit=instance,
                           configuration_sha256=wanted,configuration_components=components,
                           image_evidence={'kernel_release':release['kernel_release'],'packages_sha256':digest(release['packages'])})

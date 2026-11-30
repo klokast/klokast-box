@@ -12,7 +12,7 @@ MIB = 1024**2
 def exercise(work, request, build):
     operation = request['operation_id']
     names = {k:'vm-'+v+'-'+operation for k,v in (
-        ('seed','test'),('migrate','personalize'),('boot','openrc'),('attach','profile'),('negative','restore'))}
+        ('seed','test'),('migrate','personalize'),('boot','openrc'),('attach','profile'),('negative','negative'))}
     if any(domain(name) is not None for name in names.values()):
         raise RuntimeError('router qualification guest already exists; preserve its disks')
     root = work/'router-old.slot'; candidate = work/'router-new.slot'; data = work/'router-data.slot'
@@ -101,4 +101,4 @@ def exercise(work, request, build):
         config.unlink(missing_ok=True)
         write(work/'test-lifecycle.json',{'domain':names['seed'],'stage':'cleaned',
             'openrc_domain':names['boot'],'personalize_domain':names['migrate'],
-            'profile_domain':names['attach'],'restore_domain':names['negative']})
+            'profile_domain':names['attach'],'negative_domain':names['negative']})

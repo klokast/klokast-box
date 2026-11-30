@@ -294,8 +294,8 @@ def references():
     if not isinstance(guests, list) or not any(v.get('domid') == 0 for v in guests):
         raise Refused('Xen reference inventory is incomplete')
     if any(v.get('config', {}).get('c_info', {}).get('name', '').startswith(
-            ('vm-build-', 'vm-test-', 'vm-openrc-', 'vm-personalize-', 'vm-profile-', 'vm-restore-',
-             'vm-backup-fixture-', 'vm-maintenance-backup-', 'vm-recovery-test-', 'finalize-')) for v in guests):
+            ('vm-build-', 'vm-test-', 'vm-openrc-', 'vm-personalize-', 'vm-profile-', 'vm-negative-',
+             'vm-recovery-test-', 'finalize-')) for v in guests):
         raise Refused('a disposable operation is still running')
     texts.append(live)
     for path in (BASE.parent / 'klokast-infrastructure').glob('*/assignment.json'):
@@ -414,7 +414,7 @@ def input_scope(work, request):
 
 def require_qualification(candidate):
     release = read(candidate['work'] / 'release-evidence.json')
-    if ('app_test' in candidate['request'] or release.get('kind') != 'klokast.vm-release.v2' or
+    if ('app_test' in candidate['request'] or release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
             release.get('inputs_sha256') != candidate['request']['inputs_sha256'] or
             release.get('profile') != candidate['scope'][0] or
             release.get('architecture') != candidate['scope'][1] or
@@ -459,7 +459,7 @@ def plan(box, current, referenced, preserve_qualified=False):
                     set(record.get('artifacts', {})) != {'root', 'kernel', 'initramfs'}):
                 raise Refused('candidate has incomplete build or cleanup evidence')
             for key, prefix in (('openrc_domain', 'vm-openrc-'), ('personalize_domain', 'vm-personalize-'),
-                                ('profile_domain', 'vm-profile-'), ('restore_domain', 'vm-restore-')):
+                                ('profile_domain', 'vm-profile-'), ('negative_domain', 'vm-negative-')):
                 if key in test and test[key] != prefix + operation:
                     raise Refused('candidate cleanup names another operation')
             candidate = {'operation_id': operation, 'record': record, 'request': request,

@@ -295,7 +295,7 @@ BASE_BOOT_TESTS = frozenset((
     "boot", "kernel_modules",
     "tailscale_offline", "rootless_podman", "nftables_kernel",
     "retained_data_copy", "retained_data_stage", "retained_identity",
-    "retained_partition", "personalization", "backup_restore",
+    "retained_partition", "personalization",
 ))
 OPENRC_TESTS = frozenset((
     "openrc_boot", "cgroup_v2", "kernel_modules", "tailscale_offline",
@@ -309,6 +309,12 @@ PERSONALIZED_TESTS = frozenset((
 NO_APPLICATION_TESTS = (BASE_BUILD_TESTS | BASE_BOOT_TESTS | OPENRC_TESTS |
                         PERSONALIZED_TESTS)
 CONTAINER_TESTS = frozenset(("rootless_podman", "default_rootless_podman"))
+RELEASE_KIND = "klokast.vm-release.v3"
+# A v2 record also binds the removed full-disk backup restore test and its
+# maintenance boot. Recompute it only for images that were qualified before
+# that removal, until v3 images replace them on every box.
+LEGACY_RELEASE_KIND = "klokast.vm-release.v2"
+LEGACY_TESTS = frozenset(("backup_restore",))
 
 
 def image_tests(tests, packages):
@@ -375,8 +381,13 @@ def verify_router_qualification(inputs, candidate):
         raise UpdateError('router image identity, reboot, or storage refusal evidence differs')
 
 
-def no_application_release(inputs, candidate, normal, personalized, maintenance, *, require_vpn_service=False, require_infrastructure_storage=False):
-    """Create non-authoritative v2 evidence from one checked template build."""
+def no_application_release(inputs, candidate, normal, personalized, *, legacy=False,
+                           require_vpn_service=False, require_infrastructure_storage=False):
+    """Create non-authoritative release evidence from one checked template build.
+
+    legacy=True recomputes the v2 record of an image qualified before v3."""
+    maintenance = candidate.get('boot_test', {}).get('maintenance_restore', {}) if legacy else None
+    extra = LEGACY_TESTS if legacy else frozenset()
     if inputs.get('profile') == 'vpn-egress-alpine-v1' and (
             require_vpn_service or 'service_replacement' in candidate.get('boot_test', {})):
         verify_vpn_service_qualification(candidate, normal)
@@ -399,12 +410,12 @@ def no_application_release(inputs, candidate, normal, personalized, maintenance,
         verify_router_qualification(inputs, candidate)
     if not router and (candidate.get("boot_test", {}).get("success") is not True or
             normal.get("success") is not True or personalized.get("success") is not True or
-            maintenance.get("success") is not True):
+            legacy and maintenance.get("success") is not True):
         raise UpdateError("no-application release needs complete successful component evidence")
     packages = {row["name"] for row in inputs["packages"]}
     components = ((candidate.get('tests'), BASE_BUILD_TESTS),
                   (candidate['boot_test'].get('tests'), ROUTER_TESTS)) if router else ((candidate.get("tests"), BASE_BUILD_TESTS),
-                             (candidate["boot_test"].get("tests"), image_tests(BASE_BOOT_TESTS, packages)),
+                             (candidate["boot_test"].get("tests"), image_tests(BASE_BOOT_TESTS | extra, packages)),
                              (normal.get("tests"), image_tests(OPENRC_TESTS, packages)),
                              (personalized.get("tests"), image_tests(PERSONALIZED_TESTS, packages)))
     for source, required in components:
@@ -415,10 +426,10 @@ def no_application_release(inputs, candidate, normal, personalized, maintenance,
     tests.update(candidate["boot_test"]["tests"])
     tests.update(normal.get("tests", {}))
     tests.update(personalized.get("tests", {}))
-    if set(tests) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS, packages)) or any(value is not True for value in tests.values()):
+    if set(tests) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS | extra, packages)) or any(value is not True for value in tests.values()):
         raise UpdateError("no-application release has incomplete base tests")
     value = {
-        "kind": "klokast.vm-release.v2",
+        "kind": LEGACY_RELEASE_KIND if legacy else RELEASE_KIND,
         "engine_commit": inputs["engine_commit"],
         "profile": inputs["profile"],
         "qualification_profile": inputs['profile'].replace('-v1', '-no-application-v1'),
@@ -432,24 +443,32 @@ def no_application_release(inputs, candidate, normal, personalized, maintenance,
         "modules_release": candidate["modules_release"],
         "tests": tests,
         "application_tests": {"status": "not-run", "executed": False},
-        "component_sha256": {
-            "candidate": digest(candidate), "openrc": digest(normal),
-            "personalized": digest(personalized), "maintenance_restore": digest(maintenance),
-        },
+        "component_sha256": component_digests(candidate, normal, personalized, maintenance),
     }
     value["release_sha256"] = digest(value)
     validate_no_application_release(value, inputs, candidate, normal, personalized, maintenance)
     return value
 
 
+def component_digests(candidate, normal, personalized, maintenance):
+    """Bind each qualification component; only a v2 record has maintenance evidence."""
+    value = {"candidate": digest(candidate), "openrc": digest(normal), "personalized": digest(personalized)}
+    if maintenance is not None:
+        value["maintenance_restore"] = digest(maintenance)
+    return value
+
+
 def validate_no_application_release(release, inputs, candidate, normal, personalized, maintenance):
-    """Validate the closed no-application record and its frozen build inputs."""
+    """Validate the closed no-application record and its frozen build inputs.
+
+    maintenance is None for a v3 record and the old restore evidence for a v2 record."""
+    extra = frozenset() if maintenance is None else LEGACY_TESTS
     fields = {"kind", "engine_commit", "profile", "qualification_profile", "branch",
               "architecture", "inputs_sha256", "package_manifest", "packages",
               "artifacts", "kernel_release", "modules_release", "tests",
               "application_tests", "component_sha256", "release_sha256"}
     if (not isinstance(release, dict) or set(release) != fields or
-            release.get("kind") != "klokast.vm-release.v2" or
+            release.get("kind") != (RELEASE_KIND if maintenance is None else LEGACY_RELEASE_KIND) or
             release.get("profile") not in {'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
             release.get("qualification_profile") != release['profile'].replace('-v1', '-no-application-v1') or
             release.get("architecture") != "x86_64" or
@@ -512,17 +531,9 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
             release["kernel_release"] != release["modules_release"]):
         raise UpdateError("no-application release artifact or kernel identity differs")
     if (not isinstance(release["tests"], dict) or
-            set(release["tests"]) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS, names)) or
+            set(release["tests"]) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS | extra, names)) or
             any(value is not True for value in release["tests"].values()) or
-            not isinstance(release["component_sha256"], dict) or
-            set(release["component_sha256"]) !=
-            {"candidate", "openrc", "personalized", "maintenance_restore"} or
-            any(not isinstance(value, str) or not DIGEST.fullmatch(value)
-                for value in release["component_sha256"].values()) or
-            release["component_sha256"] != {
-                "candidate": digest(candidate), "openrc": digest(normal),
-                "personalized": digest(personalized), "maintenance_restore": digest(maintenance),
-            }):
+            release["component_sha256"] != component_digests(candidate, normal, personalized, maintenance)):
         raise UpdateError("no-application release test evidence is incomplete")
     if (not isinstance(release["release_sha256"], str) or
             release["release_sha256"] != digest({k: v for k, v in release.items()

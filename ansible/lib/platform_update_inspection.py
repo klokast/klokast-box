@@ -8,7 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from platform_updates import REPORT_KIND, UpdateError, assess_host, canonical, digest, no_application_release, findings, fresh, parse_apk_database, timestamp, unique_object, VERIFY_AGE
+from platform_updates import LEGACY_RELEASE_KIND, REPORT_KIND, UpdateError, assess_host, canonical, digest, no_application_release, findings, fresh, parse_apk_database, timestamp, unique_object, VERIFY_AGE
 from platform_update_metadata import collect_branch, compare_versions
 import vm_storage_inventory
 import vm_retention
@@ -328,7 +328,7 @@ def accepted_release(assignment):
         boot = candidate.get('boot_test', {})
         if release != no_application_release(inputs, candidate, boot.get('openrc_test', {}),
                                                boot.get('personalized_test', {}),
-                                               boot.get('maintenance_restore', {})):
+                                               legacy=release.get('kind') == LEGACY_RELEASE_KIND):
             raise UpdateError('accepted release differs from its package and test evidence')
         return release
     raise UpdateError('accepted release evidence is missing from the controller')

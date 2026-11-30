@@ -41,7 +41,7 @@ class Cleanup(unittest.TestCase):
                       'validation': 'base-boot-tested', 'box': 'a', 'operation_id': operation,
                       'inputs_sha256': inputs['inputs_sha256'],
                       'artifacts': {name: artifact(candidate / name) for name in ('root', 'kernel', 'initramfs')}}
-            release = {'kind': 'klokast.vm-release.v2', 'profile': inputs['profile'],
+            release = {'kind': 'klokast.vm-release.v3', 'profile': inputs['profile'],
                        'architecture': inputs['architecture'], 'inputs_sha256': inputs['inputs_sha256'],
                        'artifacts': record['artifacts'], 'component_sha256': {'candidate': c.digest(record)}}
             release['release_sha256'] = c.digest(release)
@@ -250,7 +250,7 @@ class Cleanup(unittest.TestCase):
             (work / 'request.json').write_text(json.dumps(dict(request, next_image='../invalid')))
             with self.assertRaises(c.Refused): c.controller_qualification_references()
 
-    def legacy_copy(self, operation):
+    def legacy_copy(self, operation, kind='klokast.vm-release.v3'):
         stage = self.base / 'staging' / operation
         for path in (stage / 'request.json', stage / 'candidate.json',
                      self.base / 'candidates' / operation / 'candidate.json'):
@@ -259,11 +259,13 @@ class Cleanup(unittest.TestCase):
         path = stage / 'release-evidence.json'
         release = c.read(path)
         release['component_sha256']['candidate'] = c.digest(c.read(stage / 'candidate.json'))
+        release['kind'] = kind
         release.pop('release_sha256'); release['release_sha256'] = c.digest(release)
         path.write_bytes(c.canonical(release))
 
     def test_legacy_copy_can_be_retired_but_not_selected_or_removed_while_referenced(self):
-        for operation in self.ids[:2]: self.legacy_copy(operation)
+        # An image qualified before v3 keeps its v2 release record.
+        self.legacy_copy(self.ids[0], 'klokast.vm-release.v2'); self.legacy_copy(self.ids[1])
         with self.assertRaisesRegex(c.Refused, 'built on this box'):
             c.plan('a', self.ids[0], set())
         with self.assertRaisesRegex(c.Refused, 'metadata'):

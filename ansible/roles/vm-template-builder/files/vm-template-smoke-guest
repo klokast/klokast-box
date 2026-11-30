@@ -290,11 +290,6 @@ def main():
         result["kernel_release"] = kernel
         result["tests"].update(boot=True, kernel_modules=True)
         device_test(initialize=True)
-        if args.get('klokast_retained_backup_fixture') == '1':
-            import retained_data_test
-            result['backup_restore_test'] = retained_data_test.retained_backup_fixture(run, args['klokast_test'])
-            result['success'] = True
-            finish(result)
         tailscale_test()
         result["tests"]["tailscale_offline"] = True
         # Every supported profile can replace a root on a larger LV, including
@@ -332,8 +327,6 @@ def main():
         result['tests']['personalization'] = True
         result['retained_partition_test'] = retained_data_test.partition_test(run, args['klokast_test'])
         result['tests']['retained_partition'] = True
-        result['backup_restore_test'] = retained_data_test.backup_test(run, args['klokast_test'])
-        result['tests']['backup_restore'] = True
         if 'klokast_app_capsule' in args or 'klokast_app_bytes' in args:
             from vm_app_compatibility import unpack
             import static_site_test

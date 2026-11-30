@@ -10,7 +10,7 @@ import shutil
 import socket
 import sys
 import tempfile
-from platform_updates import UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
+from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
 from platform_update_metadata import fetch_json, newest_stable_branch
 import vm_template_inputs
 import vm_app_compatibility
@@ -131,7 +131,8 @@ def saved_image(directory, box, profile, architecture):
             candidate.get('validation') != 'base-boot-tested' or
             request.get('inputs_sha256') != frozen['inputs_sha256'] or
             release != no_application_release(frozen, candidate, boot.get('openrc_test', {}),
-                                               boot.get('personalized_test', {}), boot.get('maintenance_restore', {})) or
+                                               boot.get('personalized_test', {}),
+                                               legacy=release.get('kind') == LEGACY_RELEASE_KIND) or
             outcome.get('operation_id') != operation or outcome.get('accepted') is not False or
             outcome.get('inputs_sha256') != frozen['inputs_sha256'] or
             outcome.get('artifacts') != candidate['artifacts'] or
@@ -141,7 +142,7 @@ def saved_image(directory, box, profile, architecture):
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
             ('test-lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-test-' + operation,
                 'openrc_domain': 'vm-openrc-' + operation, 'personalize_domain': 'vm-personalize-' + operation,
-                'profile_domain': 'vm-profile-' + operation, 'restore_domain': 'vm-restore-' + operation})):
+                'profile_domain': 'vm-profile-' + operation})):
         lifecycle = load(directory / name)
         if any(lifecycle.get(key) != value for key, value in expected.items()):
             raise UpdateError('saved image has incomplete disposable guest cleanup')
@@ -382,7 +383,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         lifecycle = load(result / "lifecycle.json")
         test_lifecycle = load(result / "test-lifecycle.json")
         packages = {v['name'] for v in inputs['packages']}
-        base_tests = dict.fromkeys(image_tests(("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel", "retained_data_copy", "retained_data_stage", "retained_identity", "retained_partition", "personalization", "backup_restore"), packages), True)
+        base_tests = dict.fromkeys(image_tests(("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel", "retained_data_copy", "retained_data_stage", "retained_identity", "retained_partition", "personalization"), packages), True)
         if (candidate.get('box') != box or candidate.get('operation_id') != operation or
                 candidate.get('inputs_sha256') != inputs['inputs_sha256'] or
                 lifecycle.get('stage') != 'cleaned' or test_lifecycle.get('stage') != 'cleaned'):
@@ -391,8 +392,6 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         normal = boot_test.get('openrc_test', {})
         personalized = boot_test.get('personalized_test', {})
         personalization = boot_test.get('personalization_stage', {})
-        maintenance = boot_test.get('maintenance_restore', {})
-        restored = maintenance.get('restore', {})
         normal_tests = dict.fromkeys(image_tests(('openrc_boot', 'cgroup_v2', 'kernel_modules',
                                       'tailscale_offline', 'default_rootless_podman'), packages), True)
         personalized_tests = dict.fromkeys(image_tests(('personalized_boot', 'configuration', 'retained_mount',
@@ -417,21 +416,12 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
                 personalization.get('operation_id') != operation or personalization.get('inputs_sha256') != inputs['inputs_sha256'] or
                 personalization.get('source_root_sha256') != candidate.get('artifacts', {}).get('root', {}).get('sha256') or
                 personalization.get('production_data_used') is not False or
-                maintenance.get('kind') != 'klokast.vm-backup-restore-guest.v1' or maintenance.get('success') is not True or
-                maintenance.get('operation_id') != operation or maintenance.get('inputs_sha256') != inputs['inputs_sha256'] or
-                not isinstance(maintenance.get('request_sha256'), str) or not re.fullmatch('[0-9a-f]{64}', maintenance['request_sha256']) or
-                restored.get('kind') != 'klokast.vm-backup-restore-result.v1' or
-                restored.get('request_sha256') != maintenance['request_sha256'] or
-                any(restored.get(k) is not True for k in ('complete_disk_restored', 'root_filesystem_checked', 'backup_unchanged')) or
-                any(restored.get(k) is not False for k in ('source_freshness_verified', 'application_consistency_verified', 'adoption_accepted')) or
-                restored.get('receipt_sha256') != digest({k: v for k, v in restored.items() if k != 'receipt_sha256'}) or
                 any(not isinstance(personalized.get(k), str) or not re.fullmatch('[0-9a-f]{64}', personalized[k]) or
                     personalized[k] != personalization.get(k) for k in ('request_sha256', 'receipt_sha256')) or
                 lifecycle.get("stage") != "cleaned" or lifecycle.get("domain") != "vm-build-" + operation or
                 test_lifecycle.get('openrc_domain') != 'vm-openrc-' + operation or
                 test_lifecycle.get('personalize_domain') != 'vm-personalize-' + operation or
                 test_lifecycle.get('profile_domain') != 'vm-profile-' + operation or
-                test_lifecycle.get('restore_domain') != 'vm-restore-' + operation or
                 test_lifecycle.get("stage") != "cleaned" or test_lifecycle.get("domain") != "vm-test-" + operation):
             raise UpdateError("candidate or cleanup evidence differs from the frozen build request")
         if app_test:
@@ -442,7 +432,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         if not app_test:
             if profile_name == 'vpn-egress-alpine-v1' and boot_test.get('service_replacement', {}).get('clean_root') is not True:
                 raise UpdateError('VPN image lacks clean reconstruction qualification')
-            release_evidence = no_application_release(inputs, candidate, normal, personalized, maintenance,
+            release_evidence = no_application_release(inputs, candidate, normal, personalized,
                                                       require_vpn_service=True, require_infrastructure_storage=True)
             write(result / 'release-evidence.json', release_evidence)
         outcome = {"operation_id": operation, "inputs_sha256": inputs["inputs_sha256"], "state": "candidate-built",
@@ -452,7 +442,6 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
                 'artifact_directory': '/mnt/dom0_data/klokast-vm-templates/candidates/' + operation,
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
                 'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {}),
-                'maintenance_restore_verified': profile_name != 'router-alpine-v3',
                 "application_test": boot_test.get("application_test"),
                 "release_evidence_sha256": release_evidence['release_sha256'] if release_evidence else None}
         outcome['cleanup'] = {'status': 'not-run'}

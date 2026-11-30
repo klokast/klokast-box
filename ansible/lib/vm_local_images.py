@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 
-from platform_updates import UpdateError, canonical, digest, no_application_release, unique_object
+from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, digest, no_application_release, unique_object
 
 FILES = ('selection.json', 'request.json', 'inputs.json', 'candidate.json',
          'lifecycle.json', 'test-lifecycle.json', 'release-evidence.json', 'build-result.json')
@@ -51,7 +51,8 @@ def validate(box, operation, files):
     request, inputs, candidate = (files[name] for name in ('request.json', 'inputs.json', 'candidate.json'))
     outcome, release, selection = (files[name] for name in ('build-result.json', 'release-evidence.json', 'selection.json'))
     boot = candidate['boot_test']
-    expected = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}), boot.get('maintenance_restore', {}))
+    expected = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}),
+                                      legacy=release.get('kind') == LEGACY_RELEASE_KIND)
     if (request.get('kind') != 'klokast.vm-template-build-request.v1' or
             request.get('box') != box or request.get('operation_id') != operation or 'app_test' in request or
             request.get('inputs_sha256') != inputs['inputs_sha256'] or
@@ -71,7 +72,7 @@ def validate(box, operation, files):
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
             ('test-lifecycle.json', {'stage': 'cleaned', **{key + '_domain': prefix + operation for key, prefix in (
                 ('openrc', 'vm-openrc-'), ('personalize', 'vm-personalize-'),
-                ('profile', 'vm-profile-'), ('restore', 'vm-restore-'))}, 'domain': 'vm-test-' + operation})):
+                ('profile', 'vm-profile-'))}, 'domain': 'vm-test-' + operation})):
         if any(files[filename].get(key) != value for key, value in expected.items()):
             raise UpdateError('image receipt has incomplete disposable guest cleanup')
 

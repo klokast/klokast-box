@@ -157,11 +157,10 @@ class TemplateReuseTests(unittest.TestCase):
             'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
             'boot_test': {**component, 'tests': dict.fromkeys(BASE_BOOT_TESTS, True),
                 'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)},
-                'personalized_test': {**component, 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)},
-                'maintenance_restore': {**component}}}
+                'personalized_test': {**component, 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)}}}
         boot = self.candidate['boot_test']
         release = no_application_release(self.inputs, self.candidate, boot['openrc_test'],
-                                          boot['personalized_test'], boot['maintenance_restore'])
+                                          boot['personalized_test'])
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
             'inputs_sha256': self.inputs['inputs_sha256'], 'artifacts': self.candidate['artifacts'],
             'release_evidence_sha256': release['release_sha256'],
@@ -174,7 +173,7 @@ class TemplateReuseTests(unittest.TestCase):
             'lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-build-' + self.old},
             'test-lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-test-' + self.old,
                 'openrc_domain': 'vm-openrc-' + self.old, 'personalize_domain': 'vm-personalize-' + self.old,
-                'profile_domain': 'vm-profile-' + self.old, 'restore_domain': 'vm-restore-' + self.old}}
+                'profile_domain': 'vm-profile-' + self.old}}
         for name, value in records.items(): self.cli.write(self.directory / name, value)
         self.verification = {'box': 'boxa', 'current': self.old, 'verified': True,
             'candidate_sha256': digest(self.candidate), 'artifacts': self.candidate['artifacts']}
@@ -241,7 +240,7 @@ class TemplateReuseTests(unittest.TestCase):
             'codex_version': '1.2.3', 'codex_sha256': 'f' * 64, 'sandbox': True, 'native_tools': True}
         boot = self.candidate['boot_test']
         release = no_application_release(self.inputs, self.candidate, boot['openrc_test'],
-                                         boot['personalized_test'], boot['maintenance_restore'])
+                                         boot['personalized_test'])
         for name, value in {'inputs.json': self.inputs, 'candidate.json': self.candidate,
                             'release-evidence.json': release,
                             'build-result.json': {**self.outcome, 'inputs_sha256': self.inputs['inputs_sha256'],
@@ -300,7 +299,7 @@ class TemplateReuseTests(unittest.TestCase):
             (older / path.name).write_text(text)
         candidate = self.cli.load(older / 'candidate.json'); boot = candidate['boot_test']
         release = no_application_release(self.inputs, candidate, boot['openrc_test'],
-                                          boot['personalized_test'], boot['maintenance_restore'])
+                                          boot['personalized_test'])
         self.cli.write(older / 'release-evidence.json', release)
         self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name,
                                                    'release_evidence_sha256': release['release_sha256']})
@@ -338,6 +337,29 @@ class TemplateReuseTests(unittest.TestCase):
             self.assertTrue(kept.is_dir(), kept.name)
         for gone in (failed, interrupted, self.result):
             self.assertFalse(gone.exists(), gone.name)
+
+    def test_saved_v2_image_stays_qualified_only_with_its_restore_evidence(self):
+        # Running VMs need the evidence of images qualified before v3.
+        candidate = copy.deepcopy(self.candidate); boot = candidate['boot_test']
+        boot['tests']['backup_restore'] = True
+        boot['maintenance_restore'] = {'operation_id': self.old, 'success': True}
+        release = no_application_release(self.inputs, candidate, boot['openrc_test'],
+                                         boot['personalized_test'], legacy=True)
+        self.assertEqual(release['kind'], 'klokast.vm-release.v2')
+        self.cli.write(self.directory / 'candidate.json', candidate)
+        self.cli.write(self.directory / 'release-evidence.json', release)
+        self.cli.write(self.directory / 'build-result.json',
+                       {**self.outcome, 'release_evidence_sha256': release['release_sha256']})
+        lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
+        self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle, 'restore_domain': 'vm-restore-' + self.old})
+        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'shared-alpine-v1', 'x86_64'))
+        for change in ({'success': False}, None):
+            altered = copy.deepcopy(candidate)
+            if change is None: del altered['boot_test']['maintenance_restore']
+            else: altered['boot_test']['maintenance_restore'].update(change)
+            self.cli.write(self.directory / 'candidate.json', altered)
+            with self.subTest(change=change), self.assertRaises(self.cli.EVIDENCE_ERRORS):
+                self.cli.saved_image(self.directory, 'boxa', 'shared-alpine-v1', 'x86_64')
 
     def test_prepare_reuses_before_capsule_bootstrap_or_guest_and_removes_only_new_cache(self):
         self.result.rmdir()  # prepare owns the new request directory.

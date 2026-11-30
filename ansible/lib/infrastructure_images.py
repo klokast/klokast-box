@@ -112,7 +112,7 @@ def prepare_image(box, profile, *, repo):
     inputs = json.loads((evidence / 'inputs.json').read_text())
     candidate = json.loads((evidence / 'candidate.json').read_text())
     boot = candidate['boot_test']
-    release = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}), boot.get('maintenance_restore', {}), require_infrastructure_storage=True)
+    release = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}), require_infrastructure_storage=True)
     if (inputs['profile'] != profile or candidate['box'] != box or
             json.loads((evidence / 'release-evidence.json').read_text()) != release):
         raise RuntimeError('qualified image evidence differs from requested infrastructure profile')
