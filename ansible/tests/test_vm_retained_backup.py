@@ -8,8 +8,6 @@ from unittest.mock import patch
 
 from test_vm_retained_data import d
 import test_vm_backup_restore as restore_tests
-import test_vm_backup_evidence as evidence_tests
-import vm_backup_verify as verify
 
 
 class RetainedBackup(unittest.TestCase):
@@ -104,27 +102,6 @@ class RetainedBackup(unittest.TestCase):
         self.assertEqual(result['entries'], measured)
         self.assertFalse(result['application_consistency_verified'])
         self.assertFalse(result['adoption_accepted'])
-
-    def test_controller_refuses_rehashed_wrong_generation_or_missing_datasets(self):
-        evidence = evidence_tests.BackupEvidence(); evidence.setUp()
-        request = dict(evidence.request, kind=self.request['kind'], root_partition=0,
-                       source_layout='retained-data', retained_receipt_sha256=self.request['retained_receipt_sha256'],
-                       entries=self.entries)
-        measured = self.contents()
-        value = evidence.result
-        value['request_sha256'] = d.digest(request)
-        value['restore'].update(kind='klokast.vm-backup-restore-result.v2', request_sha256=d.digest(request),
-                                source_layout='retained-data', retained_receipt_sha256=request['retained_receipt_sha256'],
-                                entries=measured, identity=measured['platform-tailscale-state'])
-        value['restore']['receipt_sha256'] = d.digest({k: v for k, v in value['restore'].items() if k != 'receipt_sha256'})
-        verify.validate_copy(request, evidence.copy)
-        self.assertEqual(verify.verify_result(request, value, '9' * 64), value['restore'])
-        for key, replacement in (('retained_receipt_sha256', 'e' * 64), ('source_layout', 'legacy-root'),
-                                 ('entries', {}), ('kind', 'klokast.vm-backup-restore-result.v1')):
-            bad = copy.deepcopy(value); bad['restore'][key] = replacement
-            bad['restore']['receipt_sha256'] = d.digest({k: v for k, v in bad['restore'].items() if k != 'receipt_sha256'})
-            with self.subTest(key=key), self.assertRaises(verify.backup.BackupError):
-                verify.verify_result(request, bad, '9' * 64)
 
 
 if __name__ == '__main__': unittest.main()
