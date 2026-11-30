@@ -1,0 +1,66 @@
+#
+# Summary:
+# - Declares the dom0 UTC source: BusyBox ntpd with `dom0_ntpd_opts`, started at each boot.
+#   The clocksource is a Linux argument in `dom0_linux_args`.
+# - After a boot with `clocksource=xen`, removes the manual k001 clocksource service of the
+#   September 2026 clock incident.
+# - Persists the changes in the diskless overlay.
+#
+---
+- name: Configure the dom0 UTC source
+  ansible.builtin.copy:
+    dest: /etc/conf.d/ntpd
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Managed by the dom0-time role.
+      NTPD_OPTS="{{ dom0_ntpd_opts }}"
+  register: dom0_time_config
+
+- name: Start ntpd at each boot
+  ansible.builtin.command: /sbin/rc-update add ntpd default
+  args:
+    creates: /etc/runlevels/default/ntpd
+  register: dom0_time_link
+
+- name: Read the Linux arguments of the running dom0
+  ansible.builtin.slurp:
+    src: /proc/cmdline
+  register: dom0_time_cmdline
+
+# Before the boot with the Linux argument, the old service keeps k001 on the Xen clocksource.
+- name: Remove the manual clocksource boot service
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/runlevels/boot/klokast-dom0-xen-clocksource
+    - /etc/init.d/klokast-dom0-xen-clocksource
+  register: dom0_time_legacy_service
+  when: "'clocksource=xen' in (dom0_time_cmdline.content | b64decode).split()"
+
+- name: Remove the persistence entries of the manual clocksource service
+  ansible.builtin.lineinfile:
+    path: /etc/apk/protected_paths.d/lbu.list
+    regexp: '^\+/?etc/(init\.d|runlevels/boot)/klokast-dom0-xen-clocksource$'
+    state: absent
+  register: dom0_time_legacy_include
+  when: "'clocksource=xen' in (dom0_time_cmdline.content | b64decode).split()"
+
+- name: Persist the dom0 time configuration
+  ansible.builtin.include_tasks: ../../../playbooks/tasks/dom0-persist.yml
+  when: >-
+    dom0_time_config is changed or dom0_time_link is changed or
+    dom0_time_legacy_service is changed or dom0_time_legacy_include is changed
+
+- name: Restart ntpd with the declared UTC source
+  ansible.builtin.service:
+    name: ntpd
+    state: restarted
+  when: dom0_time_config is changed
+
+- name: Start ntpd
+  ansible.builtin.service:
+    name: ntpd
+    state: started

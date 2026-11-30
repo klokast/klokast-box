@@ -11,6 +11,10 @@
       ansible.builtin.import_role:
         name: dom0-boot-history
 
+    - name: Keep the dom0 clock on UTC
+      ansible.builtin.import_role:
+        name: dom0-time
+
     - name: Configure Xen host
       ansible.builtin.import_role:
         name: xen-host

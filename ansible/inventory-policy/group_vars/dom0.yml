@@ -149,7 +149,10 @@ diskless_modloop_kernel_param: >-
 # The Xen dom0 kernel enables the consoles hvc0 and tty0. With two consoles,
 # Alpine's initramfs cannot resolve the alias tty0 to tty1 and adds a second
 # getty on tty1. `console=tty1` names the visible console directly.
-dom0_linux_args: modules=loop,squashfs,sd-mod,usb-storage,nvme console=tty1 quiet
+# `clocksource=xen` replaces the TSC, which drifted on k001 in September 2026.
+dom0_linux_args: modules=loop,squashfs,sd-mod,usb-storage,nvme console=tty1 clocksource=xen quiet
+# Options of the BusyBox ntpd service; the controllers use the same UTC source.
+dom0_ntpd_opts: -N -p time.cloudflare.com
 diskless_alpine_repo_kernel_param: ""
 diskless_apkovl_kernel_param: ""
 xen_binary_source_path: /boot/xen.gz

@@ -72,6 +72,28 @@
         return failures, []
 
 
+    def clock_findings(declared, boot_arguments, clocksource, ntpd_opts, ntpd_conf, ntpd_enabled,
+                       ntpd_running, manual_clocksource_service):
+        """Return the failures and warnings for the declared dom0 UTC source and clocksource."""
+        failures = []
+        if f'NTPD_OPTS="{ntpd_opts}"' not in ntpd_conf.splitlines():
+            failures.append(f"/etc/conf.d/ntpd does not declare NTPD_OPTS={ntpd_opts!r}; run 74-dom0-time.yml")
+        if not ntpd_enabled:
+            failures.append("ntpd is not in the default runlevel; run 74-dom0-time.yml")
+        if not ntpd_running:
+            failures.append("ntpd is not running")
+        # console_findings warns about a boot before the declared Linux arguments.
+        if not set(declared.split()) <= set(boot_arguments):
+            return failures, []
+        declared_sources = [word.split("=", 1)[1] for word in declared.split() if word.startswith("clocksource=")]
+        if declared_sources and clocksource != declared_sources[-1]:
+            failures.append(f"dom0 clocksource is {clocksource!r}, expected {declared_sources[-1]!r}")
+        if manual_clocksource_service:
+            return failures, ["the manual klokast-dom0-xen-clocksource service is still installed; "
+                              "run 74-dom0-time.yml"]
+        return failures, []
+
+
     def strip_lbu_path(value):
         return value.strip().lstrip("+!").lstrip("/")
 
@@ -274,6 +296,7 @@
     dom0_admin_user_name = env("DOM0_HEALTH_DOM0_ADMIN_USER_NAME")
     dom0_world_packages = json_env("DOM0_HEALTH_WORLD_PACKAGES", [])
     dom0_linux_args = env("DOM0_HEALTH_LINUX_ARGS")
+    dom0_ntpd_opts = env("DOM0_HEALTH_NTPD_OPTS")
     dom0_forbidden_packages = json_env("DOM0_HEALTH_FORBIDDEN_PACKAGES", [])
     alpine_mirror_pattern = env("DOM0_HEALTH_ALPINE_MIRROR_PATTERN")
     alpine_release_branch = env("DOM0_HEALTH_ALPINE_RELEASE_BRANCH")
@@ -582,6 +605,18 @@
     )
     failures.extend(console_failures)
     warnings.extend(console_warnings)
+    clock_failures, clock_warnings = clock_findings(
+        dom0_linux_args,
+        read_text("/proc/cmdline").split(),
+        read_text("/sys/devices/system/clocksource/clocksource0/current_clocksource").strip(),
+        dom0_ntpd_opts,
+        read_text("/etc/conf.d/ntpd"),
+        Path("/etc/runlevels/default/ntpd").exists(),
+        capture(["rc-service", "ntpd", "status"])["rc"] == 0,
+        Path("/etc/init.d/klokast-dom0-xen-clocksource").exists(),
+    )
+    failures.extend(clock_failures)
+    warnings.extend(clock_warnings)
     expect(dom0_admin_user_name in wheel_members, f"{dom0_admin_user_name} is not listed in group wheel")
     expect(
         re.search(r"(?m)^permit nopass :wheel$", doas_conf) is not None,
@@ -798,6 +833,7 @@
     DOM0_HEALTH_DOM0_ADMIN_USER_NAME: "{{ dom0_admin_user_name }}"
     DOM0_HEALTH_WORLD_PACKAGES: "{{ dom0_world_packages | to_json }}"
     DOM0_HEALTH_LINUX_ARGS: "{{ dom0_linux_args }}"
+    DOM0_HEALTH_NTPD_OPTS: "{{ dom0_ntpd_opts }}"
     DOM0_HEALTH_FORBIDDEN_PACKAGES: "{{ dom0_forbidden_steady_state_packages | to_json }}"
     DOM0_HEALTH_ALPINE_MIRROR_PATTERN: >-
       {{ lookup('pipe', 'python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import alpine_mirrors; print(alpine_mirrors.MIRROR.pattern)" '

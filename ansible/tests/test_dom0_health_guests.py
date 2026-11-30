@@ -103,6 +103,42 @@ class Dom0HealthConsoleTest(unittest.TestCase):
         self.assertEqual(failures, ["/etc/inittab starts a getty on tty0, which shares tty1 with the tty1 getty"])
 
 
+class Dom0HealthClockTest(unittest.TestCase):
+    def setUp(self):
+        self.findings = health_function(health_script(), "clock_findings")
+        policy = yaml.safe_load((REPO_ROOT / "ansible/inventory-policy/group_vars/dom0.yml").read_text())
+        self.declared = policy["dom0_linux_args"]
+        self.opts = policy["dom0_ntpd_opts"]
+        self.conf = f'# Managed by the dom0-time role.\nNTPD_OPTS="{self.opts}"\n'
+        self.boot = (self.declared + " alpine_dev=LABEL=ALPINE_EFI").split()
+
+    def test_the_declared_state_passes(self):
+        self.assertIn("clocksource=xen", self.declared.split())
+        self.assertEqual(self.findings(self.declared, self.boot, "xen", self.opts, self.conf, True, True, False),
+                         ([], []))
+
+    def test_a_boot_before_the_declared_arguments_accepts_the_old_clocksource(self):
+        # A changed declaration must not block the dom0 update that applies it.
+        old_boot = "modules=loop,squashfs,sd-mod,usb-storage,nvme console=tty1 quiet".split()
+        self.assertEqual(self.findings(self.declared, old_boot, "tsc", self.opts, self.conf, True, True, True),
+                         ([], []))
+
+    def test_a_boot_with_the_declared_arguments_requires_the_clocksource(self):
+        failures, _ = self.findings(self.declared, self.boot, "tsc", self.opts, self.conf, True, True, False)
+        self.assertEqual(failures, ["dom0 clocksource is 'tsc', expected 'xen'"])
+
+    def test_the_manual_clocksource_service_only_warns(self):
+        failures, warnings = self.findings(self.declared, self.boot, "xen", self.opts, self.conf, True, True, True)
+        self.assertEqual(failures, [])
+        self.assertIn("run 74-dom0-time.yml", warnings[0])
+
+    def test_an_undeclared_time_service_fails(self):
+        conf = 'NTPD_OPTS="-N -p pool.ntp.org"\n'
+        failures, _ = self.findings(self.declared, self.boot, "xen", self.opts, conf, False, False, False)
+        self.assertEqual(len(failures), 3)
+        self.assertIn("/etc/conf.d/ntpd does not declare", failures[0])
+
+
 class Dom0HealthGuestTest(unittest.TestCase):
     def test_managed_guest_size_comes_from_its_xen_definition(self):
         script = health_script()

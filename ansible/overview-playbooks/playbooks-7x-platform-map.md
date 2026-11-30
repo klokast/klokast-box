@@ -167,16 +167,19 @@ result.
 
 ## Dom0 clock
 
-`74-platform-update-dom0-time.yml` is the only declaration of the k001-dom0
-clock state: the boot service `klokast-dom0-xen-clocksource`, which selects
-the Xen clocksource because the TSC clock of k001 drifted, and `ntpd` with
-`time.cloudflare.com`. The `lbu` overlay keeps this state through dom0
-updates. Set `update_time_box`; `update_time_clocksource: xen` is accepted
-only for k001. The guardian of the box runs it.
-`74-platform-update-dom0-clock-diagnostic.yml` and
-`74-platform-update-dom0-ntp-query.yml` read the clock state and public NTP
-replies, and change nothing. Moving this state into the dom0 declaration is
-open work.
+The dom0 policy declares the dom0 clock. The Linux argument `clocksource=xen`
+in `dom0_linux_args` replaces the TSC clocksource, which drifted on k001 in
+September 2026. A change of this argument is an image change, so each dom0
+gets it at its next dom0 update. The `dom0-time` role declares BusyBox `ntpd`
+with `dom0_ntpd_opts`, the `time.cloudflare.com` source of the controllers.
+Provisioning installs the role in `23-dom0-xen-host.yml`. `74-dom0-time.yml`
+applies it to existing dom0 hosts, one at a time, from the owner of the box.
+It stops before any change when a dom0 has a pending update or other unsaved
+changes. After a boot with `clocksource=xen`, it also removes the manual
+`klokast-dom0-xen-clocksource` boot service of the September incident. The
+dom0 health check fails when `ntpd` or its source differs from the
+declaration, or when a dom0 that booted with the declared arguments uses
+another clocksource. It warns while the manual service remains.
 
 ## Dom0 data growth
 
