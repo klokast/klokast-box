@@ -225,7 +225,10 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                 raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
                                    box + ' --role dom0 --resume ' + waiting['operation'])
         controller = box in view['instance']['controllers']
-        with peer_locks(box, view['controllers']['local']) if controller and not dry_run else contextlib.nullcontext():
+        locked = controller and not dry_run
+        with contextlib.ExitStack() as held:
+            if locked:
+                held.enter_context(peer_locks(box, view['controllers']['local']))
             # In an update plan, the guardian works on a box only after the owner run of the plan completed there.
             skip = plan_skip(view, box, plan) if plan and not dry_run else None
             if skip:
@@ -239,6 +242,11 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                 result['ops_update'] = (ops['state'] if ops['state'] != 'complete' else
                                         'replaced' if ops.get('replaced') else 'unchanged')
             if dom0:
+                if locked and result['ops'].get('replaced'):
+                    # The locks are on the old ops VM. The new ops VM has its own locks, and its owner
+                    # run must not start while the dom0 update reboots the box.
+                    held.close()
+                    held.enter_context(peer_locks(box, view['controllers']['local']))
                 with updating(updates, box + '-dom0') as entry:
                     result['dom0'] = outcome(entry, dom0_updates.execute(box, dry_run=dry_run))
         result['state'] = 'planned' if dry_run else 'complete'

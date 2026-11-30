@@ -816,7 +816,9 @@ can overlap the window of the next box.
 The guardian holds the `run.lock` and the `operation.lock` of the guarded
 controller during its guardian run, and during each `kk update BOX-ops` and
 `kk update BOX-dom0` job. It holds them through one Tailscale SSH session to
-the guarded controller; the locks open when the session ends. Thus the guardian
+the guarded controller; the locks open when the session ends. The locks are in
+the ops VM: after a guardian run replaces the ops VM, it takes the locks of the
+new ops VM again before the dom0 update. Thus the guardian
 work waits until the owner run and the update jobs of the guarded box end, and
 no owner work of that box can start during an ops VM replacement or a dom0
 update. A job holds none of its own locks while it waits, and a cancel request

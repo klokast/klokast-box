@@ -133,6 +133,23 @@ class GuardianTests(NightlyFixture):
         self.assertEqual(order, ['dom0 status', 'lock boxb', 'ops', 'dom0', 'unlock boxb'])
         self.assertEqual((result['guarded'][0]['ops_update'], result['guarded'][0]['dom0']['state']), ('unchanged', 'complete'))
 
+    def test_the_dom0_update_takes_the_locks_of_the_new_ops_vm(self):
+        # The locks of the old ops VM end with it; the owner run of the new ops VM must not start during the dom0 update.
+        import dom0_updates
+        order = []
+        @contextlib.contextmanager
+        def locks(box, caller):
+            order.append('lock ' + box); yield; order.append('unlock ' + box)
+        self.mock_peer_locks.side_effect = locks
+        self.mock_service_run.side_effect = lambda *args: order.append('ops') or {'state': 'complete', 'replaced': True}
+        def execute(box, **kwargs):
+            order.append('dom0 status' if kwargs.get('status') else 'dom0')
+            return {} if kwargs.get('status') else {'state': 'complete', 'box': box}
+        with patch.object(dom0_updates, 'execute', side_effect=execute):
+            result = self.m.guardian_run('boxb', True, False)
+        self.assertEqual(order, ['dom0 status', 'lock boxb', 'ops', 'unlock boxb', 'lock boxb', 'dom0', 'unlock boxb'])
+        self.assertEqual(result['guarded'][0]['ops_update'], 'replaced')
+
     def test_the_run_record_holds_the_start_end_and_result_of_each_machine_update(self):
         import dom0_updates
         saves = []

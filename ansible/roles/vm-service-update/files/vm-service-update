@@ -123,5 +123,8 @@ def main():
 
 if __name__ == '__main__':
     try: main()
+    except BlockingIOError:
+        print('vm-service-update: another VM or image operation on this dom0 holds its lock; '
+              'run the step again after that operation ends', file=sys.stderr); raise SystemExit(1)
     except (RuntimeError, OSError, ValueError, KeyError) as error:
         print('vm-service-update: ' + str(error), file=sys.stderr); raise SystemExit(1)

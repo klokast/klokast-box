@@ -158,6 +158,10 @@ def main(value):
 if __name__ == '__main__':
     try:
         print(json.dumps(main(json.load(sys.stdin)), sort_keys=True))
+    except BlockingIOError:
+        print('VPN routing assignment: another VM operation on this dom0 holds its lock; '
+              'check again after that operation ends', file=sys.stderr)
+        raise SystemExit(1)
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         print('VPN routing assignment: '+str(error), file=sys.stderr)
         raise SystemExit(1)
