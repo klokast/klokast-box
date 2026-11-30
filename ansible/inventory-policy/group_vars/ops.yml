@@ -125,14 +125,29 @@ ops_repositories:
     dest: "{{ ops_infra_repo_dest }}"
     version: main
 
-# An installed image that precedes the removal of the OpenSSH server or of the
-# Alpine Tailscale package keeps it until its replacement. Convergence never
+# An installed image keeps a world entry that a later profile removed until
+# its replacement: the OpenSSH server, the Alpine Tailscale package, unused
+# packages, and packages that another entry pulls in. Convergence never
 # installs or removes these packages.
 ops_controller_retired_image_packages:
+  - e2fsprogs
+  - fuse-overlayfs
+  - mkinitfs
   - openssh
+  - openssh-keygen
+  - py3-bcrypt
+  - py3-cryptography
+  - py3-jinja2
+  - py3-yaml
+  - python3
+  - shadow-subids
+  - slirp4netns
   - tailscale
   - tailscale-openrc
+  - tzdata
 
+# A package that another entry pulls in is not named: `ansible` pulls in
+# Python and its py3 modules, and `e2fsprogs-extra` pulls in `e2fsprogs`.
 ops_controller_packages:
   - alpine-base
   - ansible
@@ -140,7 +155,6 @@ ops_controller_packages:
   - ca-certificates
   - curl
   - doas
-  - e2fsprogs
   - e2fsprogs-extra
   - git
   - iproute2
@@ -150,12 +164,7 @@ ops_controller_packages:
   - openssh-client-default
   - openssl
   - podman
-  - py3-bcrypt
-  - py3-cryptography
-  - py3-jinja2
   - py3-pygithub
-  - py3-yaml
-  - python3
   - rsync
   - skopeo
   - sudo

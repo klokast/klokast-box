@@ -623,6 +623,13 @@
     # A dom0 booted from a bundle without upstream Tailscale keeps the Alpine
     # Tailscale world until its next dom0 update; dom0_update.py accepts the same pair.
     expected_world = set(dom0_world_packages)
+    # A dom0 booted from an older bundle also names alpine-conf and python3,
+    # which alpine-base and xen pull in, until its next dom0 update.
+    implied_world = set(apk_world) & {"alpine-conf", "python3"}
+    if implied_world:
+        warnings.append("dom0 APK world still names " + ", ".join(sorted(implied_world)) +
+                        " from its previous bundle; the next dom0 update removes them")
+        expected_world |= implied_world
     if not upstream_tailscale_bundle:
         expected_world = expected_world - {"nftables"} | {"tailscale", "tailscale-openrc"}
     expect(apk_world == sorted(expected_world), f"APK world drift: {apk_world}")

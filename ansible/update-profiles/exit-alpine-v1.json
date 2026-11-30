@@ -8,13 +8,11 @@
   "packages": [
     "alpine-base",
     "linux-virt",
-    "mkinitfs",
     "python3",
     "e2fsprogs",
     "util-linux",
     "nftables",
-    "ca-certificates",
-    "tzdata"
+    "ca-certificates"
   ],
   "repositories": [
     "main",

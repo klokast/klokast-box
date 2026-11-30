@@ -262,7 +262,11 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  if expected_profile in ("router-alpine-v2", "router-alpine-v3") else
                  {"cups", "cups-filters"} if expected_profile == 'print-alpine-v1' else
                  {"nftables"} if expected_profile == 'exit-alpine-v1' else
-                 {"openresolv"} if expected_profile == 'air-alpine-v1' else {"podman", "openresolv"})
+                 # The runner uses Git over SSH. The Claude Code binary is
+                 # extracted outside APK and links libgcc and libstdc++.
+                 {"openresolv", "git", "openssh-client-default", "openssh-keygen", "libgcc", "libstdc++"}
+                 if expected_profile == 'air-alpine-v1' else
+                 {"openresolv"} if expected_profile == 'vpn-egress-alpine-v1' else {"podman", "openresolv"})
     if (not isinstance(world, list) or not world or
             any(not matches(NAME, v) for v in world) or len(world) != len(set(world))):
         raise UpdateError("template profile package set is invalid")
@@ -270,8 +274,6 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         raise UpdateError('upstream Tailscale must not be requested from Alpine APK')
     if not callable(component_resolver):
         raise UpdateError('VM template requires the upstream Tailscale resolver')
-    if expected_profile == 'air-alpine-v1' and not {'openssh-client-default', 'openssh-keygen'} <= set(world):
-        raise UpdateError('runner profile must include SSH client tools')
     if expected_profile == 'air-alpine-v1' and 'podman' in world:
         raise UpdateError('runner profile must not include a container runtime')
     directory = Path(directory)

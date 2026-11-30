@@ -14,10 +14,24 @@
       - "({'sealed-builder': ['curl', 'kpartx', 'sfdisk', 'xorriso'], 'dom0-data-resize': ['e2fsprogs-extra']}[dom0_tool_profile] | difference(dom0_maintenance_package_allowlist) | length) == 0"
     fail_msg: Temporary dom0 tools require a valid closed profile and managed package policy.
 
+- name: Read the installed dom0 APK world
+  ansible.builtin.slurp:
+    src: /etc/apk/world
+  register: dom0_tool_installed_world
+
+# A dom0 booted from an older bundle also names alpine-conf and python3, which
+# alpine-base and xen pull in, until its next dom0 update.
+- name: Select the steady-state dom0 APK world
+  ansible.builtin.set_fact:
+    dom0_tool_expected_world: >-
+      {{ dom0_world_packages
+         | union((dom0_tool_installed_world.content | b64decode).splitlines()
+                 | intersect(['alpine-conf', 'python3'])) }}
+
 - name: Stage the exact steady-state dom0 APK world in RAM
   ansible.builtin.copy:
     dest: "/run/klokast-tools-{{ dom0_tool_profile }}-{{ dom0_tool_operation }}.world"
-    content: "{{ (dom0_world_packages | sort | join('\n')) ~ '\n' }}"
+    content: "{{ (dom0_tool_expected_world | sort | join('\n')) ~ '\n' }}"
     owner: root
     group: root
     mode: "0600"

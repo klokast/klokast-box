@@ -61,14 +61,15 @@ class RunnerImageTests(unittest.TestCase):
             with self.subTest(relative=relative),patch.object(Path,'read_bytes',read):
                 altered=infrastructure_images.qualify_profile(profile,repo=ROOT)
                 self.assertNotEqual(altered['recipe_sha256'],qualified['recipe_sha256'])
+        # mosh pulls in the SSH client; freeze() requires it in the closure.
         self.assertNotIn('openssh',profile['packages'])
-        self.assertIn('openssh-client-default',profile['packages'])
         self.assertFalse({'build-base','nodejs','npm','py3-pip','wget','zsh'}&set(profile['packages']))
 
     def test_runner_image_has_the_controller_test_toolchain_packages(self):
         profile=json.loads((ROOT/'ansible/update-profiles/air-alpine-v1.json').read_text())
         controller=json.loads((ROOT/'ansible/update-profiles/ops-alpine-v1.json').read_text())
-        toolchain={'ansible','py3-jinja2','py3-pygithub','py3-yaml','python3'}
+        # ansible pulls in Python, Jinja2 and PyYAML.
+        toolchain={'ansible','py3-pygithub'}
         self.assertLessEqual(toolchain,set(profile['packages']))
         self.assertLessEqual(toolchain,set(controller['packages']))
         for name in ('repositories','repository_origin'):

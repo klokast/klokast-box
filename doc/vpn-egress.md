@@ -58,8 +58,9 @@ no bootstrap rule. Run `deploy` again to resume a failed enrollment; it does
 not issue a second key for a recorded attempt. Image preparation can reuse same-box package downloads. Native APK checks
 those bytes against the newly fetched signed indexes before reuse; it does not
 reuse old indexes or transfer package caches between boxes.
-The template contains reusable shared Alpine
-qualification packages; only the proxy and normal VM services are enabled.
+The template contains the base Alpine services, nftables, Python and the
+qualification tools. It has no container runtime; only the proxy and normal VM
+services are enabled.
 
 The service account and its primary group are both named `vpn-egress`.
 Its home is `/var/lib/vpn-egress`, its shell is `/sbin/nologin`, and it has no

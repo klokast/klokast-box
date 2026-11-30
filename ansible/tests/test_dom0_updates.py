@@ -599,10 +599,12 @@ class Dom0Updates(unittest.TestCase):
         self.assertIn("linux_args(bundle)", prepare)
         self.assertIn("if same_image(accepted['bundle'], bundle):", prepare)
 
-    def test_preparation_accepts_only_the_alpine_tailscale_transition(self):
+    def test_preparation_accepts_only_the_tailscale_and_implied_package_transition(self):
+        # Older bundles also name alpine-conf and python3; alpine-base and xen pull them in.
         source = (ROOT / 'ansible/roles/dom0-update/files/dom0_update.py').read_text()
         line = next(l for l in source.splitlines() if l.strip().startswith('transition = '))
-        self.assertEqual(eval(line.split('=', 1)[1]), {'tailscale', 'tailscale-openrc', 'nftables'})
+        self.assertEqual(eval(line.split('=', 1)[1]),
+                         {'tailscale', 'tailscale-openrc', 'nftables', 'alpine-conf', 'python3'})
         self.assertNotIn('LEGACY_LINUX_ARGS', source)
 
     def test_abort_restore_replaces_a_running_binary_by_rename(self):

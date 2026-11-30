@@ -43,6 +43,26 @@ class Dom0HealthWorldTest(unittest.TestCase):
         self.assertNotIn('openresolv_bundle', script)
         self.assertIn('expect(apk_world == sorted(expected_world)', script)
 
+    def test_a_previous_bundle_world_with_implied_packages_only_warns(self):
+        script = health_script()
+        start = script.index('\nexpected_world = set(dom0_world_packages)\n') + 1
+        block = script[start:script.index('\n', script.index('expect(apk_world == sorted(expected_world)', start))]
+        world = yaml.safe_load((REPO_ROOT / "ansible/inventory-policy/group_vars/dom0.yml").read_text())["dom0_world_packages"]
+        self.assertFalse({"alpine-conf", "python3"} & set(world))
+        def check(apk_world):
+            failures, warnings = [], []
+            scope = {"dom0_world_packages": world, "apk_world": sorted(apk_world), "warnings": warnings,
+                     "upstream_tailscale_bundle": True,
+                     "expect": lambda condition, message: condition or failures.append(message)}
+            exec(block, scope)
+            return failures, warnings
+        self.assertEqual(check(world), ([], []))
+        failures, warnings = check(world + ["alpine-conf", "python3"])
+        self.assertEqual(failures, [])
+        self.assertIn("still names alpine-conf, python3", warnings[0])
+        failures, warnings = check(world + ["curl"])
+        self.assertTrue(failures[0].startswith("APK world drift"))
+
 
 class Dom0HealthTaskTest(unittest.TestCase):
     def test_ansible_can_split_the_health_shell_arguments(self):

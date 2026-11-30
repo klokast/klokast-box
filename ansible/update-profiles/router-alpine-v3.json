@@ -16,13 +16,10 @@
     "e2fsprogs",
     "iproute2",
     "linux-virt",
-    "mkinitfs",
     "nftables",
     "openssh-keygen",
     "python3",
-    "tzdata",
-    "avahi",
-    "avahi-openrc"
+    "avahi"
   ],
   "repositories": [
     "main",

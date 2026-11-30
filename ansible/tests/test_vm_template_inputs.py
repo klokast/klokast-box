@@ -8,6 +8,7 @@ from importlib.machinery import SourceFileLoader
 import io
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tarfile
@@ -261,34 +262,65 @@ class InputsTests(unittest.TestCase):
             with self.assertRaisesRegex(UpdateError, "lacks a dependency of tool"):
                 v.builder_packages(root, manifest, {"tool"})
 
+    def freeze_closure(self, root, name, closure):
+        """Freeze a real profile while a fake APK resolves it to the given closure."""
+        profile = json.loads((REPO / 'ansible/update-profiles' / (name + '.json')).read_text())
+        (root / 'keys').mkdir(exist_ok=True)
+        (root / 'keys/example.pub').write_bytes(b'test key')
+        def invoke(argv, **kwargs):
+            argv = [str(value) for value in argv]
+            if 'update' in argv:
+                cache = Path(argv[argv.index('--cache-dir') + 1])
+                for index in ('1111', '2222'):
+                    (cache / ('APKINDEX.' + index + '.tar.gz')).write_bytes(index.encode())
+            elif 'fetch' in argv:
+                output = Path(argv[argv.index('--output') + 1])
+                for package in closure:
+                    info = 'pkgname = %s\npkgver = 1-r0\narch = x86_64\n' % package
+                    (output / (package + '-1-r0.apk')).write_bytes(
+                        tar_member('.SIGN.RSA.example.pub', b'signature') + tar_member('.PKGINFO', info.encode()))
+        directory = root / (name + '-' + str(len(list(root.iterdir()))))
+        with patch.object(v, 'invoke', side_effect=invoke), patch('router_tailscale.verify'), \
+                patch('codex_artifact.resolve', return_value={'synthetic': True}), patch('codex_artifact.verify'), \
+                patch('claude_artifact.resolve', return_value={'synthetic': True}), patch('claude_artifact.verify'):
+            return v.freeze(directory, profile, 'v3.24', 'a' * 40, key_root=root / 'keys', expected_profile=name,
+                            component_resolver=lambda directory: {'synthetic': True})
+
     def test_required_packages_may_come_from_the_resolved_closure(self):
-        # The shared world names only direct needs; APK adds e2fsprogs and mkinitfs.
-        profile = json.loads((REPO / 'ansible/update-profiles/shared-alpine-v1.json').read_text())
-        self.assertFalse({'e2fsprogs', 'mkinitfs'} & set(profile['packages']))
+        # The world names only direct needs; APK adds e2fsprogs and mkinitfs.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / 'keys').mkdir()
-            (root / 'keys/example.pub').write_bytes(b'test key')
-            def freeze(closure):
-                def invoke(argv, **kwargs):
-                    argv = [str(value) for value in argv]
-                    if 'update' in argv:
-                        cache = Path(argv[argv.index('--cache-dir') + 1])
-                        for name in ('1111', '2222'):
-                            (cache / ('APKINDEX.' + name + '.tar.gz')).write_bytes(name.encode())
-                    elif 'fetch' in argv:
-                        output = Path(argv[argv.index('--output') + 1])
-                        for name in closure:
-                            info = 'pkgname = %s\npkgver = 1-r0\narch = x86_64\n' % name
-                            (output / (name + '-1-r0.apk')).write_bytes(
-                                tar_member('.SIGN.RSA.example.pub', b'signature') + tar_member('.PKGINFO', info.encode()))
-                with patch.object(v, 'invoke', side_effect=invoke), patch('router_tailscale.verify'):
-                    return v.freeze(root / ('inputs-' + str(len(closure))), profile, 'v3.24', 'a' * 40,
-                                    key_root=root / 'keys', component_resolver=lambda directory: {'synthetic': True})
+            for name in sorted(path.stem for path in (REPO / 'ansible/update-profiles').glob('*-alpine-v*.json')):
+                profile = json.loads((REPO / 'ansible/update-profiles' / (name + '.json')).read_text())
+                with self.subTest(profile=name):
+                    self.assertFalse({'mkinitfs', 'tzdata'} & set(profile['packages']))
+            profile = json.loads((REPO / 'ansible/update-profiles/shared-alpine-v1.json').read_text())
             closure = sorted(set(profile['packages']) | v.BUILDER)
-            self.assertLessEqual(v.BUILDER, {record['name'] for record in freeze(closure)['packages']})
+            manifest = self.freeze_closure(root, 'shared-alpine-v1', closure)
+            self.assertLessEqual(v.BUILDER, {record['name'] for record in manifest['packages']})
             with self.assertRaisesRegex(UpdateError, 'closure lacks required packages: mkinitfs$'):
-                freeze([name for name in closure if name != 'mkinitfs'])
+                self.freeze_closure(root, 'shared-alpine-v1', [name for name in closure if name != 'mkinitfs'])
+
+    def test_runner_closure_requires_ssh_tools_and_the_claude_code_libraries(self):
+        # github-cli, mosh and ansible pull these in; the extracted Claude Code binary links libgcc and libstdc++.
+        required = {'git', 'openssh-client-default', 'openssh-keygen', 'libgcc', 'libstdc++'}
+        profile = json.loads((REPO / 'ansible/update-profiles/air-alpine-v1.json').read_text())
+        self.assertFalse(required & set(profile['packages']))
+        closure = sorted(set(profile['packages']) | v.BUILDER | required)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertIn('codex', self.freeze_closure(root, 'air-alpine-v1', closure))
+            for missing in ('git', 'libstdc++', 'openssh-client-default'):
+                with self.subTest(missing=missing), \
+                        self.assertRaisesRegex(UpdateError, 'closure lacks required packages: ' + re.escape(missing) + '$'):
+                    self.freeze_closure(root, 'air-alpine-v1', [name for name in closure if name != missing])
+
+    def test_vpn_gateway_closure_needs_no_container_runtime(self):
+        profile = json.loads((REPO / 'ansible/update-profiles/vpn-egress-alpine-v1.json').read_text())
+        self.assertFalse({'podman', 'fuse-overlayfs', 'slirp4netns', 'shadow-subids', 'iptables'} & set(profile['packages']))
+        with tempfile.TemporaryDirectory() as temporary:
+            manifest = self.freeze_closure(Path(temporary), 'vpn-egress-alpine-v1', sorted(set(profile['packages']) | v.BUILDER))
+            self.assertNotIn('podman', {record['name'] for record in manifest['packages']})
 
     def test_guest_rejects_wrong_environment_before_output(self):
         guest = module("vm_build_guest", REPO / "ansible/roles/vm-template-builder/files/vm-template-build-guest")

@@ -83,11 +83,10 @@ diskless_bootstrap_host_packages:
 # installs Python and Tailscale from the normal managed repositories before
 # phase 20 reconnects over Tailscale SSH. LVM stays deferred until the later
 # dom0 storage phase so the first SSD boot does not depend on extra APKs beyond
-# the signed Alpine standard seed.
+# the signed Alpine standard seed. `alpine-base` pulls in `alpine-conf` and
+# `busybox-mdev-openrc`, so the world does not name them.
 diskless_first_boot_world_packages:
   - alpine-base
-  - alpine-conf
-  - busybox-mdev-openrc
 diskless_first_boot_runtime_packages:
   - python3
   - tailscale

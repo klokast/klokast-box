@@ -55,7 +55,9 @@ class Dom0ApkPolicyTest(unittest.TestCase):
         self.assertIn("openssl", world)
         self.assertIn("xen", world)
         self.assertIn("xen-hypervisor", world)
-        self.assertIn("python3", world)
+        # alpine-base pulls in alpine-conf, and xen pulls in python3.
+        self.assertNotIn("alpine-conf", world)
+        self.assertNotIn("python3", world)
         for package in (
             "curl",
             "e2fsprogs-extra",

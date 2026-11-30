@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import base64
 import json
 import unittest
 from pathlib import Path
@@ -35,7 +36,6 @@ AUTHORIZED_PACKAGES = [
     "ca-certificates",
     "curl",
     "doas",
-    "e2fsprogs",
     "e2fsprogs-extra",
     "git",
     "iproute2",
@@ -45,12 +45,7 @@ AUTHORIZED_PACKAGES = [
     "openssh-client-default",
     "openssl",
     "podman",
-    "py3-bcrypt",
-    "py3-cryptography",
-    "py3-jinja2",
     "py3-pygithub",
-    "py3-yaml",
-    "python3",
     "rsync",
     "skopeo",
     "sudo",
@@ -74,7 +69,22 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
             playbook_dir=str(REPO_ROOT / 'ansible/playbooks'))
         profile = json.loads((REPO_ROOT / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
         self.assertEqual(set(packages), set(AUTHORIZED_PACKAGES) | set(profile['packages']))
-        self.assertTrue({'linux-virt', 'mkinitfs', 'e2fsprogs', 'e2fsprogs-extra'} <= set(packages))
+        # linux-virt pulls in mkinitfs, and e2fsprogs-extra pulls in e2fsprogs.
+        self.assertTrue({'linux-virt', 'e2fsprogs-extra'} <= set(packages))
+        self.assertFalse({'mkinitfs', 'e2fsprogs'} & set(packages))
+        # The world of an image built before or after a profile change matches the policy.
+        variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
+        tolerate = next(t for t in tasks if t.get('name') == 'Tolerate retired packages that the installed image still contains')
+        previous = sorted(set(profile['packages']) | {'e2fsprogs', 'fuse-overlayfs', 'mkinitfs', 'openssh-keygen',
+                          'py3-bcrypt', 'py3-cryptography', 'py3-jinja2', 'py3-yaml', 'python3', 'shadow-subids',
+                          'slirp4netns', 'tzdata'})
+        for world in (sorted(profile['packages']), previous):
+            with self.subTest(world=len(world)):
+                content = base64.b64encode(('\n'.join(world) + '\n').encode()).decode()
+                tolerated = environment.from_string(tolerate['ansible.builtin.set_fact']['ops_controller_packages']).render(
+                    ops_controller_packages=packages, ops_controller_image_world={'content': content},
+                    ops_controller_retired_image_packages=variables['ops_controller_retired_image_packages'])
+                self.assertEqual(sorted(set(tolerated)), world)
         self.assertEqual(policy['when'], 'ops_controller_template_marker.stat.exists')
         main = yaml.safe_load(CONTROLLER_TASKS.read_text())
         imports = [t.get('ansible.builtin.import_tasks') for t in main]
