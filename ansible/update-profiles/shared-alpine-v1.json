@@ -4,10 +4,8 @@
   "architecture": "x86_64",
   "roles": ["bak", "dmz", "iot"],
   "packages": [
-    "alpine-base", "ca-certificates", "doas", "e2fsprogs", "e2fsprogs-extra", "fuse-overlayfs",
-    "iproute2", "iptables", "jq", "linux-virt", "mkinitfs", "nftables", "openresolv",
-    "openssh-client-default", "openssh-keygen", "podman", "python3", "rsync", "shadow-subids", "slirp4netns",
-    "tzdata"
+    "alpine-base", "ca-certificates", "doas", "e2fsprogs-extra", "jq", "linux-virt", "nftables",
+    "openresolv", "openssh-client-default", "podman", "python3", "rsync"
   ],
   "repositories": ["main", "community"],
   "repository_origin": "https://dl-cdn.alpinelinux.org/alpine",

@@ -30,7 +30,8 @@ MAX_PACKAGE = 512 * 1024 * 1024
 MAX_INPUTS = 2 * 1024 * 1024 * 1024
 MAX_PACKAGES = 512
 # The fixed build job runs only these packages and their dependencies. Every
-# profile declares them, so the builder does not grow with the image content.
+# package closure contains them, so the builder does not grow with the image
+# content. A profile need not name a package that another one already pulls in.
 BUILDER = frozenset({"linux-virt", "python3", "e2fsprogs", "mkinitfs"})
 ORIGIN = "https://dl-cdn.alpinelinux.org/alpine"
 
@@ -263,9 +264,8 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  {"nftables"} if expected_profile == 'exit-alpine-v1' else
                  {"openresolv"} if expected_profile == 'air-alpine-v1' else {"podman", "openresolv"})
     if (not isinstance(world, list) or not world or
-            any(not matches(NAME, v) for v in world) or len(world) != len(set(world)) or
-            not required <= set(world)):
-        raise UpdateError("template profile package set is incomplete or invalid")
+            any(not matches(NAME, v) for v in world) or len(world) != len(set(world))):
+        raise UpdateError("template profile package set is invalid")
     if {'tailscale', 'tailscale-openrc'} & set(world):
         raise UpdateError('upstream Tailscale must not be requested from Alpine APK')
     if not callable(component_resolver):
@@ -325,6 +325,10 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     if missing or duplicated:
         raise UpdateError("template solver package closure differs: missing=" + ",".join(missing) +
                           "; duplicated=" + ",".join(duplicated))
+    # A required package can come in as a dependency; only the closure counts.
+    lacking = sorted(required - set(names))
+    if lacking:
+        raise UpdateError("template package closure lacks required packages: " + ",".join(lacking))
     tailscale = component_resolver(directory)
     if expected_profile == 'air-alpine-v1':
         if profile.get('codex') != {'channel': 'stable', 'target': 'x86_64-unknown-linux-musl'}:

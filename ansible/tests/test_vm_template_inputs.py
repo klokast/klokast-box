@@ -261,10 +261,34 @@ class InputsTests(unittest.TestCase):
             with self.assertRaisesRegex(UpdateError, "lacks a dependency of tool"):
                 v.builder_packages(root, manifest, {"tool"})
 
-    def test_every_profile_declares_the_builder_tools(self):
-        for path in sorted((REPO / "ansible/update-profiles").glob("*.json")):
-            with self.subTest(profile=path.name):
-                self.assertLessEqual(v.BUILDER, set(json.loads(path.read_text())["packages"]))
+    def test_required_packages_may_come_from_the_resolved_closure(self):
+        # The shared world names only direct needs; APK adds e2fsprogs and mkinitfs.
+        profile = json.loads((REPO / 'ansible/update-profiles/shared-alpine-v1.json').read_text())
+        self.assertFalse({'e2fsprogs', 'mkinitfs'} & set(profile['packages']))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'keys').mkdir()
+            (root / 'keys/example.pub').write_bytes(b'test key')
+            def freeze(closure):
+                def invoke(argv, **kwargs):
+                    argv = [str(value) for value in argv]
+                    if 'update' in argv:
+                        cache = Path(argv[argv.index('--cache-dir') + 1])
+                        for name in ('1111', '2222'):
+                            (cache / ('APKINDEX.' + name + '.tar.gz')).write_bytes(name.encode())
+                    elif 'fetch' in argv:
+                        output = Path(argv[argv.index('--output') + 1])
+                        for name in closure:
+                            info = 'pkgname = %s\npkgver = 1-r0\narch = x86_64\n' % name
+                            (output / (name + '-1-r0.apk')).write_bytes(
+                                tar_member('.SIGN.RSA.example.pub', b'signature') + tar_member('.PKGINFO', info.encode()))
+                with patch.object(v, 'invoke', side_effect=invoke), patch('router_tailscale.verify'):
+                    return v.freeze(root / ('inputs-' + str(len(closure))), profile, 'v3.24', 'a' * 40,
+                                    key_root=root / 'keys', component_resolver=lambda directory: {'synthetic': True})
+            closure = sorted(set(profile['packages']) | v.BUILDER)
+            self.assertLessEqual(v.BUILDER, {record['name'] for record in freeze(closure)['packages']})
+            with self.assertRaisesRegex(UpdateError, 'closure lacks required packages: mkinitfs$'):
+                freeze([name for name in closure if name != 'mkinitfs'])
 
     def test_guest_rejects_wrong_environment_before_output(self):
         guest = module("vm_build_guest", REPO / "ansible/roles/vm-template-builder/files/vm-template-build-guest")

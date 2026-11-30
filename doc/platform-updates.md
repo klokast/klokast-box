@@ -474,6 +474,12 @@ with the qualified image. Native APK audits are unavailable without APK and
 must not report success. Package inventory and normal replacement checks read
 the retained database.
 
+A profile in `ansible/update-profiles/` lists only the packages that the image
+uses directly. Do not list a package that another listed package already pulls
+in, and remove a package when no code on the image uses it. APK adds the
+dependencies. Preparation checks the builder tools and the role packages in
+the resolved package closure, not in the list.
+
 Application installers that use host APK need migration before use on these
 images. That migration is separate work. Runtime configuration still uses the
 existing writable OS root.
