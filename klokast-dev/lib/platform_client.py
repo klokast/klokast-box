@@ -756,48 +756,141 @@ def image_update(args):
     return ended(code,args.target,'update')
 
 
-# The VM order of the nightly run on each box. The router is last, because the
-# runner and service checks need the current router.
-ALL_VM_ROLES=('bak','dmz','iot','vpn-egress','air','router')
+NIGHTLY=REMOTE_REPO+'/ansible/bin/ops-controller-nightly'
+# A dom0 update reboots a box and its controller; the display waits this long for an answer.
+PLAN_CONTACT_SECONDS=45*60
 
 
-def update_plan(machines,boxes):
-    """Return the ordered (work, target) steps of kk update --all.
+def chain_order(value):
+    """Return the controller boxes in the order of the guardian runs of an update plan.
 
-    One box at a time: its VMs, then its ops VM, then its dom0. The owner of the box
-    updates its VMs and its guardian updates its ops VM and its dom0, so no controller
-    replaces itself or reboots its own box.
+    The platform owner guards the first box. Each next box is guarded by the controller that
+    the run before updated; see doc/architecture.md#update-plans.
     """
-    # The controller refuses a machine that is declared stopped.
-    running={m.get('target') for m in machines if m.get('declared')=='running'}
-    steps=[]
-    for box in boxes:
-        steps+=[('update',box+'-'+role) for role in ALL_VM_ROLES+('ops','dom0') if box+'-'+role in running]
-    return steps
+    ring=sorted(value['controllers']);order=[];current=value['platform_owner']
+    while True:
+        following=[b for b in ring if value['guardians'].get(b)==current and b not in order]
+        if not following:return order
+        order.append(following[0]);current=following[0]
+
+
+def plan_records(controllers,plan):
+    """Read the driver and the run records of PLAN from each controller. Return them and the silent controllers."""
+    driver,runs,silent=None,[],[]
+    for box in controllers:
+        try:value=remote('smith',box+'-ops',[NIGHTLY,'--plan-status',plan],timeout=120)
+        except (RuntimeError,subprocess.SubprocessError):silent.append(box);continue
+        if value.get('driver'):driver=value['driver']
+        runs+=[r for r in value.get('runs') or [] if isinstance(r,dict)]
+    return driver,runs,silent
+
+
+def plan_finished(driver,runs):
+    """Tell if no part of the plan runs or waits to start."""
+    if not driver or driver.get('state')=='running' or any(r.get('state')=='running' for r in runs):return False
+    ended={r.get('box') for r in runs if r.get('kind')=='guardian'}
+    # A handed-off guardian run writes its record when it starts; until then it waits for its run lock.
+    return not any((r.get('chain') or {}).get('state')=='handed off' and r['chain'].get('next') not in ended for r in runs)
+
+
+def plan_events(value,driver,runs):
+    """Return the (key, text) events of the plan records, in a stable order."""
+    events=[]
+    for step in (driver or {}).get('steps') or []:
+        if step.get('state')=='failed':
+            events.append((('step',step.get('step')),'Plan step failed: '+str(step.get('step'))+': '+str(step.get('error'))))
+    for run in sorted(runs,key=lambda r:(str(r.get('started')),str(r.get('kind')),str(r.get('box')))):
+        kind,box=str(run.get('kind')),str(run.get('box'))
+        controller=(value['guardians'] if kind=='guardian' else value['owners']).get(box) or '?'
+        name=('the guardian run of '+box+' (its ops VM and its dom0)' if kind=='guardian' else
+              'the owner run of '+box+' (its VMs)')
+        events.append(((kind,box,'start'),controller+'-ops started '+name+'.'))
+        for machine in run.get('machines') or []:
+            if not isinstance(machine,dict):continue
+            state=str(machine.get('state'));target=str(machine.get('target'))
+            text=target+': '+('updating' if state=='running' else state)
+            detail=machine.get('error') or machine.get('reason')
+            if detail and state!='running':text+=': '+str(detail)
+            events.append(((kind,box,target,state),text))
+        state=str(run.get('state'))
+        if state!='running':
+            text=name[:1].upper()+name[1:]+' is '+state
+            skipped=[g for g in run.get('guarded') or [] if isinstance(g,dict) and g.get('state')=='skipped']
+            if run.get('error'):text+=': '+str(run['error'])
+            elif skipped:text+=': '+str(skipped[0].get('reason'))
+            events.append(((kind,box,'end',state),text+'.'))
+        chain=run.get('chain') if isinstance(run.get('chain'),dict) else None
+        if chain:
+            if chain.get('state')=='handed off':
+                text=str(chain.get('controller'))+'-ops now replaces '+str(chain.get('next'))+'-ops and updates '+str(chain.get('next'))+'-dom0.'
+            elif chain.get('state')=='complete':text='The guardian runs of the plan are complete.'
+            else:text='The guardian runs stopped: '+str(chain.get('reason') or chain.get('error'))
+            events.append(((kind,box,'chain',chain.get('state')),text))
+    return events
+
+
+def plan_failed(driver,runs):
+    chains=[r['chain'].get('state') for r in runs if isinstance(r.get('chain'),dict)]
+    return ((driver or {}).get('state')!='complete' or any(r.get('state')!='complete' for r in runs) or
+            any(state in ('stopped','failed') for state in chains))
+
+
+def follow_plan(value,plan):
+    """Print each change of the plan records until no part of the plan runs. Return 0 when all parts completed."""
+    controllers=sorted(value['controllers']);shown=set();silent_since={}
+    while True:
+        driver,runs,silent=plan_records(controllers,plan)
+        for box in silent:
+            if box not in silent_since:
+                silent_since[box]=time.monotonic()
+                say(box+'-ops does not answer; a dom0 update can reboot it. Retrying.',stream=sys.stderr)
+            elif time.monotonic()-silent_since[box]>=PLAN_CONTACT_SECONDS:
+                raise RuntimeError('lost contact with '+box+'-ops for %d minutes; the plan continues on the controllers. '
+                                   'Follow it again: kk update --all'%(PLAN_CONTACT_SECONDS//60))
+        for box in [b for b in silent_since if b not in silent]:
+            del silent_since[box];say(box+'-ops answers again.')
+        for key,text in plan_events(value,driver,runs):
+            if key not in shown:shown.add(key);say(text)
+        if not silent and plan_finished(driver,runs):break
+        time.sleep(POLL_SECONDS)
+    if plan_failed(driver,runs):
+        say('The update plan '+plan+' ended, but some parts did not complete; see the lines above. '
+            'Inspect: kk status. Correct the cause, then run kk update --all again.')
+        return 1
+    say('The update plan '+plan+' is complete.')
+    return 0
 
 
 def update_all(args):
-    """Run the steps of update_plan one after the other. Stop at the first step that does not complete."""
+    """Start the update plan on the platform owner, or follow the plan that runs; see doc/architecture.md#update-plans.
+
+    The controllers run the plan. This command only starts it and shows its progress.
+    """
     value=authority(args.instance)
-    reader=value['platform_owner']
-    print('Reading the declared machines from '+reader+'-ops...',flush=True)
-    report=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
-    if not isinstance(report,dict) or not isinstance(report.get('machines'),list):raise RuntimeError(reader+'-ops returned an invalid machine list')
-    steps=update_plan(report['machines'],declared_boxes(args.instance))
-    print('kk update --all runs %d steps, one after the other. Each update replaces a machine only when its image or its configuration changed.'%len(steps))
-    print('Each dom0 update with a new image reboots its box. The guardian of the box runs it.')
-    for number,(work,target) in enumerate(steps,1):print('%3d. kk %s %s'%(number,work,target))
-    for number,(work,target) in enumerate(steps,1):
-        say('Step %d of %d: kk %s %s'%(number,len(steps),work,target))
-        try:code=image_update(argparse.Namespace(instance=args.instance,target=target,detach=False,cancel=False))
-        except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
-            print('kk update --all: step %d of %d, kk %s %s: %s'%(number,len(steps),work,target,error),file=sys.stderr);code=2
-        if code:
-            print('kk update --all stopped at step %d of %d (kk %s %s). Correct the cause, then run kk update --all again.'
-                  %(number,len(steps),work,target),flush=True)
-            return code
-    say('kk update --all completed all %d steps.'%len(steps))
-    return 0
+    owner=value['platform_owner'];controllers=sorted(value['controllers'])
+    latest=remote('smith',owner+'-ops',[NIGHTLY,'--plan-status'],timeout=120)
+    plan=latest.get('plan') if isinstance(latest,dict) else None
+    if plan:
+        driver,runs,silent=plan_records(controllers,plan)
+        if silent or not plan_finished(driver,runs):
+            say(owner+'-ops already runs the update plan '+plan+'; following it.')
+        else:plan=None
+    if not plan:
+        record=remote('smith',owner+'-ops',[NIGHTLY,'--start-plan'],timeout=180,last_json=True)
+        plan=str(record.get('plan'))
+        say(owner+'-ops '+('already runs' if record.get('request')=='joined' else 'started')+' the update plan '+plan+'.')
+    print('The owner of each box updates its VMs now, on all boxes at the same time: bak, dmz, iot, vpn-egress, '
+          'air, the router last. The services of all boxes can stop at the same time.')
+    order=chain_order(value)
+    if order:
+        print('Then, one box at a time, its guardian replaces its ops VM and updates its dom0: '+
+              ', then '.join(value['guardians'][b]+'-ops updates '+b for b in order)+'.')
+    print('Each update replaces a machine only when its image or its configuration changed. A dom0 update with a new '
+          'image reboots its box. Ctrl-C or a closed terminal does not stop the plan. Follow it again: kk update --all',flush=True)
+    try:return follow_plan(value,plan)
+    except KeyboardInterrupt:
+        print('\nStopped following. The update plan continues on the controllers. Follow it again: kk update --all',flush=True)
+        return 130
 
 
 def cancel_update(instance,target,box,role,command=None):
@@ -881,7 +974,7 @@ def main(argv=None):
     u.add_argument('target',nargs='?',metavar='BOX-ROLE');g=u.add_mutually_exclusive_group()
     g.add_argument('--detach',action='store_true',help='request the update and return without following progress')
     g.add_argument('--cancel',action='store_true',help='stop the job of BOX-ROLE after its current stage, before it changes the VM; a job that changes the VM continues')
-    g.add_argument('--all',action='store_true',help='update all declared machines, one box at a time: its VMs, its ops VM, then its dom0')
+    g.add_argument('--all',action='store_true',help='start the update plan of all declared machines on the controllers, or follow the plan that runs')
     r=sub.add_parser('reboot',help='reboot one dom0 on its accepted boot generation and verify it, like an update; join or restart its unfinished reboot job')
     r.prog='kk reboot'
     r.add_argument('target',metavar='BOX-dom0');g=r.add_mutually_exclusive_group()

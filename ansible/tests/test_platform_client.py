@@ -202,46 +202,95 @@ class ImageUpdate(unittest.TestCase):
         self.assertEqual((code,[c[1] for c in calls]),(0,['show','status']));self.assertIn('Waiting: checking that no agent runs on k001-air',out)
 
 
+PLAN='f'*24
+
+
 class UpdateAll(unittest.TestCase):
-    MACHINES=[dict(target=t,declared='running') for t in (
-        'k001-air','k002-air','k001-bak','k002-bak','k001-dmz','k002-dmz','k001-dom0','k002-dom0','k001-iot',
-        'k001-ops','k002-ops','k001-router','k002-router','k001-vpn-egress')]+[dict(target='k002-iot',declared='stopped')]
+    """kk update --all starts the update plan on the platform owner, k002-ops, and shows the records of the plan."""
 
-    def test_plan_updates_one_box_at_a_time_and_its_ops_vm_and_dom0_last(self):
-        machines=self.MACHINES
-        steps=client.update_plan(machines,['k001','k002'])
-        self.assertEqual(['kk %s %s'%step for step in steps],[
-            'kk update k001-bak','kk update k001-dmz','kk update k001-iot','kk update k001-vpn-egress','kk update k001-air',
-            'kk update k001-router','kk update k001-ops','kk update k001-dom0',
-            'kk update k002-bak','kk update k002-dmz','kk update k002-air','kk update k002-router',
-            'kk update k002-ops','kk update k002-dom0'])
-        # A box without a controller is planned in box order, with its dom0 last.
-        steps=client.update_plan(machines+[dict(target='k003-dom0',declared='running'),dict(target='k003-dmz',declared='running')],
-                                 ['k001','k002','k003'])
-        self.assertEqual(steps[-2:],[('update','k003-dmz'),('update','k003-dom0')])
-
-    def run_all(self,results):
-        steps=[]
-        def update(args):steps.append(('update',args.target));return results.pop(0)
+    def run_all(self,polls,latest=None,start=None):
+        """POLLS is the list of {controller: plan-status reply} answers, one per display poll."""
+        calls=[];polls=list(polls)
+        def remote(user,host,argv,**kwargs):
+            calls.append((host,argv[1:]))
+            if argv[1:]==['--plan-status']:return latest or {'plan':None,'driver':None,'runs':[]}
+            if argv[1:]==['--start-plan']:return start or {'plan':PLAN,'state':'running','request':'new'}
+            if argv[1:]!=['--plan-status',PLAN]:
+                # An earlier plan has ended.
+                return {'driver':{'state':'complete'},'runs':[]} if host=='k002-ops' else {'runs':[]}
+            reply=polls[0][host[:-4]]
+            if host=='k002-ops' and len(polls)>1:polls.pop(0)
+            if isinstance(reply,Exception):raise reply
+            return reply
         out=io.StringIO()
-        # The run asks no question: it starts after the plan. The platform owner lists the machines.
-        with patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'declared_boxes',return_value=['k001','k002']), \
-                patch.object(client,'remote',return_value={'machines':self.MACHINES}) as remote, \
-                patch.object(client,'image_update',side_effect=update), \
-                patch('builtins.input',side_effect=AssertionError('no prompt')), \
-                contextlib.redirect_stdout(out),contextlib.redirect_stderr(io.StringIO()):
+        with patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'remote',side_effect=remote), \
+                patch.object(client.time,'sleep'),contextlib.redirect_stdout(out),contextlib.redirect_stderr(io.StringIO()):
             code=client.main(['--instance','instance','update','--all'])
-        self.assertEqual(remote.call_args.args[1],'k002-ops')
-        return code,out.getvalue(),steps
+        return code,out.getvalue(),calls
 
-    def test_all_runs_each_step_and_stops_at_the_first_step_that_does_not_complete(self):
-        code,out,steps=self.run_all([0]*20)
-        self.assertEqual((code,len(steps)),(0,14));self.assertIn('kk update --all completed all 14 steps.',out)
-        self.assertNotIn(('update','k002-iot'),steps)
-        self.assertIn(' 13. kk update k002-ops\n',out)
-        code,out,steps=self.run_all([0,0,1])
-        self.assertEqual((code,steps[-1]),(1,('update','k001-iot')))
-        self.assertEqual(out.splitlines()[-1],'kk update --all stopped at step 3 of 14 (kk update k001-iot). Correct the cause, then run kk update --all again.')
+    DRIVER={'plan':PLAN,'state':'complete','steps':[]}
+
+    def complete(self):
+        return {'k001':{'runs':[
+                    {'kind':'owner','box':'k001','plan':PLAN,'state':'complete','started':'1',
+                     'machines':[{'target':'k001-dmz','state':'complete'},{'target':'k001-air','state':'skipped','reason':'runner busy'}]},
+                    {'kind':'guardian','box':'k002','plan':PLAN,'state':'complete','started':'3','machines':[],
+                     'chain':{'state':'complete'}}]},
+                'k002':{'driver':self.DRIVER,'runs':[
+                    {'kind':'owner','box':'k002','plan':PLAN,'state':'complete','started':'1','machines':[]},
+                    {'kind':'guardian','box':'k001','plan':PLAN,'state':'complete','started':'2',
+                     'machines':[{'target':'k001-ops','state':'complete'},{'target':'k001-dom0','state':'complete'}],
+                     'chain':{'state':'handed off','next':'k002','controller':'k001'}}]}}
+
+    def test_the_command_starts_the_plan_on_the_platform_owner_and_shows_it_until_it_ends(self):
+        running={'k001':{'runs':[{'kind':'owner','box':'k001','plan':PLAN,'state':'running','started':'1',
+                                  'machines':[{'target':'k001-dmz','state':'running'}]}]},
+                 'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
+        code,out,calls=self.run_all([running,self.complete()])
+        self.assertEqual(code,0)
+        self.assertEqual(calls[:2],[('k002-ops',['--plan-status']),('k002-ops',['--start-plan'])])
+        self.assertIn('k002-ops started the update plan '+PLAN+'.',out)
+        self.assertIn('k002-ops updates k001, then k001-ops updates k002.',out)
+        lines=[line.split(' ',1)[1] for line in out.splitlines() if line[:2].isdigit()]
+        for text in ('k001-ops started the owner run of k001 (its VMs).','k001-dmz: updating','k001-dmz: complete',
+                     'k001-air: skipped: runner busy','k002-ops started the guardian run of k001 (its ops VM and its dom0).',
+                     'k001-ops now replaces k002-ops and updates k002-dom0.','The guardian runs of the plan are complete.',
+                     'The update plan '+PLAN+' is complete.'):
+            self.assertEqual(lines.count(text),1,text)
+
+    def test_a_handed_off_guardian_run_that_did_not_start_yet_keeps_the_display(self):
+        waiting=self.complete();waiting['k001']['runs'].pop()
+        code,out,calls=self.run_all([waiting,waiting,self.complete()])
+        self.assertEqual(code,0)
+        self.assertEqual(len([c for c in calls if c[1]==['--plan-status',PLAN]]),6)
+
+    def test_a_running_plan_is_followed_and_not_started_again(self):
+        running={'k001':{'runs':[]},'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
+        code,out,calls=self.run_all([running,self.complete()],latest={'plan':PLAN})
+        self.assertNotIn(('k002-ops',['--start-plan']),calls)
+        self.assertIn('k002-ops already runs the update plan '+PLAN+'; following it.',out)
+
+    def test_a_finished_plan_does_not_stop_a_new_one(self):
+        code,out,calls=self.run_all([self.complete()],latest={'plan':'e'*24})
+        self.assertIn(('k002-ops',['--start-plan']),calls)
+
+    def test_a_failed_part_fails_the_command_with_the_cause(self):
+        failed=self.complete()
+        failed['k001']['runs'][1].update(state='failed',error='k002-ops did not start',chain={'state':'stopped','reason':'x'})
+        code,out,calls=self.run_all([failed])
+        self.assertEqual(code,1)
+        self.assertIn('The guardian run of k002 (its ops VM and its dom0) is failed: k002-ops did not start.',out)
+        self.assertIn('some parts did not complete',out)
+
+    def test_a_rebooting_controller_does_not_stop_the_display(self):
+        silent=self.complete();silent['k001']=RuntimeError('k001-ops: timeout')
+        code,out,calls=self.run_all([silent,self.complete()])
+        self.assertEqual(code,0)
+
+    def test_the_chain_order_goes_backward_around_the_ring_from_the_platform_owner(self):
+        value=authority_fixture.GUARD_MODULE.authority(authority_fixture.instance(('k001','k002','k003'),platform_owner='k001'))
+        self.assertEqual(client.chain_order(value),['k003','k002','k001'])
+        self.assertEqual(client.chain_order(AUTHORITY),['k001','k002'])
 
     def test_all_refuses_a_target_and_the_options_of_one_job(self):
         for argv in (['update','--all','k001-air'],['update','--all','--detach'],['update','--all','--cancel'],['update'],['update','--all','--yes']):

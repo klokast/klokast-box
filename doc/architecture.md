@@ -827,6 +827,40 @@ guardian work on the box of the requesting guardian. The dom0 operation lock
 gives the last protection against two dom0 operations at the same time.
 `ansible/lib/guardian_locks.py` implements these locks.
 
+#### Update plans
+
+`kk update --all` starts one update plan on the platform owner. The plan uses
+the owner runs and the guardian runs of the nightly schedule, and runs them
+now, outside the maintenance windows. The controllers run the plan: the
+MacBook only starts it and shows its records, so a closed MacBook does not
+stop it. Each run of the plan records the plan ID.
+
+1. The platform owner starts the owner run of each box on the owner of that
+   box, detached. The owner runs of all boxes run at the same time, so the
+   services of all boxes can stop at the same time. Each box uses only its own
+   controller, its own locks and its own VPN egress.
+2. The guardian runs go backward around the controller ring, one at a time.
+   The platform owner guards the first box, and each next guardian run runs
+   on the controller that the run before it updated. For `k001` and `k002`
+   with the platform owner `k001`: `k001-ops` updates `k002`, then the new
+   `k002-ops` updates `k001`. A controller is never replaced or rebooted while
+   it guards another box, and two controllers never update each other at the
+   same time. The platform owner also guards the boxes without a controller,
+   before the first box of the ring.
+3. A guardian run of a plan first takes the
+   [guardian locks](#schedule-and-locks), so it waits until the owner run of
+   the box ends. Then it reads the owner record of the box. If the owner run
+   of the plan did not complete, the ops VM and the dom0 of the box stay
+   unchanged, and the chain continues with the old ops VM.
+4. At its end, the guardian run starts the next guardian run on the controller
+   that it updated, detached. A failed guardian run stops the chain. The chain
+   ends after it updated the platform owner.
+
+The plan adds no authority: each run is an owner run or a guardian run that
+the guard permits on that controller. A Platform with one controller has no
+guardian run. Run `kk update --all` again to follow a plan that runs, or to
+start a new plan after a plan ended.
+
 #### Trust and revocation
 
 Controllers are rebuilt from the public implementation repository and the

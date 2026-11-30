@@ -169,18 +169,24 @@ after its final check, then saves, replaces and restores the idle workspace. The
 controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).
 
-Use `kk update --all` to update every declared machine, one job after the
-other. The command reads the declared machines from the platform owner,
-prints the plan and starts it at once. It updates one box at a time, in box
-order: the VMs in the order of the nightly run (`bak`, `dmz`, `iot`,
-`vpn-egress`, `air`, the router last), then the ops VM, then the dom0. Each
-step is the `kk update BOX-ROLE` command, with its checks and output. It replaces a machine only when its image or its configuration
+Use `kk update --all` to update every declared machine. The command starts
+an [update plan](../doc/architecture.md#update-plans) on the platform owner,
+then shows one line for each change of the plan. The controllers run the plan:
+Ctrl-C or a closed terminal stops only the display.
+
+- The owner of each box updates its VMs at the same time as the other owners,
+  in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`,
+  the router last). The services of all boxes can stop at the same time.
+- Then, one box at a time, the guardian of each box replaces its ops VM and
+  updates its dom0. The guardian waits until the owner run of the box ended.
+  If that owner run failed, the ops VM and the dom0 of that box stay unchanged.
+
+Each update replaces a machine only when its image or its configuration
 changed, and a dom0 update with a new image reboots its box. Machines that are
-declared stopped are not in the plan. The first step that does not complete
-stops the run, for example a runner that stays busy. Correct the cause, then
-run `kk update --all` again. The new run plans again from the start: it
-restarts the failed job, and the machines that are already current get health
-checks only. Ctrl-C stops the run; the current job continues on the controller.
+declared stopped are not updated, and a busy runner and the dom0 of its box are
+skipped. Run `kk update --all` again to follow a plan that runs, or to start a
+new plan after a plan ended. A failed update reports its resume command in the
+plan output and in `kk status`.
 
 Use `kk status` to list the machines. The controller target check remains
 the authority for each request: it refuses a machine that is declared stopped

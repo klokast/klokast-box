@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -52,6 +53,21 @@ doas /usr/local/sbin/ts-authkey-ops --check-config --hostname "$(hostname)" --ta
 doas /usr/local/sbin/ts-devices-list >/dev/null
 '''
 CRON_LOG_LIMIT = 1024**2  # cron appends stderr from before the run log opens
+# An update plan runs the owner runs and the guardian runs of all boxes now; see
+# doc/architecture.md#update-plans. This script starts one run, detached from the
+# connection, as cron starts one: a closed MacBook or a rebooted box cannot stop it.
+HANDOFF = r'''set -eu
+exec python3 -c '
+import subprocess, sys
+with open("/var/lib/klokast/ops-nightly/cron.log", "ab") as log:
+    subprocess.Popen(sys.argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
+                     start_new_session=True, close_fds=True)
+' /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly "$@"
+'''
+OWNER_STATUS = 'set -eu\nexec /usr/local/sbin/ops-controller-nightly --status --box "$1"\n'
+PLAN = re.compile('[0-9a-f]{24}')
+# A starting driver has no process ID yet; a start request then joins it for this long.
+PLAN_START_SECONDS = 120
 
 
 def command(argv, *, stdin=None, timeout=180):
@@ -173,7 +189,32 @@ def replace_ops(box, dry_run):
         return result
 
 
-def guard_box(view, box, dom0, dry_run, updates=None):
+def owner_record(view, box):
+    """Read the latest owner run record of BOX from the controller that owns BOX."""
+    owner = view['controllers']['owners'][box]
+    if owner == view['controllers']['local']:
+        return status('owner', box)
+    output = command(['tailscale', 'ssh', 'smith@' + owner + '-ops', 'sh', '-s', '--', box], stdin=OWNER_STATUS)
+    return json.loads(output.strip().splitlines()[-1])
+
+
+def plan_skip(view, box, plan):
+    """Return why the guardian of PLAN leaves BOX unchanged, or None when the owner run of PLAN completed.
+
+    The guardian holds the run lock of the owner, so the owner run of BOX has ended or never started.
+    """
+    record = owner_record(view, box)
+    if record.get('plan') != plan:
+        return 'the owner run of ' + box + ' did not run in this update plan; its ops VM and its dom0 stay unchanged'
+    if record.get('state') == 'complete':
+        return None
+    if record.get('state') in ('failed', 'interrupted'):
+        return ('the owner run of ' + box + ' is ' + record['state'] + ' (' + str(record.get('error') or 'no detail')[:300] +
+                '); its ops VM and its dom0 stay unchanged')
+    raise RuntimeError('the owner run of ' + box + ' is ' + str(record.get('state')) + ' after the guardian took its locks')
+
+
+def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
     """Update the ops VM and, with dom0, the dom0 of one guarded box. Return its result."""
     import dom0_updates
     result = {'box': box}
@@ -185,6 +226,12 @@ def guard_box(view, box, dom0, dry_run, updates=None):
                                    box + ' --role dom0 --resume ' + waiting['operation'])
         controller = box in view['instance']['controllers']
         with peer_locks(box, view['controllers']['local']) if controller and not dry_run else contextlib.nullcontext():
+            # In an update plan, the guardian works on a box only after the owner run of the plan completed there.
+            skip = plan_skip(view, box, plan) if plan and not dry_run else None
+            if skip:
+                print('guardian: ' + skip, flush=True)
+                result.update(state='skipped', reason=skip)
+                return result
             if controller:
                 with updating(updates, box + '-ops') as entry:
                     ops = outcome(entry, replace_ops(box, dry_run))
@@ -231,15 +278,16 @@ def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def guardian_run(box, dom0, dry_run, updates=None):
+def guardian_run(box, dom0, dry_run, updates=None, plan=None):
     """Update the ops VM and, with dom0, the dom0 of one box that this controller guards."""
     view = authority()
     try:
         platform_source.require_guardian(view, box)
     except platform_source.SourceError as error:
         raise RuntimeError('guardian run refused: ' + str(error)) from None
-    window_value = None if dry_run else window(view, box, 'guardian', utcnow())
-    results = [guard_box(view, box, dom0, dry_run, updates)]
+    # An update plan runs outside the maintenance windows.
+    window_value = None if dry_run or plan else window(view, box, 'guardian', utcnow())
+    results = [guard_box(view, box, dom0, dry_run, updates, plan)]
     failed = [r for r in results if r['state'] == 'failed']
     value = {'state': 'failed' if failed else 'planned' if dry_run else 'complete', 'guarded': results}
     if window_value:
@@ -281,7 +329,7 @@ def owner_run(args, dry_run, updates=None):
         raise RuntimeError('owner run refused: ' + str(error)) from None
     boxes = [args.box]
     value = {'state': 'planned' if dry_run else 'complete', 'boxes': boxes}
-    if not dry_run:
+    if not dry_run and not args.plan:
         value['window'] = window(view, args.box, 'owner', utcnow())
     if args.services or args.service_role:
         value['services'] = service_runs(view, boxes, dry_run, roles=args.service_role, updates=updates)
@@ -305,7 +353,8 @@ def terminated(signum, frame):
 def execute(args, dry_run, result=None, updates=None):
     # The caller's record receives each part when it completes, also before a later failure.
     result = {} if result is None else result
-    result.update(guardian_run(args.box, args.dom0, dry_run, updates) if args.guardian else owner_run(args, dry_run, updates))
+    result.update(guardian_run(args.box, args.dom0, dry_run, updates, args.plan) if args.guardian else
+                  owner_run(args, dry_run, updates))
     return result
 
 
@@ -420,6 +469,143 @@ def guardian_steps(args, result, updates):
         traceback.print_exc()
         result['state'] = 'failed'
         result['error'] = describe(error)
+    if args.chain:
+        try:
+            result['chain'] = chain(args.box, args.plan, result)
+        except Exception as error:
+            traceback.print_exc()
+            result['chain'] = {'state': 'failed', 'error': describe(error) + '. Run kk update --all again'}
+
+
+def chain(box, plan, result):
+    """Start the next guardian run of PLAN on BOX-ops, which this run updated.
+
+    The guardian runs of a plan go backward around the controller ring, one at a time: each one
+    runs on the controller that the run before it updated, and no controller is replaced or
+    rebooted while it guards another box. The chain ends when it has updated the platform owner,
+    which started it. See doc/architecture.md#update-plans.
+    """
+    if result.get('state') == 'failed':
+        return {'state': 'stopped', 'reason': 'the guardian run of ' + box + ' failed, so ' + box + '-ops does not '
+                'update the next box. Correct the cause, then run kk update --all again'}
+    view = authority()
+    controllers = view['controllers']
+    if box == controllers['platform_owner']:
+        return {'state': 'complete'}
+    following = [b for b in sorted(view['instance']['controllers']) if controllers['guardians'].get(b) == box]
+    if not following:
+        return {'state': 'complete'}
+    command(['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--', '--guardian', '--box', following[0], '--dom0',
+             '--plan', plan, '--chain'], stdin=HANDOFF)
+    print('update plan: started the guardian run of ' + following[0] + ' on ' + box + '-ops', flush=True)
+    return {'state': 'handed off', 'next': following[0], 'controller': box}
+
+
+def plan_record():
+    """Read the latest update plan of this controller; a driver without its process is interrupted."""
+    try:
+        value = json.loads((STATE / 'plan.json').read_text())
+    except FileNotFoundError:
+        return {'state': 'none'}
+    if value.get('state') == 'running':
+        try:
+            alive = b'ops-controller-nightly' in Path('/proc/' + str(int(value['pid'])) + '/cmdline').read_bytes()
+        except (OSError, KeyError, TypeError, ValueError):
+            started = datetime.datetime.strptime(value.get('started', ''), '%Y-%m-%dT%H:%M:%SZ').replace(
+                tzinfo=datetime.timezone.utc) if value.get('started') else utcnow() - datetime.timedelta(days=1)
+            alive = value.get('pid') is None and (utcnow() - started).total_seconds() < PLAN_START_SECONDS
+        if not alive:
+            value = dict(value, state='interrupted', error='the plan driver stopped before it recorded a result')
+    return value
+
+
+def start_plan():
+    """Start an update plan on the platform owner, or join the plan whose driver runs. Return its record."""
+    view = authority()
+    platform_source.require_platform(view)
+    with (STATE / 'plan.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = plan_record()
+        if current.get('state') == 'running':
+            return dict(current, request='joined')
+        plan = secrets.token_hex(12)
+        record = {'plan': plan, 'state': 'running', 'pid': None, 'started': now(), 'steps': []}
+        inputs.save(STATE / 'plan.json', record)
+        try:
+            command(['sh', '-s', '--', '--run-plan', plan], stdin=HANDOFF)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            inputs.save(STATE / 'plan.json', dict(record, state='failed', error='the plan driver did not start: ' + describe(error)))
+            raise
+    return dict(record, request='new')
+
+
+def run_plan(plan):
+    """Drive one update plan on the platform owner; see doc/architecture.md#update-plans.
+
+    The owner runs of the other controllers start at once. This controller then runs its own
+    owner runs, the guardian runs of the boxes without a controller, and the first guardian run
+    of the chain, one after the other.
+    """
+    record = {'plan': plan, 'state': 'running', 'pid': os.getpid(), 'started': now(), 'steps': []}
+    save = lambda: inputs.save(STATE / 'plan.json', record)
+    save()
+    def step(text, argv, remote=None):
+        entry = {'step': text, 'started': now(), 'state': 'running'}
+        record['steps'].append(entry); save()
+        try:
+            if remote:
+                command(['tailscale', 'ssh', 'smith@' + remote + '-ops', 'sh', '-s', '--', *argv], stdin=HANDOFF)
+            else:
+                # The run writes its own record; its exit status tells only if it failed.
+                code = subprocess.run([sys.executable, str(Path(__file__).resolve()), *argv], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL).returncode
+                if code: raise RuntimeError('the run ended with exit status ' + str(code) + '; see its record')
+            entry['state'] = 'complete'
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            entry.update(state='failed', error=describe(error))
+        entry['finished'] = now(); save()
+    try:
+        view = authority()
+        platform_source.require_platform(view)
+        controllers = view['controllers']; local = controllers['local']
+        boxes = sorted(view['instance']['boxes'])
+        ring = sorted(view['instance']['controllers'])
+        for box in boxes:
+            if controllers['owners'][box] != local:
+                step('start the owner run of ' + box + ' on ' + controllers['owners'][box] + '-ops',
+                     ['--box', box, '--services', '--plan', plan], remote=controllers['owners'][box])
+        for box in boxes:
+            if controllers['owners'][box] == local:
+                step('owner run of ' + box, ['--box', box, '--services', '--plan', plan])
+        for box in boxes:
+            if box not in ring and controllers['guardians'][box] == local:
+                step('guardian run of ' + box, ['--guardian', '--box', box, '--dom0', '--plan', plan])
+        head = [box for box in ring if controllers['guardians'][box] == local]
+        if head:
+            step('guardian run of ' + head[0] + ', then the next guardian runs',
+                 ['--guardian', '--box', head[0], '--dom0', '--plan', plan, '--chain'])
+        else:
+            record['chain'] = {'state': 'complete', 'reason': 'a Platform with one controller has no guardian; '
+                               'its ops VM and its dom0 stay unchanged'}
+        record['state'] = 'failed' if any(e['state'] == 'failed' for e in record['steps']) else 'complete'
+    except BaseException as error:
+        traceback.print_exc()
+        record.update(state='failed', error=describe(error))
+    record['finished'] = now(); save()
+    return record
+
+
+def plan_status(plan=None):
+    """Return the driver record and the run records of PLAN on this controller; the latest local plan without PLAN."""
+    driver = plan_record()
+    plan = plan or driver.get('plan')
+    runs = []
+    for path in sorted(STATE.glob('owner-*.json')) + sorted(STATE.glob('guardian-*.json')):
+        kind, box = path.stem.split('-', 1)
+        value = status(kind, box)
+        if plan and value.get('plan') == plan:
+            runs.append(value)
+    return {'plan': plan, 'driver': driver if plan and driver.get('plan') == plan else None, 'runs': runs}
 
 
 def main(argv=None):
@@ -432,10 +618,41 @@ def main(argv=None):
     selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN, router and runner guests')
     parser.add_argument('--guardian', action='store_true', help='run the guardian run: replace the ops VM of each guarded box')
     parser.add_argument('--dom0', action='store_true', help='guardian run: also update the dom0 of the guarded box')
-    parser.add_argument('--box', required=True, help='the box of this run: owned for an owner run, guarded for a guardian run')
+    parser.add_argument('--box', help='the box of this run: owned for an owner run, guarded for a guardian run')
+    parser.add_argument('--plan', help='mark this run as a run of the update plan PLAN; it runs outside its window')
+    parser.add_argument('--chain', action='store_true', help='guardian run of a plan: then start the next guardian run of the plan')
+    plans = parser.add_mutually_exclusive_group()
+    plans.add_argument('--start-plan', action='store_true', help='platform owner: start an update plan of all boxes, or join the running one')
+    plans.add_argument('--run-plan', metavar='PLAN', help='platform owner: drive the update plan PLAN; --start-plan starts it')
+    plans.add_argument('--plan-status', nargs='?', const='', metavar='PLAN', help='print the records of PLAN on this controller, by default of its latest plan')
     args = parser.parse_args(argv)
-    if not re.fullmatch(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?', args.box):
+    for value in (args.plan, args.run_plan, args.plan_status or None):
+        if value is not None and not PLAN.fullmatch(value):
+            parser.error('a plan is 24 lowercase hexadecimal characters')
+    if args.start_plan or args.run_plan or args.plan_status is not None:
+        if (args.box or args.plan or args.chain or args.guardian or args.dom0 or args.services or args.service_role or
+                args.status or args.dry_run_plan):
+            parser.error('--start-plan, --run-plan and --plan-status take no other option')
+        os.umask(0o077)
+        STATE.mkdir(mode=0o700, exist_ok=True)
+        try:
+            if args.plan_status is not None:
+                value = plan_status(args.plan_status or None)
+            elif args.start_plan:
+                value = start_plan()
+            else:
+                value = run_plan(args.run_plan)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, platform_source.SourceError) as error:
+            print('ops-controller-nightly: ' + describe(error), file=sys.stderr, flush=True)
+            return 1
+        print(json.dumps(value, sort_keys=True))
+        return 1 if value.get('state') == 'failed' else 0
+    if not args.box or not re.fullmatch(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?', args.box):
         parser.error('--box must be a box name')
+    if args.chain and not (args.guardian and args.plan):
+        parser.error('--chain needs --guardian and --plan')
+    if args.plan and (args.status or args.dry_run_plan):
+        parser.error('--plan marks a run; it cannot accompany --status or --dry-run-plan')
     if args.guardian and (args.services or args.service_role):
         parser.error('the guardian run updates the ops VM and the dom0 of the guarded box; select services in the owner run')
     if args.dom0 and not args.guardian:
@@ -470,7 +687,8 @@ def main(argv=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + suffix
     log_path = STATE / (stamp + '.log')
     started = now()
-    result = {'state': 'failed', 'kind': kind, 'box': args.box, 'log': str(log_path), 'started': started}
+    result = {'state': 'failed', 'kind': kind, 'box': args.box, 'log': str(log_path), 'started': started,
+              **({'plan': args.plan} if args.plan else {})}
     running = lambda: inputs.save(STATE / record_name(kind, args.box), dict(result, state='running', pid=os.getpid()))
     running()
     updates = MachineUpdates(result, running)

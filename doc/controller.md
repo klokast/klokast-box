@@ -198,6 +198,14 @@ installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
 that box and reports its resume command.
 
+`--start-plan` on the platform owner starts an
+[update plan](architecture.md#update-plans), or returns the plan whose driver
+runs. The driver, `--run-plan PLAN`, records its steps in
+`/var/lib/klokast/ops-nightly/plan.json`. Owner and guardian runs with
+`--plan PLAN` record the plan and no window, and a guardian run with `--chain`
+starts the next guardian run of the plan. `--plan-status [PLAN]` prints the
+driver record and the run records of a plan on one controller.
+
 ## Request interfaces
 
 These interfaces let the MacBook and the runner request existing controller

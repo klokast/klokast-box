@@ -248,6 +248,156 @@ class OwnerTests(NightlyFixture):
             self.assertEqual(self.m.status('guardian', 'boxa'), {'state': 'none'})
 
 
+PLAN = 'f' * 24
+
+
+class UpdatePlanTests(NightlyFixture):
+    """kk update --all: one update plan runs the owner runs at the same time and the guardian runs in a chain."""
+
+    def owner(self, record):
+        """Answer the owner record of boxb from boxb-ops; other commands return nothing."""
+        def command(argv, stdin=None, timeout=180):
+            if stdin == self.m.OWNER_STATUS:
+                self.assertEqual(argv[:3], ['tailscale', 'ssh', 'smith@boxb-ops'])
+                return json.dumps(record) + '\n'
+            return ''
+        self.mock_command.side_effect = command
+
+    def test_the_guardian_waits_for_the_owner_run_of_the_plan(self):
+        self.owner({'state': 'complete', 'plan': PLAN})
+        result = self.m.guardian_run('boxb', False, False, plan=PLAN)
+        self.assertEqual((result['state'], result['guarded'][0]['ops_update']), ('complete', 'replaced'))
+        self.assertNotIn('window', result)
+        self.mock_service_run.assert_called_once_with('boxb', 'ops', False, {})
+
+    def test_a_failed_or_absent_owner_run_leaves_the_ops_vm_and_the_dom0_unchanged(self):
+        for record, cause in (({'state': 'failed', 'plan': PLAN, 'error': 'boxb-dmz failed'}, 'is failed (boxb-dmz failed)'),
+                              ({'state': 'interrupted', 'plan': PLAN}, 'is interrupted'),
+                              ({'state': 'complete', 'plan': 'e' * 24}, 'did not run in this update plan'),
+                              ({'state': 'none'}, 'did not run in this update plan')):
+            with self.subTest(cause=cause):
+                self.owner(record); self.mock_service_run.reset_mock()
+                import dom0_updates
+                with contextlib.redirect_stdout(None), patch.object(dom0_updates, 'execute', return_value={}) as dom0:
+                    result = self.m.guardian_run('boxb', True, False, plan=PLAN)
+                # Only the check for an unfinished dom0 update ran.
+                dom0.assert_called_once_with('boxb', status=True)
+                self.assertEqual((result['state'], result['guarded'][0]['state']), ('complete', 'skipped'))
+                self.assertIn(cause, result['guarded'][0]['reason'])
+                self.mock_service_run.assert_not_called()
+
+    def test_a_nightly_run_does_not_read_the_owner_record(self):
+        self.owner({'state': 'failed'})
+        self.m.guardian_run('boxb', False, False)
+        self.assertNotIn(self.m.OWNER_STATUS, [c.kwargs.get('stdin') for c in self.mock_command.call_args_list])
+
+    def guardian_steps(self, box, result):
+        args = self.m.argparse.Namespace(box=box, plan=PLAN, chain=True, guardian=True, dom0=True)
+        with patch.object(self.m, 'execute', side_effect=lambda args, dry_run, record, updates: record.update(result)), \
+                contextlib.redirect_stdout(None), contextlib.redirect_stderr(None):
+            record = {}
+            self.m.guardian_steps(args, record, None)
+        return record['chain']
+
+    def test_the_updated_controller_runs_the_next_guardian_run(self):
+        # boxa-ops, the platform owner, updated boxb; boxb-ops now updates boxa, the box that it guards.
+        chain = self.guardian_steps('boxb', {'state': 'complete'})
+        self.assertEqual(chain, {'state': 'handed off', 'next': 'boxa', 'controller': 'boxb'})
+        argv = self.mock_command.call_args.args[0]
+        self.assertEqual(argv, ['tailscale', 'ssh', 'smith@boxb-ops', 'sh', '-s', '--', '--guardian', '--box', 'boxa',
+                                '--dom0', '--plan', PLAN, '--chain'])
+        self.assertEqual(self.mock_command.call_args.kwargs['stdin'], self.m.HANDOFF)
+
+    def test_the_chain_goes_backward_around_the_ring_and_ends_at_the_platform_owner(self):
+        self.view = view('boxa', ('boxa', 'boxb', 'boxc'))
+        self.assertEqual(self.guardian_steps('boxc', {'state': 'complete'})['next'], 'boxb')
+        self.assertEqual(self.guardian_steps('boxb', {'state': 'complete'})['next'], 'boxa')
+        self.mock_command.reset_mock()
+        self.assertEqual(self.guardian_steps('boxa', {'state': 'complete'}), {'state': 'complete'})
+        self.mock_command.assert_not_called()
+
+    def test_a_failed_guardian_run_stops_the_chain(self):
+        chain = self.guardian_steps('boxb', {'state': 'failed', 'error': 'boxb-ops did not start'})
+        self.assertEqual(chain['state'], 'stopped')
+        self.assertIn('Correct the cause, then run kk update --all again', chain['reason'])
+        self.mock_command.assert_not_called()
+
+    def test_a_handoff_that_does_not_start_is_recorded(self):
+        self.mock_command.side_effect = RuntimeError('nightly command failed: tailscale')
+        chain = self.guardian_steps('boxb', {'state': 'complete'})
+        self.assertEqual(chain['state'], 'failed'); self.assertIn('Run kk update --all again', chain['error'])
+
+    def test_the_driver_starts_the_other_owners_then_runs_its_own_work_in_order(self):
+        self.view = view('boxa', ('boxa', 'boxb'))
+        self.view['instance']['boxes']['boxc'] = {}
+        self.view['controllers']['owners']['boxc'] = 'boxa'; self.view['controllers']['guardians']['boxc'] = 'boxa'
+        local = []
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \
+                patch.object(self.m.platform_source, 'require_platform'), \
+                patch.object(self.m.subprocess, 'run', side_effect=lambda argv, **k: local.append(argv[2:]) or
+                             self.m.subprocess.CompletedProcess(argv, 0)):
+            record = self.m.run_plan(PLAN)
+            saved = json.loads((Path(directory) / 'plan.json').read_text())
+        self.assertEqual(self.mock_command.call_args.args[0],
+                         ['tailscale', 'ssh', 'smith@boxb-ops', 'sh', '-s', '--', '--box', 'boxb', '--services', '--plan', PLAN])
+        self.assertEqual(local, [['--box', 'boxa', '--services', '--plan', PLAN], ['--box', 'boxc', '--services', '--plan', PLAN],
+                                 ['--guardian', '--box', 'boxc', '--dom0', '--plan', PLAN],
+                                 ['--guardian', '--box', 'boxb', '--dom0', '--plan', PLAN, '--chain']])
+        self.assertEqual((record['state'], saved['state'], len(saved['steps'])), ('complete', 'complete', 5))
+
+    def test_a_failed_step_fails_the_driver_but_the_next_steps_run(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \
+                patch.object(self.m.platform_source, 'require_platform'), \
+                patch.object(self.m.subprocess, 'run', side_effect=lambda argv, **k: self.m.subprocess.CompletedProcess(argv, 1)):
+            record = self.m.run_plan(PLAN)
+        self.assertEqual([e['state'] for e in record['steps']], ['complete', 'failed', 'failed'])
+        self.assertEqual(record['state'], 'failed')
+
+    def test_one_controller_has_no_chain(self):
+        self.view = view('boxa', ('boxa',))
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \
+                patch.object(self.m.platform_source, 'require_platform'), \
+                patch.object(self.m.subprocess, 'run', side_effect=lambda argv, **k: self.m.subprocess.CompletedProcess(argv, 0)):
+            record = self.m.run_plan(PLAN)
+        self.assertEqual(record['chain']['state'], 'complete')
+        self.assertIn('no guardian', record['chain']['reason'])
+
+    def test_a_start_joins_the_running_driver_or_starts_a_new_plan(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \
+                patch.object(self.m.platform_source, 'require_platform'):
+            first = self.m.start_plan()
+            self.assertEqual((first['request'], first['state']), ('new', 'running'))
+            self.assertEqual(self.mock_command.call_args.args[0], ['sh', '-s', '--', '--run-plan', first['plan']])
+            # The driver has not written its process ID yet; a second request joins the starting plan.
+            self.assertEqual(self.m.start_plan()['plan'], first['plan'])
+            self.m.inputs.save(Path(directory) / 'plan.json', dict(first, pid=2**22 + 7))
+            self.assertEqual(self.m.plan_record()['state'], 'interrupted')
+            second = self.m.start_plan()
+            self.assertNotEqual(second['plan'], first['plan'])
+
+    def test_the_status_returns_the_runs_of_the_plan_only(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)):
+            self.m.inputs.save(Path(directory) / 'plan.json', {'plan': PLAN, 'state': 'complete'})
+            self.m.inputs.save(Path(directory) / 'owner-boxa.json', {'kind': 'owner', 'box': 'boxa', 'plan': PLAN, 'state': 'complete'})
+            self.m.inputs.save(Path(directory) / 'guardian-boxb.json', {'kind': 'guardian', 'box': 'boxb', 'state': 'complete'})
+            value = self.m.plan_status()
+            other = self.m.plan_status('e' * 24)
+        self.assertEqual((value['plan'], value['driver']['state'], [r['box'] for r in value['runs']]), (PLAN, 'complete', ['boxa']))
+        self.assertEqual((other['driver'], other['runs']), (None, []))
+
+    def test_a_plan_run_records_its_plan_and_no_window(self):
+        code, state = self.scheduled('--guardian', '--plan', PLAN)
+        saved = json.loads((state / 'guardian-boxb.json').read_text())
+        self.assertEqual((saved['plan'], 'window' in saved), (PLAN, False))
+
+    def test_the_plan_options_are_checked(self):
+        for argv in (['--box', 'boxb', '--guardian', '--chain'], ['--box', 'boxa', '--chain', '--plan', PLAN],
+                     ['--start-plan', '--box', 'boxa'], ['--plan-status', 'XYZ'], ['--box', 'boxa', '--plan', 'f'],
+                     ['--box', 'boxa', '--status', '--plan', PLAN], ['--run-plan', PLAN, '--plan', PLAN]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(None), self.assertRaises(SystemExit):
+                self.m.main(argv)
+
+
 class DurableRebootTests(unittest.TestCase):
     def setUp(self):
         import test_ops_replacement as fixtures

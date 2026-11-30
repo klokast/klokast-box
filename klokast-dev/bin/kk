@@ -31,7 +31,7 @@ and the unfinished operations. Use status TARGET to read the details of one mach
 Use boots to show when the machines started and how the previous boots ended; name machines to see only those.
 ROLE is air, bak, dmz, iot, router, vpn-egress or ops (the controller VM of the box).
 Run update or reboot again to follow the running job or restart an interrupted or failed one.
-Use update --all to update every declared machine, one box at a time; the dom0 updates reboot the boxes.
+Use update --all to start the update plan of all declared machines on the controllers, or to follow it; the dom0 updates reboot the boxes.
 The controller of a box updates its VMs; the guardian of the box updates its ops VM and its dom0.
 Use reboot BOX-dom0 to reboot a box on its current boot generation, with the same checks as update.
 Use restart BOX-ROLE to start a VM that its health check stopped, after you fixed the cause that status names.
