@@ -814,12 +814,18 @@ when a run ends after its window. A window is not a lock: a run that ends late
 can overlap the window of the next box.
 
 The guardian holds the `run.lock` and the `operation.lock` of the guarded
-controller during its run. It holds them through one Tailscale SSH session to
-the guarded controller; the locks open when the session ends. Thus the owner
-run of the guarded box cannot start during an ops VM replacement or a dom0
-update. Image preparation takes only `build.lock`, so these locks cannot
-deadlock. The dom0 operation lock gives the last protection against two dom0
-operations at the same time.
+controller during its guardian run, and during each `kk update BOX-ops` and
+`kk update BOX-dom0` job. It holds them through one Tailscale SSH session to
+the guarded controller; the locks open when the session ends. Thus the guardian
+work waits until the owner run and the update jobs of the guarded box end, and
+no owner work of that box can start during an ops VM replacement or a dom0
+update. A job holds none of its own locks while it waits, and a cancel request
+stops the wait. Image preparation takes only `build.lock`, so these locks cannot
+deadlock. Two controllers that guard each other cannot update each other at the
+same time: the guarded controller refuses to give its locks while it does
+guardian work on the box of the requesting guardian. The dom0 operation lock
+gives the last protection against two dom0 operations at the same time.
+`ansible/lib/guardian_locks.py` implements these locks.
 
 #### Trust and revocation
 

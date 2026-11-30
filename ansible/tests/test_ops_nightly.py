@@ -32,7 +32,7 @@ class NightlyFixture(unittest.TestCase):
         self.view = view()
         for target, name, kwargs in (
             (self.m, 'command', {'return_value': ''}),
-            (self.m, 'peer_locks', {'side_effect': lambda box: contextlib.nullcontext()}),
+            (self.m, 'peer_locks', {'side_effect': lambda box, caller: contextlib.nullcontext()}),
             (self.m.inputs, 'revision', {'return_value': 'e' * 40}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
@@ -66,7 +66,7 @@ class GuardianTests(NightlyFixture):
         self.assertEqual(result['state'], 'complete')
         self.assertEqual([(r['box'], r['ops_update']) for r in result['guarded']], [('boxb', 'replaced')])
         self.mock_service_run.assert_called_once_with('boxb', 'ops', False, {})
-        self.mock_peer_locks.assert_called_once_with('boxb')
+        self.mock_peer_locks.assert_called_once_with('boxb', 'boxa')
         self.mock_command.assert_called_once_with(['sh', '-s'], stdin=self.m.CREDENTIALS, timeout=120)
 
     def test_each_controller_of_a_ring_guards_the_previous_one(self):
@@ -121,7 +121,7 @@ class GuardianTests(NightlyFixture):
         import dom0_updates
         order = []
         @contextlib.contextmanager
-        def locks(box):
+        def locks(box, caller):
             order.append('lock ' + box); yield; order.append('unlock ' + box)
         self.mock_peer_locks.side_effect = locks
         self.mock_service_run.side_effect = lambda *args: order.append('ops') or {'state': 'complete', 'replaced': False}
@@ -246,40 +246,6 @@ class OwnerTests(NightlyFixture):
             self.assertEqual([m['state'] for m in value['machines']], ['complete', 'interrupted'])
             self.assertEqual(self.m.status('owner', 'boxb'), {'state': 'none'})
             self.assertEqual(self.m.status('guardian', 'boxa'), {'state': 'none'})
-
-
-class PeerLockTests(unittest.TestCase):
-    def setUp(self):
-        self.m = load('ops_nightly_lock_test', ROOT / 'ansible/bin/ops-controller-nightly')
-
-    def test_the_lock_script_holds_both_locks_until_the_connection_ends(self):
-        import fcntl, os, subprocess
-        with tempfile.TemporaryDirectory() as directory:
-            paths = [str(Path(directory) / name) for name in ('run.lock', 'operation.lock')]
-            process = subprocess.Popen(['sh', '-s', '--', '5', *paths], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True)
-            process.stdin.write(self.m.PEER_LOCK_SCRIPT); process.stdin.flush()
-            self.assertEqual(process.stdout.readline().strip(), 'locked')
-            for path in paths:
-                descriptor = os.open(path, os.O_RDWR)
-                with self.assertRaises(BlockingIOError): fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                os.close(descriptor)
-            process.stdin.close(); process.wait(timeout=10)
-            for path in paths:
-                descriptor = os.open(path, os.O_RDWR)
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB); os.close(descriptor)
-            process.stdout.close(); process.stderr.close()
-
-    def test_a_busy_peer_stops_the_wait_with_its_cause(self):
-        import fcntl, os, subprocess
-        with tempfile.TemporaryDirectory() as directory:
-            path = str(Path(directory) / 'run.lock')
-            descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(descriptor, fcntl.LOCK_EX)
-            result = subprocess.run(['sh', '-s', '--', '0', path], input=self.m.PEER_LOCK_SCRIPT, text=True,
-                                    capture_output=True, timeout=30)
-            os.close(descriptor)
-        self.assertEqual(result.returncode, 75)
-        self.assertIn('another operation still holds ' + path, result.stderr)
 
 
 class DurableRebootTests(unittest.TestCase):

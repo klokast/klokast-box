@@ -752,6 +752,33 @@ class PendingImageJob(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())['reason'],'update of boxa-air is complete; tmux workspace not restored: checkpoint missing')
             self.assertEqual(json.loads(path.read_text())['checks'][-1],'No other update work is ongoing: OK')
 
+    def test_ops_job_holds_the_locks_of_the_guarded_controller_until_it_ends(self):
+        import vm_image_update as job
+        import signal
+        order=[]
+        @contextlib.contextmanager
+        def hold(box,caller,check=None):
+            order.append(('lock',box,caller));yield;order.append('unlock')
+        @contextlib.contextmanager
+        def lock(*,wait=False):
+            order.append('operation lock');yield
+        view={'instance':{'controllers':['boxa','boxb']},'controllers':{'local':'boxb'}}
+        with tempfile.TemporaryDirectory() as d:
+            directory=Path(d)/('b'*24);directory.mkdir()
+            path=directory/'image-job.json'
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='ops',created_at=1)))
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
+                    patch.object(job.cycle.source,'snapshot',return_value=view),patch('guardian_locks.hold',side_effect=hold), \
+                    patch.object(signal,'signal'),patch.object(signal,'alarm'), \
+                    patch.object(job.cycle.runtime,'vm_update_installation_lock',side_effect=lock), \
+                    patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
+                    patch.object(job.cycle,'step',side_effect=lambda *a,**k:order.append('update') or {'state':'complete'}):
+                job.worker('boxa','b'*24,'ops')
+            self.assertEqual(order,[('lock','boxa','boxb'),'operation lock','update','unlock'])
+            saved=json.loads(path.read_text())
+            self.assertEqual(saved['state'],'complete')
+            self.assertEqual(saved['checks'][0],'boxa-ops has no nightly run and no update operation: OK')
+
     def test_fenced_runner_needs_no_idle_check_or_migration(self):
         import vm_image_update as job
         import signal

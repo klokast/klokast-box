@@ -350,12 +350,20 @@ class Dom0Job(unittest.TestCase):
         import signal
         self.assertEqual(signal.alarm(0), 0, 'a worker test left its job alarm armed; patch signal.alarm')
 
-    def worker(self, result, reboot=False):
+    def worker(self, result, reboot=False, controllers=(), locks=None):
         calls = []
         def execute(box, **kwargs):
             calls.append((box, kwargs))
             if isinstance(result, Exception):raise result
             return result
+        @contextlib.contextmanager
+        def hold(box, caller, check=None):
+            calls.append(('lock', box, caller))
+            if locks:locks(check)
+            yield
+            calls.append(('unlock', box, caller))
+        # boxb-ops guards boxa; a box in Instance controllers has a controller to lock.
+        view = {'instance': {'controllers': list(controllers)}, 'controllers': {'local': 'boxb'}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / OPERATION).mkdir()
@@ -370,6 +378,8 @@ class Dom0Job(unittest.TestCase):
                                  return_value=contextlib.nullcontext()), \
                     patch.object(vm_image_update, 'write', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
                     patch.object(dom0_updates, 'execute', side_effect=execute), \
+                    patch.object(vm_image_update.cycle.source, 'snapshot', return_value=view), \
+                    patch('guardian_locks.hold', side_effect=hold), \
                     patch.dict('os.environ', {}, clear=False):
                 try:vm_image_update.worker('boxa', OPERATION, 'dom0')
                 except RuntimeError:pass
@@ -380,6 +390,29 @@ class Dom0Job(unittest.TestCase):
         self.assertEqual(calls, [('boxa', {'operation': OPERATION, 'manual': True, 'lock_held': True, 'before_change': ANY})])
         self.assertEqual((record['state'], record['reason']), ('complete', 'update of boxa-dom0 is complete'))
         self.assertEqual(record['checks'], ['No other update work is ongoing: OK'])
+
+    def test_the_job_holds_the_locks_of_the_guarded_controller_around_the_dom0_update(self):
+        calls, record = self.worker({'state': 'complete', 'image': 'b' * 24}, controllers=('boxa', 'boxb'))
+        self.assertEqual([call[0] for call in calls], ['lock', 'boxa', 'unlock'])
+        self.assertEqual(calls[0], ('lock', 'boxa', 'boxb'))
+        self.assertEqual(record['checks'], ['boxa-ops has no nightly run and no update operation: OK',
+                                            'No other update work is ongoing: OK'])
+        self.assertEqual(record['state'], 'complete')
+
+    def test_a_cancel_request_stops_the_wait_for_the_guarded_controller(self):
+        def locks(check):
+            (vm_image_update.cycle.ROOT / OPERATION / vm_image_update.CANCEL).touch()
+            check()
+        calls, record = self.worker({'state': 'complete'}, controllers=('boxa', 'boxb'), locks=locks)
+        self.assertEqual(calls, [('lock', 'boxa', 'boxb')])
+        self.assertEqual(record['state'], 'cancelled')
+
+    def test_a_refused_lock_fails_the_job_with_its_cause(self):
+        def locks(check):
+            raise RuntimeError('boxa-ops did not give its nightly and operation locks: this controller updates boxb now')
+        calls, record = self.worker({'state': 'complete'}, controllers=('boxa', 'boxb'), locks=locks)
+        self.assertEqual((record['state'], record['error']),
+                         ('failed', 'boxa-ops did not give its nightly and operation locks: this controller updates boxb now'))
 
     def test_reboot_job_runs_the_reboot_test(self):
         calls, record = self.worker({'state': 'complete', 'image': 'b' * 24, 'replaced': False}, reboot=True)

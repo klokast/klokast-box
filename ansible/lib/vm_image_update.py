@@ -274,6 +274,29 @@ def wait_idle(box,path,record):
     record.pop('attached',None);record.pop('busy_processes',None)
 
 
+# The guardian replaces the ops VM and updates the dom0 of a box. These jobs stop the owner
+# work of that box, so they hold the locks of its controller; see doc/architecture.md#schedule-and-locks.
+GUARDED=('ops','dom0')
+
+
+@contextlib.contextmanager
+def guarded(box,role,path,record):
+    """Hold the nightly and operation locks of BOX-ops while a guardian job works on BOX.
+
+    A box without a controller has no such locks. The job holds nothing of its own while it
+    waits, so the owner work of the box can end, and a cancel request stops the wait.
+    """
+    view=cycle.source.snapshot() if role in GUARDED else None
+    if view is None or box not in view['instance']['controllers']:
+        yield
+        return
+    import guardian_locks
+    record.update(state='waiting',reason='waiting until '+box+'-ops has no nightly run and no update operation');save(path,record)
+    with guardian_locks.hold(box,view['controllers']['local'],check=lambda:check_cancel(path)):
+        record['checks']=record.get('checks',[])+[box+'-ops has no nightly run and no update operation: OK'];save(path,record)
+        yield
+
+
 def dom0_worker(box,operation,path,record):
     """Run the recorded dom0 host update. Its runner check refuses instead of waiting."""
     import dom0_updates
@@ -281,14 +304,15 @@ def dom0_worker(box,operation,path,record):
     # The same download settings as platform-update, which runs this update by hand.
     os.environ.update(platform_proxy.environment())
     target=box+'-dom0';reboot=record.get('reboot',False)
-    with (path.parent/'worker.lock').open('a') as lock:
+    with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         try:
             cycle.source.require_controller()
+            locks.enter_context(guarded(box,'dom0',path,record))
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
             with cycle.runtime.vm_update_installation_lock(wait=True):
                 check_cancel(path)
-                record['checks']=['No other update work is ongoing: OK']
+                record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
                 progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
                 os.environ['KLOKAST_PROGRESS']=str(progress)
                 record.update(state='updating',reason=('rebooting ' if reboot else 'updating ')+target);save(path,record)
@@ -327,7 +351,7 @@ def worker(box,operation,role='air'):
     for key in ('progress','progress_at','check_times'):record.pop(key,None)
     if role=='dom0':return dom0_worker(box,operation,path,record)
     maintenance=path.parent/('update-'+role+'.json')
-    with (path.parent/'worker.lock').open('a') as lock:
+    with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         try:
             cycle.source.require_controller()
@@ -336,6 +360,8 @@ def worker(box,operation,role='air'):
             if role=='air' and not saved.get('vm_operation'):
                 if fenced(box):record['checks']=[target+' is fenced after a failed update, so no agent runs on it: OK']
                 else:wait_idle(box,path,record)
+            # The locks stay held until the job ends; a restarted worker takes them again.
+            locks.enter_context(guarded(box,role,path,record))
             # The shared lock gives no holder detail, so report only what is known.
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
             with cycle.runtime.vm_update_installation_lock(wait=True):

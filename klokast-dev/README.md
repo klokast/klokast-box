@@ -113,7 +113,10 @@ instructions. Foundation automation follows [User Services](../doc/architecture.
 Use `kk update BOX-dom0` for a manual host update. The guardian of the box
 runs it, so no controller reboots its own box. It reboots the entire box when
 the image changed. The update runs as a controller job: Ctrl-C or a closed terminal stops only the
-display. Run `kk update BOX-dom0` again to follow the job, or to restart it
+display. The job, like a `kk update BOX-ops` job, first waits until the
+nightly run and the update jobs of `BOX-ops` end; the stage names this wait.
+It refuses while `BOX-ops` updates the box of the guardian. Run
+`kk update BOX-dom0` again to follow the job, or to restart it
 after a failure. See the
 [dom0 update procedure](../doc/dom0-updates.md#activation)
 for session checks and recovery.

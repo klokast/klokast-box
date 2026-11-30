@@ -217,7 +217,9 @@ through SSH. They start one bounded `vm-image-update` job on the executing
 controller. `air-update` asks the controller of its own box.
 `kk update BOX-dom0` starts the same kind of job on the guardian for the
 [dom0 activation](dom0-updates.md#activation); the job applies the guardian
-check. `air-update` cannot select dom0. They do not grant runner root access or transfer controller
+check. A `BOX-ops` or `BOX-dom0` job first waits for the
+[guardian locks](architecture.md#schedule-and-locks) of `BOX-ops`, and holds
+them until it ends. `air-update` cannot select dom0. They do not grant runner root access or transfer controller
 credentials. A compromised runner or MacBook can misuse its existing
 development-controller access.
 

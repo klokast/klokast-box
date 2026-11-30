@@ -23,6 +23,7 @@ import traceback
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
+from guardian_locks import hold as peer_locks
 import infrastructure_images
 import log_retention as log_retention_policy
 import ops_replacement as replacement
@@ -35,32 +36,8 @@ STATE = Path('/var/lib/klokast/ops-nightly')
 # Each run kind keeps one latest record per box; all runs share the run lock of this controller.
 def record_name(kind, box):
     return kind + '-' + box + '.json'
-# The guardian works on a peer box only while it holds the nightly run lock and the
-# operation lock of that box, so the owner of the box starts no work there.
-PEER_LOCKS = ('/var/lib/klokast/ops-nightly/run.lock', '/var/lib/klokast/updates/operation.lock')
-PEER_LOCK_SECONDS = 3 * 3600
+# A run waits this long for another run of this controller.
 LOCAL_LOCK_SECONDS = 2 * 3600
-PEER_LOCK_SCRIPT = r'''set -eu
-exec python3 -c '
-import fcntl, os, sys, time
-deadline = time.monotonic() + int(sys.argv[1])
-held = []
-for path in sys.argv[2:]:
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    while True:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                sys.stderr.write("another operation still holds " + path + "\n")
-                raise SystemExit(75)
-            time.sleep(10)
-    held.append(descriptor)
-print("locked", flush=True)
-sys.stdin.read()
-' "$@"
-'''
 # The guardian enrolls the replacement ops VM with its own Tailnet credentials.
 CREDENTIALS = r'''set -eu
 doas python3 - <<'PYCODE'
@@ -139,36 +116,6 @@ def service_run(box, role, dry_run, builds):
     return result
 
 
-@contextlib.contextmanager
-def peer_locks(box):
-    """Hold the nightly run lock and the operation lock of BOX-ops while the guardian works on BOX.
-
-    The locks end when this connection ends, also when the dom0 update reboots BOX.
-    """
-    process = subprocess.Popen(['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--',
-                                str(PEER_LOCK_SECONDS), *PEER_LOCKS],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        process.stdin.write(PEER_LOCK_SCRIPT)
-        process.stdin.flush()
-        print('guardian: waiting until ' + box + '-ops has no nightly run and no operation', flush=True)
-        if process.stdout.readline().strip() != 'locked':
-            process.wait(timeout=60)
-            detail = process.stderr.read().strip()[-500:] or 'exit status ' + str(process.returncode)
-            raise RuntimeError(box + '-ops did not give its nightly and operation locks in ' +
-                               str(PEER_LOCK_SECONDS // 3600) + ' hours: ' + detail)
-        print('guardian: holding the nightly and operation locks of ' + box + '-ops', flush=True)
-        yield
-    finally:
-        with contextlib.suppress(OSError, ValueError):
-            process.stdin.close()
-        try:
-            process.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
 class MachineUpdates:
     """Record the start, the end and the result of each machine update of a run in its run record.
 
@@ -237,7 +184,7 @@ def guard_box(view, box, dom0, dry_run, updates=None):
                 raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
                                    box + ' --role dom0 --resume ' + waiting['operation'])
         controller = box in view['instance']['controllers']
-        with peer_locks(box) if controller and not dry_run else contextlib.nullcontext():
+        with peer_locks(box, view['controllers']['local']) if controller and not dry_run else contextlib.nullcontext():
             if controller:
                 with updating(updates, box + '-ops') as entry:
                     ops = outcome(entry, replace_ops(box, dry_run))
