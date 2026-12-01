@@ -24,7 +24,6 @@ ansible
 │   └── platform-tailnet-paths        # Report Tailnet paths that use a DERP relay but should be direct
 │   └── platform-known-hosts          # OpenSSH KnownHostsCommand from the authenticated Tailscale network map
 │   └── platform-image-build          # Build app OCI images on the active ops controller and load them onto target VMs
-│   └── platform-builder              # Build the Klokast CLI in a short-lived networkless Xen guest
 │   └── archive-codex-sessions        # Pull retiring Codex host conversation records into controller-private state
 │   └── bootstrap-dom0                # Compatibility entrypoint for dom0 phases of provision-box
 │   └── decommission-box              # Decommission one box and wipe its SSD

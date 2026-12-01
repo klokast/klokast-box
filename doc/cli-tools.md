@@ -20,8 +20,7 @@ Locus terms:
 Source: `cmd/klokast/`. Development controller setup builds the mutable CLI
 with vendored dependencies and installs it at `/usr/local/bin/klokast`.
 See [Development controller operations](platform-syscalls.md) for setup and
-supported commands. See [Secure CLI builder](secure-builder.md) for the
-isolated artifact build procedure. Execution authority follows
+supported commands. Execution authority follows
 [Platform lifecycle](platform-lifecycle.md).
 
 | Tool | Locus | What it does |
@@ -72,7 +71,6 @@ Source: `ansible/bin/`.
 | `platform-ansible` | controller | Runs a caller-selected playbook or ping with private temporary inventories and variables. See the [shared helper interface](../ansible/lib/app_support/README.md#ansible-invocation). |
 | `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. |
 | `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles development Instance network and shared guests and installs the nightly schedules; accepts dry-run previews. |
-| `platform-builder` | owner of the box | Builds the development `klokast` CLI in a bounded, networkless Xen guest and preserves verified artifacts. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
