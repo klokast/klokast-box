@@ -382,7 +382,7 @@ class SafetyRulesTests(unittest.TestCase):
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS)}}
             return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)}, {'success': True})
+                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)})
         # The VPN gateway runs no containers.
         release = u.no_application_release(*evidence('vpn-egress-alpine-v1'))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
