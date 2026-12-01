@@ -239,6 +239,15 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertIn('"ops_controller_prune_package_drift"', text)
 
 
+class VmBasePackagesTest(unittest.TestCase):
+    def test_vm_base_requests_only_controller_policy_packages(self):
+        # vm-base adds its packages to the APK world; an entry outside the controller policy is drift.
+        variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
+        profile = json.loads((REPO_ROOT / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
+        allowed = set(variables['ops_controller_packages']) | set(profile['packages'])
+        self.assertLessEqual(set(variables['vm_base_packages']), allowed)
+
+
 class UpstreamTailscalePolicyTest(unittest.TestCase):
     def test_upstream_tailscale_comes_only_from_a_managed_image(self):
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
