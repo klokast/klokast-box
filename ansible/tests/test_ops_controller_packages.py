@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import base64
 import json
 import unittest
 from pathlib import Path
@@ -72,19 +71,8 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         # linux-virt pulls in mkinitfs, and e2fsprogs-extra pulls in e2fsprogs.
         self.assertTrue({'linux-virt', 'e2fsprogs-extra'} <= set(packages))
         self.assertFalse({'mkinitfs', 'e2fsprogs'} & set(packages))
-        # The world of an image built before or after a profile change matches the policy.
-        variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
-        tolerate = next(t for t in tasks if t.get('name') == 'Tolerate retired packages that the installed image still contains')
-        previous = sorted(set(profile['packages']) | {'e2fsprogs', 'fuse-overlayfs', 'iproute2', 'iptables', 'mkinitfs', 'openssh-keygen',
-                          'py3-bcrypt', 'py3-cryptography', 'py3-jinja2', 'py3-yaml', 'python3', 'shadow-subids',
-                          'slirp4netns', 'tzdata'})
-        for world in (sorted(profile['packages']), previous):
-            with self.subTest(world=len(world)):
-                content = base64.b64encode(('\n'.join(world) + '\n').encode()).decode()
-                tolerated = environment.from_string(tolerate['ansible.builtin.set_fact']['ops_controller_packages']).render(
-                    ops_controller_packages=packages, ops_controller_image_world={'content': content},
-                    ops_controller_retired_image_packages=variables['ops_controller_retired_image_packages'])
-                self.assertEqual(sorted(set(tolerated)), world)
+        # Every controller runs an image of the current profile: no retired package is tolerated.
+        self.assertFalse(any('ops_controller_image_world' in str(t) for t in tasks))
         self.assertEqual(policy['when'], 'ops_controller_template_marker.stat.exists')
         main = yaml.safe_load(CONTROLLER_TASKS.read_text())
         imports = [t.get('ansible.builtin.import_tasks') for t in main]
@@ -254,8 +242,7 @@ class UpstreamTailscalePolicyTest(unittest.TestCase):
         packages = {'tailscale', 'tailscale-openrc'}
         self.assertFalse(packages & set(variables['ops_controller_packages']))
         self.assertIn('openresolv', variables['ops_controller_packages'])
-        # An installed image with the Alpine package keeps it until replacement.
-        self.assertLessEqual(packages, set(variables['ops_controller_retired_image_packages']))
+        self.assertNotIn('ops_controller_retired_image_packages', variables)
         policy = yaml.safe_load((REPO_ROOT / 'ansible/roles/ops-controller/tasks/package-policy.yml').read_text())
         legacy = next(t for t in policy if t['name'] == 'Retain the Alpine Tailscale package on a controller without a managed image')
         self.assertEqual(legacy['when'], 'not ops_controller_template_marker.stat.exists')
