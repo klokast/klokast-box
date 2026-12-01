@@ -14,7 +14,7 @@
     "doas",
     "e2fsprogs-extra",
     "git",
-    "iproute2",
+    "iproute2-minimal",
     "jq",
     "linux-virt",
     "nftables",

@@ -132,6 +132,7 @@ ops_repositories:
 ops_controller_retired_image_packages:
   - e2fsprogs
   - fuse-overlayfs
+  - iproute2
   - iptables
   - mkinitfs
   - openssh
@@ -158,7 +159,7 @@ ops_controller_packages:
   - doas
   - e2fsprogs-extra
   - git
-  - iproute2
+  - iproute2-minimal
   - jq
   - nftables
   - openresolv

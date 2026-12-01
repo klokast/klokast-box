@@ -14,7 +14,7 @@
     "dnsmasq",
     "doas",
     "e2fsprogs",
-    "iproute2",
+    "iproute2-minimal",
     "linux-virt",
     "nftables",
     "openssh-keygen",

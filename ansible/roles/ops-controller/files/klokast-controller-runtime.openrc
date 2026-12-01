@@ -7,8 +7,37 @@ depend() {
     before cron
 }
 
+# smith has no XDG_RUNTIME_DIR, so rootless Podman keeps its runtime state in
+# /tmp/storage-run-UID. /tmp is on the persistent root filesystem, and Podman
+# refuses a runtime state from an earlier boot. Remove it before smith runs.
+clear_podman_runroot() {
+    uid="$(id -u smith)" || {
+        eerror "cannot resolve the smith account"
+        return 1
+    }
+    runroot="/tmp/storage-run-${uid}"
+    if pgrep -u "$uid" -f 'podman|conmon|crun|netavark|pasta' >/dev/null 2>&1; then
+        eerror "smith Podman processes are running; ${runroot} was not removed"
+        return 1
+    fi
+    if [ -L "$runroot" ]; then
+        eerror "${runroot} is a symbolic link; it was not removed"
+        return 1
+    fi
+    [ -e "$runroot" ] || return 0
+    if [ ! -d "$runroot" ] || [ "$(stat -c '%u:%a' "$runroot")" != "${uid}:700" ]; then
+        eerror "${runroot} is not a smith directory with mode 0700; it was not removed"
+        return 1
+    fi
+    rm -rf -- "$runroot" || {
+        eerror "cannot remove the earlier-boot Podman runtime state ${runroot}"
+        return 1
+    }
+    einfo "Removed the earlier-boot Podman runtime state ${runroot}"
+}
+
 start() {
     ebegin "Preparing controller temporary storage"
-    checkpath -d -o smith:smith -m 0700 /run/klokast
+    checkpath -d -o smith:smith -m 0700 /run/klokast && clear_podman_runroot
     eend $?
 }

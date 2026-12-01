@@ -10,7 +10,7 @@
 
 - name: Install router packages during legacy convergence only
   community.general.apk:
-    name: [dhcpcd, dnsmasq, iproute2, nftables]
+    name: [dhcpcd, dnsmasq, iproute2-minimal, nftables]
     state: present
   when: router_configuration_phase == 'converge'
 

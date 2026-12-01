@@ -258,7 +258,9 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     required = set(BUILDER)
     required |= ({"linux-lts", "linux-firmware-none", "squashfs-tools", "kmod", "alpine-conf"}
                  if expected_profile == 'dom0-alpine-v1' else
-                 {"dhcpcd", "dnsmasq", "nftables", "iproute2", "openssh" if expected_profile=='router-alpine-v2' else 'openssh-keygen'}
+                 # The router needs the full ip command of iproute2-minimal, for
+                 # example for `ip rule ... ipproto tcp dport`.
+                 {"dhcpcd", "dnsmasq", "nftables", "iproute2-minimal", "openssh" if expected_profile=='router-alpine-v2' else 'openssh-keygen'}
                  if expected_profile in ("router-alpine-v2", "router-alpine-v3") else
                  {"cups", "cups-filters"} if expected_profile == 'print-alpine-v1' else
                  {"nftables"} if expected_profile == 'exit-alpine-v1' else
@@ -266,7 +268,10 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  # extracted outside APK and links libgcc and libstdc++.
                  {"openresolv", "git", "openssh-client-default", "openssh-keygen", "libgcc", "libstdc++"}
                  if expected_profile == 'air-alpine-v1' else
-                 {"openresolv"} if expected_profile == 'vpn-egress-alpine-v1' else {"podman", "openresolv"})
+                 {"openresolv"} if expected_profile == 'vpn-egress-alpine-v1' else
+                 # ops_network_guest.py reads `ip -j` JSON, which BusyBox ip does not give.
+                 {"podman", "openresolv", "iproute2-minimal"} if expected_profile == 'ops-alpine-v1' else
+                 {"podman", "openresolv"})
     if (not isinstance(world, list) or not world or
             any(not matches(NAME, v) for v in world) or len(world) != len(set(world))):
         raise UpdateError("template profile package set is invalid")
