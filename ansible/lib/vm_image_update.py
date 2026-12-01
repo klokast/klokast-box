@@ -297,6 +297,21 @@ def guarded(box,role,path,record):
         yield
 
 
+def guardian_idle(box):
+    """Refuse owner work while the guardian of BOX works on BOX; return the check line.
+
+    The caller holds the operation lock of this controller, so a guardian that starts later
+    waits for it. A guardian that replaced this ops VM holds no lock here, but it can still
+    update the dom0. An unreachable guardian cannot hold these locks either: the job continues.
+    """
+    import guardian_locks
+    try:work=guardian_locks.guardian_work(cycle.source.snapshot(),box)
+    except (RuntimeError,OSError,subprocess.SubprocessError) as error:
+        return 'The guardian of '+box+' did not answer ('+str(error)[-200:]+'): WARNING'
+    if work:raise RuntimeError(work+' on '+box+'; request the update again after that work ends')
+    return 'The guardian of '+box+' does not work on '+box+': OK'
+
+
 def dom0_worker(box,operation,path,record):
     """Run the recorded dom0 host update. Its runner check refuses instead of waiting."""
     import dom0_updates
@@ -376,6 +391,7 @@ def worker(box,operation,role='air'):
                                       'restarting the worker on it');save(path,record)
                         raise Restart()
                 record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
+                if role not in GUARDED:record['checks'].append(guardian_idle(box))
                 record.update(reason='checking the installed '+target+' service');save(path,record)
                 if role in INFRASTRUCTURE and not saved.get('vm_operation'):
                     observed=cycle.service.step(box,role,'status')

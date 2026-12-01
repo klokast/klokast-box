@@ -170,6 +170,9 @@ def nightly_issues(box,kind,target,run):
     detail=str(run.get('error') or run.get('reason') or '')
     if run['state'] in ('failed','interrupted'):
         issues.append(name+' '+run['state']+(': '+detail[-200:] if detail else '.'))
+    if run['state']=='skipped':
+        warnings.append(name+' was skipped'+(': '+detail[-200:] if detail else '.'))
+    warnings.extend(name+': '+str(w)[-300:] for w in run.get('warnings') or [])
     # Each box has its own maintenance window; see doc/architecture.md#schedule-and-locks.
     window=run.get('window') if isinstance(run.get('window'),dict) else {}
     if window.get('on_schedule') is False:

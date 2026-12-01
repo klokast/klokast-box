@@ -24,7 +24,7 @@ import traceback
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
-from guardian_locks import hold as peer_locks
+from guardian_locks import guardian_work, hold as peer_locks
 import infrastructure_images
 import log_retention as log_retention_policy
 import ops_replacement as replacement
@@ -208,8 +208,9 @@ def plan_skip(view, box, plan):
         return 'the owner run of ' + box + ' did not run in this update plan; its ops VM and its dom0 stay unchanged'
     if record.get('state') == 'complete':
         return None
-    if record.get('state') in ('failed', 'interrupted'):
-        return ('the owner run of ' + box + ' is ' + record['state'] + ' (' + str(record.get('error') or 'no detail')[:300] +
+    if record.get('state') in ('failed', 'interrupted', 'skipped'):
+        return ('the owner run of ' + box + ' is ' + record['state'] + ' (' +
+                str(record.get('error') or record.get('reason') or 'no detail')[:300] +
                 '); its ops VM and its dom0 stay unchanged')
     raise RuntimeError('the owner run of ' + box + ' is ' + str(record.get('state')) + ' after the guardian took its locks')
 
@@ -436,8 +437,29 @@ def status(kind, box):
     return value
 
 
+def guardian_busy(box, result):
+    """Return the guardian work on BOX that runs now, or None.
+
+    The owner run holds the run lock of this controller, so a guardian that starts later waits
+    for it. A guardian that replaced this ops VM can still work on BOX, for example update its dom0.
+    An unreachable guardian gives a warning: it cannot hold the locks of this controller then.
+    """
+    try:
+        return guardian_work(platform_source.snapshot(), box)
+    except (RuntimeError, OSError, subprocess.SubprocessError, platform_source.SourceError) as error:
+        result['warnings'] = ['the guardian check failed (' + str(error)[-300:] + '); the owner run continued']
+        return None
+
+
 def owner_steps(args, result, updates):
     """Run the owner steps in order. A failed check needs attention but does not change the update result."""
+    busy = guardian_busy(args.box, result)
+    if busy:
+        # The guardian can reboot the box: no update, check or log step of the owner runs now.
+        result.update(state='skipped', reason=busy + ' on ' + args.box + ', so this owner run made no change; '
+                      'the next owner run of ' + args.box + ' starts in its next maintenance window')
+        print('owner: ' + result['reason'], flush=True)
+        return
     try:
         result['boots'] = boot_check()
     except Exception as error:

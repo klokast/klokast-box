@@ -23,3 +23,14 @@ class NightlyClientTests(unittest.TestCase):
             with patch.object(client,'authority') as authority,patch.object(client,'remote') as remote,contextlib.redirect_stderr(io.StringIO()):
                 self.assertNotEqual(client.main(argv),0)
                 authority.assert_not_called();remote.assert_not_called()
+
+
+class NightlyIssueTests(unittest.TestCase):
+    def test_a_skipped_run_and_the_run_warnings_are_warnings(self):
+        run = {'state': 'skipped', 'reason': 'k002-ops runs its nightly guardian run on k001',
+               'warnings': ['the guardian check failed (timeout); the owner run continued']}
+        issues, warnings = client.nightly_issues('k001', 'owner', 'k001', run)
+        self.assertEqual(issues, [])
+        self.assertEqual(warnings, [
+            'The nightly owner run of k001 on k001-ops was skipped: k002-ops runs its nightly guardian run on k001',
+            'The nightly owner run of k001 on k001-ops: the guardian check failed (timeout); the owner run continued'])

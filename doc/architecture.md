@@ -818,7 +818,13 @@ controller during its guardian run, and during each `kk update BOX-ops` and
 `kk update BOX-dom0` job. It holds them through one Tailscale SSH session to
 the guarded controller; the locks open when the session ends. The locks are in
 the ops VM: after a guardian run replaces the ops VM, it takes the locks of the
-new ops VM again before the dom0 update. Thus the guardian
+new ops VM again before the dom0 update. The new ops VM starts before the
+replacement ends, so the owner work does one more check. After a nightly owner
+run takes the `run.lock`, or an owner `kk update BOX-ROLE` job takes the
+`operation.lock`, it asks the guardian controller if it does guardian work on
+the box. If it does, the owner run is `skipped` and makes no change, and the job
+stops with an error. If the guardian controller does not answer, the owner work
+continues with a warning: such a guardian cannot hold these locks. Thus the guardian
 work waits until the owner run and the update jobs of the guarded box end, and
 no owner work of that box can start during an ops VM replacement or a dom0
 update. A job holds none of its own locks while it waits, and a cancel request

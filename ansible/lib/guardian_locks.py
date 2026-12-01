@@ -11,14 +11,9 @@ import subprocess
 
 LOCKS = ('/var/lib/klokast/ops-nightly/run.lock', '/var/lib/klokast/updates/operation.lock')
 WAIT_SECONDS = 3 * 3600
-# Arguments: the wait bound in seconds, the box of the guardian, then the lock paths.
-# A guarded controller that does guardian work on the box of the caller at the same time
-# would wait for the locks of the caller, so the script refuses instead of waiting.
-SCRIPT = r'''set -eu
-exec python3 -c '
-import fcntl, os, select, sys, time
-seconds, caller, paths = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
-def guarding():
+# The guardian work of a controller on BOX, as its processes show it. Both remote scripts use it.
+GUARDING = r'''
+def guarding(box):
     for entry in os.listdir("/proc"):
         if not entry.isdigit(): continue
         try:
@@ -27,18 +22,27 @@ def guarding():
             continue
         value = lambda flag: [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == flag]
         names = [a.rsplit("/", 1)[-1] for a in argv]
-        if caller not in value("--box"): continue
+        if box not in value("--box"): continue
         if "ops-controller-nightly" in names and "--guardian" in argv:
             return "its nightly guardian run"
         if "vm-image-update" in names and "worker" in argv and set(value("--role")) & {"ops", "dom0"}:
-            return "a kk update " + caller + "-" + value("--role")[0] + " job"
+            return "a kk update " + box + "-" + value("--role")[0] + " job"
     return None
+'''
+# Arguments: the wait bound in seconds, the box of the guardian, then the lock paths.
+# A guarded controller that does guardian work on the box of the caller at the same time
+# would wait for the locks of the caller, so the script refuses instead of waiting.
+SCRIPT = r'''set -eu
+exec python3 -c '
+import fcntl, os, select, sys, time
+seconds, caller, paths = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+''' + GUARDING + r'''
 deadline = time.monotonic() + seconds
 held = []
 for path in paths:
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     while True:
-        work = guarding()
+        work = guarding(caller)
         if work:
             sys.stderr.write("this controller updates " + caller + " now (" + work + "), and " + caller +
                              "-ops guards this box; two controllers cannot update each other at the same time. "
@@ -59,6 +63,35 @@ print("locked", flush=True)
 sys.stdin.read()
 ' "$@"
 '''
+# Argument: the box. Prints the guardian work of this controller on that box, or "none".
+CHECK = r'''set -eu
+exec python3 -c '
+import os, sys
+''' + GUARDING + r'''
+print(guarding(sys.argv[1]) or "none")
+' "$@"
+'''
+
+
+def guardian_work(view, box):
+    """Return the guardian work that the guardian of BOX does on BOX now, or None.
+
+    The owner work of BOX calls it after it took the run lock or the operation lock of its
+    controller. A guardian that works on BOX can hold the locks of the ops VM that it
+    replaces, not the locks of the new ops VM. A guardian that starts later waits for the
+    locks of the caller.
+    """
+    authority = view['controllers']
+    guardian = authority['guardians'].get(box)
+    if box not in view['instance']['controllers'] or guardian in (None, authority['local']):
+        return None
+    process = subprocess.run(['tailscale', 'ssh', 'smith@' + guardian + '-ops', 'sh', '-s', '--', box],
+                             input=CHECK, text=True, capture_output=True, timeout=120)
+    lines = process.stdout.strip().splitlines()
+    if process.returncode or not lines:
+        detail = process.stderr.strip()[-300:] or 'exit status ' + str(process.returncode)
+        raise RuntimeError(guardian + '-ops did not report its guardian work on ' + box + ': ' + detail)
+    return None if lines[-1] == 'none' else guardian + '-ops runs ' + lines[-1]
 
 
 @contextlib.contextmanager

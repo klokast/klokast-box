@@ -653,6 +653,10 @@ class PendingImageJob(unittest.TestCase):
         # The controller checkout is already at upstream main unless a test moves it.
         for name in ('revision','update_checkout'):
             context=patch.object(job.inputs,name,return_value='c'*40);context.start();self.addCleanup(context.stop)
+        # The guardian of the box does not work on it unless a test says so.
+        import guardian_locks
+        for target,name,value in ((guardian_locks,'guardian_work',None),(job.cycle.source,'snapshot',{})):
+            context=patch.object(target,name,return_value=value);context.start();self.addCleanup(context.stop)
 
     def test_worker_restarts_on_source_that_moved_while_it_waited(self):
         import vm_image_update as job
@@ -750,7 +754,7 @@ class PendingImageJob(unittest.TestCase):
             update.assert_called_once_with('update','boxa','b'*24,'air',wait_for_lock=True,before_change=ANY)
             self.assertEqual(json.loads(path.read_text())['state'],'complete')
             self.assertEqual(json.loads(path.read_text())['reason'],'update of boxa-air is complete; tmux workspace not restored: checkpoint missing')
-            self.assertEqual(json.loads(path.read_text())['checks'][-1],'No other update work is ongoing: OK')
+            self.assertEqual(json.loads(path.read_text())['checks'][-2:],['No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK'])
 
     def test_ops_job_holds_the_locks_of_the_guarded_controller_until_it_ends(self):
         import vm_image_update as job
@@ -835,7 +839,7 @@ class PendingImageJob(unittest.TestCase):
             self.assertEqual(sorted(saved['check_times']),sorted(saved['checks']))
             self.assertGreaterEqual(saved['changed_at'],saved['check_times']['No other update work is ongoing: OK'])
             self.assertEqual(json.loads(path.read_text())['checks'],[
-                'Discussions on boxa-air are not active: OK','No other update work is ongoing: OK'])
+                'Discussions on boxa-air are not active: OK','No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK'])
 
     def test_cancel_request_stops_a_waiting_worker_before_the_update(self):
         import vm_image_update as job
@@ -992,7 +996,17 @@ class PendingImageJob(unittest.TestCase):
                 update.assert_called_once_with('update','boxa','b'*24,'dmz',wait_for_lock=True,before_change=ANY)
                 saved=json.loads(path.read_text())
                 self.assertEqual((saved['state'],saved['reason'],saved['checks']),
-                    ('complete','image and configuration unchanged; health checks passed',['No other update work is ongoing: OK']))
+                    ('complete','image and configuration unchanged; health checks passed',['No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK']))
                 update.return_value={'state':'skipped','reason':'declared stopped'}
                 with self.assertRaisesRegex(RuntimeError,'boxa-dmz update is skipped: declared stopped'):job.worker('boxa','b'*24,'dmz')
             self.assertEqual(json.loads(path.read_text())['state'],'failed')
+
+    def test_owner_work_refuses_while_the_guardian_works_on_the_box(self):
+        # A guardian that replaced the ops VM holds no lock of the new ops VM; it can still update the dom0.
+        import vm_image_update as job
+        import guardian_locks
+        with patch.object(guardian_locks,'guardian_work',return_value='boxb-ops runs its nightly guardian run'):
+            with self.assertRaisesRegex(RuntimeError,'boxb-ops runs its nightly guardian run on boxa; request the update again'):
+                job.guardian_idle('boxa')
+        with patch.object(guardian_locks,'guardian_work',side_effect=RuntimeError('boxb-ops did not report')):
+            self.assertEqual(job.guardian_idle('boxa'),'The guardian of boxa did not answer (boxb-ops did not report): WARNING')

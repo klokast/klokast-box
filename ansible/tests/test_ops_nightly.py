@@ -33,6 +33,8 @@ class NightlyFixture(unittest.TestCase):
         for target, name, kwargs in (
             (self.m, 'command', {'return_value': ''}),
             (self.m, 'peer_locks', {'side_effect': lambda box, caller: contextlib.nullcontext()}),
+            (self.m, 'guardian_work', {'return_value': None}),
+            (self.m.platform_source, 'snapshot', {'side_effect': lambda: self.view}),
             (self.m.inputs, 'revision', {'return_value': 'e' * 40}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
@@ -214,6 +216,25 @@ class OwnerTests(NightlyFixture):
         self.assertRegex(saved['error'], 'owner run refused: box boxb belongs to boxb-ops')
         self.mock_service_runs.assert_not_called()
 
+    def test_the_owner_run_makes_no_change_while_its_guardian_works_on_the_box(self):
+        # A guardian that replaced the ops VM holds the locks of the old ops VM only; it can still update the dom0.
+        self.mock_guardian_work.return_value = 'boxb-ops runs its nightly guardian run'
+        code, state = self.scheduled('--services')
+        saved = json.loads((state / 'owner-boxa.json').read_text())
+        self.assertEqual((code, saved['state']), (0, 'skipped'))
+        self.assertIn('boxb-ops runs its nightly guardian run on boxa, so this owner run made no change', saved['reason'])
+        self.mock_guardian_work.assert_called_once_with(self.view, 'boxa')
+        for step in ('service_runs', 'boot_check', 'relay_check', 'health_check', 'log_retention'):
+            getattr(self, 'mock_' + step).assert_not_called()
+
+    def test_an_unreachable_guardian_gives_a_warning_and_the_owner_run_continues(self):
+        self.mock_guardian_work.side_effect = RuntimeError('boxb-ops did not report its guardian work on boxa: timeout')
+        code, state = self.scheduled('--services')
+        saved = json.loads((state / 'owner-boxa.json').read_text())
+        self.assertEqual((code, saved['state']), (0, 'complete'))
+        self.assertIn('boxb-ops did not report its guardian work on boxa', saved['warnings'][0])
+        self.mock_service_runs.assert_called_once()
+
     def test_the_platform_owner_guards_the_dom0_of_a_box_without_a_controller(self):
         import dom0_updates
         self.view = view('boxa', ('boxa',))
@@ -290,6 +311,7 @@ class UpdatePlanTests(NightlyFixture):
     def test_a_failed_or_absent_owner_run_leaves_the_ops_vm_and_the_dom0_unchanged(self):
         for record, cause in (({'state': 'failed', 'plan': PLAN, 'error': 'boxb-dmz failed'}, 'is failed (boxb-dmz failed)'),
                               ({'state': 'interrupted', 'plan': PLAN}, 'is interrupted'),
+                              ({'state': 'skipped', 'plan': PLAN, 'reason': 'boxa-ops runs x'}, 'is skipped (boxa-ops runs x)'),
                               ({'state': 'complete', 'plan': 'e' * 24}, 'did not run in this update plan'),
                               ({'state': 'none'}, 'did not run in this update plan')):
             with self.subTest(cause=cause):

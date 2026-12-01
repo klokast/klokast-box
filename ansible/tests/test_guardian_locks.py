@@ -52,6 +52,7 @@ def script(seconds, caller, *paths):
 
 
 POPEN = subprocess.Popen
+RUN = subprocess.run
 
 
 def local_ssh(argv, **kwargs):
@@ -155,6 +156,48 @@ class Hold(unittest.TestCase):
                                             r'this controller updates boxb now \(a kk update boxb-dom0 job\)'):
                     with guardian_locks.hold('boxa', 'boxb'):
                         self.fail('the guarded controller updates the box of its guardian')
+
+
+def view(local='boxa'):
+    """boxa-ops and boxb-ops guard each other."""
+    return {'instance': {'controllers': ['boxa', 'boxb']},
+            'controllers': {'local': local, 'guardians': {'boxa': 'boxb', 'boxb': 'boxa'}}}
+
+
+def local_run(argv, **kwargs):
+    """Run the remote command of tailscale ssh to the guardian boxb-ops on this machine."""
+    assert argv[:3] == ['tailscale', 'ssh', 'smith@boxb-ops'], argv
+    return RUN(argv[3:], **kwargs)
+
+
+class GuardianWork(unittest.TestCase):
+    """The owner work on a new ops VM asks its guardian, whose locks can be on the old ops VM."""
+    def test_guardian_work_on_the_box_is_reported(self):
+        for argv, work in ((('vm-image-update', 'worker', '--role', 'dom0'), 'a kk update boxa-dom0 job'),
+                           (('ops-controller-nightly', '--guardian'), 'its nightly guardian run')):
+            with self.subTest(work=work), guardian_work('boxa', *argv), \
+                    patch.object(guardian_locks.subprocess, 'run', side_effect=local_run):
+                self.assertEqual(guardian_locks.guardian_work(view(), 'boxa'), 'boxb-ops runs ' + work)
+
+    def test_owner_work_and_other_boxes_are_not_guardian_work(self):
+        with guardian_work('boxa', 'ops-controller-nightly', '--services'), \
+                guardian_work('boxb', 'vm-image-update', 'worker', '--role', 'dom0'), \
+                patch.object(guardian_locks.subprocess, 'run', side_effect=local_run):
+            self.assertIsNone(guardian_locks.guardian_work(view(), 'boxa'))
+
+    def test_a_box_without_a_guardian_or_ops_vm_needs_no_question(self):
+        with patch.object(guardian_locks.subprocess, 'run') as run:
+            one = {'instance': {'controllers': ['boxa']}, 'controllers': {'local': 'boxa', 'guardians': {'boxa': None}}}
+            self.assertIsNone(guardian_locks.guardian_work(one, 'boxa'))
+            self.assertIsNone(guardian_locks.guardian_work(dict(view(), instance={'controllers': ['boxb']}), 'boxa'))
+        run.assert_not_called()
+
+    def test_an_unreachable_guardian_names_its_cause(self):
+        failed = subprocess.CompletedProcess([], 255, '', 'tailscale: connection refused')
+        with patch.object(guardian_locks.subprocess, 'run', return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, 'boxb-ops did not report its guardian work on boxa: '
+                                        'tailscale: connection refused'):
+                guardian_locks.guardian_work(view(), 'boxa')
 
 
 if __name__ == '__main__':
