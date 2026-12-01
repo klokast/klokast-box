@@ -595,7 +595,7 @@ def build_template(kernel_source, initramfs_source):
                 "--repositories-file", repositories,
                 "--keys-dir", keys,
                 "add", "--no-cache",
-                "alpine-base", "ca-certificates", "podman", "python3", "shadow", "su-exec", "tzdata",
+                "alpine-base", "ca-certificates", "podman", "python3", "shadow", "su-exec",
             ],
             timeout=900,
         )

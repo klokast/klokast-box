@@ -75,7 +75,7 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         # The world of an image built before or after a profile change matches the policy.
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
         tolerate = next(t for t in tasks if t.get('name') == 'Tolerate retired packages that the installed image still contains')
-        previous = sorted(set(profile['packages']) | {'e2fsprogs', 'fuse-overlayfs', 'mkinitfs', 'openssh-keygen',
+        previous = sorted(set(profile['packages']) | {'e2fsprogs', 'fuse-overlayfs', 'iptables', 'mkinitfs', 'openssh-keygen',
                           'py3-bcrypt', 'py3-cryptography', 'py3-jinja2', 'py3-yaml', 'python3', 'shadow-subids',
                           'slirp4netns', 'tzdata'})
         for world in (sorted(profile['packages']), previous):

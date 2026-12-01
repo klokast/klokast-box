@@ -132,6 +132,7 @@ ops_repositories:
 ops_controller_retired_image_packages:
   - e2fsprogs
   - fuse-overlayfs
+  - iptables
   - mkinitfs
   - openssh
   - openssh-keygen

@@ -16,8 +16,6 @@
     "e2fsprogs-extra",
     "github-cli",
     "go",
-    "iproute2",
-    "iptables",
     "jq",
     "linux-virt",
     "mosh",
