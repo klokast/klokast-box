@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -633,79 +634,94 @@ def warnings(record):
     return ['Warning: '+str(warning) for warning in result.get('warnings') or []]
 
 
+# Each printed log line has the syslog form TIME HOST SUBJECT: MESSAGE, like the event log
+# of the controllers (kk log). TIME is RFC 3339 UTC.
+def stamp(seconds=None):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(seconds))
+
+
+def local_host():
+    return socket.gethostname().split('.')[0].lower() or 'localhost'
+
+
 def say(text,*,stream=None):
-    print(time.strftime('%H:%M:%S ',time.gmtime())+text,file=stream or sys.stdout,flush=True)
+    """Print a log line that this client writes: TIME HOST kk: TEXT."""
+    print(stamp()+' '+local_host()+' kk: '+text,file=stream or sys.stdout,flush=True)
 
 
-def say_at(at,text):
-    """Print a line with the time that the controller recorded for it."""
-    if type(at) not in (int,float):print('--:--:-- '+text,flush=True);return
-    # A job can continue after midnight; then the time of day is not sufficient.
-    day=time.strftime('%Y-%m-%d ',time.gmtime(at))
-    print(('' if day==time.strftime('%Y-%m-%d ',time.gmtime()) else day)+time.strftime('%H:%M:%S ',time.gmtime(at))+text,flush=True)
+def say_at(at,origin,text):
+    """Print a log line with the time that a controller recorded. ORIGIN is HOST SUBJECT, for example k002-ops k001-dom0."""
+    print((stamp(at) if type(at) in (int,float) else '-')+' '+origin+': '+text,flush=True)
 
 
-def show_checks(record,shown=()):
+def show_checks(record,origin,shown=()):
     """Print the passed checks that were not printed yet."""
     checks=[str(c) for c in record.get('checks') or []]
     times=record.get('check_times') if isinstance(record.get('check_times'),dict) else {}
     for check in checks:
-        if check not in shown:say_at(times.get(check),check)
+        if check not in shown:say_at(times.get(check),origin,check)
     return set(shown)|set(checks)
 
 
-def show_stage(record,text):
+def show_stage(record,origin,text):
     """Print the job stage with the time at which the job entered it."""
     published=record.get('state')=='updating' and record.get('progress')
     at=record.get('progress_at' if published else 'changed_at')
-    for line in [text,*warnings(record)]:say_at(at,line)
+    for line in [text,*warnings(record)]:say_at(at,origin,line)
 
 
-def show_stages(record,shown):
+def show_stages(record,origin,shown):
     """Print the recent job stages that were not printed yet. Return the printed stages and if one is new."""
     stages=[(at,str(text)) for at,text in record.get('stages') or [] if record.get('state')=='updating']
     new=[stage for stage in stages if stage not in shown]
-    for at,text in new:say_at(at,text[:1].upper()+text[1:])
+    for at,text in new:say_at(at,origin,text[:1].upper()+text[1:])
     return shown|set(new),bool(new)
 
 
 def follow(controller,target,operation,record,box,role,want='complete'):
     """Print each job stage until the controller job ends. Return 0 when it ends in the wanted state."""
     argv=[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role',role,'--operation',operation]
-    checks=show_checks(record);last=describe(record,target);shown=entered=time.monotonic();failures=0
+    origin=controller+'-ops '+target
+    checks=show_checks(record,origin);last=describe(record,target);shown=entered=time.monotonic();failures=0
     # A controller older than the stage list publishes only the current stage.
-    stages,new=show_stages(record,set())
-    if not new:show_stage(record,last)
+    stages,new=show_stages(record,origin,set())
+    if not new:show_stage(record,origin,last)
     while record.get('state') in ('waiting','updating'):
         time.sleep(POLL_SECONDS)
         try:record=remote('smith',controller+'-ops',argv,timeout=120);failures=0
         except (RuntimeError,subprocess.SubprocessError) as error:
             failures+=1
-            if failures>=5:raise RuntimeError('lost contact with '+controller+'-ops; the job continues there. Check it: kk status '+target) from error
+            if failures>=5:raise RuntimeError('lost contact with '+controller+'-ops; the job continues there. Follow progress with `kk log -f '+target+'`') from error
             say('status check failed, retrying: '+str(error)[-300:],stream=sys.stderr);continue
-        checks=show_checks(record,checks);text=describe(record,target);stages,new=show_stages(record,stages)
+        checks=show_checks(record,origin,checks);text=describe(record,target);stages,new=show_stages(record,origin,stages)
         if new:last=text;shown=entered=time.monotonic()
-        elif text!=last:show_stage(record,text);last=text;shown=entered=time.monotonic()
+        elif text!=last:show_stage(record,origin,text);last=text;shown=entered=time.monotonic()
         elif time.monotonic()-shown>=REPEAT_SECONDS:
             # A long stage still prints a line, so a stalled terminal is visible.
-            say(text+' (%d min in this stage)'%((time.monotonic()-entered)//60));shown=time.monotonic()
+            say(target+': '+text+' (%d min in this stage)'%((time.monotonic()-entered)//60));shown=time.monotonic()
     return 1 if record.get('state')!=want else 0
+
+
+def stopped_following(target,work):
+    """Tell after Ctrl-C that the job continues, and how to follow it without a new request."""
+    print(flush=True)
+    say('stopped following. The '+target+' '+work+' continues. Follow progress with `kk log -f '+target+'`')
+    return 130
 
 
 def announce(record,target,controller,work):
     """Print one line that names the controller and the selected job, then how to follow and stop it."""
-    operation=str(record.get('operation'));command='kk '+work+' '+target
-    if record.get('request')=='joined':head='already runs the '+target+' '+work
-    elif record.get('request')=='restarted':head='restarting the '+str(record.get('previous') or 'failed')+' '+target+' '+work
-    else:head='starting the '+target+' '+work
-    text=(controller+'-ops '+head+', job '+operation+'. Ctrl-C or a closed terminal does not stop the job. '
-          'Resume following it: '+command+'. Stop the job before it changes '+target+': '+command+' --cancel')
-    if type(record.get('requested_at')) in (int,float):say_at(record['requested_at'],text)
-    else:say(text)
+    operation=str(record.get('operation'))
+    if record.get('request')=='joined':head=work+' job '+operation+' already runs'
+    elif record.get('request')=='restarted':head='restarting the '+str(record.get('previous') or 'failed')+' '+work+' job '+operation
+    else:head='started '+work+' job '+operation
+    text=(head+'. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f '+target+'`. '
+          'Stop the job before it changes '+target+': kk '+work+' '+target+' --cancel')
+    say_at(record.get('requested_at'),controller+'-ops '+target,text)
 
 
 def ended(code,target,work):
-    if code:print('Inspect: kk status '+target+'. Restart the same job: kk '+work+' '+target,flush=True)
+    if code:say('inspect: kk status '+target+'. Restart the same job: kk '+work+' '+target)
     return code
 
 
@@ -729,11 +745,10 @@ def dom0_update(args,box,reboot=False):
                                          *(['--reboot'] if reboot else [])],timeout=120)
     announce(record,target,guardian,work)
     if args.detach:
-        show_checks(record);show_stage(record,describe(record,target))
+        show_checks(record,guardian+'-ops '+target);show_stage(record,guardian+'-ops '+target,describe(record,target))
         return 1 if record.get('state')=='failed' else 0
     try:code=follow(guardian,target,str(record.get('operation')),record,box,'dom0')
-    except KeyboardInterrupt:
-        print('\nStopped following. The '+work+' continues on '+guardian+'-ops. Check it: kk status '+target,flush=True);return 130
+    except KeyboardInterrupt:return stopped_following(target,work)
     return ended(code,target,work)
 
 
@@ -751,30 +766,16 @@ def image_update(args):
     record=remote('smith',runner+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role',role],timeout=120)
     announce(record,args.target,runner,'update')
     if args.detach:
-        show_checks(record);show_stage(record,describe(record,args.target));print('Check progress: kk status '+args.target,flush=True)
+        show_checks(record,runner+'-ops '+args.target);show_stage(record,runner+'-ops '+args.target,describe(record,args.target))
         return 1 if record.get('state')=='failed' else 0
     try:code=follow(runner,args.target,str(record.get('operation')),record,box,role)
-    except KeyboardInterrupt:
-        print('\nStopped following. The job continues. Check it: kk status '+args.target,flush=True);return 130
+    except KeyboardInterrupt:return stopped_following(args.target,'update')
     return ended(code,args.target,'update')
 
 
 NIGHTLY=REMOTE_REPO+'/ansible/bin/ops-controller-nightly'
 # A dom0 update reboots a box and its controller; the display waits this long for an answer.
 PLAN_CONTACT_SECONDS=45*60
-
-
-def chain_order(value):
-    """Return the controller boxes in the order of the guardian runs of an update plan.
-
-    The platform owner guards the first box. Each next box is guarded by the controller that
-    the run before updated; see doc/architecture.md#update-plans.
-    """
-    ring=sorted(value['controllers']);order=[];current=value['platform_owner']
-    while True:
-        following=[b for b in ring if value['guardians'].get(b)==current and b not in order]
-        if not following:return order
-        order.append(following[0]);current=following[0]
 
 
 def plan_records(controllers,plan):
@@ -796,126 +797,83 @@ def plan_finished(driver,runs):
     return not any((r.get('chain') or {}).get('state')=='handed off' and r['chain'].get('next') not in ended for r in runs)
 
 
-def plan_events(value,driver,runs):
-    """Return the (key, text) events of the plan records, in a stable order."""
-    events=[]
-    for step in (driver or {}).get('steps') or []:
-        if step.get('state')=='failed':
-            events.append((('step',step.get('step')),'Plan step failed: '+str(step.get('step'))+': '+str(step.get('error'))))
-    for run in sorted(runs,key=lambda r:(str(r.get('started')),str(r.get('kind')),str(r.get('box')))):
-        kind,box=str(run.get('kind')),str(run.get('box'))
-        controller=(value['guardians'] if kind=='guardian' else value['owners']).get(box) or '?'
-        name=('the guardian run of '+box+' (its ops VM and its dom0)' if kind=='guardian' else
-              'the owner run of '+box+' (its VMs)')
-        events.append(((kind,box,'start'),controller+'-ops started '+name+'.'))
-        for machine in run.get('machines') or []:
-            if not isinstance(machine,dict):continue
-            state=str(machine.get('state'));target=str(machine.get('target'))
-            text=target+': '+('updating' if state=='running' else state)
-            detail=machine.get('error') or machine.get('reason')
-            if detail and state!='running':text+=': '+str(detail)
-            events.append(((kind,box,target,state),text))
-        state=str(run.get('state'))
-        if state!='running':
-            text=name[:1].upper()+name[1:]+' is '+state
-            skipped=[g for g in run.get('guarded') or [] if isinstance(g,dict) and g.get('state')=='skipped']
-            if run.get('error'):text+=': '+str(run['error'])
-            elif skipped:text+=': '+str(skipped[0].get('reason'))
-            events.append(((kind,box,'end',state),text+'.'))
-        chain=run.get('chain') if isinstance(run.get('chain'),dict) else None
-        if chain:
-            if chain.get('state')=='handed off':
-                text=str(chain.get('controller'))+'-ops now replaces '+str(chain.get('next'))+'-ops and updates '+str(chain.get('next'))+'-dom0.'
-            elif chain.get('state')=='complete':text='The guardian runs of the plan are complete.'
-            else:text='The guardian runs stopped: '+str(chain.get('reason') or chain.get('error'))
-            events.append(((kind,box,'chain',chain.get('state')),text))
-    return events
-
-
 def plan_failed(driver,runs):
     chains=[r['chain'].get('state') for r in runs if isinstance(r.get('chain'),dict)]
     return ((driver or {}).get('state')!='complete' or any(r.get('state')!='complete' for r in runs) or
             any(state in ('stopped','failed') for state in chains))
 
 
-def follow_plan(value,plan):
-    """Print each change of the plan records until no part of the plan runs. Return 0 when all parts completed."""
-    controllers=sorted(value['controllers']);shown=set();silent_since={}
-    while True:
-        driver,runs,silent=plan_records(controllers,plan)
-        for box in silent:
-            if box not in silent_since:
-                silent_since[box]=time.monotonic()
-                say(box+'-ops does not answer; a dom0 update can reboot it. Retrying.',stream=sys.stderr)
-            elif time.monotonic()-silent_since[box]>=PLAN_CONTACT_SECONDS:
-                raise RuntimeError('lost contact with '+box+'-ops for %d minutes; the plan continues on the controllers. '
-                                   'Follow it again: kk update --all'%(PLAN_CONTACT_SECONDS//60))
-        for box in [b for b in silent_since if b not in silent]:
-            del silent_since[box];say(box+'-ops answers again.')
-        for key,text in plan_events(value,driver,runs):
-            if key not in shown:shown.add(key);say(text)
-        if not silent and plan_finished(driver,runs):break
-        time.sleep(POLL_SECONDS)
-    if plan_failed(driver,runs):
-        say('The update plan '+plan+' ended, but some parts did not complete; see the lines above. '
-            'Inspect: kk status. Correct the cause, then run kk update --all again.')
-        return 1
-    say('The update plan '+plan+' is complete.')
-    return 0
-
-
 def update_all(args):
-    """Start the update plan on the platform owner, or follow the plan that runs; see doc/architecture.md#update-plans.
+    """Start the update plan on the platform owner, or join the plan that runs; see doc/architecture.md#update-plans.
 
-    The controllers run the plan. This command only starts it and shows its progress.
+    The controllers run the plan. This command starts it, then prints the merged event log of all
+    controllers until no part of the plan runs. kk log -f shows the same lines without a start request.
     """
+    import log_client
     value=authority(args.instance)
     owner=value['platform_owner'];controllers=sorted(value['controllers'])
+    hint='. Ctrl-C or closing the terminal does not stop the task. Follow progress with `kk log -f`'
     latest=remote('smith',owner+'-ops',[NIGHTLY,'--plan-status'],timeout=120)
-    plan=latest.get('plan') if isinstance(latest,dict) else None
+    plan=latest.get('plan') if isinstance(latest,dict) else None;started=None;shown=[]
     if plan:
         driver,runs,silent=plan_records(controllers,plan)
+        # A finished driver can still have a guardian run of the plan on another controller.
         if silent or not plan_finished(driver,runs):
-            say(owner+'-ops already runs the update plan '+plan+'; following it.')
+            started=(driver or {}).get('started');say(owner+'-ops already runs update plan '+plan+hint)
         else:plan=None
     if not plan:
         record=remote('smith',owner+'-ops',[NIGHTLY,'--start-plan'],timeout=180,last_json=True)
-        plan=str(record.get('plan'))
-        say(owner+'-ops '+('already runs' if record.get('request')=='joined' else 'started')+' the update plan '+plan+'.')
-    print('The owner of each box updates its VMs now, on all boxes at the same time: bak, dmz, iot, vpn-egress, '
-          'air, the router last. The services of all boxes can stop at the same time.')
-    order=chain_order(value)
-    if order:
-        print('Then, one box at a time, its guardian replaces its ops VM and updates its dom0: '+
-              ', then '.join(value['guardians'][b]+'-ops updates '+b for b in order)+'.')
-    print('Each update replaces a machine only when its image or its configuration changed. A dom0 update with a new '
-          'image reboots its box. Ctrl-C or a closed terminal does not stop the plan. Follow it again: kk update --all',flush=True)
-    try:return follow_plan(value,plan)
+        plan=str(record.get('plan'));started=record.get('started')
+        if record.get('request')!='joined' and isinstance(record.get('event'),str):
+            print(record['event']+hint,flush=True);shown.append(record['event'])
+        else:say(owner+'-ops '+('already runs' if record.get('request')=='joined' else 'started')+' update plan '+plan+hint)
+    # The events of the plan start when the plan starts; an unknown start shows the recent events.
+    feed=log_client.Feed(args.instance,since=started if isinstance(started,str) and log_client.STAMP.fullmatch(started) else None,
+                         lines=log_client.FOLLOW_SHOWN,seen={owner:shown})
+    try:
+        while True:
+            feed.show()
+            driver,runs,silent=plan_records(controllers,plan)
+            lost=feed.lost(PLAN_CONTACT_SECONDS)
+            if lost:
+                raise RuntimeError('lost contact with '+', '.join(b+'-ops' for b in lost)+' for %d minutes; the update plan '
+                                   'continues on the controllers. Follow progress with `kk log -f`'%(PLAN_CONTACT_SECONDS//60))
+            if not silent and not feed.silent and plan_finished(driver,runs):break
+            time.sleep(POLL_SECONDS)
+        # Each run records its last event before its final record.
+        feed.show()
     except KeyboardInterrupt:
-        print('\nStopped following. The update plan continues on the controllers. Follow it again: kk update --all',flush=True)
+        print(flush=True)
+        say('stopped following. The update plan '+plan+' continues on the controllers. Follow progress with `kk log -f`')
         return 130
+    if plan_failed(driver,runs):
+        say('update plan '+plan+' ended, but some parts did not complete; see the lines above. '
+            'Inspect: kk status. Correct the cause, then run kk update --all again')
+        return 1
+    say('update plan '+plan+' is complete')
+    return 0
 
 
 def cancel_update(instance,target,box,role,command=None):
     """Request the stop of the job of the target, then follow the job until it ends."""
     command=command or 'kk update '+target
     runner=executor(instance,box,role)
-    print('Cancelling the '+target+' job on '+runner+'-ops...',flush=True)
+    say('cancelling the '+target+' job on '+runner+'-ops')
     record=remote('smith',runner+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','cancel','--box',box,'--role',role],timeout=240)
     if not isinstance(record,dict):raise RuntimeError('invalid cancel result')
-    print('Update operation: '+str(record.get('operation')),flush=True)
     if record.get('state') in ('waiting','updating'):
         # The current stage, for example an image build, runs to its end; the
         # job stops at its next check, before it changes the target.
-        say('Cancel accepted. The current stage ends first; then the job stops before it changes '+target+'.')
+        say('cancel of job '+str(record.get('operation'))+' accepted. The current stage ends first; then the job stops before it changes '+target)
         try:code=follow(runner,target,str(record.get('operation')),record,box,role,want='cancelled')
         except KeyboardInterrupt:
-            print('\nStopped following. The cancel request stays; the job stops before it changes '+target+
-                  '. Check it: kk status '+target,flush=True);return 130
+            print(flush=True)
+            say('stopped following. The cancel request stays; the job stops before it changes '+target+
+                '. Follow progress with `kk log -f '+target+'`');return 130
         if code:
-            print('The job did not stop. Inspect: kk status '+target,flush=True);return code
-    else:show_stage(record,describe(record,target))
-    print('Request it again: '+command,flush=True)
+            say('the job did not stop. Inspect: kk status '+target);return code
+    else:show_stage(record,runner+'-ops '+target,describe(record,target))
+    say('request it again: '+command)
     return 0
 
 
@@ -977,7 +935,7 @@ def main(argv=None):
     u.add_argument('target',nargs='?',metavar='BOX-ROLE');g=u.add_mutually_exclusive_group()
     g.add_argument('--detach',action='store_true',help='request the update and return without following progress')
     g.add_argument('--cancel',action='store_true',help='stop the job of BOX-ROLE after its current stage, before it changes the VM; a job that changes the VM continues')
-    g.add_argument('--all',action='store_true',help='start the update plan of all declared machines on the controllers, or follow the plan that runs')
+    g.add_argument('--all',action='store_true',help='start the update plan of all declared machines on the controllers, or join the plan that runs; kk log -f follows it')
     r=sub.add_parser('reboot',help='reboot one dom0 on its accepted boot generation and verify it, like an update; join or restart its unfinished reboot job')
     r.prog='kk reboot'
     r.add_argument('target',metavar='BOX-dom0');g=r.add_mutually_exclusive_group()

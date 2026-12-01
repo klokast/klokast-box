@@ -36,7 +36,7 @@ ansible
 │   └── vm-image-update               # Start or read one bounded VM image update job, or list the latest job of each target (kk update, kk status, air-update)
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
 │   └── boot-history                  # Record or show the boots of the declared machines (kk boots)
-│   └── platform-logs                 # Scan, expire or fetch Platform log files with the retention policy (kk logs)
+│   └── platform-logs                 # Read the event log, or scan, expire or fetch Platform log files (kk log)
 │   └── provision-box                 # Provision one box through dom0, router, and Podman VMs
 │   └── reinstall-box                 # Load ISO, decommission, wait for bootstrap, then provision
 │   └── render-node-inventory         # Render temporary name-agnostic inventory for one box
@@ -155,7 +155,7 @@ handoff exports of the runners.
 Retention does not follow links, does not cross into another file system, and
 keeps a file that changed after the scan. It removes the directories that a
 deletion empties. A log file that no rule owns is `unregistered`: retention
-keeps it and `kk logs` reports it. A file larger than 16 MiB is reported as
+keeps it and `kk log files` reports it. A file larger than 16 MiB is reported as
 `large`.
 
 A Codex session stays when it changed in the last 14 days, when a live writer
@@ -192,7 +192,7 @@ ansible/bin/platform-logs clean --scope platform            # plan only
 ansible/bin/platform-logs clean --scope platform --apply
 ```
 
-Use [`kk logs`](../klokast-dev/README.md#log-files-with-kk-logs) from the MacBook.
+Use [`kk log files`](../klokast-dev/README.md#events-and-log-files-with-kk-log) from the MacBook.
 Run the policy tests on any checkout:
 
 ```sh

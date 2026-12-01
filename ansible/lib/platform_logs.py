@@ -1,4 +1,4 @@
-"""Controller side of kk logs: scan, expire and fetch log files with the checked-in retention policy.
+"""Controller side of kk log files: scan, expire and fetch log files with the checked-in retention policy.
 
 The local scope is this controller's own state. The platform scope is the dom0 and the declared
 VMs, except the controllers, of the boxes that this controller owns; it applies them through
@@ -49,7 +49,7 @@ def platform_machines():
 def outside(machine):
     """Explain why a machine is not in the platform scope of this controller."""
     return (machine + ' is not a declared machine of the boxes that ' + local_machine() +
-            ' owns. The owner of its box keeps its logs: run kk logs there. List them with: kk logs')
+            ' owns. The owner of its box keeps its logs: run kk log files there. List them with: kk log files')
 
 
 def playbook(action, machines, log, path=None):

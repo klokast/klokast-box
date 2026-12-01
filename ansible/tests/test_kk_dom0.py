@@ -48,10 +48,11 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual(calls[0][1][1:], ['status', '--box', 'boxa', '--role', 'dom0'])
         self.assertIn('dom0-preflight', calls[1][1])
         self.assertEqual(calls[2][1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
-        lines = [line[9:] for line in output.splitlines()]
-        self.assertEqual(lines[:2], ['Checking that no agent session is open on boxa-air.', 'All checks passed.'])
-        self.assertIn('boxb-ops starting the boxa-dom0 update, job ' + OPERATION + '. Ctrl-C or a closed terminal does not stop the job. Resume following it: '
-                      'kk update boxa-dom0. Stop the job before it changes boxa-dom0: kk update boxa-dom0 --cancel', lines)
+        lines = output.splitlines()
+        self.assertEqual([line.split(' ', 2)[2] for line in lines[:2]],
+                         ['kk: Checking that no agent session is open on boxa-air.', 'kk: All checks passed.'])
+        self.assertIn('- boxb-ops boxa-dom0: started update job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
+                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update boxa-dom0 --cancel', lines)
         self.assertNotIn('UTC', output)
 
     def test_reboot_uses_the_same_checks_and_requests_a_reboot_job(self):
@@ -71,9 +72,9 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual(code, 0, output.getvalue())
         self.assertIn('dom0-preflight', calls[1][1])
         self.assertEqual(calls[2][1][1:], ['start', '--box', 'boxa', '--role', 'dom0', '--reboot'])
-        lines = [line[9:] for line in output.getvalue().splitlines()]
-        self.assertIn('boxb-ops starting the boxa-dom0 reboot, job ' + OPERATION + '. Ctrl-C or a closed terminal does not stop the job. Resume following it: '
-                      'kk reboot boxa-dom0. Stop the job before it changes boxa-dom0: kk reboot boxa-dom0 --cancel', lines)
+        self.assertIn('- boxb-ops boxa-dom0: started reboot job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
+                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk reboot boxa-dom0 --cancel',
+                      output.getvalue().splitlines())
 
     def test_reboot_refuses_a_vm_target(self):
         error = io.StringIO()
@@ -123,10 +124,10 @@ class ManualDom0(unittest.TestCase):
         self.assertNotIn('dom0-preflight', json.dumps(calls))
         self.assertEqual(calls[1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
         self.assertEqual(calls[2][1:], ['status', '--box', 'boxa', '--role', 'dom0', '--operation', OPERATION])
-        self.assertIn(' boxb-ops restarting the failed boxa-dom0 update, job ' + OPERATION + '. ', output)
-        self.assertIn(' Waiting for boxa-dom0\n', output)
+        self.assertIn(' boxb-ops boxa-dom0: restarting the failed update job ' + OPERATION + '. ', output)
+        self.assertIn('\n1970-01-01T00:00:01Z boxb-ops boxa-dom0: Waiting for boxa-dom0\n', output)
         # The image shows once, after the stage of the job.
-        self.assertIn(' Update of boxa-dom0 is complete; image ' + 'd' * 24 + '\n', output)
+        self.assertIn(' boxb-ops boxa-dom0: Update of boxa-dom0 is complete; image ' + 'd' * 24 + '\n', output)
 
     def test_interrupt_stops_only_the_display(self):
         def remote(user, host, argv, **kwargs):
@@ -135,7 +136,7 @@ class ManualDom0(unittest.TestCase):
         with patch.object(client.time, 'sleep', side_effect=KeyboardInterrupt):
             code, output = self.run_update(self.args(), 'boxa', remote)
         self.assertEqual(code, 130)
-        self.assertIn('Stopped following. The update continues on boxb-ops. Check it: kk status boxa-dom0', output)
+        self.assertIn(' kk: stopped following. The boxa-dom0 update continues. Follow progress with `kk log -f boxa-dom0`\n', output)
 
     def test_activity_after_selection_prevents_reboot(self):
         view = {'instance': {'airunners': []}, 'controllers': {'active': 'boxb'}}
@@ -426,12 +427,12 @@ class Dom0Job(unittest.TestCase):
                                                              'Platform does not declare.']}}
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            client.show_stage(record, client.describe(record, 'boxa-dom0'))
+            client.show_stage(record, 'boxb-ops boxa-dom0', client.describe(record, 'boxa-dom0'))
         lines = output.getvalue().splitlines()
-        self.assertEqual([line.split(' ', 2)[-1] for line in lines],
-                         ['Reboot of boxa-dom0 is complete; image ' + 'b' * 24,
-                          'Warning: The job stopped the VM old on boxa-dom0, which the Platform does not declare.'])
-        for line in lines:self.assertRegex(line, r'^1970-01-01 00:00:01 ')
+        self.assertEqual(lines,
+                         ['1970-01-01T00:00:01Z boxb-ops boxa-dom0: Reboot of boxa-dom0 is complete; image ' + 'b' * 24,
+                          '1970-01-01T00:00:01Z boxb-ops boxa-dom0: Warning: The job stopped the VM old on boxa-dom0, '
+                          'which the Platform does not declare.'])
 
     def test_complete_job_without_an_image_names_no_image(self):
         record = {'state': 'complete', 'reason': 'reboot of boxa-dom0 is complete', 'result': {'state': 'complete'}}

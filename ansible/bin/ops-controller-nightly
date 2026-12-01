@@ -30,6 +30,7 @@ import log_retention as log_retention_policy
 import ops_replacement as replacement
 import ops_replacement_inputs as inputs
 import ops_vpn_proxy
+import platform_events as events
 import platform_resource_runtime as runtime
 import platform_source
 
@@ -137,6 +138,7 @@ class MachineUpdates:
 
     kk status shows the latest entry of each machine. The record is saved at each change, so a
     running or a stopped run shows how far it came; see doc/controller.md#nightly-coordinator.
+    The start, each stage and the result of each update are also events of the machine (kk log).
     """
     def __init__(self, result, save):
         self.entries = result.setdefault('machines', [])
@@ -147,15 +149,22 @@ class MachineUpdates:
         entry = {'target': target, 'started': now(), 'state': 'running'}
         self.entries.append(entry)
         self.save()
+        events.record(target, 'update started')
+        previous = os.environ.get('KLOKAST_EVENT_SUBJECT')
+        os.environ['KLOKAST_EVENT_SUBJECT'] = target
         try:
             yield entry
         except BaseException as error:
             entry.update(state='failed', error=describe(error))
             raise
         finally:
+            if previous is None: os.environ.pop('KLOKAST_EVENT_SUBJECT', None)
+            else: os.environ['KLOKAST_EVENT_SUBJECT'] = previous
             if entry['state'] == 'running':
                 entry['state'] = 'complete'
             entry['finished'] = now()
+            detail = entry.get('error') or entry.get('reason')
+            events.record(target, 'update ' + entry['state'] + (': ' + str(detail) if detail else ''))
             self.save()
 
 
@@ -505,6 +514,14 @@ def guardian_steps(args, result, updates):
         except Exception as error:
             traceback.print_exc()
             result['chain'] = {'state': 'failed', 'error': describe(error) + '. Run kk update --all again'}
+        value = result['chain']
+        if value['state'] == 'handed off':
+            text = value['controller'] + '-ops now replaces ' + value['next'] + '-ops and updates ' + value['next'] + '-dom0'
+        elif value['state'] == 'complete':
+            text = 'the guardian runs are complete'
+        else:
+            text = 'the guardian runs stopped: ' + str(value.get('reason') or value.get('error'))
+        events.record('platform', 'update plan ' + args.plan + ': ' + text)
 
 
 def chain(box, plan, result):
@@ -565,8 +582,11 @@ def start_plan():
             command(['sh', '-s', '--', '--run-plan', plan], stdin=HANDOFF)
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             inputs.save(STATE / 'plan.json', dict(record, state='failed', error='the plan driver did not start: ' + describe(error)))
+            events.record('platform', 'update plan ' + plan + ' did not start: ' + describe(error))
             raise
-    return dict(record, request='new')
+        line = events.record('platform', 'started update plan ' + plan)
+    # The client prints the start line that this controller recorded.
+    return dict(record, request='new', **({'event': line} if line else {}))
 
 
 def run_plan(plan):
@@ -593,6 +613,7 @@ def run_plan(plan):
             entry['state'] = 'complete'
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             entry.update(state='failed', error=describe(error))
+            events.record('platform', 'update plan ' + plan + ': ' + text + ' failed: ' + entry['error'])
         entry['finished'] = now(); save()
     try:
         view = authority()
@@ -621,6 +642,7 @@ def run_plan(plan):
     except BaseException as error:
         traceback.print_exc()
         record.update(state='failed', error=describe(error))
+        events.record('platform', 'update plan ' + plan + ': the plan driver stopped: ' + record['error'])
     record['finished'] = now(); save()
     return record
 
@@ -711,6 +733,7 @@ def main(argv=None):
     if lock is None:
         print('ops-controller-nightly: another nightly run is in progress; this ' + kind + ' run stopped and wrote no record',
               file=sys.stderr, flush=True)
+        events.record(args.box, 'the ' + kind + ' run did not start: another nightly run of this controller is in progress')
         return 75
     signal.signal(signal.SIGTERM, terminated)
     suffix = '-' + kind + '-' + args.box
@@ -721,6 +744,9 @@ def main(argv=None):
               **({'plan': args.plan} if args.plan else {})}
     running = lambda: inputs.save(STATE / record_name(kind, args.box), dict(result, state='running', pid=os.getpid()))
     running()
+    work = ('the ops VM and the dom0' if args.dom0 else 'the ops VM') if args.guardian else 'the VMs'
+    events.record(args.box, 'started the ' + kind + ' run' + (' of update plan ' + args.plan if args.plan else '') +
+                  ', which updates ' + work + '; run log ' + str(log_path))
     updates = MachineUpdates(result, running)
     with log_path.open('x') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         # subprocesses also inherit these descriptors; wait for their actual completion.
@@ -737,6 +763,9 @@ def main(argv=None):
             sys.stdout.flush(); sys.stderr.flush()
             os.dup2(saved_out, 1); os.dup2(saved_err, 2); os.close(saved_out); os.close(saved_err)
     result['finished'] = now()
+    detail = result.get('error') or result.get('reason')
+    # The event precedes the final record, so a client that sees the record ended also finds the event.
+    events.record(args.box, 'the ' + kind + ' run ended: ' + result['state'] + (': ' + str(detail) if detail else ''))
     if isinstance(result.get('window'), dict):
         # A run that ends after its window can overlap the window of the next box.
         result['window']['overran'] = result['finished'] > result['window']['end']

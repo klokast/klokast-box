@@ -14,6 +14,7 @@ import air_maintenance_cycle as cycle
 import air_maintenance
 from vm_service_updates import RUNNER_BUSY
 import ops_replacement_inputs as inputs
+import platform_events as events
 from platform_maintenance import write
 from vm_lifecycle_roles import INFRASTRUCTURE
 
@@ -49,12 +50,23 @@ def status(box,operation=None,role='air'):
 
 
 def save(path,record):
-    """Write the job record with the time of each passed check and of the last stage change."""
+    """Write the job record with the time of each passed check and of the last stage change.
+
+    Each change of the state, the reason or the error, and each new check, is also an event (kk log).
+    """
     now=time.time();old=json.loads(path.read_text()) if path.exists() else {}
-    if 'changed_at' not in record or any(record.get(k)!=old.get(k) for k in ('state','reason','error')):record['changed_at']=now
+    changed=any(record.get(k)!=old.get(k) for k in ('state','reason','error'))
+    if 'changed_at' not in record or changed:record['changed_at']=now
     times=record.get('check_times',{})
     record['check_times']={check:times.get(check,now) for check in record.get('checks',[])}
     write(path,record)
+    subject=record['box']+'-'+record.get('role','air')
+    if changed:
+        detail=record.get('error') if record.get('state')=='failed' else record.get('reason')
+        events.record(subject,'%s job %s: %s%s'%(kind(record.get('reboot')),record['operation'],record.get('state'),
+                                                 ': '+str(detail) if detail else ''))
+    for check in record.get('checks',[]):
+        if check not in (old.get('checks') or []):events.record(subject,str(check))
 
 
 ENDED=('complete','cancelled','failed')
@@ -364,6 +376,8 @@ def worker(box,operation,role='air'):
     signal.alarm(max(60,int(43200-(time.time()-record.get('created_at',time.time())))))
     target=box+'-'+role;record['checks']=[]
     for key in ('progress','progress_at','check_times'):record.pop(key,None)
+    # Each stage that the update code publishes is also an event of the target (kk log).
+    os.environ['KLOKAST_EVENT_SUBJECT']=target
     if role=='dom0':return dom0_worker(box,operation,path,record)
     maintenance=path.parent/('update-'+role+'.json')
     with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:

@@ -143,10 +143,10 @@ class ImageUpdate(unittest.TestCase):
         done=dict(locked,state='complete',reason='update verified',result={'image':'d'*24},checks=idle+['No other update work is ongoing: OK'])
         code,out,calls=self.run_update([],[waiting,dict(waiting),locked,done])
         self.assertEqual(code,0)
-        # The start is one timestamped line that ends with the command to follow the job again.
+        # The start is one log line that ends with the commands to follow and to stop the job.
         start=out.splitlines()[0]
-        self.assertRegex(start,r'^\d\d:\d\d:\d\d k\d+-ops starting the k001-air update, job c{24}\. Ctrl-C or a closed terminal does not stop the job\. '
-                         r'Resume following it: kk update k001-air\. '
+        self.assertRegex(start,r'^- k\d+-ops k001-air: started update job c{24}\. Ctrl-C or closing the terminal does not stop the job\. '
+                         r'Follow progress with `kk log -f k001-air`\. '
                          r'Stop the job before it changes k001-air: kk update k001-air --cancel$')
         self.assertEqual(out.count('active: waiting; busy processes: 2. Let the work on k001-air finish\n'),1)
         self.assertNotIn('attached clients',out)
@@ -163,8 +163,9 @@ class ImageUpdate(unittest.TestCase):
         done=dict(stage,state='complete',reason='update verified',result={'image':'d'*24})
         code,out,_calls=self.run_update([],[stage,later,done])
         self.assertEqual(code,0)
-        self.assertEqual([line[9:] for line in out.splitlines() if line[9:] in ('A','All 3 VMs are online','C')],
-                         ['A','All 3 VMs are online','C'])
+        messages=[line.split(': ',1)[1] for line in out.splitlines()]
+        self.assertEqual([m for m in messages if m in ('A','All 3 VMs are online','C')],['A','All 3 VMs are online','C'])
+        self.assertTrue(out.startswith('- k001-ops k001-air: '),out)
 
     def test_update_shows_the_published_stage(self):
         updating=dict(operation='c'*24,box='k001',state='updating',reason='preparing and verifying the replacement image',
@@ -190,107 +191,131 @@ class ImageUpdate(unittest.TestCase):
         code,out,_calls=self.run_update([],[dict(operation='c'*24,box='k001',state='updating',reason='x',request='restarted',previous='failed'),
             dict(operation='c'*24,box='k001',state='failed',error='AIR became busy')])
         self.assertEqual(code,1);self.assertIn('Failed: AIR became busy',out)
-        self.assertIn(' k001-ops restarting the failed k001-air update, job '+'c'*24+'. ',out)
-        self.assertEqual(out.splitlines()[-1],'Inspect: kk status k001-air. Restart the same job: kk update k001-air')
+        self.assertIn(' k001-ops k001-air: restarting the failed update job '+'c'*24+'. ',out)
+        self.assertTrue(out.splitlines()[-1].endswith(' kk: inspect: kk status k001-air. Restart the same job: kk update k001-air'))
         self.assertNotIn('--resume',out)
 
     def test_detach_and_status_do_not_follow(self):
         record=dict(operation='c'*24,box='k001',state='waiting',reason='checking that no agent runs on k001-air')
         code,out,calls=self.run_update(['--detach'],[record])
-        self.assertEqual((code,len(calls)),(0,1));self.assertIn('Check progress: kk status k001-air',out)
+        self.assertEqual((code,len(calls)),(0,1));self.assertIn('Follow progress with `kk log -f k001-air`',out)
         code,out,calls=self.run_status([self.MACHINE,dict(record)])
         self.assertEqual((code,[c[1] for c in calls]),(0,['show','status']));self.assertIn('Waiting: checking that no agent runs on k001-air',out)
 
 
 PLAN='f'*24
+T='2026-11-30T16:08:%02dZ'
 
 
 class UpdateAll(unittest.TestCase):
-    """kk update --all starts the update plan on the platform owner, k002-ops, and shows the records of the plan."""
+    """kk update --all starts the update plan on the platform owner, k002-ops, and prints the merged event log."""
 
-    def run_all(self,polls,latest=None,start=None):
-        """POLLS is the list of {controller: plan-status reply} answers, one per display poll."""
-        calls=[];polls=list(polls)
+    def run_all(self,polls,events,latest=None,start=None,sleep=None):
+        """POLLS is the list of {controller: plan-status reply}, and EVENTS the list of {controller: event lines},
+        one per display poll. A controller answers with its lines at or after the asked time."""
+        calls=[];state={'poll':0}
         def remote(user,host,argv,**kwargs):
-            calls.append((host,argv[1:]))
+            box=host[:-4];calls.append((host,argv[1:]))
+            index=state['poll']
+            if argv[0].endswith('platform-logs'):
+                lines=events[min(index,len(events)-1)][box]
+                if isinstance(lines,Exception):raise lines
+                since=argv[argv.index('--since')+1] if '--since' in argv else ''
+                return {'now':max([since,*(l[:20] for l in lines)]) or T%0,'lines':[l for l in lines if l[:20]>=since]}
             if argv[1:]==['--plan-status']:return latest or {'plan':None,'driver':None,'runs':[]}
-            if argv[1:]==['--start-plan']:return start or {'plan':PLAN,'state':'running','request':'new'}
+            if argv[1:]==['--start-plan']:
+                return start or {'plan':PLAN,'state':'running','request':'new','started':T%1,
+                                 'event':T%1+' k002-ops platform: started update plan '+PLAN}
             if argv[1:]!=['--plan-status',PLAN]:
                 # An earlier plan has ended.
-                return {'driver':{'state':'complete'},'runs':[]} if host=='k002-ops' else {'runs':[]}
-            reply=polls[0][host[:-4]]
-            if host=='k002-ops' and len(polls)>1:polls.pop(0)
+                return {'driver':{'state':'complete'},'runs':[]} if box=='k002' else {'runs':[]}
+            reply=polls[min(index,len(polls)-1)][box]
+            if box=='k002':state['poll']+=1
             if isinstance(reply,Exception):raise reply
             return reply
         out=io.StringIO()
         with patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'remote',side_effect=remote), \
-                patch.object(client.time,'sleep'),contextlib.redirect_stdout(out),contextlib.redirect_stderr(io.StringIO()):
+                patch.object(client,'declared_controllers',return_value=['k001','k002']), \
+                patch.object(client,'local_host',return_value='macbook'), \
+                patch.object(client.time,'sleep',side_effect=sleep),contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(io.StringIO()):
             code=client.main(['--instance','instance','update','--all'])
         return code,out.getvalue(),calls
 
-    DRIVER={'plan':PLAN,'state':'complete','steps':[]}
+    DRIVER={'plan':PLAN,'state':'complete','steps':[],'started':T%1}
+    START=T%1+' k002-ops platform: started update plan '+PLAN
+    HINT='. Ctrl-C or closing the terminal does not stop the task. Follow progress with `kk log -f`'
+    EARLY={'k001':[T%2+' k001-ops k001: started the owner run of update plan '+PLAN,T%3+' k001-ops k001-dmz: update started'],
+           'k002':[START]}
+    LATE={'k001':EARLY['k001']+[T%9+' k001-ops k001-dmz: update complete',T%30+' k001-ops k002-dom0: update complete'],
+          'k002':[START,T%5+' k002-ops k001-dom0: update started']}
 
     def complete(self):
         return {'k001':{'runs':[
-                    {'kind':'owner','box':'k001','plan':PLAN,'state':'complete','started':'1',
-                     'machines':[{'target':'k001-dmz','state':'complete'},{'target':'k001-air','state':'skipped','reason':'runner busy'}]},
+                    {'kind':'owner','box':'k001','plan':PLAN,'state':'complete','started':'1','machines':[]},
                     {'kind':'guardian','box':'k002','plan':PLAN,'state':'complete','started':'3','machines':[],
                      'chain':{'state':'complete'}}]},
                 'k002':{'driver':self.DRIVER,'runs':[
                     {'kind':'owner','box':'k002','plan':PLAN,'state':'complete','started':'1','machines':[]},
-                    {'kind':'guardian','box':'k001','plan':PLAN,'state':'complete','started':'2',
-                     'machines':[{'target':'k001-ops','state':'complete'},{'target':'k001-dom0','state':'complete'}],
+                    {'kind':'guardian','box':'k001','plan':PLAN,'state':'complete','started':'2','machines':[],
                      'chain':{'state':'handed off','next':'k002','controller':'k001'}}]}}
 
-    def test_the_command_starts_the_plan_on_the_platform_owner_and_shows_it_until_it_ends(self):
-        running={'k001':{'runs':[{'kind':'owner','box':'k001','plan':PLAN,'state':'running','started':'1',
-                                  'machines':[{'target':'k001-dmz','state':'running'}]}]},
-                 'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
-        code,out,calls=self.run_all([running,self.complete()])
-        self.assertEqual(code,0)
+    def running(self):
+        return {'k001':{'runs':[{'kind':'owner','box':'k001','plan':PLAN,'state':'running','started':'1','machines':[]}]},
+                'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
+
+    def test_the_command_starts_the_plan_and_prints_each_event_once_in_time_order(self):
+        code,out,calls=self.run_all([self.running(),self.complete()],[self.EARLY,self.LATE])
+        self.assertEqual(code,0,out)
         self.assertEqual(calls[:2],[('k002-ops',['--plan-status']),('k002-ops',['--start-plan'])])
-        self.assertIn('k002-ops started the update plan '+PLAN+'.',out)
-        self.assertIn('k002-ops updates k001, then k001-ops updates k002.',out)
-        lines=[line.split(' ',1)[1] for line in out.splitlines() if line[:2].isdigit()]
-        for text in ('k001-ops started the owner run of k001 (its VMs).','k001-dmz: updating','k001-dmz: complete',
-                     'k001-air: skipped: runner busy','k002-ops started the guardian run of k001 (its ops VM and its dom0).',
-                     'k001-ops now replaces k002-ops and updates k002-dom0.','The guardian runs of the plan are complete.',
-                     'The update plan '+PLAN+' is complete.'):
-            self.assertEqual(lines.count(text),1,text)
+        lines=out.splitlines()
+        # One line starts the plan; it gives the follow command that never starts a plan.
+        self.assertEqual(lines[0],self.START+self.HINT)
+        events=[line for line in lines[1:] if ' kk: ' not in line]
+        self.assertEqual(events,sorted(set(self.LATE['k001']+self.LATE['k002'])-{self.START},key=lambda l:l[:20]))
+        self.assertRegex(lines[-1],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ macbook kk: update plan '+PLAN+' is complete$')
+        # The events of the plan start when the plan starts.
+        self.assertIn(('k001-ops',['events','--since',T%1]),calls)
 
     def test_a_handed_off_guardian_run_that_did_not_start_yet_keeps_the_display(self):
         waiting=self.complete();waiting['k001']['runs'].pop()
-        code,out,calls=self.run_all([waiting,waiting,self.complete()])
-        self.assertEqual(code,0)
+        code,out,calls=self.run_all([waiting,waiting,self.complete()],[self.EARLY])
+        self.assertEqual(code,0,out)
         self.assertEqual(len([c for c in calls if c[1]==['--plan-status',PLAN]]),6)
 
-    def test_a_running_plan_is_followed_and_not_started_again(self):
-        running={'k001':{'runs':[]},'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
-        code,out,calls=self.run_all([running,self.complete()],latest={'plan':PLAN})
+    def test_a_running_plan_is_joined_and_not_started_again(self):
+        code,out,calls=self.run_all([self.running(),self.complete()],[self.EARLY,self.LATE],latest={'plan':PLAN})
         self.assertNotIn(('k002-ops',['--start-plan']),calls)
-        self.assertIn('k002-ops already runs the update plan '+PLAN+'; following it.',out)
+        lines=out.splitlines()
+        self.assertTrue(lines[0].endswith(' macbook kk: k002-ops already runs update plan '+PLAN+self.HINT),lines[0])
+        # The events of the plan so far follow, from its start.
+        self.assertEqual(lines[1],self.START)
 
     def test_a_finished_plan_does_not_stop_a_new_one(self):
-        code,out,calls=self.run_all([self.complete()],latest={'plan':'e'*24})
+        code,out,calls=self.run_all([self.complete()],[self.LATE],latest={'plan':'e'*24})
         self.assertIn(('k002-ops',['--start-plan']),calls)
 
     def test_a_failed_part_fails_the_command_with_the_cause(self):
         failed=self.complete()
         failed['k001']['runs'][1].update(state='failed',error='k002-ops did not start',chain={'state':'stopped','reason':'x'})
-        code,out,calls=self.run_all([failed])
-        self.assertEqual(code,1)
-        self.assertIn('The guardian run of k002 (its ops VM and its dom0) is failed: k002-ops did not start.',out)
-        self.assertIn('some parts did not complete',out)
+        code,out,calls=self.run_all([failed],[self.LATE])
+        self.assertEqual(code,1,out)
+        self.assertIn(' kk: update plan '+PLAN+' ended, but some parts did not complete; see the lines above.',out)
 
     def test_a_rebooting_controller_does_not_stop_the_display(self):
-        silent=self.complete();silent['k001']=RuntimeError('k001-ops: timeout')
-        code,out,calls=self.run_all([silent,self.complete()])
-        self.assertEqual(code,0)
+        silent=dict(self.EARLY,k001=RuntimeError('k001-ops: timeout'))
+        code,out,calls=self.run_all([self.running(),self.complete()],[silent,self.LATE])
+        self.assertEqual(code,0,out)
+        self.assertIn(' macbook kk: k001-ops does not answer; a dom0 update can reboot it. Retrying.',out)
+        self.assertIn(' macbook kk: k001-ops answers again.',out)
+        # The events of the silent controller show when it answers again.
+        self.assertIn(T%2+' k001-ops k001: started the owner run of update plan '+PLAN,out)
 
-    def test_the_chain_order_goes_backward_around_the_ring_from_the_platform_owner(self):
-        value=authority_fixture.GUARD_MODULE.authority(authority_fixture.instance(('k001','k002','k003'),platform_owner='k001'))
-        self.assertEqual(client.chain_order(value),['k003','k002','k001'])
-        self.assertEqual(client.chain_order(AUTHORITY),['k001','k002'])
+    def test_ctrl_c_stops_only_the_display_and_names_the_follow_command(self):
+        code,out,calls=self.run_all([self.running()],[self.EARLY],sleep=KeyboardInterrupt)
+        self.assertEqual(code,130)
+        self.assertTrue(out.splitlines()[-1].endswith(' macbook kk: stopped following. The update plan '+PLAN+
+                                                      ' continues on the controllers. Follow progress with `kk log -f`'))
 
     def test_all_refuses_a_target_and_the_options_of_one_job(self):
         for argv in (['update','--all','k001-air'],['update','--all','--detach'],['update','--all','--cancel'],['update'],['update','--all','--yes']):

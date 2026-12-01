@@ -840,8 +840,11 @@ gives the last protection against two dom0 operations at the same time.
 `kk update --all` starts one update plan on the platform owner. The plan uses
 the owner runs and the guardian runs of the nightly schedule, and runs them
 now, outside the maintenance windows. The controllers run the plan: the
-MacBook only starts it and shows its records, so a closed MacBook does not
-stop it. Each run of the plan records the plan ID.
+MacBook only starts it and shows the events of the controllers, so a closed
+MacBook does not stop it. Each run of the plan records the plan ID. Each
+controller records the events of the runs that it runs in its own event log;
+the MacBook merges the logs. See
+[`kk log`](../klokast-dev/README.md#events-and-log-files-with-kk-log).
 
 1. The platform owner starts the owner run of each box on the owner of that
    box, detached. The owner runs of all boxes run at the same time, so the
@@ -866,8 +869,8 @@ stop it. Each run of the plan records the plan ID.
 
 The plan adds no authority: each run is an owner run or a guardian run that
 the guard permits on that controller. A Platform with one controller has no
-guardian run. Run `kk update --all` again to follow a plan that runs, or to
-start a new plan after a plan ended.
+guardian run. Follow a plan with `kk log -f`. While a plan runs,
+`kk update --all` joins it; after the plan ended, it starts a new plan.
 
 #### Trust and revocation
 

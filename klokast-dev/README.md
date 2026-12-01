@@ -16,7 +16,8 @@ kk update BOX-ROLE --cancel
 kk update --all
 kk reboot BOX-dom0 [--detach | --cancel]
 kk restart BOX-ROLE
-kk logs [list MACHINE [--expired] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
+kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
+kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
@@ -115,8 +116,8 @@ runs it, so no controller reboots its own box. It reboots the entire box when
 the image changed. The update runs as a controller job: Ctrl-C or a closed terminal stops only the
 display. The job, like a `kk update BOX-ops` job, first waits until the
 nightly run and the update jobs of `BOX-ops` end; the stage names this wait.
-It refuses while `BOX-ops` updates the box of the guardian. Run
-`kk update BOX-dom0` again to follow the job, or to restart it
+It refuses while `BOX-ops` updates the box of the guardian. Follow the job
+with `kk log -f BOX-dom0`. Run `kk update BOX-dom0` again to restart it
 after a failure. See the
 [dom0 update procedure](../doc/dom0-updates.md#activation)
 for session checks and recovery.
@@ -127,8 +128,8 @@ guardian and controller job as `kk update BOX-dom0`. Then it verifies
 the identity and Tailscale, starts the declared VMs that do not run, waits
 until each declared VM is online, and checks the host health. It installs
 nothing.
-Run `kk reboot BOX-dom0` again to follow the job, or to restart it after a
-failure.
+Follow the job with `kk log -f BOX-dom0`. Run `kk reboot BOX-dom0` again to
+restart it after a failure.
 
 Use `kk update BOX-ROLE` to request a safe image update of one VM, for example
 `kk update k001-dmz`. The owner of the box runs the job; for `ops` and `dom0`,
@@ -150,16 +151,19 @@ the job continues its recorded VM transaction. If the deadline of that
 transaction passed before the new VM started, dom0 kept the old generation;
 the restarted job then abandons the transaction, keeps its disks, and makes a
 new attempt. Otherwise the controller starts a new job.
-Each time on the output comes from the controller clock.
-The first line of the command names the controller and the job, and gives the
+Each output line has the [event log form](#events-and-log-files-with-kk-log),
+and its time comes from the controller clock.
+The first line names the controller and the job, and gives the
 commands to follow and to stop the job, for example:
 
 ```text
-12:00:43 k002-ops restarting the failed k001-air update, job 041ccd154114f0e0c2e150bb. Ctrl-C or a closed terminal does not stop the job. Resume following it: kk update k001-air. Stop the job before it changes k001-air: kk update k001-air --cancel
+2026-11-30T12:00:43Z k002-ops k001-air: restarting the failed update job 041ccd154114f0e0c2e150bb. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop the job before it changes k001-air: kk update k001-air --cancel
 ```
 
-Thus `kk update BOX-ROLE` also follows a job again after Ctrl-C, and retries
-a job after a failure or an uncertain SSH delivery without a second job. Use `kk update BOX-ROLE --cancel` to stop a job that you
+`kk update BOX-ROLE` joins a job that runs, and retries
+a job after a failure or an uncertain SSH delivery without a second job.
+To follow a job again after Ctrl-C, use `kk log -f BOX-ROLE`: it never
+requests an update, also when the job ended. Use `kk update BOX-ROLE --cancel` to stop a job that you
 requested by mistake, for example for the wrong machine. The stop is safe but
 not instant: the job ends its current stage, for example the image build and
 its tests, then stops before it changes the VM or the host. The command follows
@@ -171,8 +175,16 @@ See [request authority](../doc/controller.md#vm-image-update-requests).
 
 Use `kk update --all` to update every declared machine. The command starts
 an [update plan](../doc/architecture.md#update-plans) on the platform owner,
-then shows one line for each change of the plan. The controllers run the plan:
-Ctrl-C or a closed terminal stops only the display.
+then prints the events of all controllers until no part of the plan runs, for
+example:
+
+```text
+2026-11-30T16:08:01Z k002-ops platform: started update plan a64bd806e947a604e7bd47c0. Ctrl-C or closing the terminal does not stop the task. Follow progress with `kk log -f`
+2026-11-30T16:08:22Z k001-ops k001: started the owner run of update plan a64bd806e947a604e7bd47c0, which updates the VMs; run log /var/lib/klokast/ops-nightly/20261130T160822.104512Z-owner-k001.log
+2026-11-30T16:08:22Z k001-ops k001-bak: update started
+```
+
+The controllers run the plan: Ctrl-C or a closed terminal stops only the display.
 
 - The owner of each box updates its VMs at the same time as the other owners,
   in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`,
@@ -184,9 +196,10 @@ Ctrl-C or a closed terminal stops only the display.
 Each update replaces a machine only when its image or its configuration
 changed, and a dom0 update with a new image reboots its box. Machines that are
 declared stopped are not updated, and a busy runner and the dom0 of its box are
-skipped. Run `kk update --all` again to follow a plan that runs, or to start a
-new plan after a plan ended. A failed update reports its resume command in the
-plan output and in `kk status`.
+skipped. Follow a plan that runs, or read the events of a plan that ended,
+with `kk log -f` or `kk log`. While a plan runs, `kk update --all` joins it;
+after the plan ended, it starts a new plan. A failed update reports its resume
+command in the events and in `kk status`.
 
 Use `kk status` to list the machines. The controller target check remains
 the authority for each request: it refuses a machine that is declared stopped
@@ -296,9 +309,45 @@ for commands, prerequisites and recovery limits.
 These maintenance commands use the existing [development controller authority](../doc/platform-syscalls.md).
 They do not implement production release admission. Help needs no Instance.
 
-## Log files with `kk logs`
+## Events and log files with `kk log`
 
-`kk logs` shows the log files of all machines: for each machine the number of
+Each controller records one line in its event log for each event of the work
+that it runs: the start of an update plan, the start and the end of each owner
+run and guardian run, and the start, each stage and the result of each machine
+update and of each `kk update` or `kk reboot` job. A controller serves only
+its own event log. `kk log` reads the event logs of all controllers and merges
+them on the MacBook in time order.
+
+Each line has the syslog form `TIME HOST SUBJECT: MESSAGE`. `TIME` is an
+RFC 3339 UTC time. `HOST` is the machine that recorded the line: the controller
+that ran the work, or the MacBook for the lines of `kk` itself (subject `kk`).
+`SUBJECT` is `platform`, a box or a machine. The guardian runs and the
+`BOX-ops` and `BOX-dom0` jobs run on the guardian of the box, so the guardian
+records their events.
+
+```sh
+kk log                      # the last 50 events of all boxes
+kk log k002                 # the last events of k002 and of its machines
+kk log k002-dom0 -n 200     # the last 200 events of one machine
+kk log -f                   # the last 10 events, then each new event until Ctrl-C
+kk log -f k001-air          # follow one machine
+kk log --all                # save all events in one file on the MacBook
+```
+
+Like `tail -f` and `journalctl -f`, `kk log -f` prints the new lines until you
+press Ctrl-C. It reads the controllers every 15 seconds and never starts or
+changes work. When a controller does not answer, for example during the dom0
+update of its box, `kk log -f` says so and retries. `kk log --all` writes
+`klokast-events-<UTC-time>.log` in `~/Downloads/klokast-logs` by default, or in
+`--to DIRECTORY`, and does not replace an existing file. Because the events are
+private Platform state, `--all` runs only on the operator MacBook. Each
+controller keeps its event log in `/var/lib/klokast/ops-nightly/events.log`;
+an ops VM replacement keeps it. When the file reaches 4 MiB, the controller
+renames it to `events.log.1` and starts a new file.
+
+### Log files
+
+`kk log files` shows the log files of all machines: for each machine the number of
 files, the size, the expired files, the unregistered files and the large files.
 Then it shows the largest groups and the operations journal of each
 controller. The controllers apply the
@@ -307,16 +356,16 @@ Each controller reports its own files. The owner of each box reports its dom0
 and its other VMs. The exit status is `1` when an item needs attention.
 
 ```sh
-kk logs                                   # report
-kk logs list k002-ops --expired           # files of one machine
-kk logs clean                             # plan: the files that expire
-kk logs clean --apply                     # delete them now
-kk logs view k001-dom0 /var/log/messages  # read one file in vi -R
-kk logs get k002-ops /var/lib/klokast/ops-nightly/20261116T190000.000000Z.log
+kk log files                             # report
+kk log files k002-ops --expired          # files of one machine
+kk log clean                             # plan: the files that expire
+kk log clean --apply                     # delete them now
+kk log view k001-dom0 /var/log/messages  # read one file in vi -R
+kk log get k002-ops /var/lib/klokast/ops-nightly/20261116T190000.000000Z-owner-k002.log
 ```
 
 `MACHINE` is a name from the report, for example `k001-ops` or `k002-dmz`.
-`PATH` is an exact path from `kk logs list`; the controller refuses any other
+`PATH` is an exact path from `kk log files MACHINE`; the controller refuses any other
 file. `get` writes to `~/Downloads/klokast-logs/MACHINE/` by default and does
 not replace an existing file; use `--to DIRECTORY` to select another directory.
 `view` deletes its temporary copy when `vi` stops. Because file contents are

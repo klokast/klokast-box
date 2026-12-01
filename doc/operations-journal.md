@@ -37,7 +37,7 @@ before use.
 No rule deletes journal entries: the files named
 `<UTC-time>-<text>.md` in `cases/` and `forum/`, for example
 `20261114T103254Z-XXabCdEf.md`. Every other file in the
-journal is deleted after 14 days. `kk logs` audits the journal of each
+journal is deleted after 14 days. `kk log files` audits the journal of each
 controller.
 
 Write each entry as a new file. Use an owner-only temporary file in the final

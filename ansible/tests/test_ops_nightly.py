@@ -708,4 +708,53 @@ class MaintenanceWindowTests(NightlyFixture):
                 self.assertEqual((code, saved['window']['overran']), (0, overran))
 
 
+
+class NightlyEventTests(NightlyFixture):
+    """Each run records its start, its end and each machine update in the event log of this controller (kk log)."""
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        self.events = Path(directory.name) / 'events.log'
+        mock = patch.object(self.m.events, 'PATH', self.events); mock.start(); self.addCleanup(mock.stop)
+
+    def messages(self):
+        return [line.split(' ', 2)[2] for line in self.events.read_text().splitlines()]
+
+    def test_each_machine_update_records_its_start_and_its_result(self):
+        import dom0_updates
+        import os
+        result = {}
+        updates = self.m.MachineUpdates(result, lambda: None)
+        subjects = []
+        def execute(box, **kw):
+            if kw.get('status'): return {}
+            subjects.append(os.environ.get('KLOKAST_EVENT_SUBJECT'))
+            return {'state': 'skipped', 'reason': 'not qualified'}
+        with patch.dict(os.environ, {}), patch.object(dom0_updates, 'execute', side_effect=execute):
+            os.environ.pop('KLOKAST_EVENT_SUBJECT', None)
+            self.m.guardian_run('boxb', True, False, updates)
+            self.assertNotIn('KLOKAST_EVENT_SUBJECT', os.environ)
+        # The stages that the update publishes are events of the machine that it updates.
+        self.assertEqual(subjects, ['boxb-dom0'])
+        self.assertEqual(self.messages(), ['boxb-ops: update started', 'boxb-ops: update complete',
+                                           'boxb-dom0: update started', 'boxb-dom0: update skipped: not qualified'])
+
+    def test_a_run_records_its_start_with_its_log_and_its_end(self):
+        code, state = self.scheduled('--guardian')
+        messages = self.messages()
+        self.assertEqual(code, 0, messages)
+        self.assertRegex(messages[0], r'^boxb: started the guardian run, which updates the ops VM; run log ' +
+                         str(state) + r'/[0-9T.]+Z-guardian-boxb\.log$')
+        self.assertEqual(messages[-1], 'boxb: the guardian run ended: complete')
+
+    def test_a_new_plan_returns_the_line_that_it_recorded(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \
+                patch.object(self.m.platform_source, 'require_platform'):
+            first = self.m.start_plan()
+            joined = self.m.start_plan()
+        self.assertEqual(self.events.read_text(), first['event'] + '\n')
+        self.assertTrue(first['event'].endswith(' platform: started update plan ' + first['plan']))
+        self.assertNotIn('event', joined)
+
+
 if __name__ == '__main__': unittest.main()

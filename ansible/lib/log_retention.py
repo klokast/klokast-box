@@ -53,7 +53,8 @@ POLICY = (
     Rule(('ops',), '/var/lib/klokast/updates/discovery/dom0-builds', 'runs', LOG, 'dom0 image builds'),
     Rule(('ops',), '/var/lib/klokast/updates/discovery/dom0-operations', 'runs', LOG, 'dom0 update operations'),
     Rule(('ops',), '/var/lib/klokast/updates/recovery', 'audit', LOG, 'update recovery records'),
-    Rule(('ops',), '/var/lib/klokast/ops-nightly', 'audit', LOG, 'nightly runs; the coordinator keeps the last 10 of each run kind and box'),
+    Rule(('ops',), '/var/lib/klokast/ops-nightly', 'audit', LOG, 'nightly runs and the event log; the coordinator keeps the last 10 runs of each run kind and box, '
+         'and the event log keeps at most two files of 4 MiB'),
     Rule(('ops',), JOURNAL, 'age', ANY, 'files in the journal that are not entries'),
     Rule(('ops',), JOURNAL, 'audit', ENTRY, 'journal entries; no rule deletes them'),
     Rule(('ops',), SMITH, 'age', LOG, 'loose controller logs'),
@@ -332,7 +333,7 @@ def clean(machine, apply=False, prefix='', now=None):
 def check(machine, path, prefix=''):
     """Return the scanned record of one file that may leave the machine."""
     if not path.startswith('/') or os.path.normpath(path) != path or os.path.realpath(path) != path:
-        raise ValueError('use the exact absolute path that kk logs list shows')
+        raise ValueError('use the exact absolute path that kk log files MACHINE shows')
     _, _, rows, _ = scan(machine, prefix)
     match = [r for r in rows if r['path'] == path]
     if not match: raise ValueError('not a log file that the retention policy lists: ' + path)

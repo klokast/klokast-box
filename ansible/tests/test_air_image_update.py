@@ -145,19 +145,19 @@ class MacCommands(unittest.TestCase):
     def test_repeated_request_names_the_job_that_the_controller_selected(self):
         import argparse,contextlib,io
         args=argparse.Namespace(instance='/fixture',target='boxa-air',detach=True);at=time.time()-7
-        for answer,line in (({'request':'restarted','previous':'failed'},'boxb-ops restarting the failed boxa-air update, job '+'b'*24),
-                            ({'request':'restarted','previous':'interrupted'},'boxb-ops restarting the interrupted boxa-air update, job '+'b'*24),
-                            ({'request':'joined'},'boxb-ops already runs the boxa-air update, job '+'b'*24),
-                            ({'request':'new'},'boxb-ops starting the boxa-air update, job '+'b'*24)):
+        for answer,line in (({'request':'restarted','previous':'failed'},'restarting the failed update job '+'b'*24),
+                            ({'request':'restarted','previous':'interrupted'},'restarting the interrupted update job '+'b'*24),
+                            ({'request':'joined'},'update job '+'b'*24+' already runs'),
+                            ({'request':'new'},'started update job '+'b'*24)):
             with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
                     patch.object(self.client,'remote',return_value=dict(answer,state='waiting',operation='b'*24,requested_at=at)) as remote, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.client.image_update(args)
             self.assertEqual(remote.call_args.args[0:2],('smith','boxb-ops'));self.assertNotIn('--operation',remote.call_args.args[2])
             # The controller clock times the request, like each stage that follows it.
-            self.assertTrue(output.getvalue().startswith(time.strftime('%H:%M:%S ',time.gmtime(at))))
-            first=output.getvalue().splitlines()[0][9:]
-            self.assertEqual(first,line+'. Ctrl-C or a closed terminal does not stop the job. Resume following it: kk update boxa-air. '
+            first=output.getvalue().splitlines()[0]
+            self.assertEqual(first,time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(at))+' boxb-ops boxa-air: '+line+
+                             '. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f boxa-air`. '
                              'Stop the job before it changes boxa-air: kk update boxa-air --cancel')
     def test_cancel_requests_the_waiting_job_and_excludes_resume(self):
         import contextlib,io
@@ -184,10 +184,10 @@ class MacCommands(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.client.main(['--instance','/fixture','update','boxa-dmz','--cancel']),0)
         self.assertEqual(remote.call_args_list[0].args[2][1:],['cancel','--box','boxa','--role','dmz'])
-        self.assertIn('Cancel accepted. The current stage ends first; then the job stops before it changes boxa-dmz.',output.getvalue())
+        self.assertIn(' kk: cancel of job '+'b'*24+' accepted. The current stage ends first; then the job stops before it changes boxa-dmz\n',output.getvalue())
         self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-dmz',output.getvalue())
         self.assertIn('Cancelled: cancelled on request before the update changed the VM',output.getvalue())
-        self.assertIn('Request it again: kk update boxa-dmz',output.getvalue())
+        self.assertIn(' kk: request it again: kk update boxa-dmz\n',output.getvalue())
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
                         'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxc':{}},

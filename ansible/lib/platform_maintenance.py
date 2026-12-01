@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import time
+import platform_events as events
 import platform_source as source
 
 LOCK = Path('/var/lib/klokast/updates/operation.lock')
@@ -35,7 +36,10 @@ def progress(text):
     """Publish the current stage when the calling job names a file in KLOKAST_PROGRESS.
 
     The file also keeps the recent stages, so a client that polls sees the short ones too.
+    When the calling job names its machine in KLOKAST_EVENT_SUBJECT, the stage is also an event (kk log).
     """
+    subject = os.environ.get('KLOKAST_EVENT_SUBJECT')
+    if subject: events.record(subject, text)
     path = os.environ.get('KLOKAST_PROGRESS')
     if not path: return
     print('progress: ' + text, file=sys.stderr, flush=True)
