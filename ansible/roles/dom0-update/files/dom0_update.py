@@ -194,7 +194,7 @@ def same_image(accepted, bundle):
     """True when a bundle boots the same packages, kernel, Tailscale and arguments."""
     return (accepted['packages'] == bundle['packages'] and
             accepted['kernel_release'] == bundle['kernel_release'] and
-            accepted.get('tailscale') == bundle.get('tailscale') and
+            accepted['tailscale'] == bundle['tailscale'] and
             linux_args(accepted) == linux_args(bundle))
 
 
@@ -356,11 +356,7 @@ def prepare(args):
                 if sha(Path(accepted['generation']) / name) != record['sha256']:
                     raise RuntimeError('accepted dom0 bundle bytes changed; explicit recovery is required')
             return {'state': 'unchanged', 'box': args.box}
-    old_world = set(Path('/etc/apk/world').read_text().splitlines())
-    # Older bundles name Alpine Tailscale, and alpine-conf and python3, which
-    # alpine-base and xen pull in. Selection writes the bundle world.
-    transition = {'tailscale', 'tailscale-openrc', 'nftables', 'alpine-conf', 'python3'}
-    if old_world - transition != set(bundle['world']) - transition:
+    if set(Path('/etc/apk/world').read_text().splitlines()) != set(bundle['world']):
         raise RuntimeError('dom0 runtime package world differs from the image policy')
     for path in Path('/mnt/dom0_data/klokast-vm-updates').rglob('journal.json'):
         if read(path).get('stage') not in ('accepted', 'complete', 'adopted', 'recovered', 'failed'):
@@ -547,12 +543,6 @@ def install_tailscale(generation, bundle, root=Path('/')):
 
 
 def verify_tailscale(bundle):
-    if 'tailscale' not in bundle:
-        # An image built before upstream Tailscale has the Alpine package,
-        # which the package closure check verifies.
-        if 'tailscale' not in bundle['packages']:
-            raise RuntimeError('the dom0 bundle records no Tailscale release')
-        return
     record = bundle['tailscale']
     for relative, field in (('usr/bin/tailscale', 'tailscale_sha256'),
                             ('usr/sbin/tailscaled', 'tailscaled_sha256'),

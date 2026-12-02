@@ -53,10 +53,8 @@ Legacy dom0 convergence verifies the upstream archive on the controller before
 it removes the Alpine package and installs the upstream binaries. The temporary
 first SSD bootstrap can use Alpine Tailscale until this convergence. Upstream
 self-update stays disabled; the controller owns version selection.
-Until its next dom0 update, a dom0 booted from a bundle without upstream
-Tailscale keeps the previous world with Alpine `tailscale` and
-`tailscale-openrc` instead of `nftables`. Dom0 health and update preparation
-accept only this difference, so the update can replace it. Dom0 uses the
+Dom0 health and update preparation require the APK world to equal the
+declared `dom0_world_packages` exactly. Dom0 uses the
 packaged `udhcpc.conf`, so `udhcpc` writes the WAN DHCP resolvers to
 `/etc/resolv.conf`; Tailscale DNS stays off.
 

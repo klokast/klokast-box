@@ -34,34 +34,22 @@ def health_script():
 
 
 class Dom0HealthWorldTest(unittest.TestCase):
-    def test_pre_upstream_tailscale_bundle_keeps_only_the_previous_world(self):
+    def test_the_apk_world_must_equal_the_declared_world(self):
         script = health_script()
         ast.parse(script)
-        self.assertIn("upstream_tailscale_bundle = (generation / 'tailscale').is_dir()", script)
-        self.assertIn('expected_world - {"nftables"} | {"tailscale", "tailscale-openrc"}', script)
-        self.assertIn('expected_world = set(dom0_world_packages)\n', script)
-        self.assertNotIn('openresolv_bundle', script)
-        self.assertIn('expect(apk_world == sorted(expected_world)', script)
-
-    def test_a_previous_bundle_world_with_implied_packages_only_warns(self):
-        script = health_script()
-        start = script.index('\nexpected_world = set(dom0_world_packages)\n') + 1
-        block = script[start:script.index('\n', script.index('expect(apk_world == sorted(expected_world)', start))]
+        line = 'expect(apk_world == sorted(dom0_world_packages), f"APK world drift: {apk_world}")'
+        self.assertIn(line, script)
+        for name in ('upstream_tailscale_bundle', 'implied_world', 'expected_world', 'openresolv_bundle'):
+            self.assertNotIn(name, script)
         world = yaml.safe_load((REPO_ROOT / "ansible/inventory-policy/group_vars/dom0.yml").read_text())["dom0_world_packages"]
-        self.assertFalse({"alpine-conf", "python3"} & set(world))
         def check(apk_world):
-            failures, warnings = [], []
-            scope = {"dom0_world_packages": world, "apk_world": sorted(apk_world), "warnings": warnings,
-                     "upstream_tailscale_bundle": True,
-                     "expect": lambda condition, message: condition or failures.append(message)}
-            exec(block, scope)
-            return failures, warnings
-        self.assertEqual(check(world), ([], []))
-        failures, warnings = check(world + ["alpine-conf", "python3"])
-        self.assertEqual(failures, [])
-        self.assertIn("still names alpine-conf, python3", warnings[0])
-        failures, warnings = check(world + ["curl"])
-        self.assertTrue(failures[0].startswith("APK world drift"))
+            failures = []
+            exec(line, {"dom0_world_packages": world, "apk_world": sorted(apk_world),
+                        "expect": lambda condition, message: condition or failures.append(message)})
+            return failures
+        self.assertEqual(check(world), [])
+        for extra in (["alpine-conf", "python3"], ["tailscale", "tailscale-openrc"], ["curl"]):
+            self.assertTrue(check(world + extra)[0].startswith("APK world drift"), extra)
 
 
 class Dom0HealthTaskTest(unittest.TestCase):

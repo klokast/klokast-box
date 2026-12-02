@@ -108,13 +108,6 @@ class Dom0Updates(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         self.native.verify_tailscale({'tailscale': record})
 
-    def test_bundle_from_before_upstream_tailscale_relies_on_the_alpine_package(self):
-        with patch.object(self.native, 'sha') as sha, patch.object(self.native, 'run') as run:
-            self.native.verify_tailscale({'packages': {'tailscale': '1.98.10-r1'}})
-            with self.assertRaisesRegex(RuntimeError, 'records no Tailscale release'):
-                self.native.verify_tailscale({'packages': {}})
-        sha.assert_not_called(); run.assert_not_called()
-
     def test_dom0_profile_requires_upstream_resolver_and_excludes_alpine_tailscale(self):
         import vm_template_inputs
         profile = dom0_images.profile(ROOT)
@@ -599,12 +592,11 @@ class Dom0Updates(unittest.TestCase):
         self.assertIn("linux_args(bundle)", prepare)
         self.assertIn("if same_image(accepted['bundle'], bundle):", prepare)
 
-    def test_preparation_accepts_only_the_tailscale_and_implied_package_transition(self):
-        # Older bundles also name alpine-conf and python3; alpine-base and xen pull them in.
+    def test_preparation_requires_the_exact_bundle_world(self):
         source = (ROOT / 'ansible/roles/dom0-update/files/dom0_update.py').read_text()
-        line = next(l for l in source.splitlines() if l.strip().startswith('transition = '))
-        self.assertEqual(eval(line.split('=', 1)[1]),
-                         {'tailscale', 'tailscale-openrc', 'nftables', 'alpine-conf', 'python3'})
+        prepare = source[source.index('def prepare('):source.index('def select(')]
+        self.assertIn("if set(Path('/etc/apk/world').read_text().splitlines()) != set(bundle['world']):", prepare)
+        self.assertNotIn('transition', prepare)
         self.assertNotIn('LEGACY_LINUX_ARGS', source)
 
     def test_abort_restore_replaces_a_running_binary_by_rename(self):
