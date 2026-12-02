@@ -336,6 +336,7 @@ def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):
                 continue
             with runtime.vm_update_installation_lock(), updating(updates, box + '-' + role) as entry:
                 results.append(outcome(entry, service_run(box, role, dry_run, builds)))
+        if builds: events.record(box, 'removal of the unused images started')
         for profile, image in builds.items():
             with runtime.vm_update_installation_lock():
                 services.authority(box, next(role for role in selected if services.profile(role) == profile))
@@ -403,6 +404,7 @@ def relay_check(box):
     results = []
     for box in [box] if box in platform_source.owned_boxes(view) else []:
         if not view['instance']['boxes'][box].get('vpn-egress'): continue
+        events.record(box + '-vpn-egress', 'relay check started')
         try:
             command([REPO / 'ansible/bin/platform-vpn-egress', 'check', '--box', box], timeout=900)
             results.append({'box': box, 'state': 'complete'})
@@ -499,6 +501,7 @@ def owner_steps(args, result, updates):
         result['health'] = {'state': 'failed', 'error': describe(error)}
     # Each controller expires its own logs and those of the machines of its boxes, also
     # after a failed update. A signal or an exit skips this step.
+    events.record(args.box, 'log retention started')
     try:
         result['logs'] = log_retention()
     except Exception as error:

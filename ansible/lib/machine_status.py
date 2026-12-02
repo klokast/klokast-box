@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from health_checks import STATES as HEALTH_STATES
+import platform_events as events
 import platform_source
 import vm_service_runtime
 from vm_lifecycle_roles import PROFILES
@@ -499,12 +500,14 @@ def nightly(boxes):
     """Run the health check of each machine that has one on BOXES that this controller owns.
 
     The nightly owner run of a box calls it after the updates of that box. The machines are checked one at a time, so their probes
-    never overlap. A check that finds an appliance unusable stops it, as kk status does.
+    never overlap. A check that finds an appliance unusable stops it, as kk status does. Each check records
+    its start in the event log, so kk log -f shows the work after the last update.
     """
     view = platform_source.snapshot()
     owned = set(boxes) & set(platform_source.owned_boxes(view))
     results = []
     for target in [t for t in health_targets(view['instance'], resource_plan()) if box_of(t) in owned]:
+        events.record(target, 'health check started')
         try: results.append(health_summary(report(target)))
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             results.append({'target': target, 'state': 'unknown', 'failed': [], 'warnings': [], 'error': str(error)[-300:]})

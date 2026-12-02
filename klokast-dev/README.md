@@ -323,8 +323,10 @@ They do not implement production release admission. Help needs no Instance.
 
 Each controller records one line in its event log for each event of the work
 that it runs: the start of an update plan, the start and the end of each owner
-run and guardian run, and the start, each stage and the result of each machine
-update and of each `kk update` or `kk reboot` job. A controller serves only
+run and guardian run, the start, each stage and the result of each machine
+update and of each `kk update` or `kk reboot` job, and the start of each step
+that an owner run does after its updates: the removal of the unused images,
+each relay check and health check, and the log retention. A controller serves only
 its own event log. `kk log` reads the event logs of all controllers and merges
 them on the MacBook in time order.
 
@@ -347,7 +349,11 @@ kk log --all                # save all events in one file on the MacBook
 Like `tail -f` and `journalctl -f`, `kk log -f` prints the new lines until you
 press Ctrl-C. It reads the controllers every 15 seconds and never starts or
 changes work. When a controller does not answer, for example during the dom0
-update of its box, `kk log -f` says so and retries. `kk log --all` writes
+update of its box, `kk log -f` says so and retries. When no new event comes for
+5 minutes, it prints a line that names the controllers that answer, for example
+`2026-12-02T15:34:45Z macbook kk: no new event for 5 min; k001-ops, k002-ops answer. Waiting.`
+An error ends `kk log -f` with a `kk log:` message, so a quiet terminal without
+such a message is still reading. `kk log --all` writes
 `klokast-events-<UTC-time>.log` in `~/Downloads/klokast-logs` by default, or in
 `--to DIRECTORY`, and does not replace an existing file. Because the events are
 private Platform state, `--all` runs only on the operator MacBook. Each

@@ -184,12 +184,17 @@ class Nightly(unittest.TestCase):
             order.append(target)
             if target=='k001-vpn-egress':raise RuntimeError('no answer')
             return rows[target]
-        with patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')), \
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(machine_status.events,'PATH',Path(directory)/'events.log'), \
+                patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')), \
                 patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k001',('k001',))), \
                 patch.object(machine_status,'resource_plan',return_value={}), \
                 patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
                 patch.object(machine_status,'report',side_effect=report):
             value=machine_status.nightly(['k001','k002'])
+            # Each check records its start, so kk log -f shows the work after the last update.
+            events=[line.split(' ',2)[2] for line in (Path(directory)/'events.log').read_text().splitlines()]
+        self.assertEqual(events,['k001-air: health check started','k001-vpn-egress: health check started','k002-print: health check started'])
         self.assertEqual(order,['k001-air','k001-vpn-egress','k002-print'])
         air,vpn,printer=value['machines']
         self.assertEqual((air['failed'],air['warnings']),(['Workspace: tmux is missing'],['Disk /: 91% used']))

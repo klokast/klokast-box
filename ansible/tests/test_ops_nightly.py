@@ -628,9 +628,12 @@ class NightlyRelayCheckTests(unittest.TestCase):
             calls.append([str(v) for v in argv])
             if argv[-1] == 'boxc': raise RuntimeError('nightly command failed')
             return ''
-        with patch.object(self.m.platform_source, 'snapshot', return_value=snapshot), \
+        with tempfile.TemporaryDirectory() as directory, patch.object(self.m.events, 'PATH', Path(directory) / 'events.log'), \
+                patch.object(self.m.platform_source, 'snapshot', return_value=snapshot), \
                 patch.object(self.m, 'command', side_effect=command):
             results = {box: self.m.relay_check(box)['gateways'] for box in ('boxa', 'boxb', 'boxc')}
+            events = [line.split(' ', 2)[2] for line in (Path(directory) / 'events.log').read_text().splitlines()]
+        self.assertEqual(events, ['boxa-vpn-egress: relay check started', 'boxc-vpn-egress: relay check started'])
         # boxb belongs to boxb-ops, which checks its own gateway.
         self.assertEqual([c[1:] for c in calls], [['check', '--box', 'boxa'], ['check', '--box', 'boxc']])
         self.assertTrue(all(c[0].endswith('ansible/bin/platform-vpn-egress') for c in calls))
@@ -752,6 +755,13 @@ class NightlyEventTests(NightlyFixture):
         self.assertRegex(messages[0], r'^boxb: started the guardian run, which updates the ops VM; run log ' +
                          str(state) + r'/[0-9T.]+Z-guardian-boxb\.log$')
         self.assertEqual(messages[-1], 'boxb: the guardian run ended: complete')
+
+    def test_the_owner_run_records_the_steps_after_the_updates(self):
+        # The relay and health checks record the start of each machine check; see their own tests.
+        code, state = self.scheduled()
+        messages = self.messages()
+        self.assertEqual(code, 0, messages)
+        self.assertEqual(messages[-2:], ['boxa: log retention started', 'boxa: the owner run ended: complete'])
 
     def test_a_new_plan_returns_the_line_that_it_recorded(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)), \

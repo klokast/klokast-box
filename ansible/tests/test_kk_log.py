@@ -185,6 +185,24 @@ class KkLogEventTests(unittest.TestCase):
         # The next reads ask each controller from the time at which its previous read started.
         self.assertEqual([argv for _, argv in self.calls[2:]], [['events', '--since', T % 4], ['events', '--since', T % 5]])
 
+    def test_follow_tells_after_a_quiet_time_that_it_still_reads_the_controllers(self):
+        clock = [1000.0]
+        polls = []
+        def sleep(seconds):
+            polls.append(seconds); clock[0] += seconds
+            if len(polls) == 21: self.events['boxb'].append(T % 6 + ' boxb-ops boxb-dmz: update complete')
+            if len(polls) == 22: self.events['boxb'] = RuntimeError('boxb-ops: timeout')
+            if len(polls) == 45: raise KeyboardInterrupt
+        with patch.object(logs.time, 'sleep', side_effect=sleep), patch.object(logs.time, 'monotonic', side_effect=lambda: clock[0]):
+            code, text, error = self.run_kk('-f', '-n', '2')
+        self.assertEqual(code, 130)
+        quiet = [line.split(' kk: ', 1)[1] for line in text.splitlines() if ' macbook kk: ' in line]
+        # One line after each 5 minutes without an event; a new event starts the count again, and the line
+        # names only the controllers that answer.
+        self.assertEqual(quiet, ['no new event for 5 min; boxa-ops, boxb-ops answer. Waiting.',
+                                 'boxb-ops does not answer; a dom0 update can reboot it. Retrying. Cause: boxb-ops: timeout',
+                                 'no new event for 5 min; boxa-ops answers. Waiting.'])
+
     def test_all_saves_the_merged_events_in_a_new_file_on_the_macbook(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(logs.platform, 'system', return_value='Darwin'):
             code, text, error = self.run_kk('--all', '--to', directory)

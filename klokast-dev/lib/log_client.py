@@ -37,6 +37,8 @@ FETCH_SECONDS = 600
 EVENT_SECONDS = 120
 SHOWN = 50
 FOLLOW_SHOWN = 10
+# After this time without a new event, kk prints a line, so a quiet terminal does not look stalled.
+QUIET_SECONDS = 300
 STAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 NAME = r'[a-z][a-z0-9-]{0,62}'
 # A line that does not have this form, or that has a control character, is not printed.
@@ -243,7 +245,8 @@ class Feed:
     """Read the new events of each controller since the previous read (kk log -f, kk update --all).
 
     Each read asks a controller for the lines from the time at which its previous read started,
-    and drops the lines of that second that were printed already.
+    and drops the lines of that second that were printed already. When no new event comes for
+    QUIET_SECONDS, kk prints a line that names the controllers that answer.
     """
     def __init__(self, instance, target=None, since=None, lines=None, seen=None):
         self.boxes = client.declared_controllers(instance)
@@ -253,6 +256,7 @@ class Feed:
         self.seen = {box: set((seen or {}).get(box, ())) for box in self.boxes}
         self.silent = {}
         self.first = True
+        self.event = self.shown = time.monotonic()
 
     def poll(self):
         """Return the new lines of all controllers in time order. Tell when a controller stops or starts to answer."""
@@ -279,7 +283,16 @@ class Feed:
         return found
 
     def show(self):
-        for line in self.poll(): print(line, flush=True)
+        found = self.poll()
+        for line in found: print(line, flush=True)
+        now = time.monotonic()
+        if found: self.event = self.shown = now
+        answering = [box + '-ops' for box in self.boxes if box not in self.silent]
+        # A controller that does not answer has its own line.
+        if answering and now - self.shown >= QUIET_SECONDS:
+            client.say('no new event for %d min; %s answer%s. Waiting.' % (
+                (now - self.event) // 60, ', '.join(answering), 's' if len(answering) == 1 else ''))
+            self.shown = now
 
     def lost(self, seconds):
         """Return the controllers that did not answer for SECONDS."""
