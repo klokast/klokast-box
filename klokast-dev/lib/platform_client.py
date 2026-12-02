@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import time
+import unicodedata
 
 import air
 import controller_setup
@@ -503,6 +504,84 @@ def restart(args):
     return machine_report(owner,target,machine)
 
 
+VPN_LIST_TIMEOUT=420  # the gateway starts no new test after 180 seconds; Ansible and SSH add time
+VPN_SELECT_TIMEOUT=180
+
+
+def gateway_boxes(instance):
+    """Return the boxes on which Instance declares a shared VPN gateway."""
+    if not instance:raise ValueError('select a private Instance worktree with --instance PATH or KLOKAST_INSTANCE')
+    boxes=air.read_json(Path(instance).expanduser()/'klokast-instance.json').get('boxes')
+    if not isinstance(boxes,dict):raise ValueError('Instance boxes must be an object')
+    return sorted(b for b,v in boxes.items() if isinstance(v,dict) and 'vpn-egress' in v)
+
+
+def printable(name):
+    """Return a server name that cannot control the terminal: the subscription provider supplies it."""
+    return ''.join('?' if unicodedata.category(c) in ('Cc','Cf','Cs','Co','Cn','Zl','Zp') else c for c in str(name))[:80]
+
+
+def vpn_list(args):
+    """Show the servers of a VPN gateway with their latency, then select one on request.
+
+    The selection does not stop the automatic selection; see doc/vpn-egress.md#manual-relay-selection.
+    """
+    gateways=gateway_boxes(args.instance)
+    if args.box:
+        if args.box not in gateways:
+            raise ValueError('Instance declares no VPN gateway on '+args.box[:31]+'. Boxes with a gateway: '+(', '.join(gateways) or 'none'))
+        box=args.box
+    elif len(gateways)==1:box=gateways[0]
+    elif gateways:raise ValueError('several boxes have a VPN gateway: '+', '.join(gateways)+'. Name one with --box BOX')
+    else:raise ValueError('Instance declares no VPN gateway')
+    # The owner of the box runs the relay commands of its gateway.
+    owner=authority(args.instance)['owners'][box]
+    tool=[REMOTE_REPO+'/ansible/bin/platform-vpn-egress'];gateway=box+'-vpn-egress'
+    say('testing each server of '+gateway+' through '+owner+'-ops, one at a time. This takes up to 3 minutes.')
+    value=remote('smith',owner+'-ops',[*tool,'list','--box',box],timeout=VPN_LIST_TIMEOUT,last_json=True)
+    servers=value.get('servers') if isinstance(value,dict) else None
+    if (not isinstance(servers,list) or
+            any(not isinstance(s,dict) or not isinstance(s.get('name'),str) or
+                not re.fullmatch('[0-9a-f]{64}',str(s.get('id'))) for s in servers)):
+        raise RuntimeError(owner+'-ops returned an invalid server list')
+    if not servers:
+        print('The gateway has no server list. Renew it on '+owner+'-ops with: ansible/bin/platform-vpn-egress refresh --box '+box)
+        return 1
+    current=value.get('selected_server');rows=[('#','LATENCY','SERVER')]
+    for number,server in enumerate(servers,1):
+        latency=('%d ms'%server['delay'] if type(server.get('delay')) is int else 'failed') if server.get('tested') else 'not tested'
+        rows.append((str(number),latency,printable(server['name'])))
+    print();table(rows);print()
+    if any(not s.get('tested') for s in servers):
+        print('The gateway starts no new test after 3 minutes, so it did not test each server.')
+    position=next((n for n,s in enumerate(servers,1) if s['name']==current),None)
+    if position:
+        print('Current server is %d: %s.'%(position,printable(current))+
+              (' You selected it.' if value.get('manual_choice')==current else ''))
+    else:print('No server of the list is in use.')
+    if not sys.stdin.isatty():
+        print('No terminal: the command shows the list only.');return 0
+    print('If the selected server fails, the gateway selects the next server that works.')
+    while True:
+        try:answer=input('Enter the number of a server, then Enter, to select it. Enter only cancels: ').strip()
+        except (EOFError,KeyboardInterrupt):print();answer=''
+        if not answer:print('Cancelled. The selection did not change.');return 0
+        if re.fullmatch('[0-9]{1,6}',answer) and 1<=int(answer)<=len(servers):break
+        print('Enter a number from 1 to %d.'%len(servers))
+    chosen=servers[int(answer)-1]
+    say('selecting server '+answer+' on '+gateway+' through '+owner+'-ops.')
+    result=remote('smith',owner+'-ops',[*tool,'select','--box',box,'--server',chosen['id']],
+                  timeout=VPN_SELECT_TIMEOUT,last_json=True)
+    if not isinstance(result,dict) or type(result.get('selected')) is not bool:
+        raise RuntimeError(owner+'-ops returned an invalid selection result')
+    if result['selected']:
+        say('%s uses server %s: %s (%s ms).'%(gateway,answer,printable(chosen['name']),result.get('delay')))
+        return 0
+    say('server %s failed its test now, so the selection did not change. %s uses %s.'%(
+        answer,gateway,printable(result.get('selected_server'))))
+    return 1
+
+
 def machine_report(controller,target,machine,jobs=None):
     """Print the details of one machine from its machine-status result. Return the exit status.
 
@@ -949,6 +1028,9 @@ def main(argv=None):
     s.prog='kk restart';s.add_argument('target',metavar='BOX-ROLE')
     b=sub.add_parser('boots',help='show when the machines started and how the previous boots ended')
     b.prog='kk boots';b.add_argument('machines',nargs='*',metavar='MACHINE',help='a machine (BOX-ROLE or BOX-dom0); all machines without it')
+    v=sub.add_parser('vpn',help='test the servers of the VPN gateway and select one; the automatic selection continues')
+    v.prog='kk vpn';v.add_argument('command',choices=('list',))
+    v.add_argument('--box',metavar='BOX',help='the box of the gateway; needed when several boxes have a gateway')
     args=parser.parse_args(argv)
     if args.action=='update' and bool(args.all)==bool(args.target):u.error('name one BOX-ROLE target, or use --all. '+LIST_HINT)
     try:
@@ -966,6 +1048,7 @@ def main(argv=None):
         if args.action=='status':return target_status(args.instance,args.target) if args.target else platform_status(args.instance)
         if args.action=='boots':return boot_history(args)
         if args.action=='restart':return restart(args)
+        if args.action=='vpn':return vpn_list(args)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
         print('kk '+(args.action if args.action!='setup' else 'platform setup')+': '+str(error),file=sys.stderr);return 2
 

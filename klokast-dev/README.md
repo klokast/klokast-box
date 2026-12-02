@@ -16,6 +16,7 @@ kk update BOX-ROLE --cancel
 kk update --all
 kk reboot BOX-dom0 [--detach | --cancel]
 kk restart BOX-ROLE
+kk vpn list [--box BOX]
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
@@ -301,6 +302,15 @@ names the update or reboot operation that explains the boot, when one does.
 `not recorded yet` marks a current boot that the next nightly check records.
 The [boot history](../doc/platform-updates.md#boot-history) tells what each
 record proves. The exit status is `1` when a source cannot be read.
+
+Use `kk vpn list` when the connection through the VPN gateway is broken. It
+tests each server of the gateway, one at a time, shows the latencies and asks
+for the number of the server to use. Enter only cancels. The automatic
+selection continues: when the selected server fails, the gateway uses the next
+server that works. Name the box with `--box BOX` when more than one box has a
+gateway. See the [manual relay selection](../doc/vpn-egress.md#manual-relay-selection).
+The exit status is `1` when the selected server fails its test or the gateway
+has no server list.
 
 `kk air` opens the selected native runner through Mosh and tmux. Device
 preferences and selection stay local. Each runner keeps its own discussions.

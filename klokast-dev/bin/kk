@@ -17,6 +17,7 @@ Usage:
   kk update --all
   kk reboot BOX-dom0 [--detach | --cancel]
   kk restart BOX-ROLE
+  kk vpn list [--box BOX]
   kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
   kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
   kk air [--box BOX | --status]
@@ -37,6 +38,8 @@ Use log to show the events of all boxes, or of one box or machine; log -f follow
 The controller of a box updates its VMs; the guardian of the box updates its ops VM and its dom0.
 Use reboot BOX-dom0 to reboot a box on its current boot generation, with the same checks as update.
 Use restart BOX-ROLE to start a VM that its health check stopped, after you fixed the cause that status names.
+Use vpn list to test the servers of the VPN gateway and select one when the connection is broken;
+the automatic selection continues. Name the box with --box when several boxes have a gateway.
 Use log files to review the log files of all machines; log clean shows the expired files and --apply deletes them.
 Use log view or log get on the MacBook to read one file in vi or download it.
 Use setup to update this checkout and configure the MacBook.
@@ -432,6 +435,7 @@ main() {
     update) shift; current_instance "$instance"; platform_interface "$instance" update "$@" ;;
     reboot) shift; current_instance "$instance"; platform_interface "$instance" reboot "$@" ;;
     restart) shift; current_instance "$instance"; platform_interface "$instance" restart "$@" ;;
+    vpn) shift; current_instance "$instance"; platform_interface "$instance" vpn "$@" ;;
     status) shift; current_instance "$instance"; platform_interface "$instance" status "$@" ;;
     boots) shift; current_instance "$instance"; platform_interface "$instance" boots "$@" ;;
     app)

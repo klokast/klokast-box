@@ -1,13 +1,25 @@
 ---
 # status reads; check tests the relay in use one test at a time and renews a due
 # list; refresh renews the list, then checks. See doc/vpn-egress.md#relay-check.
+# list tests each relay one at a time; select uses one relay, named by the hex ID
+# that list reports. See doc/vpn-egress.md#manual-relay-selection.
 - name: Operate the native subscription provider
   hosts: vpn_egress
   gather_facts: false
+  vars:
+    vpn_egress_relays_action: "{{ vpn_egress_provider_action | default('status') }}"
   tasks:
+    - name: Require a relay ID for select
+      ansible.builtin.assert:
+        that:
+          - vpn_egress_relay_id is string
+          - vpn_egress_relay_id is match('^[0-9a-f]{64}$')
+        fail_msg: select needs vpn_egress_relay_id, the 64-character hex ID that list reports
+        quiet: true
+      when: vpn_egress_relays_action == 'select'
+
     - name: Read or update the native subscription
       ansible.builtin.command:
-        argv:
-          - /usr/local/bin/vpn-egress-relays
-          - '{{ vpn_egress_provider_action | default("status") }}'
-      changed_when: vpn_egress_provider_action | default('status') != 'status'
+        argv: "{{ ['/usr/local/bin/vpn-egress-relays', vpn_egress_relays_action] +
+                  ([vpn_egress_relay_id] if vpn_egress_relays_action == 'select' else []) }}"
+      changed_when: vpn_egress_relays_action != 'status'

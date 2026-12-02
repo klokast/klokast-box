@@ -1,5 +1,6 @@
 """The gateway relay check tests one relay at a time and renews only a due list; see doc/vpn-egress.md#relay-check."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -27,13 +28,14 @@ class FakeMihomo:
     """The loopback API of a fallback group, as v1.19.25 answers it.
 
     `now` is the first relay that is not dead, else the first relay. A delay
-    test stores the result as the alive state, as URLTest does.
+    test stores the result as the alive state, as URLTest does. `fixed` is the
+    manual choice of PUT proxies/VPN, which DELETE removes.
     """
 
     def __init__(self, relays, age=DAY, renewed=None):
         self.load(relays, age)
         self.renewed = renewed  # the list that a PUT loads, or None for a failed download
-        self.calls, self.in_flight, self.most_in_flight = [], 0, 0
+        self.calls, self.in_flight, self.most_in_flight, self.fixed = [], 0, 0, ''
 
     def load(self, relays, age):
         # A changed list has new relay objects without test results.
@@ -41,21 +43,40 @@ class FakeMihomo:
         self.updated = NOW - age
 
     def now(self):
-        live = [r for r in self.relays if not (r['history'] and not r['alive'])]
+        # As findAliveProxy of Mihomo v1.19.25: a dead choice is removed and the search continues
+        # after it; a choice that is not in the list keeps the first relay, also a dead one.
+        dead = lambda r: r['history'] and not r['alive']
+        if self.fixed:
+            names = [r['name'] for r in self.relays]
+            if self.fixed not in names: return names[0]
+            start = names.index(self.fixed)
+            if not dead(self.relays[start]): return self.fixed
+            self.fixed = ''
+            live = [r for r in self.relays[start + 1:] if not dead(r)]
+            return (live or self.relays)[0]['name']
+        live = [r for r in self.relays if not dead(r)]
         return (live or self.relays)[0]['name']
 
-    def __call__(self, path, method='GET', timeout=10):
+    def __call__(self, path, method='GET', timeout=10, body=None):
         self.calls.append((method, path))
         self.in_flight += 1; self.most_in_flight = max(self.most_in_flight, self.in_flight)
         try:
-            if method == 'PUT':
+            if (method, path) == ('PUT', 'providers/proxies/relays'):
                 if self.renewed is None: raise urllib.error.HTTPError(path, 503, 'https://private.invalid/token', {}, io.BytesIO())
                 self.load(self.renewed, 0)
+                return None
+            if (method, path) == ('PUT', 'proxies/VPN'):
+                if body['name'] not in [r['name'] for r in self.relays]: raise urllib.error.HTTPError(path, 400, 'no relay', {}, io.BytesIO())
+                self.fixed = body['name']
+                return None
+            if (method, path) == ('DELETE', 'proxies/VPN'):
+                self.fixed = ''
                 return None
             if path == 'providers/proxies/relays':
                 return {'updatedAt': stamp(self.updated),
                         'proxies': [{k: r[k] for k in ('name', 'alive', 'history')} for r in self.relays]}
-            if path == 'proxies/VPN': return {'type': 'Fallback', 'now': self.now()}
+            if path == 'proxies/VPN':
+                return {'type': 'Fallback', 'now': self.now(), 'all': [r['name'] for r in self.relays], 'fixed': self.fixed}
             name, query = path.split('/', 1)[1].split('/delay?')
             self.query = query
             relay = next(r for r in self.relays if __import__('urllib.parse').parse.quote(r['name'], safe='') == name)
@@ -81,14 +102,14 @@ class RelayCheckTests(unittest.TestCase):
                                         profile=__import__('test_routing_profile').CN)
         self.test = self.m.test_settings(self.config)
 
-    def run_main(self, api, action='check'):
+    def run_main(self, api, action='check', *arguments):
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         path = Path(directory.name) / 'config.yml'; path.write_text(yaml.safe_dump(self.config))
         out, err = io.StringIO(), io.StringIO()
         with patch.object(self.m, 'CONFIG', str(path)), patch.object(self.m, 'LOCK', str(Path(directory.name) / 'lock')), \
                 patch.object(self.m, 'Api', return_value=api), patch.object(self.m.time, 'sleep'), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = self.m.main([action], clock=Clock(), now=lambda: NOW)
+            code = self.m.main([action, *arguments], clock=Clock(), now=lambda: NOW)
         return code, (json.loads(out.getvalue()) if out.getvalue() else None), err.getvalue()
 
     def test_the_test_is_the_one_the_group_reads(self):
@@ -159,6 +180,63 @@ class RelayCheckTests(unittest.TestCase):
         self.assertEqual((code, api.tests(), value['renewal_age']), (0, [], 6 * DAY))
         self.assertNotIn('check', value)
         self.assertEqual(self.m.main(['other']), 2)
+
+    def test_list_tests_each_relay_one_at_a_time_in_list_order(self):
+        api = FakeMihomo([('JP', False), ('SG', True), ('US', True)])
+        code, value, _ = self.run_main(api, 'list')
+        self.assertEqual((code, api.tests(), api.most_in_flight), (0, ['JP', 'SG', 'US'], 1))
+        self.assertEqual([(s['name'], s['tested'], s['delay']) for s in value['servers']],
+                         [('JP', True, None), ('SG', True, 9), ('US', True, 9)])
+        self.assertEqual(value['servers'][1]['id'], hashlib.sha256('SG'.encode()).hexdigest())
+        # The results are Mihomo's relay state: the group leaves the dead relay.
+        self.assertEqual((value['selected_server'], value['manual_choice']), ('SG', None))
+        self.assertNotIn(('PUT', 'providers/proxies/relays'), api.calls)
+        # The placeholder of a missing list is not a server.
+        code, value, _ = self.run_main(FakeMihomo([('SUBSCRIPTION-UNAVAILABLE', False)]), 'list')
+        self.assertEqual((code, value['servers']), (0, []))
+
+    def test_a_list_starts_no_new_test_after_its_time(self):
+        api = FakeMihomo([(str(n), False) for n in range(60)])
+        servers = self.m.test_all(api, self.test, Clock())['servers']
+        tested = [s for s in servers if s['tested']]
+        self.assertEqual(len(servers), 60); self.assertLessEqual(len(tested), self.m.LIST_TIME // 5)
+        self.assertEqual(len(api.tests()), len(tested))
+        self.assertTrue(all(s['delay'] is None for s in servers if not s['tested']))
+
+    def test_select_uses_a_relay_until_mihomo_finds_it_dead(self):
+        api = FakeMihomo([('JP', True), ('SG', True), ('US', True)])
+        code, value, _ = self.run_main(api, 'select', self.m.relay_id('SG'))
+        self.assertEqual((code, value['selected'], value['delay']), (0, True, 9))
+        self.assertEqual((value['selected_server'], value['manual_choice'], api.tests()), ('SG', 'SG', ['SG']))
+        # A check tests the chosen relay. When it fails, Mihomo removes the choice and uses the list order again.
+        self.assertEqual(self.run_main(api)[1]['selected_server'], 'SG')
+        api.relays[1]['works'] = False
+        code, value, _ = self.run_main(api)
+        self.assertEqual((code, value['selected_server'], api.fixed), (0, 'JP', ''))
+
+    def test_select_refuses_a_relay_that_fails_its_test_or_left_the_list(self):
+        api = FakeMihomo([('JP', True), ('SG', False)])
+        code, value, _ = self.run_main(api, 'select', self.m.relay_id('SG'))
+        self.assertEqual((code, value['selected'], value['delay'], value['selected_server']), (1, False, None, 'JP'))
+        self.assertNotIn(('PUT', 'proxies/VPN'), api.calls)
+        code, value, err = self.run_main(api, 'select', self.m.relay_id('DE'))
+        self.assertEqual((code, value), (2, None)); self.assertIn('not in the current relay list', err)
+        self.assertEqual(self.m.main(['select', 'SG']), 2)
+        self.assertEqual(self.m.main(['list', 'x']), 2)
+
+    def test_a_renewal_removes_a_choice_that_left_the_list(self):
+        # Without the removal, Mihomo would keep the dead first relay US.
+        api = FakeMihomo([('JP', True), ('SG', True)], age=7 * DAY, renewed=[('US', False), ('DE', True)])
+        api.fixed = 'SG'
+        code, value, _ = self.run_main(api)
+        self.assertIn(('DELETE', 'proxies/VPN'), api.calls)
+        self.assertEqual((code, value['selected_server'], api.fixed), (0, 'DE', ''))
+        # A choice that stays in the renewed list stays.
+        api = FakeMihomo([('JP', True), ('SG', True)], age=7 * DAY, renewed=[('JP', True), ('SG', True)])
+        api.fixed = 'SG'
+        code, value, _ = self.run_main(api)
+        self.assertNotIn(('DELETE', 'proxies/VPN'), api.calls)
+        self.assertEqual((code, value['selected_server']), (0, 'SG'))
 
     def test_time_stamps_with_nanoseconds_and_offsets(self):
         self.assertEqual(self.m.parse_time(stamp(NOW)), NOW)

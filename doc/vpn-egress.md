@@ -47,6 +47,8 @@ ansible/bin/platform-vpn-egress status --box k001
 ansible/bin/platform-vpn-egress health --box k001
 ansible/bin/platform-vpn-egress check --box k001
 ansible/bin/platform-vpn-egress refresh --box k001
+ansible/bin/platform-vpn-egress list --box k001
+ansible/bin/platform-vpn-egress select --box k001 --server ID
 ```
 
 For first creation, `deploy` builds or reuses a qualified `vpn-egress-alpine-v1` image on the target
@@ -128,8 +130,9 @@ then runs the same check. Neither restarts the service, converges clients or
 runs deployment probes. The native provider retains its loaded list on download
 or parse failure. It has no retry timer: the next check tries again. `status`
 reports update time, server count, selected relay and existing test history; it
-requests no test. The three commands use `/usr/local/bin/vpn-egress-relays` on
-the gateway, which `configure` installs.
+requests no test. The three commands, and `list` and `select` of the
+[manual relay selection](#manual-relay-selection), use
+`/usr/local/bin/vpn-egress-relays` on the gateway, which `configure` installs.
 
 The cache is `/var/lib/vpn-egress/proxies/<URL-SHA256>.yaml`. Before creation or
 replacement, the controller downloads an initial YAML list and validates it with
@@ -187,8 +190,9 @@ A relay that accepts the handshake and then stops sending is not counted. Client
 must retry failed requests; an existing TCP connection cannot move to another
 relay. Restart and each subscription update with changed content clear
 measurements; the [relay check](#relay-check) after them leaves a dead first
-entry before clients need it. Manual selection is not restored, so a stored
-fixed choice cannot override automatic selection.
+entry before clients need it. A [manual selection](#manual-relay-selection)
+is not stored, so a restart removes it and a stored choice cannot override
+automatic selection.
 An application response such as GitHub's API rate-limit error does not trigger
 relay selection. API reachability verification uses GitHub's `/rate_limit`
 endpoint, which does not consume the primary API quota.
@@ -207,6 +211,8 @@ current. Mihomo still tests and selects the relays.
   The check starts no new test after 40 seconds, and stops when Mihomo has no
   relay left that is not dead. It never requests a test round of all relays:
   testing many relays at once is a pattern that lets the ISP find and block them.
+  Only the [manual relay selection](#manual-relay-selection) tests all relays,
+  when an operator requests it.
 - The check renews the list when no list is loaded or when the list is 6 days
   old. It renews it earlier when too many relays fail: no relay works, or at
   least half of the relays failed their last test. This earlier renewal needs a
@@ -224,12 +230,49 @@ current. Mihomo still tests and selects the relays.
 At a start, the check writes its JSON result to the service log. The exit
 status is 0 when a relay works and 1 when no relay works.
 
+### Manual relay selection
+
+Use `kk vpn list` on the MacBook when the VPN connection is broken or slow and
+you want to use another relay (server) now. It does not replace the automatic
+selection. When more than one box has a gateway, name the box with `--box BOX`.
+
+1. The owner of the box runs `platform-vpn-egress list --box BOX`. The gateway
+   tests each relay with the test of the VPN group, in list order, one request
+   at a time. It starts no new test after 180 seconds. The relays that it did
+   not test show `not tested`. Mihomo keeps the results as relay state, as for
+   the relay check, so the group leaves a relay that failed.
+2. The MacBook shows the number, the latency and the name of each relay, and
+   the current relay. Type the number of a relay, then Enter, to select it.
+   Enter only cancels. Without a terminal, the command shows the list only.
+3. The owner then runs `platform-vpn-egress select --box BOX --server ID`. The
+   ID is the SHA-256 of the relay name. The subscription provider supplies the
+   names, so they do not go into Ansible variables, and the MacBook removes
+   control characters before it shows them. The gateway refuses an ID that is
+   not in the current list. It tests the relay once and sets the choice of the
+   Mihomo fallback group only when the test succeeds.
+
+The group uses the selected relay while it is alive. When a test marks it
+dead, after real connection failures or in the relay check, Mihomo removes the
+choice and uses the first available relay in list order again. The choice does
+not come back when the relay works again. `store-selected` is off, so a service
+restart or a gateway replacement also removes it. A list renewal keeps the
+choice while the relay is in the new list. When a renewal removes the relay,
+the relay check removes the choice: Mihomo v1.19.25 would otherwise use the
+first relay of the list, also when that relay is dead.
+
+The list is the only Platform command that tests all relays. It runs only on
+request: no timer, check or other command starts it. Use it rarely, because
+tests of many relays from one address are a pattern that can let the ISP find
+and block them. Both commands hold the installation lock, like `check`, and
+refuse while a VM update holds it.
+
 ### Gateway-local feedback
 
 Mihomo owns relay tests and relay selection. Use these native mechanisms rather
 than adding a second relay scheduler, failure counter or exit-selection loop.
 Platform code states only intent: Mihomo configuration, client routing, client
-retries and the [relay check](#relay-check). Change relay behavior by
+retries, the [relay check](#relay-check) and the
+[manual relay selection](#manual-relay-selection). Change relay behavior by
 configuring, replacing or improving Mihomo, not by logic on top of it. A
 Platform check sends one request at a time, never a burst of concurrent probes.
 OpenRC captures native warnings and errors in

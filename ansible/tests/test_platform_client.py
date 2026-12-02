@@ -323,3 +323,59 @@ class UpdateAll(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class VpnList(unittest.TestCase):
+    """kk vpn list: see doc/vpn-egress.md#manual-relay-selection."""
+    SERVERS=[dict(id='1'*64,name='JP 01',tested=True,delay=None),dict(id='2'*64,name='SG \x1b[31m01‮',tested=True,delay=95),
+             dict(id='3'*64,name='US 01',tested=False,delay=None)]
+    LIST=dict(selected_server='SG \x1b[31m01‮',manual_choice=None,servers=SERVERS)
+
+    def run_vpn(self,argv,replies,answers=(),tty=True,gateways=('k001',)):
+        calls=[];answers=list(answers);out,err=io.StringIO(),io.StringIO()
+        def remote(user,host,command,**kwargs):
+            calls.append((user,host,command,kwargs.get('timeout')));return replies.pop(0)
+        def ask(prompt):
+            out.write(prompt+'\n')
+            if not answers:raise EOFError
+            return answers.pop(0)
+        terminal=type('Terminal',(),{'isatty':lambda self:tty})()
+        with patch.object(client,'gateway_boxes',return_value=list(gateways)),patch.object(client,'authority',return_value=AUTHORITY), \
+                patch.object(client,'remote',side_effect=remote),patch('builtins.input',side_effect=ask), \
+                patch.object(client.sys,'stdin',terminal),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            code=client.main(['--instance','instance','vpn','list',*argv])
+        return code,out.getvalue(),err.getvalue(),calls
+
+    def test_the_list_shows_each_latency_then_selects_the_entered_number(self):
+        code,out,_err,calls=self.run_vpn([],[dict(self.LIST),dict(selected=True,delay=88,selected_server='x')],answers=['9','two','2'])
+        self.assertEqual(code,0)
+        # The owner of the box runs both requests; the selection names the relay by its ID only.
+        self.assertEqual([c[:2] for c in calls],[('smith','k001-ops')]*2)
+        self.assertEqual(calls[0][2][1:],['list','--box','k001'])
+        self.assertEqual(calls[1][2][1:],['select','--box','k001','--server','2'*64])
+        for text in ('1  failed      JP 01','2  95 ms       SG ?[31m01?','3  not tested  US 01','Current server is 2: SG ?[31m01?.',
+                     'did not test each server','Enter only cancels','Enter a number from 1 to 3.','uses server 2: SG ?[31m01? (88 ms)'):
+            self.assertIn(text,out)
+        self.assertNotIn('\x1b',out);self.assertNotIn('‮',out)
+
+    def test_enter_only_cancels_and_no_terminal_shows_the_list_only(self):
+        code,out,_err,calls=self.run_vpn([],[dict(self.LIST)],answers=[''])
+        self.assertEqual((code,len(calls)),(0,1));self.assertIn('Cancelled. The selection did not change.',out)
+        code,out,_err,calls=self.run_vpn([],[dict(self.LIST,manual_choice=self.LIST['selected_server'])],tty=False)
+        self.assertEqual((code,len(calls)),(0,1));self.assertIn('No terminal',out);self.assertNotIn('Enter only cancels',out)
+        self.assertIn('You selected it.',out)
+
+    def test_a_server_that_fails_its_test_now_is_not_selected(self):
+        code,out,_err,_calls=self.run_vpn([],[dict(self.LIST),dict(selected=False,delay=None,selected_server='JP 01')],answers=['3'])
+        self.assertEqual(code,1);self.assertIn('server 3 failed its test now, so the selection did not change. k001-vpn-egress uses JP 01.',out)
+
+    def test_the_box_of_the_gateway(self):
+        code,_out,err,calls=self.run_vpn([],[],gateways=('k001','k002'))
+        self.assertEqual((code,calls),(2,[]));self.assertIn('several boxes have a VPN gateway: k001, k002. Name one with --box BOX',err)
+        code,_out,err,calls=self.run_vpn(['--box','k002'],[],gateways=('k001',))
+        self.assertEqual((code,calls),(2,[]));self.assertIn('Instance declares no VPN gateway on k002',err)
+        code,_out,err,_calls=self.run_vpn(['--box','k001'],[dict(self.LIST,servers=[])],gateways=('k001','k002'))
+        self.assertEqual(code,1)
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory)/'klokast-instance.json').write_text(json.dumps({'boxes':{'k001':{'vpn-egress':{'clients':[]}},'k002':{}}}))
+            self.assertEqual(client.gateway_boxes(directory),['k001'])

@@ -2,6 +2,7 @@
 import copy
 import contextlib
 import io
+import json
 import re
 import gzip
 import hashlib
@@ -200,7 +201,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(unlisted['dns']['nameserver-policy'], {'subscription.example': PROFILE['bootstrap-dns']})
 
     def test_platform_checks_only_the_relay_in_use(self):
-        # Mihomo owns relay tests; the Platform never requests a round of all relays.
+        # Mihomo owns relay tests. Only the manual list of an operator tests all relays.
         text = (REPO_ROOT / 'ansible/roles/vpn-egress-runtime/templates/mihomo.openrc.j2').read_text()
         script = (REPO_ROOT / 'ansible/roles/vpn-egress-runtime/files/vpn-egress-relays').read_text()
         self.assertNotIn('healthcheck', text + script)
@@ -212,7 +213,8 @@ class VPNEgressTests(ResourceTestCase):
         install = next(t['ansible.builtin.copy'] for t in tasks if t.get('name') == 'Install the relay check')
         playbook = yaml.safe_load((REPO_ROOT / 'ansible/playbooks/69-vpn-egress-provider.yml').read_text())
         self.assertEqual((install['dest'], install['mode']), ('/usr/local/bin/vpn-egress-relays', '0750'))
-        self.assertEqual(playbook[0]['tasks'][0]['ansible.builtin.command']['argv'][0], install['dest'])
+        run = next(t for t in playbook[0]['tasks'] if t['name'] == 'Read or update the native subscription')
+        self.assertIn("['" + install['dest'] + "', vpn_egress_relays_action]", run['ansible.builtin.command']['argv'])
         self.assertIn('    return 0\n}', post)
         self.assertEqual(vpn.relay_health_check()['enable'], False)
         self.assertEqual(vpn.relay_group()['interval'], 0)
@@ -408,6 +410,45 @@ class VPNEgressTests(ResourceTestCase):
             self.assertEqual(call.call_count, 1)
             self.assertEqual(call.call_args.args[:2], ('69-vpn-egress-provider.yml', 'boxa-vpn-egress'))
             self.assertEqual(call.call_args.args[2]['vpn_egress_provider_action'], 'refresh')
+
+    def test_list_and_select_print_the_gateway_result_and_pass_only_the_relay_id(self):
+        import vm_service_updates as updates
+        cli = load('vpn_choice_cli_test', REPO_ROOT / 'ansible/bin/platform-vpn-egress')
+        config = dict(self.config(), routing_profile=PROFILE)
+        snapshot = {'instance_sha256': 'fixture', 'rendered': {'projection': {
+            'registry_sha256': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
+        relay = 'a' * 64
+        with contextlib.ExitStack() as stack:
+            for target, attribute, value in (
+                (cli.source, 'require_controller', None), (cli.runtime, 'require_box_owner', None),
+                (cli.source, 'snapshot', snapshot),
+                (cli.model, 'registry_box_configs', {'boxa': config}),
+                (cli.vpn_routing_runtime, 'select', (PROFILE, {'state': 'ready'})),
+                (cli.vpn_routing_runtime, 'installed_profiles', {}),
+                (cli.vpn_routing_runtime, 'installed_air_bootstrap', {}),
+                (updates, 'step', {'pending': []})):
+                stack.enter_context(patch.object(target, attribute, return_value=value))
+            lock = stack.enter_context(patch.object(cli.runtime, 'vm_update_installation_lock', return_value=contextlib.nullcontext()))
+            results = stack.enter_context(patch.object(cli.vpn_egress_health, 'ansible_results', return_value={
+                'Read or update the native subscription': {'failed': True, 'rc': 1, 'stdout': '{"selected": false}'}}))
+            out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(cli.main(['select', '--box', 'boxa', '--server', relay]), 0)
+            self.assertEqual(json.loads(out.getvalue()), {'selected': False})
+            variables = results.call_args.args[1]
+            self.assertEqual((variables['vpn_egress_provider_action'], variables['vpn_egress_relay_id']), ('select', relay))
+            self.assertEqual(results.call_args.kwargs['playbooks'], ('69-vpn-egress-provider.yml',))
+            lock.assert_called_once()
+            # An older gateway tool answers with its usage line.
+            results.return_value = {'Read or update the native subscription': {
+                'failed': True, 'stdout': '', 'stderr': 'usage: vpn-egress-relays status|check|refresh'}}
+            err = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            self.assertEqual(cli.main(['list', '--box', 'boxa']), 1)
+            self.assertIn('older than this checkout', err.getvalue())
+            self.assertNotIn('vpn_egress_relay_id', results.call_args.args[1])
+        for argv in (['select', '--box', 'boxa'], ['list', '--box', 'boxa', '--server', relay],
+                     ['select', '--box', 'boxa', '--server', 'JP 01']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                cli.main(argv)
 
     def test_gateway_clone_profile_and_size(self):
         guest = load('vpn_guest_test', REPO_ROOT / 'ansible/roles/vm-template-builder/files/vm-infrastructure-finalize')

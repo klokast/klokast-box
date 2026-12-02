@@ -27,16 +27,16 @@ TRAFFIC_TIMEOUT = 20
 PLAYBOOKS = ('69-vpn-egress-status.yml', '69-vpn-egress-provider.yml')
 
 
-def ansible_results(host, variables, *, repo):
-    """Run the status playbooks with the JSON callback. Return the result of each task on the host."""
+def ansible_results(host, variables, *, repo, playbooks=PLAYBOOKS, timeout=300):
+    """Run the playbooks with the JSON callback. Return the result of each task on the host."""
     with tempfile.TemporaryDirectory(prefix='vpn-egress-health-') as directory:
         path = Path(directory) / 'vars.json'
         path.write_text(json.dumps(variables)); path.chmod(0o600)
         env = dict(os.environ, ANSIBLE_CONFIG=str(repo / 'ansible/ansible.cfg'), ANSIBLE_STDOUT_CALLBACK='json')
         result = subprocess.run(['ansible-playbook', '-i', str(repo / 'ansible/execution-inventory/hosts'),
-                                 *[str(repo / 'ansible/playbooks' / name) for name in PLAYBOOKS],
+                                 *[str(repo / 'ansible/playbooks' / name) for name in playbooks],
                                  '--limit', host, '-e', '@' + str(path)],
-                                cwd=repo, env=env, text=True, capture_output=True, timeout=300)
+                                cwd=repo, env=env, text=True, capture_output=True, timeout=timeout)
     # The JSON callback prints one document for each playbook.
     reports, text, decoder = [], result.stdout.strip(), json.JSONDecoder()
     try:
@@ -44,7 +44,7 @@ def ansible_results(host, variables, *, repo):
             report, end = decoder.raw_decode(text); reports.append(report); text = text[end:].strip()
     except ValueError: reports = []
     if not reports:
-        raise RuntimeError('the status playbooks returned no result (exit status %d)' % result.returncode)
+        raise RuntimeError('the playbooks %s returned no result (exit status %d)' % (', '.join(playbooks), result.returncode))
     tasks = {}
     for report in reports:
         for play in report.get('plays', []):

@@ -3,9 +3,11 @@
 
 Installed on BOX-vpn-egress as /usr/local/bin/vpn-egress-relays. Run as root:
 
-    vpn-egress-relays status    print the list state and the relay in use
-    vpn-egress-relays check     check the relay in use; renew the list when it is due
-    vpn-egress-relays refresh   renew the list now, then check the relay in use
+    vpn-egress-relays status       print the list state and the relay in use
+    vpn-egress-relays check        check the relay in use; renew the list when it is due
+    vpn-egress-relays refresh      renew the list now, then check the relay in use
+    vpn-egress-relays list         test each relay, one at a time, and print the latencies
+    vpn-egress-relays select ID    use the relay with this ID from list until Mihomo finds it dead
 
 Mihomo tests and selects the relays. The check states one intent: the relay in
 use works. It asks Mihomo to test that relay with the test URL of the VPN
@@ -14,11 +16,18 @@ uses the next one, which the check tests in turn. The tests run one at a time
 and stop at the first relay that works, so the check never sends a burst of
 tests. Mihomo does not download the list on a timer: this check renews it.
 
-Exit status: 0 when a relay works, 1 when no relay works, 2 on another error.
+list and select are the manual relay selection of an operator; see
+doc/vpn-egress.md#manual-relay-selection. The ID of a relay is the SHA-256 of
+its name: the subscription provider supplies the names, so they do not pass
+through Ansible variables.
+
+Exit status: 0 when a relay works or the selection is done, 1 when no relay
+works or the selected relay failed its test, 2 on another error.
 Errors withhold Mihomo messages: they can contain the subscription URL.
 """
 import calendar
 import fcntl
+import hashlib
 import json
 import re
 import sys
@@ -36,8 +45,13 @@ PLACEHOLDER = 'SUBSCRIPTION-UNAVAILABLE'  # the fixed payload while no list is l
 RENEWAL_AGE = 6 * 86400  # renew a list of this age
 RENEWAL_PAUSE = 3600  # a renewal for failed relays needs a list at least this old
 CHECK_TIME = 40  # a check starts no new test after this many seconds
+LIST_TIME = 180  # a list starts no new test after this many seconds
 START_WAIT = 10  # after a start, wait this long at most for the API and the list
 UPDATE_TIMEOUT = 35
+
+
+class Refused(Exception):
+    """A refusal whose message contains no Mihomo text, so it can be printed."""
 
 
 class Api:
@@ -48,12 +62,18 @@ class Api:
         self.secret = config['secret']
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def __call__(self, path, method='GET', timeout=10):
-        request = urllib.request.Request(self.base + path, method=method,
-                                         headers={'Authorization': 'Bearer ' + self.secret})
+    def __call__(self, path, method='GET', timeout=10, body=None):
+        headers = {'Authorization': 'Bearer ' + self.secret}
+        if body is not None: headers['Content-Type'] = 'application/json'
+        request = urllib.request.Request(self.base + path, method=method, headers=headers,
+                                         data=None if body is None else json.dumps(body).encode())
         with self.opener.open(request, timeout=timeout) as response:
             data = response.read()
             return json.loads(data) if data else None
+
+
+def relay_id(name):
+    return hashlib.sha256(name.encode()).hexdigest()
 
 
 def test_settings(config):
@@ -95,6 +115,20 @@ def ready(api, clock=time.monotonic, sleep=time.sleep):
         sleep(1)
 
 
+def delay(api, test, name):
+    """Test one relay with the test of the VPN group. Return the delay in milliseconds, or None when it failed.
+
+    Mihomo stores the result as the alive state of the relay, which the fallback group reads.
+    """
+    query = urllib.parse.urlencode({'url': test['url'], 'timeout': test['timeout'], 'expected': test['expected']})
+    try:
+        return api('proxies/' + urllib.parse.quote(name, safe='') + '/delay?' + query,
+                   timeout=test['timeout'] / 1000 + 5)['delay']
+    except urllib.error.HTTPError as error:
+        if error.code not in (503, 504): raise  # 503: the test failed; 504: it timed out
+        return None
+
+
 def check(api, test, clock=time.monotonic):
     """Test the relay in use, then each relay that Mihomo selects next, until one works."""
     deadline, tested = clock() + CHECK_TIME, []
@@ -103,13 +137,56 @@ def check(api, test, clock=time.monotonic):
         # A repeated name means that Mihomo has no relay left that is not dead.
         if name in tested or name == PLACEHOLDER: break
         tested.append(name)
-        query = urllib.parse.urlencode({'url': test['url'], 'timeout': test['timeout'], 'expected': test['expected']})
-        try:
-            api('proxies/' + urllib.parse.quote(name, safe='') + '/delay?' + query, timeout=test['timeout'] / 1000 + 5)
+        if delay(api, test, name) is not None:
             return {'tests': len(tested), 'working': True}
-        except urllib.error.HTTPError as error:
-            if error.code not in (503, 504): raise  # 503: the test failed; 504: it timed out
     return {'tests': len(tested), 'working': False}
+
+
+def relay_names(api):
+    return [p['name'] for p in api('providers/proxies/' + PROVIDER)['proxies'] if p['name'] != PLACEHOLDER]
+
+
+def choice(api):
+    """Return the relay in use and the manual choice, or None when there is no choice."""
+    group = api('proxies/' + GROUP)
+    return {'selected_server': group['now'], 'manual_choice': group.get('fixed') or None}
+
+
+def test_all(api, test, clock=time.monotonic):
+    """Test each relay in list order, one at a time. Return the latencies for the manual selection."""
+    deadline, servers = clock() + LIST_TIME, []
+    for name in relay_names(api):
+        tested = clock() < deadline
+        servers.append({'id': relay_id(name), 'name': name, 'tested': tested,
+                        'delay': delay(api, test, name) if tested else None})
+    return dict(choice(api), servers=servers)
+
+
+def select(api, test, wanted):
+    """Make the VPN group use one relay while it is alive. Return the result; see doc/vpn-egress.md#manual-relay-selection.
+
+    The relay must pass a test now: Mihomo leaves a dead choice at once.
+    """
+    found = [name for name in relay_names(api) if relay_id(name) == wanted]
+    if len(found) != 1:
+        raise Refused('the selected server is not in the current relay list; list the servers again')
+    measured = delay(api, test, found[0])
+    if measured is not None:
+        api('proxies/' + GROUP, 'PUT', body={'name': found[0]})
+    value = choice(api)
+    return dict(value, server=found[0], delay=measured,
+                selected=measured is not None and value['selected_server'] == found[0])
+
+
+def forget_missing_choice(api):
+    """Remove a manual choice that a renewal took out of the list.
+
+    Mihomo v1.19.25 does not clear such a choice: its fallback group then uses
+    the first relay of the list, also when that relay is dead.
+    """
+    group = api('proxies/' + GROUP)
+    if group.get('fixed') and group['fixed'] not in group.get('all', []):
+        api('proxies/' + GROUP, 'DELETE')
 
 
 def renewal(value, result, now):
@@ -127,8 +204,9 @@ def renewal(value, result, now):
 
 def main(argv=None, clock=time.monotonic, now=time.time):
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1 or argv[0] not in ('status', 'check', 'refresh'):
-        print('usage: vpn-egress-relays status|check|refresh', file=sys.stderr)
+    if not (len(argv) == 1 and argv[0] in ('status', 'check', 'refresh', 'list') or
+            len(argv) == 2 and argv[0] == 'select' and re.fullmatch('[0-9a-f]{64}', argv[1])):
+        print('usage: vpn-egress-relays status|check|refresh|list|select ID', file=sys.stderr)
         return 2
     action = argv[0]
     try:
@@ -142,6 +220,10 @@ def main(argv=None, clock=time.monotonic, now=time.time):
         with open(LOCK, 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # one check at a time, also from different triggers
             ready(api)
+            if action in ('list', 'select'):
+                value = test_all(api, test, clock) if action == 'list' else select(api, test, argv[1])
+                print(json.dumps(value, ensure_ascii=True))
+                return 0 if value.get('selected', True) else 1
             result = None if action == 'refresh' else check(api, test, clock)
             reason = 'requested' if action == 'refresh' else renewal(status(api), result, now())
             renewed = None
@@ -149,6 +231,7 @@ def main(argv=None, clock=time.monotonic, now=time.time):
                 try:
                     api('providers/proxies/' + PROVIDER, 'PUT', timeout=UPDATE_TIMEOUT)
                     renewed = True
+                    forget_missing_choice(api)
                 except (OSError, ValueError):
                     if action == 'refresh': raise
                     renewed = False  # Mihomo keeps the loaded list; the next check tries again
@@ -157,6 +240,9 @@ def main(argv=None, clock=time.monotonic, now=time.time):
         value['check'] = dict(result, renewal=reason, renewed=renewed)
         print(json.dumps(value, ensure_ascii=True))
         return 0 if result['working'] else 1
+    except Refused as error:
+        print('vpn-egress-relays ' + action + ': ' + str(error), file=sys.stderr)
+        return 2
     except Exception as error:
         print('vpn-egress-relays ' + action + ' failed (' + type(error).__name__ +
               '); inspect the protected guest log. Private details withheld.', file=sys.stderr)

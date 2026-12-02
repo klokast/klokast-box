@@ -114,12 +114,12 @@ def relay_script():
     return module
 
 
-def run_relay_script(action, config_path, directory):
+def run_relay_script(action, config_path, directory, *arguments):
     """Run the relay check on a test configuration; return its exit status and result."""
     script, out = relay_script(), io.StringIO()
     with patch.object(script, 'CONFIG', str(config_path)), patch.object(script, 'LOCK', str(Path(directory) / 'relays.lock')), \
             contextlib.redirect_stdout(out):
-        code = script.main([action])
+        code = script.main([action, *arguments])
     return code, (json.loads(out.getvalue()) if out.getvalue() else None)
 
 
@@ -552,6 +552,79 @@ class MihomoFailoverTests(unittest.TestCase):
             self.assertEqual((code, value['check']['tests'], value['selected_server']), (0, 1, 'good-1'))
             self.assertEqual(sum(len(server.spans) for server in servers.values()), 4)
             print('Native check: the relay check left two dead relays one at a time and stopped at the first that works.', flush=True)
+
+    def test_manual_selection_keeps_automatic_failover(self):
+        """See doc/vpn-egress.md#manual-relay-selection."""
+        with contextlib.ExitStack() as cleanup:
+            servers, payload = {}, []
+            for name, fail in [('dead-1', True), ('good-1', False), ('good-2', False), ('good-3', False)]:
+                server = Relay(('127.0.0.1', 0), RelayHandler)
+                server.delay, server.fail, server.failures = .02, fail, 0
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                cleanup.callback(server.server_close); cleanup.callback(server.shutdown)
+                servers[name] = server
+                payload.append({'name': name, 'type': 'http', 'server': '127.0.0.1', 'port': server.server_address[1]})
+            # The production provider, group and test settings; local relays and no download.
+            config = vpn.render_config('https://subscription.invalid/token', '127.0.0.1', ['127.0.0.1'],
+                                       'test-only-secret-with-no-authority', profile=CN)
+            proxy_port = unused_port()
+            config.update({'mixed-port': proxy_port, 'external-controller': f'127.0.0.1:{unused_port()}',
+                           'dns': {'enable': False}, 'rule-providers': {}, 'rules': ['MATCH,VPN']})
+            config['listeners'][0]['port'] = unused_port()
+            provider = config['proxy-providers']['relays']
+            provider['url'] = f'http://127.0.0.1:{unused_port()}/never-downloaded'
+            provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
+            health_url = 'http://health.invalid/health'
+            provider['health-check']['url'] = config['proxy-groups'][0]['url'] = health_url
+            process = self.mihomo(cleanup, config, {provider['path']: yaml.safe_dump({'proxies': payload}).encode()})
+            run = lambda action, *arguments: run_relay_script(action, process.args[4], process.args[2], *arguments)
+            relay_id = relay_script().relay_id
+            def group():
+                request = urllib.request.Request(f"http://{config['external-controller']}/proxies/VPN",
+                                                 headers={'Authorization': 'Bearer ' + config['secret']})
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2) as response:
+                    return json.loads(response.read())
+
+            code, value = run('list')
+            log = lambda: json.dumps(value) + (Path(process.args[2]) / 'mihomo.log').read_text()
+            self.assertEqual(code, 0, log())
+            self.assertEqual([(s['name'], s['tested'], s['delay'] is None) for s in value['servers']],
+                             [('dead-1', True, True), ('good-1', True, False), ('good-2', True, False), ('good-3', True, False)])
+            self.assertEqual((value['selected_server'], value['manual_choice']), ('good-1', None))
+            print('Native check: the list tested each relay in list order and the group left the dead relay.', flush=True)
+
+            code, value = run('select', relay_id('good-3'))
+            self.assertEqual((code, value['selected'], value['selected_server'], value['manual_choice']),
+                             (0, True, 'good-3', 'good-3'), log())
+            # A relay that fails its test now is not selected, and the choice stays.
+            code, value = run('select', relay_id('dead-1'))
+            self.assertEqual((code, value['selected'], value['selected_server'], value['manual_choice']),
+                             (1, False, 'good-3', 'good-3'))
+            proxied = urllib.request.build_opener(urllib.request.ProxyHandler({'http': f'http://127.0.0.1:{proxy_port}'}))
+            def request():
+                with proxied.open('http://request.invalid/work', timeout=3) as response:
+                    self.assertEqual(response.status, 204)
+            before = servers['good-3'].failures
+            request()
+            self.assertEqual(group()['now'], 'good-3')
+            print('Native check: the selected relay carries the traffic.', flush=True)
+
+            # Real failures of the selected relay make Mihomo leave it and remove the choice.
+            servers['good-3'].fail = True
+            for _ in range(2):
+                with contextlib.suppress(OSError, urllib.error.URLError):
+                    request()
+            self.assertGreater(servers['good-3'].failures, before, 'No real relay failure occurred')
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and (group()['now'], group()['fixed']) != ('good-1', ''):
+                self.assertIsNone(process.poll(), 'Mihomo stopped unexpectedly'); time.sleep(.1)
+            self.assertEqual((group()['now'], group()['fixed']), ('good-1', ''), log())
+            request()
+            # The removed choice does not come back when the relay works again.
+            servers['good-3'].fail = False
+            code, value = run('check')
+            self.assertEqual((code, value['selected_server']), (0, 'good-1'))
+            print('Native check: after real failures of the selected relay, the group used the list order again.', flush=True)
 
 
 if __name__ == '__main__':
