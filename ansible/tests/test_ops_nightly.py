@@ -321,8 +321,9 @@ class UpdatePlanTests(NightlyFixture):
                     result = self.m.guardian_run('boxb', True, False, plan=PLAN)
                 # Only the check for an unfinished dom0 update ran.
                 dom0.assert_called_once_with('boxb', status=True)
-                self.assertEqual((result['state'], result['guarded'][0]['state']), ('complete', 'skipped'))
+                self.assertEqual((result['state'], result['guarded'][0]['state']), ('skipped', 'skipped'))
                 self.assertIn(cause, result['guarded'][0]['reason'])
+                self.assertEqual(result['reason'], result['guarded'][0]['reason'])
                 self.mock_service_run.assert_not_called()
 
     def test_a_nightly_run_does_not_read_the_owner_record(self):
@@ -354,6 +355,11 @@ class UpdatePlanTests(NightlyFixture):
         self.mock_command.reset_mock()
         self.assertEqual(self.guardian_steps('boxa', {'state': 'complete'}), {'state': 'complete'})
         self.mock_command.assert_not_called()
+
+    def test_a_skipped_guardian_run_hands_off_the_chain(self):
+        # The skip leaves only its own box unchanged; the next box still gets its guardian run.
+        chain = self.guardian_steps('boxb', {'state': 'skipped', 'reason': 'the owner run of boxb is failed'})
+        self.assertEqual(chain, {'state': 'handed off', 'next': 'boxa', 'controller': 'boxb'})
 
     def test_a_failed_guardian_run_stops_the_chain(self):
         chain = self.guardian_steps('boxb', {'state': 'failed', 'error': 'boxb-ops did not start'})

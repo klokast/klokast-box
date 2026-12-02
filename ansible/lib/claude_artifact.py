@@ -82,8 +82,11 @@ class Resolver:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise UpdateError('Claude Code APK repository is unavailable or timed out') from error
         if result.returncode:
-            # Repository text is untrusted. Report only the failed action.
-            raise UpdateError('Claude Code APK ' + args[0] + ' failed (exit ' + str(result.returncode) + ')')
+            # Repository text is untrusted. Report only the failed action and the HTTP status code.
+            status = re.search(r'\bHTTP ([1-5][0-9][0-9])\b', result.stderr or '')
+            raise UpdateError('Claude Code APK ' + args[0] + ' failed (exit ' + str(result.returncode) + ')' +
+                              ('; ' + REPOSITORY.split('/')[2] + ' answered HTTP ' + status[1] +
+                               (': it refuses the network path in use' if status[1] == '403' else '') if status else ''))
         return result.stdout
 
     def index(self):

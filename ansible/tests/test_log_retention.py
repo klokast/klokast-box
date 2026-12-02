@@ -225,8 +225,8 @@ class CodexCommandTests(unittest.TestCase):
         with patch.object(retention.os, 'geteuid', return_value=0), \
                 patch.object(retention.subprocess, 'run', return_value=type('R', (), {'returncode': 0})()) as run:
             retention.codex_delete('', '00000000-0000-0000-0000-000000000001')
-        self.assertEqual(run.call_args.args[0][:6], ['su', '-s', '/bin/sh', 'agent', '-c', 'exec "$0" "$@"'])
-        self.assertEqual(run.call_args.args[0][6:], [retention.CODEX, 'delete', '--force', '00000000-0000-0000-0000-000000000001'])
+        self.assertEqual(run.call_args.args[0][:7], ['su', '-s', '/bin/sh', '-c', 'exec "$0" "$@"', '--', 'agent'])
+        self.assertEqual(run.call_args.args[0][7:], [retention.CODEX, 'delete', '--force', '00000000-0000-0000-0000-000000000001'])
 
 
 if __name__ == '__main__': unittest.main()

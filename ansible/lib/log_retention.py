@@ -284,7 +284,8 @@ def summary(machine, found, rows, files=False):
 def codex_delete(prefix, session):
     """Delete one Codex session with the native command, as the runner account."""
     argv = [prefix + CODEX, 'delete', '--force', session]
-    if os.geteuid() == 0: argv = ['su', '-s', '/bin/sh', 'agent', '-c', 'exec "$0" "$@"', *argv]
+    # BusyBox su reads options after USER too: '--' keeps the Codex options, such as --force, for Codex.
+    if os.geteuid() == 0: argv = ['su', '-s', '/bin/sh', '-c', 'exec "$0" "$@"', '--', 'agent', *argv]
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd='/')
     if result.returncode:
         raise RuntimeError('codex delete failed: ' + (result.stderr or result.stdout).strip()[-300:])

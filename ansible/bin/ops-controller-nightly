@@ -307,11 +307,16 @@ def guardian_run(box, dom0, dry_run, updates=None, plan=None):
     window_value = None if dry_run or plan else window(view, box, 'guardian', utcnow())
     results = [guard_box(view, box, dom0, dry_run, updates, plan)]
     failed = [r for r in results if r['state'] == 'failed']
-    value = {'state': 'failed' if failed else 'planned' if dry_run else 'complete', 'guarded': results}
+    # A guardian run that changed nothing must not report its work as complete.
+    skipped = [r for r in results if r['state'] == 'skipped']
+    value = {'state': 'failed' if failed else 'planned' if dry_run else
+             'skipped' if len(skipped) == len(results) else 'complete', 'guarded': results}
     if window_value:
         value['window'] = window_value
     if failed:
         value['error'] = '; '.join(r['box'] + ': ' + r['error'] for r in failed)
+    elif value['state'] == 'skipped':
+        value['reason'] = '; '.join(r['reason'] for r in skipped)
     return value
 
 
