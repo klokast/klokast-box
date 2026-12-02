@@ -65,11 +65,12 @@ def preflight(box, *, operation=None, view=None):
 
 
 # Causes that a boot in progress explains: no SSH answer yet, the old boot
-# before the reboot worker stops it, or Tailscale that has not started. The
-# host gives every other refusal again on each try of the same boot.
+# before the reboot worker stops it, the transaction locks that the reboot
+# worker holds while it stops the guests, or Tailscale that has not started.
+# The host gives every other refusal again on each try of the same boot.
 BOOTING = ('exit status 4', 'UNREACHABLE', 'could not be sent to remote host', 'timed out',
-           'dom0 has not rebooted', 'dom0 Tailscale identity is unavailable',
-           'dom0 update command failed: tailscale')
+           'dom0 has not rebooted', 'another dom0, VM or router operation holds',
+           'dom0 Tailscale identity is unavailable', 'dom0 update command failed: tailscale')
 
 
 def booting(error):

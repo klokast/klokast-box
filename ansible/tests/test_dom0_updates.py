@@ -751,6 +751,26 @@ class DeclaredGuests(unittest.TestCase):
         self.assertIn("restore(recovery / ('before-vm-' + prefix + '.py'), Path('/usr/local/sbin') / name)", abort)
         self.assertNotIn('vm_update_engine.py', prepare + abort)
 
+    def test_a_held_transaction_lock_is_named_in_the_refusal(self):
+        import contextlib
+        import fcntl
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            for name in ('klokast-vm-updates', 'klokast-router-updates', 'klokast-vm-templates'):
+                (data / name).mkdir()
+            with patch.object(self.native, 'BASE', data / 'klokast-dom0-updates'), \
+                    open(data / 'klokast-vm-updates/transaction.lock', 'a') as worker:
+                # The reboot worker holds this lock while it stops the guests.
+                fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with contextlib.ExitStack() as stack, self.assertRaisesRegex(
+                        RuntimeError, '^another dom0, VM or router operation holds .*/klokast-vm-updates/transaction.lock$'):
+                    self.native.hold_locks(stack)
+                self.assertTrue(dom0_updates.booting(UpdateError(
+                    'failed with exit status 2: another dom0, VM or router operation holds ' + worker.name)))
+                fcntl.flock(worker, fcntl.LOCK_UN)
+                with contextlib.ExitStack() as stack:
+                    self.native.hold_locks(stack)
+
     def test_the_playbook_and_the_helper_refuse_invalid_guest_names(self):
         playbook = (ROOT / 'ansible/playbooks/74-dom0-update.yml').read_text()
         self.assertIn("'start-guests'", playbook)

@@ -813,6 +813,19 @@ def reboot(current):
     return {'state': 'rebooting', 'operation': current['operation']}
 
 
+def hold_locks(stack):
+    """Take the dom0, VM and router transaction locks, or name the lock that another operation holds."""
+    for name in ('klokast-vm-updates/transaction.lock', 'klokast-router-updates/transaction.lock',
+                 'klokast-vm-templates/build.lock'):
+        path = BASE.parent / name
+        lock = stack.enter_context(open(path, 'a'))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Before the reboot, the reboot worker holds the locks while it stops the guests.
+            raise RuntimeError('another dom0, VM or router operation holds ' + str(path)) from None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('action', choices=('prepare', 'select', 'reboot', 'verify', 'accept', 'abort', 'status', 'test-reboot',
@@ -834,10 +847,7 @@ def main():
     os.umask(0o077); BASE.mkdir(mode=0o700, exist_ok=True)
     import contextlib
     with contextlib.ExitStack() as stack:
-        for name in ('klokast-vm-updates/transaction.lock', 'klokast-router-updates/transaction.lock',
-                     'klokast-vm-templates/build.lock'):
-            lock = stack.enter_context(open(Path('/mnt/dom0_data') / name, 'a'))
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        hold_locks(stack)
         if args.action == 'status':
             result = {k: read(BASE / (k + '.json')) if (BASE / (k + '.json')).exists() else None
                       for k in ('accepted', 'pending')}

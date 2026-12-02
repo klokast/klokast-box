@@ -242,6 +242,9 @@ class ManualDom0(unittest.TestCase):
     def test_only_a_boot_in_progress_keeps_the_wait(self):
         for text in ('ansible-playbook 74-dom0-update.yml failed with exit status 4',
                      'failed with exit status 2: dom0 has not rebooted; resume the selected update',
+                     # The reboot worker holds the locks on the old boot while it stops the guests.
+                     'failed with exit status 2: another dom0, VM or router operation holds '
+                     '/mnt/dom0_data/klokast-vm-updates/transaction.lock',
                      'failed with exit status 2: dom0 Tailscale identity is unavailable',
                      'failed with exit status 2: dom0 update command failed: tailscale: no daemon',
                      'bounded inspection command timed out'):
