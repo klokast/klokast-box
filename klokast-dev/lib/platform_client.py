@@ -504,7 +504,7 @@ def restart(args):
     return machine_report(owner,target,machine)
 
 
-VPN_LIST_TIMEOUT=420  # the gateway starts no new test after 180 seconds; Ansible and SSH add time
+VPN_LIST_TIMEOUT=180  # the gateway tests all servers at once for 5 seconds at most; Ansible and SSH add time
 VPN_SELECT_TIMEOUT=180
 
 
@@ -537,7 +537,7 @@ def vpn_list(args):
     # The owner of the box runs the relay commands of its gateway.
     owner=authority(args.instance)['owners'][box]
     tool=[REMOTE_REPO+'/ansible/bin/platform-vpn-egress'];gateway=box+'-vpn-egress'
-    say('testing each server of '+gateway+' through '+owner+'-ops, one at a time. This takes up to 3 minutes.')
+    say('testing all servers of '+gateway+' at the same time, through '+owner+'-ops.')
     value=remote('smith',owner+'-ops',[*tool,'list','--box',box],timeout=VPN_LIST_TIMEOUT,last_json=True)
     servers=value.get('servers') if isinstance(value,dict) else None
     if (not isinstance(servers,list) or
@@ -549,11 +549,9 @@ def vpn_list(args):
         return 1
     current=value.get('selected_server');rows=[('#','LATENCY','SERVER')]
     for number,server in enumerate(servers,1):
-        latency=('%d ms'%server['delay'] if type(server.get('delay')) is int else 'failed') if server.get('tested') else 'not tested'
+        latency='%d ms'%server['delay'] if type(server.get('delay')) is int else 'failed'
         rows.append((str(number),latency,printable(server['name'])))
     print();table(rows);print()
-    if any(not s.get('tested') for s in servers):
-        print('The gateway starts no new test after 3 minutes, so it did not test each server.')
     position=next((n for n,s in enumerate(servers,1) if s['name']==current),None)
     if position:
         print('Current server is %d: %s.'%(position,printable(current))+

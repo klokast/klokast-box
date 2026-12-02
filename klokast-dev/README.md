@@ -304,7 +304,7 @@ The [boot history](../doc/platform-updates.md#boot-history) tells what each
 record proves. The exit status is `1` when a source cannot be read.
 
 Use `kk vpn list` when the connection through the VPN gateway is broken. It
-tests each server of the gateway, one at a time, shows the latencies and asks
+tests all servers of the gateway at the same time, shows the latencies and asks
 for the number of the server to use. Enter only cancels. The automatic
 selection continues: when the selected server fails, the gateway uses the next
 server that works. Name the box with `--box BOX` when more than one box has a

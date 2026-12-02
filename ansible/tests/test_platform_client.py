@@ -327,9 +327,9 @@ if __name__=='__main__':unittest.main()
 
 class VpnList(unittest.TestCase):
     """kk vpn list: see doc/vpn-egress.md#manual-relay-selection."""
-    SERVERS=[dict(id='1'*64,name='JP 01',tested=True,delay=None),dict(id='2'*64,name='SG \x1b[31m01‮',tested=True,delay=95),
-             dict(id='3'*64,name='US 01',tested=False,delay=None)]
-    LIST=dict(selected_server='SG \x1b[31m01‮',manual_choice=None,servers=SERVERS)
+    SERVERS=[dict(id='1'*64,name='JP 01',delay=None),dict(id='2'*64,name='SG \x1b[31m01\u202e',delay=95),
+             dict(id='3'*64,name='US 01',delay=231)]
+    LIST=dict(selected_server='SG \x1b[31m01\u202e',manual_choice=None,servers=SERVERS)
 
     def run_vpn(self,argv,replies,answers=(),tty=True,gateways=('k001',)):
         calls=[];answers=list(answers);out,err=io.StringIO(),io.StringIO()
@@ -353,10 +353,10 @@ class VpnList(unittest.TestCase):
         self.assertEqual([c[:2] for c in calls],[('smith','k001-ops')]*2)
         self.assertEqual(calls[0][2][1:],['list','--box','k001'])
         self.assertEqual(calls[1][2][1:],['select','--box','k001','--server','2'*64])
-        for text in ('1  failed      JP 01','2  95 ms       SG ?[31m01?','3  not tested  US 01','Current server is 2: SG ?[31m01?.',
-                     'did not test each server','Enter only cancels','Enter a number from 1 to 3.','uses server 2: SG ?[31m01? (88 ms)'):
+        for text in ('1  failed   JP 01','2  95 ms    SG ?[31m01?','3  231 ms   US 01','Current server is 2: SG ?[31m01?.',
+                     'testing all servers of k001-vpn-egress at the same time','Enter only cancels','Enter a number from 1 to 3.','uses server 2: SG ?[31m01? (88 ms)'):
             self.assertIn(text,out)
-        self.assertNotIn('\x1b',out);self.assertNotIn('‮',out)
+        self.assertNotIn('\x1b',out);self.assertNotIn('\u202e',out)
 
     def test_enter_only_cancels_and_no_terminal_shows_the_list_only(self):
         code,out,_err,calls=self.run_vpn([],[dict(self.LIST)],answers=[''])

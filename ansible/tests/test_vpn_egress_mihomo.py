@@ -555,11 +555,18 @@ class MihomoFailoverTests(unittest.TestCase):
 
     def test_manual_selection_keeps_automatic_failover(self):
         """See doc/vpn-egress.md#manual-relay-selection."""
+        class TimedHandler(RelayHandler):
+            def handle(self):
+                start = time.monotonic()
+                try:
+                    super().handle()
+                finally:
+                    self.server.spans.append((start, time.monotonic()))
         with contextlib.ExitStack() as cleanup:
             servers, payload = {}, []
             for name, fail in [('dead-1', True), ('good-1', False), ('good-2', False), ('good-3', False)]:
-                server = Relay(('127.0.0.1', 0), RelayHandler)
-                server.delay, server.fail, server.failures = .02, fail, 0
+                server = Relay(('127.0.0.1', 0), TimedHandler)
+                server.delay, server.fail, server.failures, server.spans = .3, fail, 0, []
                 threading.Thread(target=server.serve_forever, daemon=True).start()
                 cleanup.callback(server.server_close); cleanup.callback(server.shutdown)
                 servers[name] = server
@@ -588,14 +595,20 @@ class MihomoFailoverTests(unittest.TestCase):
             code, value = run('list')
             log = lambda: json.dumps(value) + (Path(process.args[2]) / 'mihomo.log').read_text()
             self.assertEqual(code, 0, log())
-            self.assertEqual([(s['name'], s['tested'], s['delay'] is None) for s in value['servers']],
-                             [('dead-1', True, True), ('good-1', True, False), ('good-2', True, False), ('good-3', True, False)])
+            self.assertEqual([(s['name'], s['delay'] is None) for s in value['servers']],
+                             [('dead-1', True), ('good-1', False), ('good-2', False), ('good-3', False)])
             self.assertEqual((value['selected_server'], value['manual_choice']), ('good-1', None))
-            print('Native check: the list tested each relay in list order and the group left the dead relay.', flush=True)
+            spans = sorted(span for name in ('good-1', 'good-2', 'good-3') for span in servers[name].spans)
+            self.assertEqual(len(spans), 3)
+            self.assertTrue(all(a[1] > b[0] for a, b in zip(spans, spans[1:])), 'the relay tests did not run at the same time')
+            print('Native check: the group test tested all relays at the same time and the group left the dead relay.', flush=True)
 
             code, value = run('select', relay_id('good-3'))
             self.assertEqual((code, value['selected'], value['selected_server'], value['manual_choice']),
                              (0, True, 'good-3', 'good-3'), log())
+            # The native group test removes the choice; the list sets it again because its relay passed.
+            code, value = run('list')
+            self.assertEqual((code, value['selected_server'], value['manual_choice']), (0, 'good-3', 'good-3'), log())
             # A relay that fails its test now is not selected, and the choice stays.
             code, value = run('select', relay_id('dead-1'))
             self.assertEqual((code, value['selected'], value['selected_server'], value['manual_choice']),

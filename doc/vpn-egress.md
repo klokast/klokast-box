@@ -237,10 +237,13 @@ you want to use another relay (server) now. It does not replace the automatic
 selection. When more than one box has a gateway, name the box with `--box BOX`.
 
 1. The owner of the box runs `platform-vpn-egress list --box BOX`. The gateway
-   tests each relay with the test of the VPN group, in list order, one request
-   at a time. It starts no new test after 180 seconds. The relays that it did
-   not test show `not tested`. Mihomo keeps the results as relay state, as for
-   the relay check, so the group leaves a relay that failed.
+   tests all relays at the same time with the native group test of Mihomo
+   (`GET /group/VPN/delay`), with the URL, timeout and expected status of the
+   VPN group. The list thus takes about 5 seconds on the gateway. Mihomo keeps
+   the results as relay state, as for the relay check, so the group leaves a
+   relay that failed. The group test also removes a manual choice. When the
+   relay of that choice passes, the list sets the choice again; until then,
+   for the time of the test, the group uses the list order.
 2. The MacBook shows the number, the latency and the name of each relay, and
    the current relay. Type the number of a relay, then Enter, to select it.
    Enter only cancels. Without a terminal, the command shows the list only.
@@ -260,11 +263,12 @@ choice while the relay is in the new list. When a renewal removes the relay,
 the relay check removes the choice: Mihomo v1.19.25 would otherwise use the
 first relay of the list, also when that relay is dead.
 
-The list is the only Platform command that tests all relays. It runs only on
-request: no timer, check or other command starts it. Use it rarely, because
-tests of many relays from one address are a pattern that can let the ISP find
-and block them. Both commands hold the installation lock, like `check`, and
-refuse while a VM update holds it.
+The list is the only Platform command that tests all relays, and the only one
+that sends a burst of tests. It runs only on request: no timer, check or other
+command starts it. Use it rarely, because a burst of tests of many relays from
+one address is a pattern that can let the ISP find and block them. Both
+commands hold the installation lock, like `check`, and refuse while a VM update
+holds it.
 
 ### Gateway-local feedback
 
@@ -274,7 +278,8 @@ Platform code states only intent: Mihomo configuration, client routing, client
 retries, the [relay check](#relay-check) and the
 [manual relay selection](#manual-relay-selection). Change relay behavior by
 configuring, replacing or improving Mihomo, not by logic on top of it. A
-Platform check sends one request at a time, never a burst of concurrent probes.
+Platform check sends one request at a time, never a burst of concurrent probes;
+only the manual relay selection requests a burst.
 OpenRC captures native warnings and errors in
 `/var/log/vpn-egress.log`, owned by `vpn-egress` with mode `0600`.
 The existing `platform-vpn-egress status --box BOX` command reports the native

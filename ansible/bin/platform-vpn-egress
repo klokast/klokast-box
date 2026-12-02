@@ -33,9 +33,9 @@ import vpn_egress_provisioning as provisioning
 def ansible(name, hosts, variables):
     return provisioning.ansible(name, hosts, variables, repo=REPO)
 
-# The list tests each relay for 5 seconds at most and starts no new test after
-# 180 seconds; see doc/vpn-egress.md#manual-relay-selection.
-RELAY_CHOICE_TIMEOUT = 300
+# The list tests all relays at the same time, for 5 seconds at most; Ansible
+# adds its connection time. See doc/vpn-egress.md#manual-relay-selection.
+RELAY_CHOICE_TIMEOUT = 120
 
 def relay_choice(box, variables_):
     """Run list or select on the gateway. Return its JSON result."""

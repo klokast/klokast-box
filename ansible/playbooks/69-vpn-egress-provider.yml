@@ -1,7 +1,7 @@
 ---
 # status reads; check tests the relay in use one test at a time and renews a due
 # list; refresh renews the list, then checks. See doc/vpn-egress.md#relay-check.
-# list tests each relay one at a time; select uses one relay, named by the hex ID
+# list tests all relays at the same time; select uses one relay, named by the hex ID
 # that list reports. See doc/vpn-egress.md#manual-relay-selection.
 - name: Operate the native subscription provider
   hosts: vpn_egress

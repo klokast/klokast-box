@@ -29,13 +29,13 @@ class FakeMihomo:
 
     `now` is the first relay that is not dead, else the first relay. A delay
     test stores the result as the alive state, as URLTest does. `fixed` is the
-    manual choice of PUT proxies/VPN, which DELETE removes.
+    manual choice of PUT proxies/VPN, which DELETE and the group test remove.
     """
 
     def __init__(self, relays, age=DAY, renewed=None):
         self.load(relays, age)
         self.renewed = renewed  # the list that a PUT loads, or None for a failed download
-        self.calls, self.in_flight, self.most_in_flight, self.fixed = [], 0, 0, ''
+        self.calls, self.in_flight, self.most_in_flight, self.fixed, self.group_tests = [], 0, 0, '', 0
 
     def load(self, relays, age):
         # A changed list has new relay objects without test results.
@@ -77,6 +77,14 @@ class FakeMihomo:
                         'proxies': [{k: r[k] for k in ('name', 'alive', 'history')} for r in self.relays]}
             if path == 'proxies/VPN':
                 return {'type': 'Fallback', 'now': self.now(), 'all': [r['name'] for r in self.relays], 'fixed': self.fixed}
+            if path.startswith('group/VPN/delay?'):
+                # As getGroupDelay: remove the manual choice, then test all relays at the same time.
+                self.fixed, self.group_tests, self.query = '', self.group_tests + 1, path.split('?', 1)[1]
+                for relay in self.relays:
+                    relay['alive'] = relay['works']; relay['history'].append({'delay': 9 if relay['works'] else 0})
+                passed = {r['name']: 9 for r in self.relays if r['works']}
+                if not passed: raise urllib.error.HTTPError(path, 504, 'all proxies timeout', {}, io.BytesIO())
+                return passed
             name, query = path.split('/', 1)[1].split('/delay?')
             self.query = query
             relay = next(r for r in self.relays if __import__('urllib.parse').parse.quote(r['name'], safe='') == name)
@@ -87,7 +95,7 @@ class FakeMihomo:
             self.in_flight -= 1
 
     def tests(self):
-        return [path.split('/')[1] for method, path in self.calls if '/delay?' in path]
+        return [path.split('/')[1] for method, path in self.calls if path.startswith('proxies/') and '/delay?' in path]
 
 
 class Clock:
@@ -181,27 +189,32 @@ class RelayCheckTests(unittest.TestCase):
         self.assertNotIn('check', value)
         self.assertEqual(self.m.main(['other']), 2)
 
-    def test_list_tests_each_relay_one_at_a_time_in_list_order(self):
+    def test_list_tests_all_relays_at_once_with_the_native_group_test(self):
         api = FakeMihomo([('JP', False), ('SG', True), ('US', True)])
         code, value, _ = self.run_main(api, 'list')
-        self.assertEqual((code, api.tests(), api.most_in_flight), (0, ['JP', 'SG', 'US'], 1))
-        self.assertEqual([(s['name'], s['tested'], s['delay']) for s in value['servers']],
-                         [('JP', True, None), ('SG', True, 9), ('US', True, 9)])
+        self.assertEqual((code, api.group_tests, api.tests()), (0, 1, []))
+        self.assertIn('url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204', api.query); self.assertIn('expected=204', api.query)
+        self.assertEqual([(s['name'], s['delay']) for s in value['servers']], [('JP', None), ('SG', 9), ('US', 9)])
         self.assertEqual(value['servers'][1]['id'], hashlib.sha256('SG'.encode()).hexdigest())
         # The results are Mihomo's relay state: the group leaves the dead relay.
         self.assertEqual((value['selected_server'], value['manual_choice']), ('SG', None))
         self.assertNotIn(('PUT', 'providers/proxies/relays'), api.calls)
-        # The placeholder of a missing list is not a server.
-        code, value, _ = self.run_main(FakeMihomo([('SUBSCRIPTION-UNAVAILABLE', False)]), 'list')
-        self.assertEqual((code, value['servers']), (0, []))
+        # When no relay passes, Mihomo answers 504: each server failed.
+        code, value, _ = self.run_main(FakeMihomo([('JP', False)]), 'list')
+        self.assertEqual((code, [s['delay'] for s in value['servers']]), (0, [None]))
+        # The placeholder of a missing list is not tested.
+        api = FakeMihomo([('SUBSCRIPTION-UNAVAILABLE', False)])
+        code, value, _ = self.run_main(api, 'list')
+        self.assertEqual((code, value['servers'], api.group_tests), (0, [], 0))
 
-    def test_a_list_starts_no_new_test_after_its_time(self):
-        api = FakeMihomo([(str(n), False) for n in range(60)])
-        servers = self.m.test_all(api, self.test, Clock())['servers']
-        tested = [s for s in servers if s['tested']]
-        self.assertEqual(len(servers), 60); self.assertLessEqual(len(tested), self.m.LIST_TIME // 5)
-        self.assertEqual(len(api.tests()), len(tested))
-        self.assertTrue(all(s['delay'] is None for s in servers if not s['tested']))
+    def test_a_list_keeps_a_manual_choice_that_passed_its_test(self):
+        api = FakeMihomo([('JP', True), ('SG', True)]); api.fixed = 'SG'
+        value = self.run_main(api, 'list')[1]
+        self.assertEqual((value['selected_server'], value['manual_choice']), ('SG', 'SG'))
+        api = FakeMihomo([('JP', True), ('SG', False)]); api.fixed = 'SG'
+        value = self.run_main(api, 'list')[1]
+        self.assertEqual((value['selected_server'], value['manual_choice']), ('JP', None))
+        self.assertNotIn(('PUT', 'proxies/VPN'), api.calls)
 
     def test_select_uses_a_relay_until_mihomo_finds_it_dead(self):
         api = FakeMihomo([('JP', True), ('SG', True), ('US', True)])

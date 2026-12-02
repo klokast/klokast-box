@@ -6,7 +6,7 @@ Installed on BOX-vpn-egress as /usr/local/bin/vpn-egress-relays. Run as root:
     vpn-egress-relays status       print the list state and the relay in use
     vpn-egress-relays check        check the relay in use; renew the list when it is due
     vpn-egress-relays refresh      renew the list now, then check the relay in use
-    vpn-egress-relays list         test each relay, one at a time, and print the latencies
+    vpn-egress-relays list         test all relays at the same time and print the latencies
     vpn-egress-relays select ID    use the relay with this ID from list until Mihomo finds it dead
 
 Mihomo tests and selects the relays. The check states one intent: the relay in
@@ -45,7 +45,6 @@ PLACEHOLDER = 'SUBSCRIPTION-UNAVAILABLE'  # the fixed payload while no list is l
 RENEWAL_AGE = 6 * 86400  # renew a list of this age
 RENEWAL_PAUSE = 3600  # a renewal for failed relays needs a list at least this old
 CHECK_TIME = 40  # a check starts no new test after this many seconds
-LIST_TIME = 180  # a list starts no new test after this many seconds
 START_WAIT = 10  # after a start, wait this long at most for the API and the list
 UPDATE_TIMEOUT = 35
 
@@ -152,13 +151,25 @@ def choice(api):
     return {'selected_server': group['now'], 'manual_choice': group.get('fixed') or None}
 
 
-def test_all(api, test, clock=time.monotonic):
-    """Test each relay in list order, one at a time. Return the latencies for the manual selection."""
-    deadline, servers = clock() + LIST_TIME, []
-    for name in relay_names(api):
-        tested = clock() < deadline
-        servers.append({'id': relay_id(name), 'name': name, 'tested': tested,
-                        'delay': delay(api, test, name) if tested else None})
+def test_all(api, test):
+    """Test all relays at the same time with the native group test. Return the latencies for the manual selection.
+
+    Mihomo stores each result as relay state. Its group test first removes the
+    manual choice of the fallback group, so a choice whose relay passed is set again.
+    """
+    names = relay_names(api)
+    if not names: return dict(choice(api), servers=[])  # do not test the placeholder
+    before = api('proxies/' + GROUP).get('fixed') or None
+    query = urllib.parse.urlencode({'url': test['url'], 'timeout': test['timeout'], 'expected': test['expected']})
+    try:
+        delays = api('group/' + GROUP + '/delay?' + query, timeout=test['timeout'] / 1000 + 10)
+    except urllib.error.HTTPError as error:
+        if error.code != 504: raise  # 504: no relay passed its test
+        delays = {}
+    if not isinstance(delays, dict): raise ValueError('invalid group test result')
+    if before in delays:
+        api('proxies/' + GROUP, 'PUT', body={'name': before})
+    servers = [{'id': relay_id(name), 'name': name, 'delay': delays.get(name)} for name in names]
     return dict(choice(api), servers=servers)
 
 
@@ -221,7 +232,7 @@ def main(argv=None, clock=time.monotonic, now=time.time):
             fcntl.flock(lock, fcntl.LOCK_EX)  # one check at a time, also from different triggers
             ready(api)
             if action in ('list', 'select'):
-                value = test_all(api, test, clock) if action == 'list' else select(api, test, argv[1])
+                value = test_all(api, test) if action == 'list' else select(api, test, argv[1])
                 print(json.dumps(value, ensure_ascii=True))
                 return 0 if value.get('selected', True) else 1
             result = None if action == 'refresh' else check(api, test, clock)
