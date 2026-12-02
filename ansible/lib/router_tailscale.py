@@ -182,7 +182,9 @@ def freeze(directory, repo, *, executable=VERIFIER, record_path=BUILD_RECORD,
     except (OSError, subprocess.TimeoutExpired) as error:
         raise UpdateError('Tailscale archive signature verifier failed or timed out') from error
     if result.returncode or len(result.stdout) > 4096:
-        raise UpdateError('Tailscale archive signature verification failed')
+        # Keep the verifier's own reason: a network failure, a timeout, and a bad signature need different actions.
+        reason = ' '.join(result.stderr.split())[-300:] or 'exit status ' + str(result.returncode)
+        raise UpdateError('Tailscale archive signature verification failed: ' + reason)
     try:
         proof = json.loads(result.stdout, object_pairs_hook=unique)
     except ValueError as error:

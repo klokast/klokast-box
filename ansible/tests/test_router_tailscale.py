@@ -113,5 +113,20 @@ class TailscaleSourceTests(unittest.TestCase):
                     source.inspect_archive(path, '1.102.4')
 
 
+    def test_failed_verification_reports_the_verifier_reason(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            failed = SimpleNamespace(returncode=1, stdout='', stderr=(
+                'tailscale-distsign: upstream archive signature verification failed:\n'
+                'Get "https://pkgs.tailscale.com/stable/x": context deadline exceeded\n'))
+            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)), \
+                    patch.object(source.subprocess, 'run', return_value=failed):
+                with self.assertRaises(UpdateError) as caught:
+                    source.freeze(temporary, temporary, metadata=(
+                        '1.104.7', 'tailscale_1.104.7_amd64.tgz', 'c' * 64))
+        self.assertIn('verification failed: tailscale-distsign: upstream', str(caught.exception))
+        self.assertIn('context deadline exceeded', str(caught.exception))
+        self.assertNotIn('\n', str(caught.exception))
+
+
 if __name__ == '__main__':
     unittest.main()
