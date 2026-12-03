@@ -83,6 +83,14 @@ class ReceiptTransport(unittest.TestCase):
             self.assertEqual(self.run.call_count, 1); self.run.reset_mock()
         self.sleep.assert_not_called()
 
+    def test_failure_detail_starts_at_a_whole_line(self):
+        stage = 'platform-update: freeze template inputs for v3.24; operation ' + 'c'*24
+        # The last 1200 characters start inside the stage line.
+        self.run.return_value = subprocess.CompletedProcess([], 1, '', 'x'*500 + '\n' + stage + '\n' + 'y'*1150)
+        with self.assertRaises(RuntimeError) as failure:
+            self.receipt()
+        self.assertEqual(str(failure.exception), 'local image image-receipt failed: ' + 'y'*1150)
+
     def test_receipt_validation_failure_stops_without_retry(self):
         self.run.return_value = subprocess.CompletedProcess([], 2, '', 'image receipt differs from qualification')
         with self.assertRaises(RuntimeError):self.receipt()

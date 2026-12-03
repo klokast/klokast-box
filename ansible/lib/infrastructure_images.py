@@ -210,5 +210,9 @@ fi
             time.sleep(2)
         if result.stderr: print(result.stderr, file=sys.stderr, flush=True)
     if result.returncode:
-        raise RuntimeError('local image ' + action + ' failed: ' + result.stderr.strip()[-1200:])
+        detail = result.stderr.strip()
+        if len(detail) > 1200:
+            # Drop the cut first line: a partial line misnames the failed stage.
+            detail = detail[-1200:].partition('\n')[2] or detail[-1200:]
+        raise RuntimeError('local image ' + action + ' failed: ' + detail)
     return json.loads(result.stdout)
