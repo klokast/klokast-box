@@ -2,10 +2,13 @@ package main
 
 import (
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tailscale.com/feature"
 )
 
 func TestRejectsUnsafeInputsBeforeNetworkAccess(t *testing.T) {
@@ -34,5 +37,26 @@ func TestRejectsUnsafeInputsBeforeNetworkAccess(t *testing.T) {
 	}
 	if err := run([]string{"--archive", "tailscale_1.102.4_amd64.tgz", "--directory", private}, io.Discard); err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Fatalf("accepted nonempty output directory: %v", err)
+	}
+}
+
+func TestArchiveDownloadUsesProxyVariables(t *testing.T) {
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy"} {
+		t.Setenv(key, "http://127.0.0.1:7890")
+	}
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		t.Setenv(key, "")
+	}
+	proxy, ok := feature.HookProxyFromEnvironment.GetOk()
+	if !ok {
+		t.Fatal("the distsign archive transport has no proxy function")
+	}
+	request, err := http.NewRequest(http.MethodGet, "https://pkgs.tailscale.com/stable/tailscale_1.102.4_amd64.tgz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := proxy(request)
+	if err != nil || selected == nil || selected.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("archive download does not use the proxy variables: %v %v", selected, err)
 	}
 }

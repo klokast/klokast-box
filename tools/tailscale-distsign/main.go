@@ -18,9 +18,18 @@ import (
 	"time"
 
 	"tailscale.com/clientupdate/distsign"
+	"tailscale.com/feature"
 )
 
 var namePattern = regexp.MustCompile(`^tailscale_[0-9]+\.[0-9]+\.[0-9]+_amd64\.tgz$`)
+
+// distsign fetches the signing keys with http.Get, which uses the proxy
+// variables, but its archive transport uses a proxy only when a proxy feature
+// is registered. Without one, a controller that must use its VPN gateway
+// downloads the archive directly and can time out.
+func init() {
+	feature.HookProxyFromEnvironment.Set(http.ProxyFromEnvironment)
+}
 
 type result struct {
 	Kind      string `json:"kind"`
