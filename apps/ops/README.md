@@ -54,7 +54,10 @@ The command fetches `main` as a
 client fetches through its same-box gateway only. It then
 fast-forwards the checkout and prints the previous commit, the new commit and
 the path it used. A checkout with local changes, on another branch, or with a
-diverged history stays unchanged and the command fails.
+diverged history stays unchanged and the command fails. It also fails on a
+controller that is not configured, for example the new ops VM of a replacement
+that has not finished. That replacement sets the checkout to its frozen commit
+and can move it only forward, so a newer checkout stops its resume.
 
 A controller checkout older than this command does not contain it. Update
 such a checkout once with `git pull --ff-only`. If its direct path to GitHub

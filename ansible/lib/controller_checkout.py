@@ -2,7 +2,9 @@
 
 The fetch is a public download: a declared VPN client tries its same-box
 gateway first and direct access second. The checkout holds no credential.
-A dirty, diverged or off-main checkout stops the update unchanged.
+A dirty, diverged or off-main checkout stops the update unchanged. So does a
+controller that is not configured: a replacement that has not finished sets
+the checkout of its new ops VM to the frozen commit, forward only.
 """
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import subprocess
 import sys
 
 import ops_vpn_proxy
+import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 ORIGIN = 'https://github.com/klokast/klokast-box.git'
@@ -36,6 +39,11 @@ def require_checkout(repo=REPO):
     host = socket.gethostname().split('.')[0]
     if pwd.getpwuid(os.geteuid()).pw_name != 'smith' or not host.endswith('-ops'):
         raise RuntimeError('run as smith on a <box>-ops controller')
+    try: platform_source.require_controller()
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError(host + ' is not a configured controller (' + str(error)[-200:] + '); if its ops VM '
+                           'replacement is incomplete, resume it on the guardian, which sets this checkout; '
+                           'nothing was changed') from error
     if git('config', '--get', 'remote.origin.url', repo=repo) != ORIGIN:
         raise RuntimeError('origin is not ' + ORIGIN + '; inspect the checkout')
     if git('symbolic-ref', '--quiet', '--short', 'HEAD', repo=repo) != 'main':

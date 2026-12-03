@@ -44,6 +44,9 @@
   each controller.
 - If a checkout has local changes or cannot fast-forward, stop. Do not reset
   or discard its content. Report the controller and the Git output.
+- Do not update the checkout of a controller whose ops VM replacement is
+  incomplete. Its resume sets that checkout. Update it after the replacement
+  is accepted.
 - The final answer must name each controller checkout that is at the pushed
   commit and each one that is not, with the cause.
 

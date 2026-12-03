@@ -29,8 +29,11 @@ class ControllerCheckout(unittest.TestCase):
         mocks = self.identity.start()
         mocks['socket'].gethostname.return_value = 'boxa-ops.example'
         mocks['pwd'].getpwuid.return_value.pw_name = 'smith'
+        self.guard = patch.object(checkout.platform_source, 'require_controller', return_value={'configured': True})
+        self.guard.start()
 
     def tearDown(self):
+        self.guard.stop()
         self.identity.stop()
         self.temp.cleanup()
         ops_vpn_proxy.ENABLED = False
@@ -63,6 +66,16 @@ class ControllerCheckout(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'as smith'): checkout.update(self.repo)
         run('git', 'remote', 'set-url', 'origin', 'https://example.invalid/x.git', cwd=self.repo)
         with self.assertRaisesRegex(RuntimeError, 'origin is not'): checkout.update(self.repo)
+
+    def test_a_controller_that_is_not_configured_keeps_its_checkout(self):
+        before = self.head(self.repo)
+        with patch.object(checkout.platform_source, 'require_controller',
+                          side_effect=FileNotFoundError(2, 'No such file', '/usr/local/sbin/klokast-controller-guard')), \
+                patch.object(ops_vpn_proxy, 'public_download') as download, \
+                self.assertRaisesRegex(RuntimeError, 'boxa-ops is not a configured controller.*resume it on the guardian'):
+            checkout.update(self.repo)
+        download.assert_not_called()
+        self.assertEqual(self.head(self.repo), before)
 
 
 if __name__ == '__main__':
