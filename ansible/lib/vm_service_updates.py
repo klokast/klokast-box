@@ -57,6 +57,45 @@ def fence_candidate(box, role, operation):
     return result
 
 
+# Dom0 abandons an attempt only in these journal stages: its new VM never started.
+UNBOOTED = ('armed', 'stopping', 'stopped', 'recovered')
+
+
+def abandon_unbooted(box, role, operation):
+    """Abandon the unbooted attempt OPERATION of BOX-ROLE, then open the runner again if the attempt closed it.
+
+    Dom0 keeps the old generation, or starts it again, and refuses once the new
+    VM started. No disk, image or record is deleted. The caller holds the VM
+    update installation lock.
+    """
+    progress('abandoning the attempt '+operation+' of '+box+'-'+role+': its new VM did not start')
+    result = execute(box, role, resume=operation, lock_held=True, abandon=True)
+    if result.get('state') != 'abandoned':
+        raise RuntimeError('VM operation '+operation+' could not be abandoned: '+str(result.get('state')))
+    if role == 'air':
+        import air_maintenance
+        # No VM operation is pending now, so a runner closure of a replacement has ended.
+        air_maintenance.reopen(box, 'air', air_maintenance.remote(box, 'status').get('reservation'))
+
+
+def close_unbooted(box, role, operation):
+    """Abandon the failed attempt OPERATION when its new VM never started. Return True when it is closed.
+
+    A booted candidate stays: a runner candidate is already fenced, and the
+    candidate of another role keeps running for inspection and resume. The
+    caller holds the VM update installation lock.
+    """
+    observed = step(box, role, 'status', operation=operation)
+    if not any(record.get('operation_id') == operation for record in observed['pending']):
+        return False
+    assignment = observed.get('assignment') or {}
+    # Before arm, the boot assignment still names the previous operation.
+    if assignment.get('operation_id') == operation and assignment.get('stage') not in UNBOOTED:
+        return False
+    abandon_unbooted(box, role, operation)
+    return True
+
+
 def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, rebuild=False, retire=False, discard_root_data=False, migrate_root_data=False, operation_started=None, before_change=None):
     # before_change runs just before the first change of the VM; it can stop a requested job there.
     if migrate_root_data and (role not in ('ops','air') or resume or retire or abandon):

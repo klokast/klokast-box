@@ -198,6 +198,17 @@ installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
 that box and reports its resume command.
 
+A run does not leave open a service VM replacement that it started and that
+failed before the new VM started. The run abandons that attempt at once, as
+`platform-update update --resume ID --abandon-unbooted` does: dom0 keeps or
+starts the old generation, and the disks and records of the attempt stay. A
+runner that the attempt closed opens again. The run still fails. Its error
+names the execution log of the attempt and no resume command, because a resume
+runs the same frozen code and inputs again. The next update starts a new
+attempt from current source and inputs. The run keeps an attempt whose new VM
+started, and each operation that it did not start; these report their resume
+command.
+
 `--start-plan` on the platform owner starts an
 [update plan](architecture.md#update-plans), or returns the plan whose driver
 runs. The driver, `--run-plan PLAN`, records its steps in

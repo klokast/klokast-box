@@ -128,9 +128,35 @@ def service_run(box, role, dry_run, builds):
         if built.get('state') not in ('candidate-built', 'candidate-reused'):
             raise RuntimeError('VM image preparation did not complete')
         builds[profile] = built['operation_id']
-    result = services.execute(box, role, image=builds[profile], lock_held=True)
+    started = []
+    try:
+        result = services.execute(box, role, image=builds[profile], lock_held=True,
+                                  operation_started=lambda operation, work, before: started.append(operation))
+    except Exception as error:
+        if not started: raise
+        raise RuntimeError(close_failed(box, role, started[0], error)) from error
     services.execute(box, role, retire=True, lock_held=True)
     return result
+
+
+def close_failed(box, role, operation, error):
+    """Close the failed attempt OPERATION of this run if its new VM never started. Return the error text.
+
+    No person watches a nightly or plan run, and an open attempt blocks every other
+    update of the box. The next update starts a new attempt from current source and
+    inputs; see doc/controller.md#nightly-coordinator.
+    """
+    import vm_service_updates as services
+    text = str(error)
+    try:
+        if not services.close_unbooted(box, role, operation):
+            return text
+    except Exception as failure:
+        traceback.print_exc()
+        return text + '; closing the unbooted attempt also failed: ' + describe(failure)
+    resume = '; resume with: ' + services.resume_command(box, {'role': role, 'operation_id': operation})
+    return (text.replace(resume, '') + '; the new ' + box + '-' + role + ' did not start, so the run abandoned the attempt ' +
+            operation + ' and the old generation runs; the next update starts a new attempt')
 
 
 class MachineUpdates:

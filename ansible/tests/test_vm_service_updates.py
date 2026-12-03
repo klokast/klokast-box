@@ -1,6 +1,7 @@
 """Service replacement decisions and evidence, without live infrastructure."""
 import contextlib
 import copy
+import io
 import json
 from pathlib import Path
 import sys
@@ -593,6 +594,45 @@ class ScheduledServices(unittest.TestCase):
         self.assertEqual([c.args[1] for c in execute.call_args_list],['bak','bak','bak','dmz','dmz','dmz','vpn-egress','vpn-egress','vpn-egress','router','router','router'])
         self.assertEqual(result[2]['state'],'skipped')
 
+    def failed_run(self, close, *, started=True):
+        """Run a router update that fails after its operation started; return the error, close_unbooted and execute."""
+        resume = '; resume with: ansible/bin/platform-update update --box boxa --role router --resume ' + 'a'*24
+        def execute(box, role, **options):
+            if options.get('retire'): return {'state': 'complete'}
+            if started: options['operation_started']('a'*24, Path('/frozen'), {})
+            raise RuntimeError('frozen service execution failed; inspect /frozen/execution.log' + (resume if started else ''))
+        with patch.object(updates, 'authority', return_value='running'), \
+             patch.object(updates, 'step', return_value={'pending': [], 'installed': {'image': 'c'*24}}), \
+             patch.object(updates, 'execute', side_effect=execute) as executed, \
+             patch.object(updates, 'close_unbooted', **close) as closing, \
+             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(RuntimeError) as failed:
+            self.nightly.service_run('boxa', 'router', False, {updates.profile('router'): 'b'*24})
+        return failed.exception, closing, executed
+
+    def test_a_run_abandons_its_own_attempt_whose_new_vm_never_started(self):
+        error, closing, executed = self.failed_run({'return_value': True})
+        closing.assert_called_once_with('boxa', 'router', 'a'*24)
+        # The resume command no longer applies; the next update starts a new attempt.
+        self.assertNotIn('resume with', str(error))
+        self.assertIn('inspect /frozen/execution.log', str(error))
+        self.assertIn('the run abandoned the attempt ' + 'a'*24 + ' and the old generation runs', str(error))
+        self.assertEqual(executed.call_count, 2)  # retirement before the update, none after the failure
+
+    def test_a_booted_attempt_or_a_failed_closure_keeps_the_resume_command(self):
+        for close, note in (({'return_value': False}, None),
+                            ({'side_effect': RuntimeError('dom0 unreachable')}, 'closing the unbooted attempt also failed')):
+            with self.subTest(note=note):
+                error, closing, _ = self.failed_run(close)
+                closing.assert_called_once_with('boxa', 'router', 'a'*24)
+                self.assertIn('resume with: ansible/bin/platform-update update --box boxa --role router --resume ' + 'a'*24, str(error))
+                if note: self.assertIn(note + ': RuntimeError: dom0 unreachable', str(error))
+                else: self.assertNotIn('abandoned', str(error))
+
+    def test_a_failure_before_the_operation_started_closes_nothing(self):
+        error, closing, _ = self.failed_run({'return_value': True}, started=False)
+        closing.assert_not_called()
+        self.assertEqual(str(error), 'frozen service execution failed; inspect /frozen/execution.log')
+
     def test_installed_profile_cleans_before_build_and_after_unchanged_health(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
              patch.object(updates,'authority',return_value='running'), \
@@ -657,6 +697,44 @@ class ScheduledServices(unittest.TestCase):
         self.assertEqual(update.call_count,2)
         self.assertEqual([c.args[3] for c in image.call_args_list],['prepare'])
 
+
+
+class UnbootedAttempts(unittest.TestCase):
+    """A failed attempt whose new VM never started is abandoned; a booted one stays."""
+    def close(self, assignment, pending=True, role='air', state='abandoned'):
+        observed = {'pending': [{'operation_id': 'a'*24, 'role': role}] if pending else [], 'assignment': assignment}
+        closed = {'reservation': {'operation': 'a'*24, 'owner': 'air'}}
+        with patch.object(updates, 'step', return_value=observed), patch.object(updates, 'progress'), \
+                patch.object(updates, 'execute', return_value={'state': state}) as execute, \
+                patch.object(air_maintenance, 'progress'), \
+                patch.object(air_maintenance, 'remote', return_value=closed), \
+                patch.object(air_maintenance, 'release', return_value={'workspace': 'restored'}) as release:
+            return updates.close_unbooted('boxa', role, 'a'*24), execute, release
+
+    def test_an_attempt_whose_new_vm_never_started_is_abandoned_and_opens_the_runner(self):
+        # Before arm, the boot assignment still names the previous operation.
+        for assignment in ({'operation_id': 'b'*24, 'stage': 'complete'},
+                           *({'operation_id': 'a'*24, 'stage': stage} for stage in ('armed', 'stopping', 'stopped', 'recovered'))):
+            with self.subTest(stage=assignment['stage']):
+                closed, execute, release = self.close(assignment)
+                self.assertTrue(closed)
+                execute.assert_called_once_with('boxa', 'air', resume='a'*24, lock_held=True, abandon=True)
+                release.assert_called_once_with('boxa', 'a'*24)
+
+    def test_only_a_runner_closure_is_released(self):
+        closed, execute, release = self.close({'operation_id': 'a'*24, 'stage': 'armed'}, role='router')
+        self.assertTrue(closed); execute.assert_called_once(); release.assert_not_called()
+
+    def test_a_booted_recovering_or_ended_attempt_stays(self):
+        # A fenced runner candidate has ended (stage failed) and is no longer pending.
+        for stage, pending in (('starting', True), ('booted', True), ('tested', True), ('recovering', True), ('failed', False)):
+            with self.subTest(stage=stage):
+                closed, execute, release = self.close({'operation_id': 'a'*24, 'stage': stage}, pending)
+                self.assertFalse(closed); execute.assert_not_called(); release.assert_not_called()
+
+    def test_an_abandon_that_does_not_end_abandoned_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, 'could not be abandoned: retired'):
+            self.close({'operation_id': 'a'*24, 'stage': 'armed'}, state='retired')
 
 
 class FrozenNetworkEnvironmentTest(unittest.TestCase):

@@ -49,15 +49,12 @@ def update(box,role,operation,path,record,*,wait_for_lock=False,before_change=No
             # changed nothing that runs; the guarded abandon refuses if the new
             # VM ever booted. The caller starts a new checked attempt, with its
             # own idle and source checks.
-            if not abandoned:
-                result=updates.execute(box,role,resume=resume,lock_held=True,abandon=True)
-                if result.get('state')!='abandoned':
-                    raise RuntimeError('VM operation '+resume+' was recovered but could not be abandoned: '+str(result.get('state')))
+            # The attempt can have closed the runner before it ended. No VM
+            # operation is pending after the abandon, so a runner closure of a replacement has ended.
+            if not abandoned:updates.abandon_unbooted(box,role,resume)
+            elif role=='air':air_maintenance.reopen(box,'air',air_maintenance.remote(box,'status').get('reservation'))
             for key in ('vm_operation','inputs','previous_generation'):record.pop(key,None)
             record['abandoned']=record.get('abandoned',[])+[resume];write(path,record)
-            # The attempt can have closed the runner before it ended. No VM
-            # operation is pending now, so a runner closure of a replacement has ended.
-            if role=='air':air_maintenance.reopen(box,'air',air_maintenance.remote(box,'status').get('reservation'))
             return {'state':'abandoned','operation_id':resume,
                     'reason':'VM operation '+resume+' ended before the new '+box+'-'+role+' started; dom0 kept the old '
                     'generation. The attempt is abandoned with its disks retained; a new attempt is required'}

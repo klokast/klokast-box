@@ -199,8 +199,11 @@ changed, and a dom0 update with a new image reboots its box. Machines that are
 declared stopped are not updated, and a busy runner and the dom0 of its box are
 skipped. Follow a plan that runs, or read the events of a plan that ended,
 with `kk log -f` or `kk log`. While a plan runs, `kk update --all` joins it;
-after the plan ended, it starts a new plan. A failed update reports its resume
-command in the events and in `kk status`.
+after the plan ended, it starts a new plan. When an update fails before its
+new VM starts, the run abandons the attempt and the old VM continues; the next
+plan starts a new attempt. See the
+[nightly coordinator](../doc/controller.md#nightly-coordinator). Another failed
+update reports its resume command in the events and in `kk status`.
 
 Use `kk status` to list the machines. The controller target check remains
 the authority for each request: it refuses a machine that is declared stopped
