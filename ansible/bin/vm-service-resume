@@ -7,11 +7,18 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO/'ansible/lib'))
 import ops_replacement_inputs as inputs
+import ops_vpn_proxy
 import vm_service_updates as updates
 
 
 def main():
     request = json.loads(sys.stdin.read(16 * 1024 * 1024))
+    # The same download policy as platform-update, which starts this worker: a
+    # declared controller downloads through its same-box VPN, for example the
+    # AIR release check before the old runner stops. Gateway replacement must
+    # not depend on the gateway.
+    ops_vpn_proxy.ENABLED = True
+    ops_vpn_proxy.DIRECT_RETRY = request['role'] == 'vpn-egress'
     record = {'requested_configuration': request['requested_configuration'],
               'image': request['image'], 'inputs_sha256': request['inputs_sha256']}
     work, variables = inputs.recover(record, configuration_key='service_configuration',

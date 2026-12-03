@@ -308,6 +308,9 @@ source. An unfinished operation cannot change the installed recovery code.
 `vm-service-resume` runs in a separate interpreter from the verified snapshot;
 all Python dependencies and Ansible recipes come from that source. Current
 controller and Instance authority checks use the installed source reader.
+The worker uses the same
+[controller download policy](../doc/vpn-egress.md#controller-public-downloads)
+as `platform-update`.
 
 `vm_infrastructure_personalize.py` is packaged beside the image finalizers.
 VPN creation and `vm_vpn_reconstruct.py` call the same personalization functions.
