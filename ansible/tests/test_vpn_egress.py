@@ -190,9 +190,10 @@ class VPNEgressTests(ResourceTestCase):
         # Each name that a rule sends through the VPN resolves through the VPN.
         listed = vpn.dns_servers(PROFILE)
         self.assertEqual(set(listed['nameserver-policy']),
-                         {'pkgs.tailscale.com'} | {'rule-set:' + v for v in vpn.rule_providers(PROFILE)})
+                         set(vpn.PLATFORM_DOWNLOAD_HOSTS) | {'rule-set:' + v for v in vpn.rule_providers(PROFILE)})
         self.assertTrue(all(v == vpn_dns for v in listed['nameserver-policy'].values()))
-        self.assertEqual([r.rsplit(',', 1)[1] for r in vpn.routing_rules(PROFILE) if r.endswith(',VPN')], ['VPN', 'VPN'])
+        self.assertEqual([r for r in vpn.routing_rules(PROFILE) if r.endswith(',VPN')],
+                         ['DOMAIN,' + host + ',VPN' for host in vpn.PLATFORM_DOWNLOAD_HOSTS] + ['RULE-SET,selected,VPN'])
         self.assertEqual(listed['nameserver'], PROFILE['bootstrap-dns'])
         self.assertEqual(vpn.dns_servers(dict(PROFILE, **{'domain-list-url': None})),
                          {'nameserver': vpn_dns, 'nameserver-policy': {}})
@@ -313,6 +314,7 @@ class VPNEgressTests(ResourceTestCase):
         vpn_dns = ['https://1.1.1.1/dns-query#VPN', 'https://8.8.8.8/dns-query#VPN']
         self.assertEqual(list(config['dns']['nameserver-policy'].items()),
                          [('subscription.example', ['1.1.1.1', '8.8.8.8']), ('pkgs.tailscale.com', vpn_dns),
+                          ('go.dev', vpn_dns), ('ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com', vpn_dns),
                           ('rule-set:selected', vpn_dns)])
         self.assertNotIn('fallback', config['dns'])
         self.assertEqual(config['rules'][-1], 'MATCH,DIRECT')

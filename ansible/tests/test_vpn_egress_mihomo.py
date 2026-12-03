@@ -238,6 +238,7 @@ class MihomoFailoverTests(unittest.TestCase):
             def local(servers):
                 return through_vpn if all(v.endswith('#VPN') for v in servers) else bootstrap
             for selected, expected in ((CN, {'www.blocked.test': '192.0.2.2', 'pkgs.tailscale.com': '192.0.2.2',
+                                             'go.dev': '192.0.2.2',
                                              'plain.test': '192.0.2.1', 'subscription.invalid': '192.0.2.1'}),
                                        (dict(CN, **{'domain-list-url': None}),
                                         {'www.blocked.test': '192.0.2.2', 'plain.test': '192.0.2.2',
@@ -268,6 +269,7 @@ class MihomoFailoverTests(unittest.TestCase):
                         # Bootstrap resolvers never see a listed name.
                         self.assertNotIn('www.blocked.test', direct.names)
                         self.assertNotIn('pkgs.tailscale.com', direct.names)
+                        self.assertNotIn('go.dev', direct.names)
                         self.assertNotIn('plain.test', tunnel.names)
 
     def test_sniffed_name_selects_the_rule_and_the_original_address_is_kept(self):

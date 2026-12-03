@@ -120,13 +120,14 @@ def tunnel(box, target=None):
         stop(process)
 
 
-def execute(box, command):
+def execute(box, command, target=None):
+    """Run COMMAND with the proxy variables of a tunnel to TARGET, by default the authorized gateway of BOX."""
     if not command: raise ValueError('with-proxy requires -- COMMAND [ARG ...]')
     child = None
     def interrupted(signum, frame): raise KeyboardInterrupt
     previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     try:
-        with tunnel(box) as (port, process):
+        with tunnel(box, target) as (port, process):
             try:
                 child = subprocess.Popen(command, env=proxy_environment(port), start_new_session=True)
                 while child.poll() is None:

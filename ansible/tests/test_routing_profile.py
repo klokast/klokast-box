@@ -73,7 +73,7 @@ class RoutingProfiles(unittest.TestCase):
                 self.assertEqual(profile.from_config(rendered),selected)
         rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',[],'x'*32,
                                    profile=CN,controller_tunnel=True)
-        for key in ('rule-set:selected','pkgs.tailscale.com'):
+        for key in ('rule-set:selected','pkgs.tailscale.com','go.dev'):
             del rendered['dns']['nameserver-policy'][key]
             if key == 'rule-set:selected':
                 with self.assertRaisesRegex(ValueError,'VPN transport'): profile.from_config(rendered)
@@ -84,16 +84,22 @@ class RoutingProfiles(unittest.TestCase):
 
 
 class GatewayRules(unittest.TestCase):
-    def test_only_the_package_host_of_tailscale_follows_the_vpn_list(self):
+    def test_only_the_platform_download_hosts_follow_the_vpn_list(self):
         import platform_vpn_egress as vpn
         rules = vpn.routing_rules(CN)
-        package = rules.index('DOMAIN,pkgs.tailscale.com,VPN')
-        # A private DNS answer for the package host is still refused first.
-        self.assertLess(max(i for i, rule in enumerate(rules) if rule.startswith(('IP-CIDR,', 'IP-CIDR6,'))), package)
-        self.assertLess(package, rules.index('DOMAIN-SUFFIX,tailscale.com,REJECT'))
+        self.assertEqual(vpn.PLATFORM_DOWNLOAD_HOSTS, ('pkgs.tailscale.com', 'go.dev',
+                         'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com'))
+        for host in vpn.PLATFORM_DOWNLOAD_HOSTS:
+            with self.subTest(host=host):
+                index = rules.index('DOMAIN,' + host + ',VPN')
+                # A private DNS answer for a download host is still refused first.
+                self.assertLess(max(i for i, rule in enumerate(rules) if rule.startswith(('IP-CIDR,', 'IP-CIDR6,'))), index)
+                self.assertLess(index, rules.index('DOMAIN-SUFFIX,tailscale.com,REJECT'))
+        # Only the package host is a tailscale.com name; control and relay names stay rejected.
+        self.assertEqual([h for h in vpn.PLATFORM_DOWNLOAD_HOSTS if h.endswith('tailscale.com')], ['pkgs.tailscale.com'])
         self.assertLess(rules.index('DOMAIN-SUFFIX,tailscale.com,REJECT'), rules.index('RULE-SET,selected,VPN'))
         direct = vpn.routing_rules(dict(CN, **{'domain-list-url': None}))
-        self.assertNotIn('DOMAIN,pkgs.tailscale.com,VPN', direct)
+        self.assertFalse(any(rule.startswith('DOMAIN,') and rule.endswith(',VPN') for rule in direct))
         self.assertIn('DOMAIN-SUFFIX,tailscale.com,REJECT', direct)
 
 

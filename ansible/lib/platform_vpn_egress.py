@@ -110,17 +110,28 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
     return guests, rules, vm_rules
 
 
+# Public download hosts of Platform tools that China blocks or poisons on the
+# direct path. Where a domain list selects the VPN, they use the VPN and VPN
+# DNS even when the list omits them. Their content is checked by signature or
+# by a frozen SHA-256. A new entry needs evidence that the direct path fails.
+PLATFORM_DOWNLOAD_HOSTS = (
+    'pkgs.tailscale.com',  # signed Tailscale archives for image builds
+    'go.dev',  # Go release metadata and the controller Go archive
+    # community.general archives: galaxy.ansible.com redirects to this bucket.
+    'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com',
+)
+
+
 def routing_rules(profile):
     rules = ['DOMAIN-SUFFIX,' + domain + ',REJECT' for domain in ('localhost', 'local', 'lan', 'ts.net')]
     # Omit no-resolve: domain destinations must also be checked after resolution.
     rules += ['IP-CIDR,' + network + ',REJECT' for network in PRIVATE4]
     rules += ['IP-CIDR6,' + network + ',REJECT' for network in PRIVATE6]
     listed = routing_profile.validate(profile)['domain-list-url'] is not None
-    # Tailscale control and relay traffic never uses the gateway. The public,
-    # signature-checked package host is needed by image builds where a list
-    # selects the VPN, for example where tailscale.com is blocked.
+    # Tailscale control and relay traffic never uses the gateway. Where a list
+    # selects the VPN, the public download hosts of Platform tools use it too.
     if listed:
-        rules += ['DOMAIN,pkgs.tailscale.com,VPN']
+        rules += ['DOMAIN,' + host + ',VPN' for host in PLATFORM_DOWNLOAD_HOSTS]
     # Redirected clients cannot choose a path: their Tailscale control and relay
     # connections arrive here and keep the direct path. The sniffed name selects it.
     rules += ['AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT']
@@ -205,7 +216,7 @@ def sniffer():
 def dns_servers(profile):
     """Return the gateway name servers that follow the traffic split.
 
-    With a list, listed names and the Tailscale package host use HTTPS DNS
+    With a list, listed names and PLATFORM_DOWNLOAD_HOSTS use HTTPS DNS
     through the VPN: their traffic uses the VPN, and China blocks or poisons
     them. Other names go direct, so their lookups use the bootstrap resolvers
     and do not depend on a relay. Without a list, all names use the VPN.
@@ -216,7 +227,7 @@ def dns_servers(profile):
     if not providers:
         return {'nameserver': vpn_dns, 'nameserver-policy': {}}
     return {'nameserver': profile['bootstrap-dns'],
-            'nameserver-policy': {'pkgs.tailscale.com': vpn_dns,
+            'nameserver-policy': {**{host: vpn_dns for host in PLATFORM_DOWNLOAD_HOSTS},
                                   **{'rule-set:' + name: vpn_dns for name in providers}}}
 
 

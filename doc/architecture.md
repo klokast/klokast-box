@@ -1249,13 +1249,13 @@ to replace a recorded dependency or disable verification. A failed download
 stops the operation; it does not permit an unchecked source or a cross-box
 module cache transfer. Verifier build records include the selected sources.
 
-A new controller gets its Go and `community.general` archives through its
-independent uplink, not through the VPN gateway, so a controller replacement
-does not depend on the gateway. In a filtered country, this direct path can
-reset one TLS connection. The download task therefore makes a maximum of four
-attempts on the same URL, 15 seconds apart. The archive must agree with the
-SHA-256 that the guardian froze. After the fourth failure, the operation stops
-with its resume command.
+A controller gets its Go and `community.general` archives as `smith`. When
+the inventory of the operation declares it a client of its same-box VPN
+gateway, it downloads them through that gateway, then once directly if the
+gateway attempt fails; see
+[controller public downloads](vpn-egress.md#controller-public-downloads).
+The download task makes a maximum of four such attempts. `root` installs an
+archive only when it agrees with the SHA-256 that the guardian froze.
 
 Alpine mirror selection runs on the box, once during setup, after a location
 change, or on explicit refresh. It reads the official list

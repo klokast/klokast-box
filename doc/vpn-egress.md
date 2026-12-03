@@ -155,9 +155,14 @@ gateway's direct Internet connection. This is list-based routing, not a
 per-request reachability test. Private destination rejection has priority
 over the maintained list. The gateway rejects Tailscale control and relay
 names (`ts.net`, `tailscale.com`) on the explicit proxy. Redirected connections
-to `tailscale.com` names use the direct path. With a list, the public package host
-`pkgs.tailscale.com` uses the VPN instead: image builds download signed
-Tailscale archives from it, and it can be blocked on the direct path.
+to `tailscale.com` names use the direct path. With a list, the public download
+hosts of Platform tools use the VPN even when the list omits them, because
+China blocks or poisons them on the direct path: `pkgs.tailscale.com` (signed
+Tailscale archives for image builds), `go.dev` (the Go release and archive)
+and `ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com`, the storage to
+which `galaxy.ansible.com` redirects `community.general` archive downloads.
+`PLATFORM_DOWNLOAD_HOSTS` in `ansible/lib/platform_vpn_egress.py` is the
+list. Add a host only with evidence that its direct path fails.
 
 All shared VM VPN gateways exclude Hong Kong servers by subscription name.
 The native provider filter matches `Hong Kong`, `Hong-Kong`, `Hong_Kong`,
@@ -291,7 +296,7 @@ from Mihomo's recovery inside the gateway.
 The service runs under OpenRC and starts after networking and nftables.
 It provides DNS on the gateway address at TCP/UDP port 53 for the same declared
 clients. The guest firewall redirects these requests to unprivileged port 1053.
-With a maintained list, names on the list and `pkgs.tailscale.com` resolve with
+With a maintained list, names on the list and the Platform download hosts resolve with
 HTTPS DNS through the VPN group, because they are blocked or poisoned from
 China. All other names use the installed bootstrap resolvers directly: their
 traffic goes direct, so their lookups do not depend on a relay. Without a list,
@@ -427,6 +432,15 @@ as a person selects another server after a failure. When the check finds no
 working relay or cannot run, the controller waits 15 seconds, so that a native
 relay test round can finish. After the third failure, the command stops with
 the gateway name and the `status` command to run.
+
+The Go and `community.general` archives of a controller follow the same
+rule, also on a new controller during its replacement, before its guard and
+Instance checkout exist. There, the inventory of the operation declares the
+client. `ansible/bin/public-tool-download` runs as `smith`, downloads through
+the same-box gateway, and retries a failed gateway attempt once with direct
+access, because a controller replacement must not depend on the gateway. The
+task repeats this a maximum of four times. The archive must agree with the
+frozen SHA-256 before `root` installs it.
 
 Gateway repair and replacement do not depend on the gateway.
 `platform-vpn-egress`, and `platform-update` for the `vpn-egress` role or the

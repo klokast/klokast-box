@@ -15,39 +15,44 @@
 - name: Fetch and verify the selected public artifact with a bounded transport
   when: ops_public_tool_cached.stat.checksum | default('') != ops_public_tool_sha256
   block:
+    - name: Create the unprivileged download staging
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: public-tool-
+      become_user: smith
+      register: ops_public_tool_staging
     - name: Create a temporary download file
       ansible.builtin.tempfile:
         state: file
         path: '{{ ops_public_tool_path | dirname }}'
         prefix: .public-tool-
       register: ops_public_tool_temporary
+    # smith runs the network transfer. A declared VPN client uses its same-box
+    # gateway first, then one direct attempt; see doc/vpn-egress.md. The
+    # inventory of the operation declares the client, so a new controller
+    # without its guard can use the gateway. Each attempt rewrites the file.
     - name: Download the public HTTPS artifact
-      environment: '{{ platform_download_environment | default({}) }}'
       ansible.builtin.command:
-        argv:
-          - curl
-          - --fail
-          - --silent
-          - --show-error
-          - --location
-          - --proto
-          - '=https'
-          - --proto-redir
-          - '=https'
-          - --connect-timeout
-          - '10'
-          - --max-time
-          - '180'
-          - --output
-          - '{{ ops_public_tool_temporary.path }}'
-          - '{{ ops_public_tool_url }}'
-      # A filtered direct uplink can reset one TLS connection. Each attempt
-      # uses the same URL and rewrites the file; the hash check below decides.
+        argv: >-
+          {{
+            ['python3', '/home/smith/src/klokast/klokast-box/ansible/bin/public-tool-download']
+            + (['--gateway-box', node_name] if inventory_hostname in (platform_vpn_egress_clients | default([])) else [])
+            + ['--output', ops_public_tool_staging.path ~ '/artifact', ops_public_tool_url]
+          }}
+      become_user: smith
       register: ops_public_tool_fetch
       retries: 3
       delay: 15
       until: ops_public_tool_fetch.rc == 0
       changed_when: true
+    - name: Copy the download into the root-owned temporary file
+      ansible.builtin.copy:
+        src: '{{ ops_public_tool_staging.path }}/artifact'
+        dest: '{{ ops_public_tool_temporary.path }}'
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0600'
     - name: Hash the downloaded public artifact
       ansible.builtin.stat:
         path: '{{ ops_public_tool_temporary.path }}'
@@ -62,7 +67,6 @@
         path: '{{ ops_public_tool_temporary.path }}'
         mode: '0644'
     - name: Publish the verified public artifact atomically
-      environment: '{{ platform_download_environment | default({}) }}'
       ansible.builtin.command:
         argv: [mv, --, '{{ ops_public_tool_temporary.path }}', '{{ ops_public_tool_path }}']
       changed_when: true
@@ -72,3 +76,9 @@
         path: '{{ ops_public_tool_temporary.path }}'
         state: absent
       when: ops_public_tool_temporary.path is defined
+    - name: Remove the unprivileged download staging
+      ansible.builtin.file:
+        path: '{{ ops_public_tool_staging.path }}'
+        state: absent
+      become_user: smith
+      when: ops_public_tool_staging.path is defined

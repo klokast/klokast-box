@@ -220,19 +220,26 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertIn('ops_controller_check_distsign.download_sources | default({}) == platform_download_sources',
                       check['ansible.builtin.assert']['that'])
 
-    def test_public_tool_download_retries_a_reset_and_keeps_the_hash_check(self):
+    def test_public_tool_download_uses_the_declared_gateway_as_smith_and_root_installs_after_the_hash(self):
         source = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/public-tool-download.yml").read_text())
-        block = next(t for t in source if "block" in t)["block"]
-        fetch = next(t for t in block if t.get("name") == "Download the public HTTPS artifact")
-        self.assertEqual((fetch["retries"], fetch["delay"]), (3, 15))
-        self.assertEqual(fetch["until"], "ops_public_tool_fetch.rc == 0")
-        self.assertEqual(fetch["register"], "ops_public_tool_fetch")
+        block = next(t for t in source if "block" in t)
+        names = [t.get("name") for t in block["block"]]
+        fetch = next(t for t in block["block"] if t.get("name") == "Download the public HTTPS artifact")
+        self.assertEqual((fetch["retries"], fetch["delay"], fetch["until"]), (3, 15, "ops_public_tool_fetch.rc == 0"))
+        # The network transfer runs unprivileged; the declaration comes from the operation inventory.
+        self.assertEqual(fetch["become_user"], "smith")
+        self.assertNotIn("environment", fetch)
         argv = fetch["ansible.builtin.command"]["argv"]
-        self.assertNotIn("--continue-at", argv)
-        self.assertEqual(argv[argv.index("--output") + 1], "{{ ops_public_tool_temporary.path }}")
-        names = [t.get("name") for t in block]
+        self.assertIn("ansible/bin/public-tool-download", argv)
+        self.assertIn("['--gateway-box', node_name] if inventory_hostname in (platform_vpn_egress_clients | default([]))", argv)
         self.assertLess(names.index("Download the public HTTPS artifact"),
-                        names.index("Require the published SHA-256 identity before installation"))
+                        names.index("Copy the download into the root-owned temporary file"))
+        self.assertLess(names.index("Copy the download into the root-owned temporary file"),
+                        names.index("Hash the downloaded public artifact"))
+        self.assertLess(names.index("Require the published SHA-256 identity before installation"),
+                        names.index("Publish the verified public artifact atomically"))
+        cleanup = [t.get("name") for t in block["always"]]
+        self.assertEqual(cleanup, ["Remove any incomplete public download", "Remove the unprivileged download staging"])
 
     def test_wrapper_exposes_explicit_prune_flag(self):
         text = WRAPPER.read_text(encoding="utf-8")
