@@ -1,3 +1,4 @@
+import contextlib
 import subprocess
 import sys
 import tempfile
@@ -31,8 +32,11 @@ class ControllerCheckout(unittest.TestCase):
         mocks['pwd'].getpwuid.return_value.pw_name = 'smith'
         self.guard = patch.object(checkout.platform_source, 'require_controller', return_value={'configured': True})
         self.guard.start()
+        self.lock = patch.object(checkout.runtime, 'vm_update_installation_lock', side_effect=lambda: contextlib.nullcontext())
+        self.lock.start()
 
     def tearDown(self):
+        self.lock.stop()
         self.guard.stop()
         self.identity.stop()
         self.temp.cleanup()
@@ -75,6 +79,18 @@ class ControllerCheckout(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, 'boxa-ops is not a configured controller.*resume it on the guardian'):
             checkout.update(self.repo)
         download.assert_not_called()
+        self.assertEqual(self.head(self.repo), before)
+
+    def test_a_running_operation_keeps_the_checkout(self):
+        before = self.head(self.repo)
+        @contextlib.contextmanager
+        def held():
+            raise SystemExit(1)
+            yield
+        with patch.object(checkout.runtime, 'vm_update_installation_lock', side_effect=held), \
+                patch.object(ops_vpn_proxy, 'public_download', side_effect=lambda action, description: action()), \
+                self.assertRaisesRegex(RuntimeError, 'operation runs on boxa-ops and uses this checkout'):
+            checkout.update(self.repo)
         self.assertEqual(self.head(self.repo), before)
 
 

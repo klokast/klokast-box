@@ -4,7 +4,8 @@ The fetch is a public download: a declared VPN client tries its same-box
 gateway first and direct access second. The checkout holds no credential.
 A dirty, diverged or off-main checkout stops the update unchanged. So does a
 controller that is not configured: a replacement that has not finished sets
-the checkout of its new ops VM to the frozen commit, forward only.
+the checkout of its new ops VM to the frozen commit, forward only. So does a
+running VM update or provisioning operation: it runs code from this checkout.
 """
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import sys
 
 import ops_vpn_proxy
+import platform_resource_runtime as runtime
 import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
@@ -63,10 +65,16 @@ def update(repo=REPO):
         git(*FETCH, repo=repo, timeout=120)
     ops_vpn_proxy.ENABLED = True
     ops_vpn_proxy.public_download(fetch, 'public checkout fetch')
-    # The fetch changed only the remote-tracking ref. This step is local.
-    try: git('merge', '--ff-only', 'refs/remotes/origin/main', repo=repo)
-    except RuntimeError as error:
-        raise RuntimeError('checkout cannot fast-forward to origin/main; nothing was changed') from error
+    # The fetch changed only the remote-tracking ref. This step is local. A
+    # running operation holds the installation lock and runs code from here.
+    try:
+        with runtime.vm_update_installation_lock():
+            try: git('merge', '--ff-only', 'refs/remotes/origin/main', repo=repo)
+            except RuntimeError as error:
+                raise RuntimeError('checkout cannot fast-forward to origin/main; nothing was changed') from error
+    except SystemExit as error:
+        raise RuntimeError('a VM update or provisioning operation runs on ' + host + ' and uses this checkout; '
+                           'update it after the operation ends; nothing was changed') from error
     commit = git('rev-parse', 'HEAD', repo=repo)
     if git('status', '--porcelain', repo=repo):
         raise RuntimeError('checkout is not clean after the update')

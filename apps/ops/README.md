@@ -58,6 +58,8 @@ diverged history stays unchanged and the command fails. It also fails on a
 controller that is not configured, for example the new ops VM of a replacement
 that has not finished. That replacement sets the checkout to its frozen commit
 and can move it only forward, so a newer checkout stops its resume.
+It also fails while a VM update or provisioning operation holds the
+installation lock, because that operation runs code from the checkout.
 
 A controller checkout older than this command does not contain it. Update
 such a checkout once with `git pull --ff-only`. If its direct path to GitHub
