@@ -185,6 +185,18 @@ class VPNEgressTests(ResourceTestCase):
         self.assertFalse(any('redirect' in r['resource'] for r in rules))
         self.assertEqual(vpn.redirect_sources('boxa', config, topology), [])
 
+    def test_the_role_keeps_the_rendered_order_of_the_configuration(self):
+        import yaml
+        tasks = yaml.safe_load((REPO_ROOT / 'ansible/roles/vpn-egress-runtime/tasks/main.yml').read_text())
+        install = next(t for t in tasks if t.get('name') == 'Install validated proxy configuration')
+        self.assertEqual(install['ansible.builtin.copy']['content'], '{{ vpn_egress_config | to_nice_yaml(sort_keys=False) }}')
+        finalizer = (REPO_ROOT / 'ansible/roles/vm-template-builder/files/vm-service-finalize').read_text()
+        self.assertIn('yaml.safe_dump(config, sort_keys=False)', finalizer)
+        # The subscription host comes first; sorting would move the download hosts before it.
+        config = vpn.render_config('https://subscription.example/token', '192.168.200.41', [], 'x' * 32, profile=PROFILE)
+        policy = yaml.safe_load(yaml.safe_dump(config, sort_keys=False))['dns']['nameserver-policy']
+        self.assertEqual(list(policy)[0], 'subscription.example')
+
     def test_dns_follows_the_traffic_split(self):
         vpn_dns = [v + '#VPN' for v in PROFILE['vpn-dns']]
         # Each name that a rule sends through the VPN resolves through the VPN.

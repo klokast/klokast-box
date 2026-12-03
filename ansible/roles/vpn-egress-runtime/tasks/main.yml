@@ -141,9 +141,11 @@
     mode: '0755'
   notify: Restart VPN egress
 
+# Keep the rendered key order, as the image finalizer does: Mihomo reads
+# nameserver-policy in order, and the subscription host must match first.
 - name: Install validated proxy configuration
   ansible.builtin.copy:
-    content: '{{ vpn_egress_config | to_nice_yaml }}'
+    content: '{{ vpn_egress_config | to_nice_yaml(sort_keys=False) }}'
     dest: /etc/vpn-egress/config.yml
     owner: root
     group: vpn-egress
