@@ -1249,6 +1249,14 @@ to replace a recorded dependency or disable verification. A failed download
 stops the operation; it does not permit an unchecked source or a cross-box
 module cache transfer. Verifier build records include the selected sources.
 
+A new controller gets its Go and `community.general` archives through its
+independent uplink, not through the VPN gateway, so a controller replacement
+does not depend on the gateway. In a filtered country, this direct path can
+reset one TLS connection. The download task therefore makes a maximum of four
+attempts on the same URL, 15 seconds apart. The archive must agree with the
+SHA-256 that the guardian froze. After the fourth failure, the operation stops
+with its resume command.
+
 Alpine mirror selection runs on the box, once during setup, after a location
 change, or on explicit refresh. It reads the official list
 `https://mirrors.alpinelinux.org/mirrors.json` and keeps the HTTPS mirrors of
