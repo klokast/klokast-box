@@ -272,10 +272,13 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
     personalize.put(root, 'etc/nftables.nft', temporary_firewall, 0o644)
     personalize.put(root, 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf', sshd_config, 0o644)
     _service_link(root, enable=True)
-    command = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-A'],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    if command.returncode:
-        raise ValueError('router first-contact host-key generation failed: ' + native_error(command))
+    # The router identity is the key types of its contract, not the default set of this OpenSSH.
+    for name in router_state.KEY_TYPES:
+        command = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-q', '-t', name, '-N', '',
+                                  '-f', '/etc/ssh/ssh_host_' + name + '_key'],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        if command.returncode:
+            raise ValueError('router first-contact ' + name + ' host-key generation failed: ' + native_error(command))
     checked = subprocess.run(['chroot', str(root), '/usr/sbin/sshd', '-t'],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if checked.returncode:
@@ -291,7 +294,7 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
         raise ValueError('router first-contact firewall failed its native syntax check: ' + native_error(checked))
     host_keys, public_keys = {}, {}
     ssh_directory = personalize.directory(root, 'etc/ssh')
-    for name in ('rsa', 'ecdsa', 'ed25519'):
+    for name in router_state.KEY_TYPES:
         private = ssh_directory / ('ssh_host_' + name + '_key')
         public = ssh_directory / ('ssh_host_' + name + '_key.pub')
         if private.exists() or private.is_symlink():

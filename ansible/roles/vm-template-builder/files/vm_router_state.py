@@ -206,7 +206,8 @@ def migrate(source, data, contract, seed_id, *, checkpoint=lambda stage: None):
         if parent.parent.exists():
             for item in parent.parent.glob('ssh_host_*'):
                 if directory + '/' + item.name not in FILES:
-                    raise RuntimeError('router migration found an unsupported SSH host key')
+                    raise RuntimeError('router migration found an unsupported SSH host key: ' + directory + '/' +
+                                       item.name + '; the router identity keeps only the types ' + ', '.join(KEYS))
     files = snapshot(source, contract)
     proof = evidence(files)
     if value['stage'] != 'empty' and value['files'] != proof:

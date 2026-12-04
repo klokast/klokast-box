@@ -67,7 +67,9 @@ def seed():
     component = json.loads(Path('/etc/klokast-router-inputs.json').read_text())['tailscale']
     tailscale = native.tailscale_state(component)
     Path('/etc/ssh').mkdir(parents=True,exist_ok=True)
-    run(['ssh-keygen', '-A'])
+    # The router identity is the key types of its contract, not the default set of this OpenSSH.
+    for key in state.KEYS:
+        run(['ssh-keygen', '-q', '-t', key, '-N', '', '-f', '/etc/ssh/ssh_host_' + key + '_key'])
     state.write(Path('/'), 'etc/machine-id', uuid.uuid4().hex.encode()+b'\n')
     proof = {'contract':contract, 'identity':identity(), 'files':state.evidence(state.snapshot(Path('/'),contract))}
     state.write(Path('/'), str(PROOF).lstrip('/'), json.dumps(proof,sort_keys=True).encode())

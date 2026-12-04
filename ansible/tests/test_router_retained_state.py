@@ -55,6 +55,12 @@ class RetainedState(unittest.TestCase):
         self.assertEqual((self.data/'dnsmasq').stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.data.stat().st_mode & 0o777, 0o711)
 
+    def test_a_key_type_outside_the_contract_is_refused_by_name(self):
+        s.write(self.source, 'etc/ssh/ssh_host_mldsa44_ed25519_key', b'new default host key type\n')
+        with self.assertRaisesRegex(RuntimeError, 'unsupported SSH host key: etc/ssh/ssh_host_mldsa44_ed25519_key; '
+                                    'the router identity keeps only the types rsa, ecdsa, ed25519'):
+            self.seed_data()
+
     def test_each_interrupted_copy_can_resume_from_the_same_stopped_root(self):
         for index, stage in enumerate(['seeding', *s.snapshot(self.source, self.contract), 'ready']):
             with self.subTest(stage=stage):

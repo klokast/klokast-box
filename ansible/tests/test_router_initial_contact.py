@@ -168,13 +168,15 @@ class RouterInitialContactTests(unittest.TestCase):
                     'pubkeyauthentication yes\npermitrootlogin prohibit-password\n'
                     'allowtcpforwarding no\nallowagentforwarding no\nx11forwarding no\n'
                     'permittunnel no\npermittty no\npermituserenvironment no\n'))
-            if argv[0] == 'chroot' and argv[2] == '/usr/bin/ssh-keygen' and '-A' in argv:
-                for name in ('rsa','ecdsa','ed25519'):
-                    fixture.put('etc/ssh/ssh_host_' + name + '_key', 'synthetic private key\n')
-                    fixture.put('etc/ssh/ssh_host_' + name + '_key.pub',
-                        {'rsa':'ssh-rsa', 'ecdsa':'ecdsa-sha2-nistp256', 'ed25519':'ssh-ed25519'}[name] + ' YQ== fixture\n')
-                    (fixture.root / ('etc/ssh/ssh_host_' + name + '_key')).chmod(0o600)
-                    (fixture.root / ('etc/ssh/ssh_host_' + name + '_key.pub')).chmod(0o644)
+            if argv[0] == 'chroot' and argv[2] == '/usr/bin/ssh-keygen' and '-t' in argv:
+                self.assertNotIn('-A', argv)
+                name = argv[argv.index('-t') + 1]
+                self.assertEqual(argv[argv.index('-f') + 1], '/etc/ssh/ssh_host_' + name + '_key')
+                fixture.put('etc/ssh/ssh_host_' + name + '_key', 'synthetic private key\n')
+                fixture.put('etc/ssh/ssh_host_' + name + '_key.pub',
+                    {'rsa':'ssh-rsa', 'ecdsa':'ecdsa-sha2-nistp256', 'ed25519':'ssh-ed25519'}[name] + ' YQ== fixture\n')
+                (fixture.root / ('etc/ssh/ssh_host_' + name + '_key')).chmod(0o600)
+                (fixture.root / ('etc/ssh/ssh_host_' + name + '_key.pub')).chmod(0o644)
             return SimpleNamespace(returncode=0)
 
         with patch.object(contact.personalize, 'environment'), patch.object(contact.subprocess, 'run', side_effect=native):
@@ -195,6 +197,11 @@ class RouterInitialContactTests(unittest.TestCase):
         self.assertTrue((fixture.root / 'etc/runlevels/default/sshd').is_symlink())
         self.assertFalse(list((fixture.root / 'etc/ssh').glob('.router-first-contact-*')))
         self.assertIn(['chroot', str(fixture.root), 'nft', '-c', '-f', '/etc/nftables.nft'], native_calls)
+        # Exactly the contract key types; never the default set of the image's OpenSSH.
+        self.assertEqual([argv[argv.index('-t') + 1] for argv in native_calls
+                          if argv[:3] == ['chroot', str(fixture.root), '/usr/bin/ssh-keygen'] and '-t' in argv],
+                         ['rsa', 'ecdsa', 'ed25519'])
+        self.assertFalse([argv for argv in native_calls if '-A' in argv])
 
         firewall_path = fixture.root / 'etc/nftables.nft'
         temporary_firewall = firewall_path.read_text()
