@@ -1,18 +1,49 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TAILNET_SUFFIX="${KLOKAST_TAILNET_SUFFIX:-example.ts.net}"
-NEXTCLOUD_HOST="${KLOKAST_NEXTCLOUD_HOST:-next.${TAILNET_SUFFIX}}"
+die() {
+  printf 'error: %s\n' "$*" >&2
+  exit 1
+}
+
+# The suffix comes from the local Tailscale client. A placeholder default
+# would add a bypass entry that matches no Tailnet name.
+tailnet_suffix() {
+  local status suffix
+
+  if [ -n "${KLOKAST_TAILNET_SUFFIX:-}" ]; then
+    printf '%s\n' "$KLOKAST_TAILNET_SUFFIX"
+    return
+  fi
+  command -v tailscale >/dev/null 2>&1 ||
+    die "tailscale CLI not found; install it or set KLOKAST_TAILNET_SUFFIX"
+  status="$(tailscale status --json 2>&1)" ||
+    die "tailscale status --json failed: $status"
+  suffix="$(printf '%s\n' "$status" |
+    sed -n 's/^[[:space:]]*"MagicDNSSuffix":[[:space:]]*"\([^"]*\)".*/\1/p' |
+    head -n 1)"
+  [ -n "$suffix" ] ||
+    die "tailscale status --json has no MagicDNSSuffix; is MagicDNS enabled?"
+  printf '%s\n' "$suffix"
+}
+
 TAILNET_IPV4_CIDR="${KLOKAST_TAILNET_IPV4_CIDR:-100.64.0.0/10}"
 TAILNET_IPV6_CIDR="${KLOKAST_TAILNET_IPV6_CIDR:-fd7a:115c:a1e0::/48}"
-NEXTCLOUD_STATUS_URL="${KLOKAST_NEXTCLOUD_STATUS_URL:-https://${NEXTCLOUD_HOST}/status.php}"
-
 DEFAULT_SERVICES=("Wi-Fi" "iPhone USB")
-REQUIRED_BYPASS=(
-  "$TAILNET_IPV4_CIDR"
-  "*.${TAILNET_SUFFIX}"
-  "$NEXTCLOUD_HOST"
-)
+
+resolve_names() {
+  TAILNET_SUFFIX="$(tailnet_suffix)"
+  NEXTCLOUD_HOST="${KLOKAST_NEXTCLOUD_HOST:-next.${TAILNET_SUFFIX}}"
+  NANOKVM_HOST="${KLOKAST_NANOKVM_HOST:-oob.${TAILNET_SUFFIX}}"
+  NEXTCLOUD_STATUS_URL="${KLOKAST_NEXTCLOUD_STATUS_URL:-https://${NEXTCLOUD_HOST}/status.php}"
+  NANOKVM_URL="https://${NANOKVM_HOST}/"
+  # macOS compares a CIDR bypass entry only with an IP-literal URL. Names
+  # need the domain entry.
+  REQUIRED_BYPASS=(
+    "$TAILNET_IPV4_CIDR"
+    "*.${TAILNET_SUFFIX}"
+  )
+}
 
 usage() {
   cat <<EOF
@@ -21,7 +52,8 @@ Usage: $0 COMMAND [OPTIONS]
 Commands:
   check                 Show missing macOS proxy bypass entries.
   apply                 Add required macOS proxy bypass entries.
-  test                  Test the private Nextcloud URL with curl.
+  test                  Test the NanoKVM and Nextcloud URLs step by step:
+                        macOS DNS, system proxy, then HTTPS.
   clash-rules           Print Clash Verge DIRECT rules to prepend.
 
 Options:
@@ -30,17 +62,13 @@ Options:
   --all-services        Apply/check every macOS network service.
 
 Environment overrides:
-  KLOKAST_TAILNET_SUFFIX       default: $TAILNET_SUFFIX
-  KLOKAST_NEXTCLOUD_HOST       default: $NEXTCLOUD_HOST
-  KLOKAST_TAILNET_IPV4_CIDR    default: $TAILNET_IPV4_CIDR
-  KLOKAST_TAILNET_IPV6_CIDR    default: $TAILNET_IPV6_CIDR
-  KLOKAST_NEXTCLOUD_STATUS_URL default: $NEXTCLOUD_STATUS_URL
+  KLOKAST_TAILNET_SUFFIX       default: MagicDNSSuffix of tailscale status --json
+  KLOKAST_NEXTCLOUD_HOST       default: next.<suffix>
+  KLOKAST_NANOKVM_HOST         default: oob.<suffix>
+  KLOKAST_TAILNET_IPV4_CIDR    default: 100.64.0.0/10
+  KLOKAST_TAILNET_IPV6_CIDR    default: fd7a:115c:a1e0::/48
+  KLOKAST_NEXTCLOUD_STATUS_URL default: https://next.<suffix>/status.php
 EOF
-}
-
-die() {
-  printf 'error: %s\n' "$*" >&2
-  exit 1
 }
 
 need_macos_networksetup() {
@@ -182,21 +210,57 @@ cmd_apply() {
   done < <(emit_selected_services)
 }
 
-cmd_test() {
-  command -v curl >/dev/null 2>&1 || die "curl not found"
+# A browser follows the macOS resolver and system proxy. `tailscale ssh`
+# uses neither, so SSH success does not prove that a browser can connect.
+test_url() {
+  local url="$1"
+  local host="${url#https://}"
+  local answer
   local failed=0
 
-  printf '%s\n' "Testing via normal environment:"
-  curl -I --connect-timeout 5 --max-time 20 "$NEXTCLOUD_STATUS_URL" || failed=1
-  printf '\n%s\n' "Testing with proxies bypassed:"
-  curl --noproxy '*' -I --connect-timeout 5 --max-time 20 "$NEXTCLOUD_STATUS_URL" || failed=1
+  host="${host%%/*}"
+  printf '\n== %s\n' "$url"
 
+  printf '%s\n' "-- macOS resolver (the browser uses this unless it has its own secure DNS):"
+  answer="$(dscacheutil -q host -a name "$host" 2>&1 | sed -n 's/^ip_address: //p')"
+  if [ -z "$answer" ]; then
+    printf '   FAIL no address for %s; check Tailscale "Use Tailscale DNS" and the VPN DNS\n' "$host"
+    failed=1
+  else
+    printf '   %s\n' $answer
+    case "$answer" in
+      100.*|fd7a:115c:a1e0:*) ;;
+      *) printf '   FAIL %s is not a Tailnet address; another DNS answered\n' "$host"; failed=1 ;;
+    esac
+  fi
+
+  printf '%s\n' "-- curl with the system proxy environment:"
+  curl -sS -o /dev/null -w '   HTTP %{http_code} via %{remote_ip}\n' \
+    --connect-timeout 5 --max-time 20 "$url" || failed=1
+  printf '%s\n' "-- curl with proxies bypassed:"
+  curl --noproxy '*' -sS -o /dev/null -w '   HTTP %{http_code} via %{remote_ip}\n' \
+    --connect-timeout 5 --max-time 20 "$url" || failed=1
+
+  return "$failed"
+}
+
+cmd_test() {
+  command -v curl >/dev/null 2>&1 || die "curl not found"
+  command -v scutil >/dev/null 2>&1 || die "scutil not found; macOS is required"
+  local failed=0
+
+  printf '%s\n' "-- macOS system proxy (scutil --proxy):"
+  scutil --proxy | grep -E 'HTTPS?(Enable|Proxy|Port)|ProxyAutoConfig|ExceptionsList|\*\.|100\.64' |
+    sed 's/^/   /' || true
+  printf '%s\n' "   A browser sends ${NANOKVM_HOST} to the proxy unless *.${TAILNET_SUFFIX} is an exception."
+
+  test_url "$NANOKVM_URL" || failed=1
+  test_url "$NEXTCLOUD_STATUS_URL" || failed=1
   return "$failed"
 }
 
 cmd_clash_rules() {
   cat <<EOF
-DOMAIN,${NEXTCLOUD_HOST},DIRECT
 DOMAIN-SUFFIX,${TAILNET_SUFFIX},DIRECT
 IP-CIDR,${TAILNET_IPV4_CIDR},DIRECT,no-resolve
 IP-CIDR6,${TAILNET_IPV6_CIDR},DIRECT,no-resolve
@@ -232,10 +296,10 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$command_name" in
-  check) cmd_check ;;
-  apply) cmd_apply ;;
-  test) cmd_test ;;
-  clash-rules) cmd_clash_rules ;;
+  check) resolve_names; cmd_check ;;
+  apply) resolve_names; cmd_apply ;;
+  test) resolve_names; cmd_test ;;
+  clash-rules) resolve_names; cmd_clash_rules ;;
   -h|--help)
     usage
     ;;

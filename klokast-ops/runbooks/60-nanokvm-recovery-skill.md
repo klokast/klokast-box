@@ -168,7 +168,10 @@ Do not bypass this boundary during NanoKVM recovery. Use the local console
 path, or complete a separate architecture decision for topology mutation.
 
 After apply, test `https://oob.<tailnet>.ts.net/` from an operator-owned
-device. A request from `tag:ops` or `tag:airunner` is not an equivalent test
+device. If `tailscale ssh root@oob` works from the MacBook but the browser
+does not, the fault is on the MacBook: run
+`klokast-dev/bin/macbook-tailnet-direct test` from the
+[MacBook proxy runbook](../../klokast-dev/runbooks/15-macbook-vpn-proxy-bypass.md#2-quick-repair). A request from `tag:ops` or `tag:airunner` is not an equivalent test
 because those machine identities intentionally have no NanoKVM web access.
 
 If TCP 443 connects and `curl -k` returns the NanoKVM page, but the browser

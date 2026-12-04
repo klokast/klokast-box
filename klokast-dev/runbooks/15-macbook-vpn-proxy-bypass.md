@@ -67,13 +67,29 @@ From a checkout of this repo on the MacBook:
 
 ```sh
 cd ~/src/klokast/klokast-box
+klokast-dev/bin/macbook-tailnet-direct test
 klokast-dev/bin/macbook-tailnet-direct apply --service "Wi-Fi"
 klokast-dev/bin/macbook-tailnet-direct apply --service "iPhone USB"
-klokast-dev/bin/macbook-tailnet-direct test
 klokast-dev/bin/macbook-tailnet-direct clash-rules
 ```
 
-The `clash-rules` output is the rule set to prepend in Clash Verge.
+The helper reads the Tailnet suffix from `tailscale status --json`. The
+`clash-rules` output is the rule set to prepend in Clash Verge.
+
+`test` checks the NanoKVM (`https://oob.<tailnet>/`) and Nextcloud URLs in
+the order that a browser uses them:
+
+1. The macOS resolver must return a Tailnet address (`100.x` or
+   `fd7a:115c:a1e0:...`). If it does not, the Tailscale client does not
+   control DNS: enable "Use Tailscale DNS", or stop the VPN DNS takeover.
+   A browser "secure DNS" setting also bypasses MagicDNS; turn it off.
+2. The system proxy must list `*.<tailnet>` as an exception. macOS compares
+   `100.64.0.0/10` only with an IP-literal URL, so that entry alone does not
+   bypass the proxy for a name.
+3. HTTPS must succeed with and without the proxy.
+
+`tailscale ssh root@oob` uses neither the macOS resolver nor the system
+proxy. SSH success therefore does not prove that a browser can connect.
 
 # 3. Bypass MacBook proxy to access Tailscale web pages, e.g. NextCloud and NanoKVM
 
@@ -180,13 +196,5 @@ next.example.ts.net
 # 5. When it breaks again
 
 Clash Verge and macOS updates can rewrite proxy and TUN settings. Keep the
-repair manual and rerun this flow when private Tailnet access breaks.
-
-```sh
-cd ~/src/klokast/klokast-box
-git pull --ff-only
-klokast-dev/bin/macbook-tailnet-direct check --service "Wi-Fi"
-klokast-dev/bin/macbook-tailnet-direct apply --service "Wi-Fi"
-klokast-dev/bin/macbook-tailnet-direct apply --service "iPhone USB"
-klokast-dev/bin/macbook-tailnet-direct test
-```
+repair manual and rerun [the quick repair](#2-quick-repair) after
+`git pull --ff-only`. Start with `test`: it names the failed step.
