@@ -4,7 +4,7 @@
 #   Published service ports must be declared explicitly.
 #
 ---
-- name: Converge the independent controller firewall and network
+- name: Converge the controller firewall and network behind the router
   ansible.builtin.include_role:
     name: ops-network
   when: node_domain_role | default('') == 'ops'

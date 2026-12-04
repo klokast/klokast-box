@@ -40,7 +40,7 @@ def validate_runner_files(value):
 
 def validate(value):
     replacement = value.get('replacement')
-    if 'uplink' in value:
+    if value.get('role') == 'ops':
         import ops_network
         ops_network.validate(value)
     resolvers = value.get('bootstrap_dns', ['1.1.1.1', '8.8.8.8'])
@@ -51,7 +51,7 @@ def validate(value):
             raise ValueError('invalid DNS policy')
     except ValueError:
         raise RuntimeError('bootstrap DNS requires two distinct public IPv4 resolvers') from None
-    base = {k: v for k, v in value.items() if k not in ('uplink', 'replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'bak_inputs', 'dmz_inputs', 'iot_inputs', 'data_uuid', 'ops_data_uuid',
+    base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'bak_inputs', 'dmz_inputs', 'iot_inputs', 'data_uuid', 'ops_data_uuid',
                                                    'public_key', 'bootstrap_source', 'runner_files')}
     required = {'kind', 'box', 'role', 'address', 'gateway', 'bridge', 'agent_uid', 'agent_gid'}
     if (set(base) != required or
@@ -180,11 +180,11 @@ def finalize(value, digest):
     else:
         put('etc/nftables.nft', 'flush ruleset\ntable inet klokast_vm_filter {\n chain input { type filter hook input priority 100; policy drop; ct state established,related accept; iifname "lo" accept; iifname "tailscale0" accept; ip protocol icmp accept; ip6 nexthdr icmpv6 accept; udp dport 41641 accept; }\n chain forward { type filter hook forward priority 100; policy drop; }\n chain output { type filter hook output priority 100; policy accept; }\n}\n')
     put('etc/conf.d/tailscale', 'no_logs_no_support=yes\nrc_need="localmount networking nftables"\n')
-    if 'uplink' in value:
+    if value['role'] == 'ops':
         import ops_network
         for name, (content, mode) in ops_network.files(value).items():
             put(name, content, mode)
-        put('etc/klokast/ops-uplink.json', json.dumps(ops_network.network_value(value), sort_keys=True) + '\n', 0o600)
+        put('etc/klokast/ops-network.json', json.dumps(ops_network.network_value(value), sort_keys=True) + '\n', 0o600)
     services = ('networking', 'nftables', 'tailscale', 'guest-enrollment')
     for service in services:
         run(['rc-update', 'add', service, 'default'])

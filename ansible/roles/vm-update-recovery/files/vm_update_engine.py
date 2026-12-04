@@ -70,6 +70,38 @@ def router_source(request):
             topology.get('boot_after', {}).get('vif') != generation['xen']['vif']):
         raise Refused('router replacement requires the exact accepted controller network topology')
 
+def control_link(box):
+    """Return the Xen NIC of the router of BOX on br-ops, with its fixed MAC address."""
+    digest_value = hashlib.sha256((box + '-router-ops').encode()).hexdigest()
+    return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
+
+
+def network_interfaces(role, box, old):
+    """Return the Xen NICs of a new ROLE root of BOX from the NICs of its old root.
+
+    The controller of a box sits behind the router of that box: the router has
+    a NIC on br-ops as its last NIC, and the ops VM has only its br-ops NIC. A
+    replacement moves the guest to this topology and keeps its other NICs and
+    their MAC addresses. See doc/architecture.md#controller-network.
+    """
+    if role not in ('router', 'ops'):
+        return old
+    if not isinstance(old, list) or not old or any(not isinstance(v, str) for v in old):
+        raise Refused(role + ' network interfaces are invalid')
+    bridges = [dict(p.split('=', 1) for p in v.split(',') if '=' in p).get('bridge') for v in old]
+    if role == 'router':
+        if 'br-ops' not in bridges:
+            return old + [control_link(box)]
+        if bridges.count('br-ops') != 1 or bridges[-1] != 'br-ops':
+            raise Refused('router NICs on br-ops differ from the Platform topology')
+        return old
+    if role == 'ops':
+        if bridges[0] != 'br-ops' or any(b != 'br-wan' for b in bridges[1:]) or len(old) > 2:
+            raise Refused('controller NICs differ from the Platform topology')
+        return old[:1]
+    return old
+
+
 def required_checks(request):
     """Return the controller checks that a candidate must pass before acceptance."""
     if request['role'] == 'router':
@@ -208,11 +240,6 @@ class Transaction:
         if r['role'] == 'router' and ((len(old_paths) == 1) != (r['router_source'] is not None) or
                 next(iter(retained.values()))['bytes'] != 1024**3):
             raise Refused('router requires one 1 GiB data LV and an explicit first-migration source')
-        if r['role'] == 'router':
-            vifs = self.configs['old'].get('vif')
-            if (not isinstance(vifs, list) or not vifs or vifs != self.configs['new'].get('vif') or
-                    any(not isinstance(vif, str) or 'bridge=br-ops' in vif.split(',') for vif in vifs)):
-                raise Refused('router replacement must preserve topology after ops has an independent uplink')
 
     def _load_journal(self):
         """Load the journal and check that it belongs to this immutable request."""
@@ -395,6 +422,9 @@ class Transaction:
             raise Refused('adoption record cannot arm a replacement')
         if self.journal is not None:
             raise Refused('operation has already been armed; do not replay it')
+        if (self.request['kind'] in SERVICE_KINDS and self.configs['new'].get('vif') !=
+                network_interfaces(self.request['role'], self.request['box'], self.configs['old'].get('vif'))):
+            raise Refused(self.request['role'] + ' candidate NICs differ from the Platform network topology')
         if self.request['role'] == 'router':
             router_source(self.request)
             if self.request['router_source'] is None and not (BASE / 'active/router.json').exists():

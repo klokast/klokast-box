@@ -4,7 +4,7 @@
 #   changing controller state.
 #
 ---
-- name: Verify the independent controller uplink and closed firewall
+- name: Verify the controller link to the router and the closed firewall
   ansible.builtin.command:
     argv: [python3, /usr/local/libexec/klokast/ops_network_guest.py, verify]
   changed_when: false

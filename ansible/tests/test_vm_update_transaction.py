@@ -940,6 +940,13 @@ if __name__ == '__main__':
     unittescli.main()
 
 
+def controller_links(role, side):
+    """Return the Xen NIC line of an ops config: the candidate keeps only its link to the router."""
+    if role!='ops':return ''
+    links=['bridge=br-ops,mac=02:00:00:00:00:10']+(['bridge=br-wan,mac=02:00:00:00:00:11'] if side=='old' else [])
+    return 'vif = '+repr(links)+'\n'
+
+
 class PersistentDataTransactions(unittest.TestCase):
     role = 'dmz'
     tx = Transactions.tx
@@ -955,6 +962,7 @@ class PersistentDataTransactions(unittest.TestCase):
         for side in ('old','new'):
             path=self.work/(side+'.cfg')
             value=path.read_text().replace('"bak"',json.dumps(self.role)).replace('/dev/vg0/new-data','/dev/vg0/old-data')
+            value+=controller_links(self.role,side)
             path.write_text(value)
             self.request[side+'_config_sha256']=hashlib.sha256(value.encode()).hexdigest()
         (self.xen/'bak.cfg').unlink()
@@ -992,7 +1000,7 @@ class PersistentDataTransactions(unittest.TestCase):
                     f.request.update(role=role,image_profile=role+'-alpine-v1')
                     for side in ('old','new'):
                         path=f.work/(side+'.cfg')
-                        value=path.read_text().replace(json.dumps(f.role),json.dumps(role))
+                        value=path.read_text().replace(json.dumps(f.role),json.dumps(role))+controller_links(role,side)
                         path.write_text(value)
                         f.request[side+'_config_sha256']=hashlib.sha256(value.encode()).hexdigest()
                     (f.xen/(f.role+'.cfg')).unlink()

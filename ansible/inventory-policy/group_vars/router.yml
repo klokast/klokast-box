@@ -111,6 +111,12 @@ router_base_wan_web_egress_rules:
     tcp_ports: *router_web_tcp_egress_ports
     udp_ports: *router_web_udp_egress_ports
     comment: iot-vm-wan-web-egress
+  # The controller asks the router for DNS. TCP 5000 serves VPN subscription downloads.
+  - interface: "{{ platform_control_zones.ops.router_interface }}"
+    source: "{{ platform_control_zones.ops.vm_ipv4_address }}"
+    tcp_ports: [80, 443, 5000]
+    udp_ports: [123]
+    comment: ops-vm-wan-web-egress
 
 router_local_presence_wan_web_egress_rules: >-
   {{
@@ -247,6 +253,9 @@ router_base_static_interfaces:
   - interface: "{{ router_usr_interface }}"
     address: "{{ router_usr_ipv4_address }}"
     prefix: "{{ router_usr_ipv4_prefix }}"
+  - interface: "{{ router_ops_interface }}"
+    address: "{{ router_ops_ipv4_address }}"
+    prefix: "{{ router_ops_ipv4_prefix }}"
 
 router_static_interfaces: "{{ router_local_presence_static_interfaces + router_base_static_interfaces }}"
 
@@ -276,8 +285,20 @@ router_interzone_tcp_rules:
     port: 22
     comment: dom0-iot-bootstrap-ssh
 
-# Controllers use the overlay through their own uplink.
-router_tailscale_interzone_udp_rules: []
+# Same-box Tailscale direct transport between the controller and the VM zones.
+# Tailnet ACLs still authorize overlay services; these rules only permit the
+# WireGuard underlay, so management traffic of the box does not use a relay.
+router_tailscale_interzone_udp_rules: >-
+  {%- set rules = [] -%}
+  {%- set ops = platform_control_zones.ops -%}
+  {%- for name in ['bak', 'dmz', 'iot', 'usr'] -%}
+  {%- set zone = platform_zones[name] -%}
+  {%- set _ = rules.append({'in_interface': ops.router_interface, 'out_interface': zone.router_interface,
+      'source': ops.vm_ipv4_address, 'destination': zone.cidr, 'port': 41641, 'comment': 'ops-' ~ name ~ '-tailscale-underlay'}) -%}
+  {%- set _ = rules.append({'in_interface': zone.router_interface, 'out_interface': ops.router_interface,
+      'source': zone.cidr, 'destination': ops.vm_ipv4_address, 'port': 41641, 'comment': name ~ '-ops-tailscale-underlay'}) -%}
+  {%- endfor -%}
+  {{ rules }}
 # Workload Tailscale transport remains source-scoped.
 router_tailscale_udp_egress_rules:
   - interface: "{{ platform_zones.bak.router_interface }}"
@@ -290,6 +311,10 @@ router_tailscale_udp_egress_rules:
     destination_ports: [3478]
   - interface: "{{ platform_zones.iot.router_interface }}"
     source: "{{ platform_zones.iot.vm_ipv4_address }}"
+    source_ports: [41641]
+    destination_ports: [3478]
+  - interface: "{{ platform_control_zones.ops.router_interface }}"
+    source: "{{ platform_control_zones.ops.vm_ipv4_address }}"
     source_ports: [41641]
     destination_ports: [3478]
 
@@ -307,6 +332,7 @@ router_base_internal_interfaces:
   - "{{ platform_zones.bak.router_interface }}"
   - "{{ platform_zones.iot.router_interface }}"
   - "{{ platform_zones.usr.router_interface }}"
+  - "{{ platform_control_zones.ops.router_interface }}"
 
 router_internal_interfaces: "{{ router_local_presence_interfaces + router_base_internal_interfaces }}"
 

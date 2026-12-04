@@ -66,8 +66,8 @@ class AccountTests(unittest.TestCase):
 
     def test_replacement_preserves_declared_account_numbers_and_rejects_collisions(self):
         value = {'kind': 'klokast.infrastructure-config.v1', 'box': 'boxa', 'role': 'ops',
-                 'address': '192.168.160.11/24', 'gateway': '192.168.160.254',
-                 'bridge': 'br-ops', 'bootstrap_source': '192.168.160.1',
+                 'address': '192.168.125.10/24', 'gateway': '192.168.125.254',
+                 'bridge': 'br-ops', 'bootstrap_source': '192.168.125.1',
                  'public_key': 'ssh-ed25519 AAAATEST', 'agent_uid': 1004, 'agent_gid': 1004,
                  'replacement': {'guardian': 'boxb', 'old_root_partition': '3',
                                  'accounts': {'smith': [1002, 1002], 'minion': [1003, 1003]}}}

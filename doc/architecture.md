@@ -235,31 +235,30 @@ Role:
 
 The privileged portions of `<box>-ops` are part of the Integrity TCB.
 
-Ops has an independent management uplink. Its `eth1` connects to dom0's existing
-`br-wan`, on the same physical NIC and cable as the router. It obtains IPv4 by
-DHCP and IPv6 by SLAAC. Only this interface supplies default routes. Upstream
-DHCP must accept another guest MAC and address. `eth0` stays on private
-`br-ops`, with ops at `192.168.125.10` and dom0 at `192.168.125.1`. It has no
-default route or IPv6 router advertisements. The router has no NIC on this link.
-Dom0 does not route or NAT ops traffic.
+<a id="controller-network"></a>
+The controller sits behind the router of its box, as the other VMs do. Ops
+has one NIC, `eth0` on private `br-ops`, with ops at `192.168.125.10`, the
+router at `192.168.125.254` and dom0 at `192.168.125.1`. The router is the
+default route and the DNS server of ops. The router decides which public
+traffic leaves the box and through which path; see
+[VPN egress](vpn-egress.md). Ops reaches dom0 on this link without the router,
+so the owner can still manage its dom0 when the router fails. Dom0 does not
+route or NAT ops traffic.
 
-Ops uses the box's declared public bootstrap DNS, with Tailscale DNS handling
-preserved. It does not depend on the workload router, delegated router IPv6,
-or the VPN proxy for management or recovery. Its host firewall is installed
-before the uplink starts. It denies unsolicited input and all forwarding,
-permits required DHCP, ICMP, Tailscale and declared controller egress. It
-accepts no SSH connection on `eth0` or the uplink; the controller has no
-OpenSSH server. Workloads receive no uplink NIC.
-The named attacker is a compromised upstream LAN device or workload that tries
-to reach controller services. The host firewall and Tailnet policy enforce this
-boundary; the shared physical link does not isolate layer-two or link failures.
+The ops host firewall denies unsolicited input and all forwarding. It permits
+ICMP, Tailscale, DNS to the router, SSH to dom0, and declared controller egress.
+It accepts no SSH connection; the controller has no OpenSSH server. The named
+attacker is a compromised workload that tries to reach controller services.
+The router forwards only the declared controller egress and the same-box
+Tailscale transport; the host firewall and Tailnet policy enforce the rest.
 Router and dom0 compromise remain accepted Integrity-TCB risks.
 
-The controller of the box owns this topology change through existing Platform
-mutation authority. A network revision preserves disks, identity and authority;
-it changes only network configuration and the protected boot definition.
-Immutable router generation records remain available after a new topology
-record is published. See [controller network migration](platform-deploy.md#controller-network-migration).
+The dom0 transaction applies this topology at each router or ops replacement:
+the router keeps its other NICs and their MAC addresses and has its `br-ops`
+NIC last, and the ops VM keeps only its `br-ops` NIC. The guardian replaces the
+router before the ops VM, so one guardian run moves a box to this topology.
+A failed router replacement cuts the network of the controller of the box;
+the [guardian](#authority) has another network and does the replacement.
 
 New controller and runner images select the latest stable Alpine release and
 current packages at build time. Controller tool setup selects current stable
@@ -1591,14 +1590,13 @@ its health check finds unusable, and to start it again on `kk restart`; see the
 [health stop](platform-updates.md#health-stop). This authority starts and
 stops the installed image only; it changes no image, disk or identity.
 
-The controller's fixed upstream firewall permits Bonjour probes to
-224.0.0.251:5353 with TTL 255 and IPP connections to private IPv4 addresses
-on TCP 631. Bonjour replies must arrive on the upstream interface from a
-private IPv4 address, with TTL 255, source port 5353 and a destination port
-in the controller's ephemeral range (32768–60999). This supports verification
-and one-page tests without Tailscale. A malicious LAN advertiser can send
-false replies to the probe; it gains no controller service or forwarding
-permission. The checker requires the declared service and LAN subnet.
+The controller sits behind the router and has no path to the home LAN; see
+[controller network](#controller-network). `print-serverctl verify` and
+`test-page` therefore say that they did not run the LAN check.
+`apps/print-server/bin/print-lan-check --box BOX --subnet CIDR` runs the
+Bonjour and IPP check from a computer in that LAN. A malicious LAN advertiser
+can send false replies to the probe. The checker requires the declared service
+and LAN subnet.
 
 ### Exit appliance
 

@@ -7,7 +7,7 @@
     group: root
     mode: '0755'
 
-- name: Install the controller network recipe and bounded recovery helper
+- name: Install the controller network recipe and its verifier
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/../roles/vm-template-builder/files/{{ item }}'
     dest: '/usr/local/libexec/klokast/{{ item }}'

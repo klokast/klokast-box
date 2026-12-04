@@ -353,8 +353,8 @@ on dom0 before preparation. The legacy `common-contract` read checks the install
 engine; the first common arm requires the same source revision. Router recovery installation
 also updates an existing controller network recovery helper to respect the
 common owner. Finish pending legacy replacement, cold-test, first-install, and
-controller network operations before handoff. The router must have no NIC on
-`br-ops`; controller management must use its independent uplink.
+controller network operations before handoff. The
+[controller network](architecture.md#controller-network) rule sets the router NICs.
 
 The native operation records the exact legacy accepted-assignment and generation
 hashes for the first migration. The finalizer writes its result only after the

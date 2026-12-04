@@ -184,8 +184,8 @@ class AcceptedTests(unittest.TestCase):
         f = fixtures.ReplacementTests(); f.setUp()
         try:
             value = json.loads(f.config.read_text())
-            value.update(kind='klokast.infrastructure-config.v1', bridge='br-ops', address='192.0.2.10/24',
-                         gateway='192.0.2.1', bootstrap_source='192.0.2.2', public_key='ssh-ed25519 AAAA test',
+            value.update(kind='klokast.infrastructure-config.v1', bridge='br-ops', address='192.168.125.10/24',
+                         gateway='192.168.125.254', bootstrap_source='192.168.125.1', public_key='ssh-ed25519 AAAA test',
                          agent_uid=1004, agent_gid=1004, bootstrap_dns=['223.5.5.5', '119.29.29.29'], input_snapshot='a' * 24,
                          identity_before={'tailscale_id': 'preserved'})
             f.config.write_text(json.dumps(value))

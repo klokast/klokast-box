@@ -126,7 +126,10 @@ def main():
     suffix=subprocess.check_output([str(REPO/'ansible/bin/magicdns-suffix')],text=True).strip()
     hostname=config['hostname']+'.'+suffix
     if config['lan_subnet']:
-        execute([Path(__file__).with_name('print-lan-check'),'--box',args.box,'--subnet',config['lan_subnet']])
+        # The controller sits behind the router of its box and has no home LAN path.
+        print('LAN print check not run: the controller of '+args.box+' has no path to the home LAN; run '
+              'apps/print-server/bin/print-lan-check --box '+args.box+' --subnet '+config['lan_subnet']+
+              ' on a computer in that LAN',file=sys.stderr)
     connection=http.client.HTTPConnection(hostname,631,timeout=10)
     connection.request('GET','/admin/')
     response=connection.getresponse();response.read()

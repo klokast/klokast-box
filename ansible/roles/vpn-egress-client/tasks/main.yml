@@ -18,7 +18,7 @@
     group: root
     mode: '0755'
 
-- name: Keep controller DNS on its independent uplink
+- name: Keep controller DNS on the router of its box
   ansible.builtin.include_role:
     name: ops-network
   when: node_domain_role | default('') == 'ops'

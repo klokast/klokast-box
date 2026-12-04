@@ -102,12 +102,11 @@ class RunnerImageTests(unittest.TestCase):
 
     def test_gateway_and_controller_personalization_never_enable_sshd(self):
         module=load('service_personalization_test',ROOT/'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py')
-        import ops_network
         common={'kind':'klokast.infrastructure-config.v1','box':'boxa','agent_uid':1004,'agent_gid':1004,
                 'bootstrap_dns':['1.1.1.1','8.8.8.8']}
         values={'vpn-egress':dict(common,role='vpn-egress',bridge='br-dmz',address='192.168.200.41/24',gateway='192.168.200.254'),
                 'ops':dict(common,role='ops',bridge='br-ops',address='192.168.125.10/24',gateway='192.168.125.254',
-                           bootstrap_source='192.168.125.1',uplink=ops_network.uplink('boxa'))}
+                           bootstrap_source='192.168.125.1')}
         for role,value in values.items():
             with self.subTest(role=role),tempfile.TemporaryDirectory() as temporary:
                 root=Path(temporary)

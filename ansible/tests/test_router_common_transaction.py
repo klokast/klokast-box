@@ -37,6 +37,7 @@ class RouterTransactions(unittest.TestCase):
         for side in ('old','new'):
             cfg, _ = t.configuration((self.work/(side+'.cfg')).read_text(), 'bak', self.request[side+'_uuid'])
             cfg.update(name='router', vif=['bridge=br-wan,mac=02:00:00:00:00:01', 'bridge=br-bak,mac=02:00:00:00:00:02'])
+            if side == 'new': cfg['vif'].append(t.control_link('boxa'))
             if side == 'old': cfg['disk'] = cfg['disk'][:1]
             self.config(side, cfg)
         old, _ = t.configuration((self.work/'old.cfg').read_text(), 'router', self.request['old_uuid'])
@@ -180,15 +181,14 @@ class RouterTransactions(unittest.TestCase):
         with self.assertRaisesRegex(t.Refused, 'exact accepted controller network topology'):
             tx.arm()
 
-    def test_router_refuses_shared_profile_and_controller_bridge(self):
+    def test_router_refuses_shared_profile_and_another_controller_link(self):
         self.request['image_profile']='shared-alpine-v1';self.save()
         with self.assertRaisesRegex(t.Refused,'profile'):self.tx()
         self.request['image_profile']=t.ROUTER_PROFILE
-        for side in ('old','new'):
-            cfg,_=t.configuration((self.work/(side+'.cfg')).read_text(),'router',self.request[side+'_uuid'])
-            cfg['vif'].append('bridge=br-ops,mac=02:00:00:00:00:03');self.config(side,cfg)
+        cfg,_=t.configuration((self.work/'new.cfg').read_text(),'router',self.request['new_uuid'])
+        cfg['vif'][-1]='bridge=br-ops,mac=02:00:00:00:00:03';self.config('new',cfg)
         self.save()
-        with self.assertRaisesRegex(t.Refused,'independent uplink'):self.tx()
+        with self.assertRaisesRegex(t.Refused,'router candidate NICs differ'):self.tx().arm()
 
     def test_corrupt_pointer_fails_closed_and_unconverted_router_is_not_fenced(self):
         (self.xen/'auto/router.cfg').symlink_to('../router.cfg')
