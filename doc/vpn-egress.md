@@ -422,7 +422,9 @@ affect its maintenance path.
 For a controller, membership in `vpn-egress.clients` selects the gateway for
 its public downloads: public source Git checks and fetches, Alpine indexes and
 packages, official release metadata, the signed upstream Tailscale archive, and
-the Codex and Claude Code artifacts. `tailscale-distsign` registers the proxy
+the Codex and Claude Code artifacts. Release metadata includes the Go and
+`community.general` releases that a guardian freezes for a controller
+replacement. `tailscale-distsign` registers the proxy
 variables for the archive transport of Tailscale's `distsign` package: without
 that registration, the archive bypasses the gateway.
 The `platform-update`, `vm-image-update`, `ops-controller-nightly` and
