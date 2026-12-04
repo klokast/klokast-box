@@ -430,8 +430,8 @@ the VPN gateway and the ops VM: a candidate that fails a check after boot keeps
 running, and its operation stays pending for inspection and resume. The
 explicit return (`platform-update update --resume ID --return-previous`)
 stops such a candidate before acceptance and starts the previous root again on
-the same retained data. The operation then ends in `recovered`, the update
-stays failed, and the next update creates a new root from current inputs. The
+the same retained data. Dom0 then closes the operation, the update stays
+failed, and the next update creates a new root from current inputs. The
 return accepts the risk of rule 2 for these roles: the previous root reads data
 that the candidate has used. Dom0 records the return before the guest changes,
 so a dom0 reboot finishes it. No timer and no check starts a return. Rule 1

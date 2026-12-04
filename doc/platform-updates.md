@@ -1006,9 +1006,11 @@ ansible/bin/platform-update update --box BOX --role ROLE --resume ID --return-pr
 
 Run it on the controller that has the authority for the role; for the router
 and the ops VM, this is the guardian. Dom0 stops the candidate and starts the
-previous root on the same retained data. The operation ends in `recovered` and
-the update stays failed. Fix the cause, then start a new update; it creates a
-new root from current inputs. See the
+previous root on the same retained data. The transaction ends in `recovered`,
+dom0 closes the operation like an abandoned attempt, and the update stays
+failed. If the return stops before dom0 closes the operation, run the same
+command again. Fix the cause, then start a new update; it creates a new root
+from current inputs. See the
 [lifecycle rules](architecture.md#complete-before-boot-accepted-or-fenced).
 
 For a failed attempt that has never started the new VM, inspect its private

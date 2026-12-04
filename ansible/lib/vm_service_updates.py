@@ -80,8 +80,10 @@ def return_candidate(box, role, operation):
     result = {'state':'recovered','box':box,'role':role,'operation_id':operation,
               'reason':'the previous root runs again and the update failed. Fix the cause, then start a new update: '
                        'ansible/bin/platform-update update --box '+box+' --role '+role}
-    if assignment['stage'] == 'recovered': return result
-    if assignment['stage'] not in ('starting','booted','tested'):
+    # A return that ended before dom0 closed its record still lists the operation as pending.
+    if assignment['stage'] == 'recovered' and not any(r.get('operation_id') == operation for r in observed.get('pending') or []):
+        return result
+    if assignment['stage'] not in ('starting','booted','tested','recovered'):
         raise RuntimeError('operation '+operation+' is '+assignment['stage']+'; only a booted candidate that is not '
                            'accepted can return. Recover an unbooted attempt with --abandon-unbooted')
     progress('returning '+box+'-'+role+' from the candidate of operation '+operation+' to its previous root')

@@ -88,7 +88,14 @@ def main():
             elif args.action == 'return':
                 if args.role not in t.RETURN_ROLES:
                     raise RuntimeError('only a router, VPN gateway or controller candidate can return to its previous root')
-                t.invoke(args.operation, 'return')
+                if journal and journal['stage'] == 'recovered' and not journal.get('returned_from'):
+                    raise RuntimeError('operation ' + args.operation + ' recovered before boot; close it with --abandon-unbooted')
+                # A second request closes a return that ended before its record was closed.
+                if not (journal and journal['stage'] == 'recovered'):
+                    t.invoke(args.operation, 'return')
+                # The candidate image was not installed: close the record like an abandoned attempt.
+                result = engine.abandon(work, state)
+                print(json.dumps(result, sort_keys=True)); return
             elif args.action == 'advance':
                 if journal is None: t.invoke(args.operation, 'arm')
                 elif journal['stage'] == 'armed': t.invoke(args.operation, 'stop')

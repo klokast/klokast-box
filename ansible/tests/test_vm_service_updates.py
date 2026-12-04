@@ -180,16 +180,18 @@ class ServiceDecisions(unittest.TestCase):
 
     def test_return_selects_only_a_booted_current_candidate_of_a_network_role(self):
         operation={'operation_id':'a'*24,'box':'boxa','role':'vpn-egress'}
-        def observed(stage,current='a'*24):
-            return {'pending':[operation],'operation':operation,'assignment':{'operation_id':current,'stage':stage}}
-        for stage in ('booted','starting','tested'):
+        def observed(stage,current='a'*24,pending=True):
+            return {'pending':[operation] if pending else [],'operation':operation,'assignment':{'operation_id':current,'stage':stage}}
+        for stage in ('booted','starting','tested','recovered'):
             self.step.reset_mock();self.step.side_effect=[observed(stage),{}]
             result=updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)
             self.assertEqual(result['state'],'recovered')
             self.assertIn('Fix the cause',result['reason'])
             self.assertEqual([call.args[2] for call in self.step.call_args_list],['status','return'])
-        self.step.reset_mock();self.step.side_effect=[observed('recovered')]
+        # A closed return needs no step.
+        self.step.reset_mock();self.step.side_effect=[observed('recovered',pending=False)]
         self.assertEqual(updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)['state'],'recovered')
+        self.assertEqual([call.args[2] for call in self.step.call_args_list],['status'])
         for value,message in ((observed('accepted'),'only a booted candidate'),(observed('booted','b'*24),'current operation')):
             self.step.side_effect=[value]
             with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):
@@ -499,6 +501,35 @@ class NativePreparation(unittest.TestCase):
              patch('sys.stdout',new_callable=io.StringIO) as out:
             (self.root/'images').mkdir();d.main()
         self.assertEqual(json.loads(out.getvalue())['journal'],{'stage':'armed'})
+
+    def test_return_closes_the_record_also_when_a_return_ended_before_closing_it(self):
+        import io, shutil
+        shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files/vm-service-update',self.root/'vm_service_dispatch.py')
+        d=load('native_service_return',self.root/'vm_service_dispatch.py')
+        work=self.root/'base/operations'/('b'*24);work.mkdir(parents=True)
+        (work/'service.json').write_text(json.dumps({'box':'boxa','role':'router','operation_id':'b'*24,'stage':'finalized'}))
+        argv=['vm-service-update','--box','boxa','--role','router','--action','return','--operation','b'*24]
+        for journal,invoked in (({'stage':'booted'},[('b'*24,'return')]),
+                                ({'stage':'recovered','returned_from':'booted'},[])):
+            (work/'journal.json').write_text(json.dumps(journal))
+            with self.subTest(journal=journal), patch.object(d.t,'BASE',self.root/'base'), \
+                 patch.object(d.engine,'IMAGES',self.root/'images/candidates'), \
+                 patch.object(d.t,'require_dom0'),patch.object(d.socket,'gethostname',return_value='boxa-dom0'), \
+                 patch.object(d.t,'invoke') as invoke, \
+                 patch.object(d.engine,'read',side_effect=lambda p:json.loads(p.read_text())), \
+                 patch.object(d.engine,'abandon',return_value={'stage':'abandoned'}) as abandon, \
+                 patch.object(sys,'argv',argv),patch('sys.stdout',new_callable=io.StringIO) as out:
+                (self.root/'images').mkdir(exist_ok=True);d.main()
+                self.assertEqual([c.args for c in invoke.call_args_list],invoked)
+                abandon.assert_called_once()
+                self.assertEqual(json.loads(out.getvalue()),{'stage':'abandoned'})
+        (work/'journal.json').write_text(json.dumps({'stage':'recovered'}))
+        with patch.object(d.t,'BASE',self.root/'base'),patch.object(d.engine,'IMAGES',self.root/'images/candidates'), \
+             patch.object(d.t,'require_dom0'),patch.object(d.socket,'gethostname',return_value='boxa-dom0'), \
+             patch.object(d.engine,'read',side_effect=lambda p:json.loads(p.read_text())), \
+             patch.object(d.t,'invoke') as invoke,patch.object(sys,'argv',argv):
+            with self.assertRaisesRegex(RuntimeError,'recovered before boot; close it with --abandon-unbooted'):d.main()
+            invoke.assert_not_called()
 
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace
