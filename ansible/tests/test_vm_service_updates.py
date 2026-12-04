@@ -178,6 +178,27 @@ class ServiceDecisions(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'runner candidate'):updates.execute('boxa','bak',resume='a'*24,fence=True)
         with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','air',fence=True)
 
+    def test_return_selects_only_a_booted_current_candidate_of_a_network_role(self):
+        operation={'operation_id':'a'*24,'box':'boxa','role':'vpn-egress'}
+        def observed(stage,current='a'*24):
+            return {'pending':[operation],'operation':operation,'assignment':{'operation_id':current,'stage':stage}}
+        for stage in ('booted','starting','tested'):
+            self.step.reset_mock();self.step.side_effect=[observed(stage),{}]
+            result=updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)
+            self.assertEqual(result['state'],'recovered')
+            self.assertIn('Fix the cause',result['reason'])
+            self.assertEqual([call.args[2] for call in self.step.call_args_list],['status','return'])
+        self.step.reset_mock();self.step.side_effect=[observed('recovered')]
+        self.assertEqual(updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)['state'],'recovered')
+        for value,message in ((observed('accepted'),'only a booted candidate'),(observed('booted','b'*24),'current operation')):
+            self.step.side_effect=[value]
+            with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):
+                updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)
+        self.step.side_effect=None
+        with self.assertRaisesRegex(RuntimeError,'router, VPN gateway or controller'):
+            updates.execute('boxa','bak',resume='a'*24,return_previous=True)
+        with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','vpn-egress',return_previous=True)
+
     def test_failed_check_after_boot_fences_the_runner_candidate(self):
         booted={'journal':{'stage':'booted'}}
         status={'assignment':{'operation_id':'a'*24,'stage':'booted'}}

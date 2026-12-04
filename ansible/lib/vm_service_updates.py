@@ -57,6 +57,38 @@ def fence_candidate(box, role, operation):
     return result
 
 
+# These roles carry the network that the next update needs; see doc/architecture.md,
+# "Complete before boot, accepted or fenced". The dom0 engine names the same roles.
+RETURN_ROLES = ('router', 'vpn-egress', 'ops')
+
+
+def return_candidate(box, role, operation):
+    """Stop the booted candidate of a pending operation and start the previous root again.
+
+    The previous root runs on the same retained data. The operation ends in the state
+    `recovered`: the update stays failed, and the next update creates a new root from
+    current inputs after the cause is fixed.
+    """
+    if role not in RETURN_ROLES:
+        raise RuntimeError('only a router, VPN gateway or controller candidate can return to its previous root; '
+                           'see the lifecycle rules in doc/architecture.md')
+    observed = step(box, role, 'status', operation=operation)
+    assignment = observed.get('assignment') or {}
+    record = observed.get('operation')
+    if not record or record['box'] != box or record['role'] != role or assignment.get('operation_id') != operation:
+        raise RuntimeError('--return-previous selects only the current operation of '+box+'-'+role)
+    result = {'state':'recovered','box':box,'role':role,'operation_id':operation,
+              'reason':'the previous root runs again and the update failed. Fix the cause, then start a new update: '
+                       'ansible/bin/platform-update update --box '+box+' --role '+role}
+    if assignment['stage'] == 'recovered': return result
+    if assignment['stage'] not in ('starting','booted','tested'):
+        raise RuntimeError('operation '+operation+' is '+assignment['stage']+'; only a booted candidate that is not '
+                           'accepted can return. Recover an unbooted attempt with --abandon-unbooted')
+    progress('returning '+box+'-'+role+' from the candidate of operation '+operation+' to its previous root')
+    step(box, role, 'return', operation=operation)
+    return result
+
+
 # Dom0 abandons an attempt only in these journal stages: its new VM never started.
 UNBOOTED = ('armed', 'stopping', 'stopped', 'recovered')
 
@@ -96,7 +128,7 @@ def close_unbooted(box, role, operation):
     return True
 
 
-def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, rebuild=False, retire=False, discard_root_data=False, migrate_root_data=False, operation_started=None, before_change=None):
+def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, discard_root_data=False, migrate_root_data=False, operation_started=None, before_change=None):
     # before_change runs just before the first change of the VM; it can stop a requested job there.
     if migrate_root_data and (role not in ('ops','air') or resume or retire or abandon):
         raise RuntimeError('--migrate-root-data requires a new ops or air replacement')
@@ -108,10 +140,13 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
         raise RuntimeError('rebuild cannot accompany resume or retirement')
     if fence and (not resume or abandon or dry_run or retire):
         raise RuntimeError('--fence requires --resume OPERATION_ID, without other actions')
+    if return_previous and (not resume or abandon or fence or dry_run or retire):
+        raise RuntimeError('--return-previous requires --resume OPERATION_ID, without other actions')
     with contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock():
         intended = authority(box, role)
         if intended == 'stopped': return {'state':'skipped','box':box,'role':role,'reason':'declared stopped'}
         if fence: return fence_candidate(box, role, resume)
+        if return_previous: return return_candidate(box, role, resume)
         observed = step(box, role, 'status', operation=resume or '')
         # A fenced runner is stopped: no agent runs on it, and its closure stays until a new root replaces it.
         failed = observed.get('failed') if (observed.get('assignment') or {}).get('stage') == 'failed' else None

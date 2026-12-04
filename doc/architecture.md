@@ -423,11 +423,19 @@ common lifecycle:
    configuration step, and no timer ends a freeze.
 
 Fencing must not remove the network path that the next update needs. The
-router carries the path of its box, and the VPN gateway carries the GitHub and
-package downloads of boxes behind it. Thus rule 2 does not apply to these two
-roles: a candidate router or VPN gateway that fails a check after boot keeps
-running, and its operation stays pending for inspection and resume. Rule 1
-applies to them.
+router carries the path of its box, the VPN gateway carries the public traffic
+of the box, and the controller builds the next images of the box. A corrected
+image of these roles needs that path. Thus rule 2 does not apply to the router,
+the VPN gateway and the ops VM: a candidate that fails a check after boot keeps
+running, and its operation stays pending for inspection and resume. The
+explicit return (`platform-update update --resume ID --return-previous`)
+stops such a candidate before acceptance and starts the previous root again on
+the same retained data. The operation then ends in `recovered`, the update
+stays failed, and the next update creates a new root from current inputs. The
+return accepts the risk of rule 2 for these roles: the previous root reads data
+that the candidate has used. Dom0 records the return before the guest changes,
+so a dom0 reboot finishes it. No timer and no check starts a return. Rule 1
+applies to these roles.
 
 Migration status: only the runner follows the three rules. Its image owns the
 static runner files, and the controller renders the runner files that depend on

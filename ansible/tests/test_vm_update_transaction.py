@@ -1048,6 +1048,64 @@ class PersistentDataTransactions(unittest.TestCase):
         self.assertNotIn(('start','old'),self.backend.calls)
 
 
+class ReturnTransactions(unittest.TestCase):
+    """A booted candidate that carries the network of the box can return to its previous root."""
+    role = 'ops'
+    tx = Transactions.tx
+    save = PersistentDataTransactions.save
+
+    def setUp(self):
+        PersistentDataTransactions.setUp(self)
+        self.request['image_profile'] = 'ops-alpine-v1'
+        self.save()
+
+    def booted(self):
+        tx = self.tx(); tx.arm(); tx.step('stop'); tx.step('start')
+        self.assertEqual(self.backend.running, 'new')
+        return tx
+
+    def test_a_booted_candidate_returns_to_the_previous_root(self):
+        tx = self.booted()
+        self.assertEqual(tx.step('return'), 'recovered')
+        self.assertEqual((tx.journal['stage'], tx.journal['returned_from']), ('recovered', 'booted'))
+        self.assertEqual(self.backend.running, 'old')
+        # The operation is finished; the next update starts a new attempt.
+        self.assertIn(tx.journal['stage'], t.FINISHED)
+        with self.assertRaisesRegex(t.Refused, 'cannot skip, repeat, or reverse'): self.tx().step('return')
+
+    def test_a_dom0_reboot_during_the_return_finishes_it(self):
+        tx = self.booted()
+        # The return records its stage before the guest changes; a reboot then stops the process.
+        tx.record('recovering', recovery_started_at=tx.clock(), old_shutdown_pending=False, returned_from='booted')
+        self.assertEqual(self.tx().step('boot-recover'), 'recovered')
+        self.assertEqual(self.backend.running, 'old')
+
+    def test_an_accepted_candidate_or_another_role_cannot_return(self):
+        tx = self.booted()
+        t.store(tx.work / 'checks.json', {'request_sha256': t.digest(tx.request), 'checks': {
+            k: True for k in t.required_checks(tx.request)}})
+        tx.step('tested'); tx.step('accept')
+        with self.assertRaisesRegex(t.Refused, 'cannot skip, repeat, or reverse'): self.tx().step('return')
+        self.assertEqual(t.RETURN_ROLES, {'router', 'vpn-egress', 'ops'})
+
+
+class RunnerReturnTransactions(ReturnTransactions):
+    role = 'air'
+
+    def setUp(self):
+        PersistentDataTransactions.setUp(self)
+        self.request['image_profile'] = 'air-alpine-v1'
+        self.save()
+
+    def test_a_booted_candidate_returns_to_the_previous_root(self):
+        tx = self.booted()
+        with self.assertRaisesRegex(t.Refused, 'cannot skip, repeat, or reverse'): tx.step('return')
+        self.assertEqual(self.backend.running, 'new')
+
+    test_a_dom0_reboot_during_the_return_finishes_it = None
+    test_an_accepted_candidate_or_another_role_cannot_return = None
+
+
 class FencedRunnerTransactions(unittest.TestCase):
     """A booted runner candidate that fails its checks is fenced, and a new root replaces it."""
     role = 'air'

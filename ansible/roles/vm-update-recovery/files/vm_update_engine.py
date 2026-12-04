@@ -102,6 +102,12 @@ def network_interfaces(role, box, old):
     return old
 
 
+# A booted candidate of these roles can return to the previous root before acceptance:
+# they carry the network that the next update needs. See doc/architecture.md,
+# "Complete before boot, accepted or fenced".
+RETURN_ROLES = {'router', 'vpn-egress', 'ops'}
+
+
 def required_checks(request):
     """Return the controller checks that a candidate must pass before acceptance."""
     if request['role'] == 'router':
@@ -567,6 +573,12 @@ class Transaction:
                 # Durable before the guest changes: boot recovery then keeps it stopped.
                 self.record('failed', fenced_side='new')
             self._fence()
+        elif (action == 'return' and self.request['kind'] in SERVICE_KINDS and
+              self.request['role'] in RETURN_ROLES and stage in {'starting', 'booted', 'tested'}):
+            # Durable before the guest changes: boot recovery then finishes the return.
+            self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
+                        returned_from=stage)
+            return self.recover()
         else:
             raise Refused('operation cannot skip, repeat, or reverse a transaction stage')
 
@@ -1166,7 +1178,7 @@ def invoke(operation, action):
         raise Refused('invalid operation ID')
     work = secure(BASE / 'operations' / operation, True)
     # Read immutable request limits before waiting, then revalidate under lock.
-    limit = Transaction(work).recovery_seconds if action in {'recover', 'boot-recover'} else 180
+    limit = Transaction(work).recovery_seconds if action in {'recover', 'boot-recover', 'return'} else 180
     with budget(limit), operation_lock(work), router_operation_lock(work):
         tx = Transaction(work)
         if socket.gethostname().split('.')[0] != tx.request['box'] + '-dom0':

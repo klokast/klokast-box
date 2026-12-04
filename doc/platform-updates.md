@@ -996,6 +996,21 @@ A replacement whose recovery ended over the fenced root before boot keeps its
 unused root; cleanup reports it as unknown, so examine and remove it
 separately.
 
+For `router`, `vpn-egress` and `ops`, a candidate that fails a check after boot
+keeps running, because it can carry the network that a corrected image needs.
+When the candidate cuts that network, return to the previous root:
+
+```sh
+ansible/bin/platform-update update --box BOX --role ROLE --resume ID --return-previous
+```
+
+Run it on the controller that has the authority for the role; for the router
+and the ops VM, this is the guardian. Dom0 stops the candidate and starts the
+previous root on the same retained data. The operation ends in `recovered` and
+the update stays failed. Fix the cause, then start a new update; it creates a
+new root from current inputs. See the
+[lifecycle rules](architecture.md#complete-before-boot-accepted-or-fenced).
+
 For a failed attempt that has never started the new VM, inspect its private
 result and use `platform-update update --box BOX --role ROLE --resume ID
 --abandon-unbooted`. This verifies or recovers the old running generation and
