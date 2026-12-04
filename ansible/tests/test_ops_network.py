@@ -21,7 +21,13 @@ class RecipeTests(unittest.TestCase):
         interfaces = files['etc/network/interfaces'][0]
         self.assertIn('gateway 192.168.125.254', interfaces)
         self.assertNotIn('eth1', interfaces)
-        self.assertEqual(files['etc/resolv.conf'][0].splitlines()[-1], 'nameserver 192.168.125.254')
+        # Openresolv builds resolv.conf; Tailscale forwards other names to the router entry.
+        self.assertNotIn('etc/resolv.conf', files)
+        hook, mode = files['etc/network/if-up.d/10-klokast-dns']
+        self.assertEqual(mode, 0o755)
+        self.assertIn('[ "${IFACE:-}" = eth0 ] || exit 0', hook)
+        self.assertTrue(hook.endswith("/usr/sbin/resolvconf -a eth0.klokast <<'DNS'\nnameserver 192.168.125.254\nDNS\n"))
+        self.assertNotIn('1.1.1.1', hook)
         firewall = files['etc/nftables.nft'][0]
         self.assertIn('policy drop', firewall)
         self.assertNotIn('eth1', firewall)

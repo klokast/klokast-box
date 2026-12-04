@@ -12,11 +12,11 @@ import ops_network
 MARKER = Path('/etc/klokast/ops-network.json')
 # Files of the retired independent controller uplink.
 RETIRED = ('etc/udhcpc/udhcpc.conf', 'etc/sysctl.d/92-klokast-ops-uplink.conf', 'etc/klokast/ops-uplink.json',
-           'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft')
+           'etc/klokast/dns-filter.nft')
 
 
-def run(argv, *, timeout=40):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+def run(argv, *, timeout=40, input=None):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, input=input)
     if result.returncode:
         raise RuntimeError(' '.join(argv[:3]) + ' failed: ' + (result.stderr or result.stdout).strip()[-600:])
     return result.stdout
@@ -36,6 +36,9 @@ def converge(value):
     for name in RETIRED:
         (Path('/') / name).unlink(missing_ok=True)
     run(['/usr/sbin/nft', '-f', '/etc/nftables.nft'])
+    # The retired uplink registered its public resolvers; the router replaces them.
+    run(['/usr/sbin/resolvconf', '-f', '-d', 'eth1.klokast'])
+    run(['/usr/sbin/resolvconf', '-a', ops_network.RESOLVER], input='nameserver ' + ops_network.ROUTER + '\n')
     return verify(value)
 
 
@@ -57,6 +60,15 @@ def verify(value):
     chains = {item['chain']['name']: item['chain'].get('policy') for item in rules['nftables'] if 'chain' in item}
     if chains != {'input': 'drop', 'forward': 'drop', 'output': 'drop'}:
         raise RuntimeError('controller live firewall must deny undeclared input, forwarding, and output')
+    entries = set(run(['/usr/sbin/resolvconf', '-i']).split())
+    if entries - {'tailscale'} != {ops_network.RESOLVER}:
+        raise RuntimeError('controller DNS must come only from the router entry ' + ops_network.RESOLVER +
+                           ' and Tailscale; found ' + ', '.join(sorted(entries)))
+    servers = [line for line in run(['/usr/sbin/resolvconf', '-l', ops_network.RESOLVER]).splitlines()
+               if line.strip() and not line.startswith('#')]
+    if servers != ['nameserver ' + ops_network.ROUTER]:
+        raise RuntimeError('controller DNS entry ' + ops_network.RESOLVER + ' must name only the router; found ' +
+                           json.dumps(servers))
     run(['nslookup', 'controlplane.tailscale.com', ops_network.ROUTER], timeout=20)
     run(['curl', '-sS', '--max-time', '20', '-o', '/dev/null', 'https://controlplane.tailscale.com/'], timeout=30)
     return {'stage': 'verified', 'default_route': ops_network.ROUTER}

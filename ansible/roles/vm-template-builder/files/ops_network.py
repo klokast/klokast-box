@@ -10,6 +10,9 @@ import re
 ADDRESS = '192.168.125.10/24'
 ROUTER = '192.168.125.254'
 DOM0 = '192.168.125.1'
+# The openresolv entry of the controller link. Tailscale adds its own entry and
+# forwards other names to this resolver; neither writes /etc/resolv.conf directly.
+RESOLVER = 'eth0.klokast'
 
 
 def validate(value):
@@ -77,7 +80,11 @@ def files(value):
     return {
         'etc/network/interfaces': (interfaces(value), 0o644),
         'etc/nftables.nft': (firewall(value), 0o644),
-        'etc/resolv.conf': ('# The router of the box answers controller DNS.\nnameserver ' + ROUTER + '\n', 0o644),
         'etc/sysctl.d/92-klokast-ops-network.conf': (
             'net.ipv4.ip_forward=0\nnet.ipv6.conf.all.forwarding=0\nnet.ipv6.conf.eth0.disable_ipv6=1\n', 0o644),
+        # Replaces the generic guest DNS hook, which registers public resolvers.
+        'etc/network/if-up.d/10-klokast-dns': (
+            '#!/bin/sh\n# The router of the box answers controller DNS; see ops_network.py.\nset -eu\n'
+            '[ "${IFACE:-}" = eth0 ] || exit 0\n'
+            '/usr/sbin/resolvconf -a ' + RESOLVER + " <<'DNS'\nnameserver " + ROUTER + '\nDNS\n', 0o755),
     }
