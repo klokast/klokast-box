@@ -93,7 +93,9 @@ def status(box, role, *, lock_held=False):
         result['failed'] = read(t.BASE / 'operations' / assignment['operation_id'] / 'service.json')
     if role in roles.INFRASTRUCTURE and not assignment:
         result['infrastructure_source'] = vm_infrastructure_source.source(sys.modules[__name__], box, role)
-    if role == 'router' and not assignment:
+    # A router generation with one disk is the legacy root: no assignment yet, or an
+    # attempt that recovered or returned to it. A common generation also has its data disk.
+    if role == 'router' and (not assignment or len(assignment.get('disks') or {}) == 1):
         result['router_source'] = legacy_source(box)
     return result
 

@@ -531,6 +531,21 @@ class NativePreparation(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'recovered before boot; close it with --abandon-unbooted'):d.main()
             invoke.assert_not_called()
 
+    def test_status_offers_the_legacy_router_source_while_the_legacy_root_is_selected(self):
+        source={'generation_sha256':'b'*64}
+        cases=((None,True),
+               ({'stage':'recovered','disks':{'/dev/vg/router':{}}},True),
+               ({'stage':'complete','operation_id':'c'*24,'disks':{'/dev/vg/router':{},'/dev/vg/router-data':{}}},False),
+               ({'stage':'booted'},False))
+        for report,offered in cases:
+            with self.subTest(report=report),patch.object(self.m.t,'BASE',self.root), \
+                 patch.object(self.m.t,'current_assignment',return_value=contextlib.nullcontext(object() if report else None)), \
+                 patch.object(self.m.t,'assignment_report',return_value=report), \
+                 patch.object(self.m,'pending',return_value=[]),patch.object(self.m,'domain',return_value=None), \
+                 patch.object(self.m,'legacy_source',return_value=source):
+                result=self.m.status('boxa','router')
+                self.assertEqual(result.get('router_source'),source if offered else None)
+
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace
         with patch.object(self.m,'run',return_value=SimpleNamespace(stdout='total_memory           : 32768\nfree_memory            : 19000\n')):

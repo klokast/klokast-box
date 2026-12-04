@@ -136,7 +136,9 @@ def render(box, manifest, *, repo=REPO):
 def configuration(box, before, observed, manifest):
     config, values = render(box,manifest)
     stored=before.get('persistent_storage')
-    if bool(stored)!=bool(observed.get('assignment')):
+    # Dom0 offers the legacy source only while the selected generation is the legacy root.
+    common=bool(observed.get('assignment')) and observed.get('router_source') is None
+    if bool(stored)!=common:
         raise RuntimeError('router storage and protected boot assignment disagree')
     contract=({k:v for k,v in stored.items() if k!='mounted'} if stored else
         {'kind':'klokast.router-retained-state.v1','box':box,'filesystem_uuid':str(uuid.uuid4()),'accounts':before['router_accounts']})
