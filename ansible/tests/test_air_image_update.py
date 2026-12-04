@@ -188,6 +188,22 @@ class MacCommands(unittest.TestCase):
         self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-dmz',output.getvalue())
         self.assertIn('Cancelled: cancelled on request before the update changed the VM',output.getvalue())
         self.assertIn(' kk: request it again: kk update boxa-dmz\n',output.getvalue())
+    def test_a_long_stage_prints_its_current_task_instead_of_the_same_line(self):
+        import contextlib,io
+        stage={'state':'updating','operation':'b'*24,'progress':'configuring the replacement boxa-ops','progress_at':1,
+               'stages':[[1,'configuring the replacement boxa-ops']]}
+        records=[dict(stage,task='ops-controller : Install the Apply toolchain'),
+                 dict(stage,task='ops-controller : Install the Apply toolchain'),
+                 dict(stage,task='ops-controller : Install the Apply toolchain'),
+                 {'state':'complete','operation':'b'*24}]
+        clock=iter([0,70,100,195,400])
+        with patch.object(self.client,'remote',side_effect=records),patch.object(self.client.time,'sleep'), \
+                patch.object(self.client.time,'monotonic',side_effect=lambda:next(clock)), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.client.follow('boxb','boxa-ops','b'*24,dict(stage),'boxa','ops'),0)
+        lines=[line.split(' kk: ',1)[1] for line in output.getvalue().splitlines() if ' kk: ' in line]
+        self.assertEqual(lines,['boxa-ops: Configuring the replacement boxa-ops (1 min in this stage): ops-controller : Install the Apply toolchain',
+            'boxa-ops: Configuring the replacement boxa-ops (3 min in this stage): ops-controller : Install the Apply toolchain (this task for 2 min)'])
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
                         'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxc':{}},
@@ -473,6 +489,31 @@ class ControllerJobs(unittest.TestCase):
         record=self.job.status('boxa')
         self.assertEqual(record['progress'],'checking the health')
         self.assertEqual([text for _at,text in record['stages']],['all 3 VMs are online','checking the health'])
+
+    def test_status_reports_the_task_that_the_playbook_publishes_for_the_current_stage(self):
+        import platform_maintenance
+        directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()
+        (directory/'image-job.json').write_text(json.dumps(dict(operation='a'*24,box='boxa',state='updating',reason='x',created_at=1)))
+        play=directory/'play.yml'
+        play.write_text('- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n'
+                        '    - name: Install the   controller tools\n      ansible.builtin.debug: {msg: x}\n')
+        repo=Path(__file__).resolve().parents[1]
+        def run():
+            result=subprocess.run(['ansible-playbook','-i','localhost,',str(play)],text=True,capture_output=True,timeout=120,
+                env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible.cfg'),KLOKAST_PROGRESS=str(directory/'progress.json')))
+            self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+        run()
+        self.assertFalse((directory/'progress.json').exists())   # No stage yet: the plugin creates no file.
+        with patch.dict(os.environ,KLOKAST_PROGRESS=str(directory/'progress.json')):
+            platform_maintenance.progress('configuring the replacement boxa-ops')
+        run()
+        record=self.job.status('boxa')
+        self.assertEqual((record['progress'],record['task']),('configuring the replacement boxa-ops','Install the controller tools'))
+        self.assertEqual([text for _at,text in record['stages']],['configuring the replacement boxa-ops'])
+        self.assertEqual([p.name for p in directory.iterdir() if p.name.startswith('.record-')],[])
+        with patch.dict(os.environ,KLOKAST_PROGRESS=str(directory/'progress.json')):
+            platform_maintenance.progress('running health checks on the replacement boxa-ops')
+        self.assertNotIn('task',self.job.status('boxa'))     # A new stage removes the task of the previous stage.
 
     def test_list_shows_the_latest_job_of_each_target(self):
         def job(operation,**fields):

@@ -45,6 +45,7 @@ def status(box,operation=None,role='air'):
     if record['state']=='updating' and progress.exists():
         stage=json.loads(progress.read_text())
         record.update(progress=stage['progress'],progress_at=stage.get('updated_at'),stages=stage.get('stages',[]))
+        if stage.get('task'):record.update(task=stage['task'],task_at=stage.get('task_at'))
     if record['state'] in ('waiting','updating') and (path.parent/CANCEL).exists():record['cancel_requested']=True
     return record
 
@@ -375,7 +376,7 @@ def worker(box,operation,role='air'):
     # A worker that restarts on fresher source keeps the bound of its job.
     signal.alarm(max(60,int(43200-(time.time()-record.get('created_at',time.time())))))
     target=box+'-'+role;record['checks']=[]
-    for key in ('progress','progress_at','check_times'):record.pop(key,None)
+    for key in ('progress','progress_at','task','task_at','check_times'):record.pop(key,None)
     # Each stage that the update code publishes is also an event of the target (kk log).
     os.environ['KLOKAST_EVENT_SUBJECT']=target
     if role=='dom0':return dom0_worker(box,operation,path,record)

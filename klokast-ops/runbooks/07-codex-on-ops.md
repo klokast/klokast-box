@@ -266,7 +266,8 @@ the update, status shows the current stage, for example
 `image build: build the candidate in a networkless Xen guest on k001`,
 `booting the replacement k001-air` or
 `running health checks on the replacement k001-air`. The job publishes these
-stages through the `KLOKAST_PROGRESS` file in its operation directory. The
+stages through the `KLOKAST_PROGRESS` file in its operation directory, and
+adds the current playbook task; see [kk update](../../klokast-dev/README.md). The
 image build reports only its own stages. It does not report download speed or
 per-test progress. A failed status returns a nonzero exit code.
 

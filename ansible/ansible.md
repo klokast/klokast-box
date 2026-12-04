@@ -39,6 +39,7 @@ ansible
 │   └── provision-box                 # Provision one box through dom0, router, and Podman VMs
 │   └── reinstall-box                 # Load ISO, decommission, wait for bootstrap, then provision
 │   └── render-node-inventory         # Render temporary name-agnostic inventory for one box
+├── callback_plugins                  # klokast_progress: publishes the current task of a job playbook for kk update
 ├── collections
 ├── execution-inventory               # Dynamic inventory: hosts from the Instance, variables from inventory-policy
 ├── inventory-policy                  # Platform constants for each host group; no box names and no deployment settings

@@ -80,6 +80,8 @@ def executor(instance,box,role):
 
 POLL_SECONDS=15
 REPEAT_SECONDS=120
+# A long stage prints its current playbook task at most this often.
+TASK_SECONDS=60
 ROLES=('air','bak','dmz','iot','router','vpn-egress','ops')
 LIST_HINT='List the machines with: kk status'
 
@@ -759,7 +761,8 @@ def follow(controller,target,operation,record,box,role,want='complete'):
     """Print each job stage until the controller job ends. Return 0 when it ends in the wanted state."""
     argv=[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role',role,'--operation',operation]
     origin=controller+'-ops '+target
-    checks=show_checks(record,origin);last=describe(record,target);shown=entered=time.monotonic();failures=0
+    checks=show_checks(record,origin);last=describe(record,target);shown=entered=began=time.monotonic();failures=0
+    seen=told=''
     # A controller older than the stage list publishes only the current stage.
     stages,new=show_stages(record,origin,set())
     if not new:show_stage(record,origin,last)
@@ -771,11 +774,15 @@ def follow(controller,target,operation,record,box,role,want='complete'):
             if failures>=5:raise RuntimeError('lost contact with '+controller+'-ops; the job continues there. Follow progress with `kk log -f '+target+'`') from error
             say('status check failed, retrying: '+str(error)[-300:],stream=sys.stderr);continue
         checks=show_checks(record,origin,checks);text=describe(record,target);stages,new=show_stages(record,origin,stages)
-        if new:last=text;shown=entered=time.monotonic()
-        elif text!=last:show_stage(record,origin,text);last=text;shown=entered=time.monotonic()
-        elif time.monotonic()-shown>=REPEAT_SECONDS:
-            # A long stage still prints a line, so a stalled terminal is visible.
-            say(target+': '+text+' (%d min in this stage)'%((time.monotonic()-entered)//60));shown=time.monotonic()
+        task=str(record.get('task') or '');now=time.monotonic()
+        if task!=seen:seen=task;began=now
+        if new:last=text;shown=entered=now;told=''
+        elif text!=last:show_stage(record,origin,text);last=text;shown=entered=now;told=''
+        elif now-shown>=(TASK_SECONDS if task!=told else REPEAT_SECONDS):
+            # A long stage prints its current playbook task, and still prints a line when it stalls.
+            line=target+': '+text+' (%d min in this stage)'%((now-entered)//60)
+            if task:line+=': '+task+(' (this task for %d min)'%((now-began)//60) if now-began>=60 else '')
+            say(line);shown=now;told=task
     return 1 if record.get('state')!=want else 0
 
 

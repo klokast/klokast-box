@@ -142,7 +142,12 @@ as the nightly schedule. The job replaces the VM root when its image or its
 [configuration](../doc/platform-updates.md#configuration-identity) changed;
 otherwise it runs health checks only.
 A controller cannot replace its own ops VM. The command shows the stages and prints one line when the
-stage changes, until the job ends. Press Ctrl-C to stop following, or use
+stage changes, until the job ends. While a stage runs a playbook, the
+`klokast_progress` Ansible callback publishes the current task, and the
+command prints it at most once a minute, for example
+`Configuring the replacement k002-ops (14 min in this stage): ops-controller : Install the Apply toolchain`.
+When the task does not change, the line repeats every two minutes and tells
+how long the task runs. Press Ctrl-C to stop following, or use
 `--detach` to return after the request. Use `kk status BOX-ROLE` to inspect
 progress. The controller job survives MacBook disconnection.
 The controller selects the job of each request. If a job of the target waits
