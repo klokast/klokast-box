@@ -224,7 +224,7 @@ test_url() {
   printf '%s\n' "-- macOS resolver (the browser uses this unless it has its own secure DNS):"
   answer="$(dscacheutil -q host -a name "$host" 2>&1 | sed -n 's/^ip_address: //p')"
   if [ -z "$answer" ]; then
-    printf '   FAIL no address for %s; check Tailscale "Use Tailscale DNS" and the VPN DNS\n' "$host"
+    printf '   FAIL no address for %s: the machine is not in the Tailnet, or Tailscale does not control macOS DNS ("Use Tailscale DNS", VPN DNS)\n' "$host"
     failed=1
   else
     printf '   %s\n' $answer
