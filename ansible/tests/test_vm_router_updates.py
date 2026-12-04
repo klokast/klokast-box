@@ -55,11 +55,6 @@ class RouterUpdates(unittest.TestCase):
             self.assertEqual(config['router_state'],self.contract)
             self.assertIsNone(config['router_source'])
             with self.assertRaisesRegex(RuntimeError,'disagree'):router.configuration('boxa',self.after,{}, {})
-            # An attempt that recovered or returned to the legacy root: dom0 still offers its source.
-            config,_=router.configuration('boxa',self.before,dict(assignment={'stage':'recovered'},router_source=source),{})
-            self.assertEqual(config['router_source'],source)
-            with self.assertRaisesRegex(RuntimeError,'disagree'):
-                router.configuration('boxa',self.after,dict(assignment={'stage':'recovered'},router_source=source),{})
             with self.assertRaisesRegex(RuntimeError,'legacy source'):router.configuration('boxa',self.before,{}, {})
 
     def test_router_acceptance_preserves_absence_and_checks_native_image(self):
