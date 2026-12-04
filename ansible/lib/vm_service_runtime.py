@@ -82,7 +82,8 @@ def wait_probe(box, role):
     while True:
         try: return vm_service_probe.probe(box, role)
         except (RuntimeError, subprocess.SubprocessError) as error:
-            if time.monotonic()>=deadline: raise RuntimeError('service did not pass health checks within five minutes') from error
+            if time.monotonic()>=deadline:
+                raise RuntimeError('service did not pass health checks within five minutes: '+str(error)) from error
             time.sleep(5)
 
 

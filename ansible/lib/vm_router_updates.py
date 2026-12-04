@@ -23,7 +23,9 @@ import grp, hashlib, json, os, pathlib, pwd, subprocess, sys
 P = pathlib.Path
 def run(argv):
     p = subprocess.run(argv,capture_output=True,text=True,timeout=30)
-    if p.returncode or len(p.stdout)>1024**2: raise RuntimeError('router probe failed: '+argv[0])
+    if len(p.stdout)>1024**2: raise RuntimeError('router probe output is too large: '+' '.join(argv))
+    if p.returncode: raise RuntimeError('router probe failed: '+' '.join(argv)+' exited '+str(p.returncode)+': '+
+                                        ((p.stderr or p.stdout).strip()[-300:] or 'no output'))
     return p.stdout.strip()
 def sha(path):
     p=P(path)

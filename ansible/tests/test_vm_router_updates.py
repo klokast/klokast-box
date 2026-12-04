@@ -101,4 +101,24 @@ class GuardianPath(unittest.TestCase):
         self.assertIn("router_controller_authority='guardian'", source)
         self.assertNotIn('router_controller_authority', (self.ROOT/'ansible/bin/provision-router').read_text())
 
+
+class ClearProbeErrors(unittest.TestCase):
+    """A failed router health check names the command and keeps its native output."""
+
+    def test_the_router_probe_names_the_command_and_its_output(self):
+        source = router.PROBE.split('def run(argv):', 1)[1].split('def sha(path):', 1)[0]
+        namespace = {}
+        exec('import subprocess\ndef run(argv):' + source, namespace)
+        with self.assertRaisesRegex(RuntimeError, r'router probe failed: sh -c .* exited 3: unknown interface eth6'):
+            namespace['run'](['sh', '-c', 'echo "unknown interface eth6" >&2; exit 3'])
+
+    def test_the_health_wait_keeps_the_last_probe_error(self):
+        cause = RuntimeError('router probe failed: rc-service dnsmasq status exited 3:  * status: crashed')
+        clock = iter([0, 400])
+        with patch.object(vm_service_probe, 'probe', side_effect=cause), \
+                patch.object(vm_service_runtime.time, 'monotonic', side_effect=lambda: next(clock)), \
+                patch.object(vm_service_runtime.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'within five minutes: router probe failed: rc-service dnsmasq'):
+                vm_service_runtime.wait_probe('boxa', 'router')
+
 if __name__=='__main__':unittest.main()
