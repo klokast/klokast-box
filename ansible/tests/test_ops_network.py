@@ -26,7 +26,9 @@ class RecipeTests(unittest.TestCase):
         hook, mode = files['etc/network/if-up.d/10-klokast-dns']
         self.assertEqual(mode, 0o755)
         self.assertIn('[ "${IFACE:-}" = eth0 ] || exit 0', hook)
-        self.assertTrue(hook.endswith("/usr/sbin/resolvconf -a eth0.klokast <<'DNS'\nnameserver 192.168.125.254\nDNS\n"))
+        # openresolv must own resolv.conf before it adds the entry, or Tailscale uses direct mode.
+        self.assertTrue(hook.endswith("/usr/sbin/resolvconf -u\n"
+                                      "/usr/sbin/resolvconf -a eth0.klokast <<'DNS'\nnameserver 192.168.125.254\nDNS\n"))
         self.assertNotIn('1.1.1.1', hook)
         firewall = files['etc/nftables.nft'][0]
         self.assertIn('policy drop', firewall)

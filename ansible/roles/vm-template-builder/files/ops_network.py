@@ -82,9 +82,12 @@ def files(value):
         'etc/nftables.nft': (firewall(value), 0o644),
         'etc/sysctl.d/92-klokast-ops-network.conf': (
             'net.ipv4.ip_forward=0\nnet.ipv6.conf.all.forwarding=0\nnet.ipv6.conf.eth0.disable_ipv6=1\n', 0o644),
-        # Replaces the generic guest DNS hook, which registers public resolvers.
+        # Replaces the generic guest DNS hook, which registers public resolvers. Networking
+        # starts before Tailscale: `-u` makes openresolv own resolv.conf first, so Tailscale
+        # adds its entry through openresolv and forwards to the router.
         'etc/network/if-up.d/10-klokast-dns': (
             '#!/bin/sh\n# The router of the box answers controller DNS; see ops_network.py.\nset -eu\n'
             '[ "${IFACE:-}" = eth0 ] || exit 0\n'
+            '/usr/sbin/resolvconf -u\n'
             '/usr/sbin/resolvconf -a ' + RESOLVER + " <<'DNS'\nnameserver " + ROUTER + '\nDNS\n', 0o755),
     }
