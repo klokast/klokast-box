@@ -205,7 +205,7 @@
       - verify_router_ip_route.stdout is search((router_backend_ipv4_address | regex_replace('\\.[0-9]+$', '.0')) ~ '/24 dev ' ~ router_backend_interface)
       - verify_router_ip_route.stdout is search((router_iot_ipv4_address | regex_replace('\\.[0-9]+$', '.0')) ~ '/24 dev ' ~ router_iot_interface)
       - verify_router_ip_route.stdout is search((router_usr_ipv4_address | regex_replace('\\.[0-9]+$', '.0')) ~ '/24 dev ' ~ router_usr_interface)
-      - verify_router_ip_route.stdout is not search((router_ops_ipv4_address | regex_replace('\\.[0-9]+$', '.0')) ~ '/24 dev ' ~ router_ops_interface)
+      - verify_router_ip_route.stdout is search((router_ops_ipv4_address | regex_replace('\\.[0-9]+$', '.0')) ~ '/24 dev ' ~ router_ops_interface)
       - >-
         (not (router_local_presence_vpn_gateway_enabled | default(false) | bool))
         or (verify_router_local_presence_route_table.stdout is search('default via ' ~ router_local_presence_vpn_gateway_ipv4_address ~ ' dev ' ~ router_local_presence_vpn_gateway_interface))
@@ -275,7 +275,7 @@
         and (("interface=" ~ platform_network_realms['ap-uplink'].router_interface) not in verify_router_dnsmasq_conf.stdout))
       - ("interface=" ~ router_iot_interface) in verify_router_dnsmasq_conf.stdout
       - ("interface=" ~ router_usr_interface) in verify_router_dnsmasq_conf.stdout
-      - ("interface=" ~ router_ops_interface) not in verify_router_dnsmasq_conf.stdout
+      - ("interface=" ~ router_ops_interface) in verify_router_dnsmasq_conf.stdout
       - >-
         (not (router_local_lan_enabled | default(false) | bool))
         or (("dhcp-range=set:household," ~ platform_network_realms.household.dhcp_start ~ "," ~ platform_network_realms.household.dhcp_end ~ ",24h") in verify_router_dnsmasq_conf.stdout)

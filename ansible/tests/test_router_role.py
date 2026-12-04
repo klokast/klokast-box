@@ -71,6 +71,21 @@ class RouterRoleTest(unittest.TestCase):
             ROUTER_VERIFY,
         )
 
+    def test_the_router_serves_the_controller_link_and_verifies_it(self):
+        # The controller of the box routes and resolves through the router; see
+        # doc/architecture.md#controller-network.
+        interfaces = (ROLE / "templates" / "interfaces.j2").read_text(encoding="utf-8")
+        self.assertIn(
+            "auto {{ router_ops_interface }}\n"
+            "iface {{ router_ops_interface }} inet static\n"
+            "    address {{ router_ops_ipv4_address }}\n"
+            "    netmask {{ router_ops_ipv4_netmask }}\n", interfaces)
+        internal = yaml.safe_load(ROUTER_VARS)['router_base_internal_interfaces']
+        self.assertIn("{{ platform_control_zones.ops.router_interface }}", internal)
+        self.assertIn("verify_router_ip_route.stdout is search((router_ops_ipv4_address", ROUTER_VERIFY)
+        self.assertIn('("interface=" ~ router_ops_interface) in verify_router_dnsmasq_conf.stdout', ROUTER_VERIFY)
+        self.assertNotIn("is not search((router_ops_ipv4_address", ROUTER_VERIFY)
+
     def test_controller_temp_paths_are_user_scoped(self):
         self.assertIn("fact_caching_connection = ~/.ansible/facts", ANSIBLE_CONFIG)
         self.assertIn("local_tmp = ~/.ansible/tmp", ANSIBLE_CONFIG)
