@@ -4,9 +4,10 @@
     that:
       - inventory_hostname == node_name ~ '-dom0'
 
+# Initial provisioning runs on the owner; a replacement runs on the guardian.
 - name: Require controller authority before installing router recovery
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-box, '{{ node_name }}']
+    argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, "{{ '--require-guardian' if router_controller_authority | default('owner') == 'guardian' else '--require-box' }}", '{{ node_name }}']
   delegate_to: localhost
   become: false
   changed_when: false

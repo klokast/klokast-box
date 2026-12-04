@@ -78,4 +78,27 @@ class RouterUpdates(unittest.TestCase):
         self.assertEqual([c.args[2] for c in step.call_args_list],['prepare','advance'])
 
 
+
+class GuardianPath(unittest.TestCase):
+    """Each step of a router replacement requires the guardian; initial provisioning keeps the owner."""
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def test_the_dom0_step_requires_the_guardian_for_each_guarded_vm(self):
+        import platform_source
+        playbook = (self.ROOT/'ansible/playbooks/74-vm-service-update.yml').read_text()
+        guarded = [role for role in platform_source.GUARDED_ROLES if role != 'dom0']
+        expected = "guardians if service_role in " + repr(guarded) + " else"
+        self.assertEqual(playbook.count(expected), 2)
+        self.assertIn("name: router-update-recovery\n      vars:\n        router_controller_authority: guardian", playbook)
+
+    def test_shared_router_roles_select_the_authority_of_their_caller(self):
+        expected = ("\"{{ '--require-guardian' if router_controller_authority | default('owner') == 'guardian' "
+                    "else '--require-box' }}\"")
+        for name in ('router/tasks/candidate-render.yml', 'router-update-recovery/tasks/main.yml'):
+            with self.subTest(name=name):
+                self.assertIn(expected, (self.ROOT/'ansible/roles'/name).read_text())
+        source = (self.ROOT/'ansible/lib/vm_router_updates.py').read_text()
+        self.assertIn("router_controller_authority='guardian'", source)
+        self.assertNotIn('router_controller_authority', (self.ROOT/'ansible/bin/provision-router').read_text())
+
 if __name__=='__main__':unittest.main()

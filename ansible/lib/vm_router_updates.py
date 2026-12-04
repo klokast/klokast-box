@@ -115,7 +115,8 @@ def render(box, manifest, *, repo=REPO):
     args=dict(values,router_candidate_box=box,router_candidate_result_dir=str(work),
         router_candidate_manifest=manifest,router_candidate_packages={p['name']:p['version'] for p in manifest['packages']},
         router_candidate_includes={k.lstrip('/'):v for k,v in includes.items()},
-        router_candidate_overlay=None,router_candidate_overlay_files={})
+        router_candidate_overlay=None,router_candidate_overlay_files={},
+        router_controller_authority='guardian')
     inputs.save(work/'arguments.json',args)
     with (work/'render.log').open('x') as log:
         os.chmod(log.name,0o600)
