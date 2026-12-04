@@ -30,7 +30,7 @@ archives or image disks are distributed across boxes. If the local `ops` is
 absent, preparation stops; first-controller provisioning is a separate workflow.
 
 The guardian run of the [nightly coordinator](#nightly-coordinator) requests
-image preparation for the ops VM of the guarded box. Preparation runs on the
+image preparation for the router and the ops VM of the guarded box. Preparation runs on the
 controller of that box. See
 [image preparation](platform-updates.md#golden-image-builds-and-isolated-tests)
 and [routine controller replacement](platform-deploy.md#routine-controller-replacement).
@@ -179,12 +179,12 @@ times.
   `/var/lib/klokast/ops-nightly/owner-BOX.json`. It refuses a box that this
   controller does not own.
 - The guardian run (`--guardian`, and `--dom0` to also update the dom0) checks
-  the local Tailnet credentials, then replaces the ops VM of the box when its
-  build ID or
+  the local Tailnet credentials and the ops VM records, then replaces the
+  router and then the ops VM of the box, each when its build ID or
   [configuration identity](platform-updates.md#configuration-identity) differs.
   Then it updates the dom0. It does this under the
-  [peer locks](architecture.md#schedule-and-locks). A failed ops VM update stops
-  the dom0 update. Its record is `guardian-BOX.json`. It refuses a box that this
+  [peer locks](architecture.md#schedule-and-locks). A failed update stops the
+  updates after it. Its record is `guardian-BOX.json`. It refuses a box that this
   controller does not guard.
 
 Each record contains the window of the run and shows if the run started on
@@ -222,7 +222,7 @@ driver record and the run records of a plan on one controller.
 These interfaces let the MacBook and the runner request existing controller
 workflows. They use the existing development controller authority. The MacBook
 calculates the executing controller from its Instance checkout with the guard
-code: the owner of the box, or the guardian for `ops` and `dom0`. They add no
+code: the owner of the box, or the guardian for `ops`, `router` and `dom0`. They add no
 listener, credential, Tailnet rule or persistent state, and they cannot bypass
 the checks of the workflow that they start.
 
@@ -236,7 +236,7 @@ through SSH. They start one bounded `vm-image-update` job on the executing
 controller. `air-update` asks the controller of its own box.
 `kk update BOX-dom0` starts the same kind of job on the guardian for the
 [dom0 activation](dom0-updates.md#activation); the job applies the guardian
-check. A `BOX-ops` or `BOX-dom0` job first waits for the
+check. A `BOX-ops`, `BOX-router` or `BOX-dom0` job first waits for the
 [guardian locks](architecture.md#schedule-and-locks) of `BOX-ops`, and holds
 them until it ends. `air-update` cannot select dom0. They do not grant runner root access or transfer controller
 credentials. A compromised runner or MacBook can misuse its existing

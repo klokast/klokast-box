@@ -87,17 +87,22 @@ def owned_boxes(view):
     return sorted(box for box, owner in authority['owners'].items() if owner == authority['local'])
 
 
+# The guardian of a box replaces the guests that carry the network of its controller, and it updates the dom0.
+# A controller cannot replace them itself: a failure would leave it without a way to repair them.
+GUARDED_ROLES = ('ops', 'router', 'dom0')
+
+
 def require_guardian(view, box):
-    """Require that this controller guards BOX: it replaces BOX-ops and updates BOX-dom0."""
+    """Require that this controller guards BOX: it replaces BOX-ops and BOX-router and updates BOX-dom0."""
     authority = view['controllers']
     if box not in authority['guardians']:
         raise SourceError('box ' + box + ' is not declared in Instance')
     guardian = authority['guardians'][box]
     if guardian is None:
         raise SourceError('box ' + box + ' has no guardian: a Platform with one controller box cannot replace its '
-                          'ops VM or update its dom0 yet')
+                          'ops VM or its router, or update its dom0 yet')
     if guardian != authority['local']:
-        raise SourceError('the ops VM and the dom0 of ' + box + ' belong to its guardian ' + guardian +
+        raise SourceError('the ops VM, the router and the dom0 of ' + box + ' belong to its guardian ' + guardian +
                           '-ops; run the operation there')
     return guardian
 

@@ -193,11 +193,12 @@ example:
 The controllers run the plan: Ctrl-C or a closed terminal stops only the display.
 
 - The owner of each box updates its VMs at the same time as the other owners,
-  in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`,
-  the router last). The services of all boxes can stop at the same time.
-- Then, one box at a time, the guardian of each box replaces its ops VM and
-  updates its dom0. The guardian waits until the owner run of the box ended.
-  If that owner run failed, the ops VM and the dom0 of that box stay unchanged.
+  in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`).
+  The services of all boxes can stop at the same time.
+- Then, one box at a time, the guardian of each box replaces its router and
+  its ops VM and updates its dom0. The guardian waits until the owner run of
+  the box ended. If that owner run failed, the router, the ops VM and the dom0
+  of that box stay unchanged.
 
 Each update replaces a machine only when its image or its configuration
 changed, and a dom0 update with a new image reboots its box. Machines that are
@@ -266,7 +267,7 @@ UPDATE STARTED and UPDATE FINISHED show the latest update of the machine: the
 newest `kk update` or `kk reboot` job, or the newest update of the machine in a
 [nightly run](../doc/controller.md#nightly-coordinator), whichever started
 last. The controller that runs the work keeps the record: the guardian for the
-ops VM and the dom0, the owner for the other machines. STATUS shows the result
+ops VM, the router and the dom0, the owner for the other machines. STATUS shows the result
 of that update: `update complete`, `update running`, `update waiting`,
 `update cancelled`, `update skipped:`, `update interrupted` or
 `update failed:` with the message, or `no update run recorded`. It shows
@@ -342,8 +343,8 @@ Each line has the syslog form `TIME HOST SUBJECT: MESSAGE`. `TIME` is an
 RFC 3339 UTC time. `HOST` is the machine that recorded the line: the controller
 that ran the work, or the MacBook for the lines of `kk` itself (subject `kk`).
 `SUBJECT` is `platform`, a box or a machine. The guardian runs and the
-`BOX-ops` and `BOX-dom0` jobs run on the guardian of the box, so the guardian
-records their events.
+`BOX-ops`, `BOX-router` and `BOX-dom0` jobs run on the guardian of the box, so
+the guardian records their events.
 
 ```sh
 kk log                      # the last 50 events of all boxes

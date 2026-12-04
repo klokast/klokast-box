@@ -81,7 +81,7 @@ else:
   raise RuntimeError('the nightly jobs of this controller differ in role selection or enablement')
  words=shlex.split(jobs[0]) if jobs else []
  roles=[words[i+1] for i,v in enumerate(words) if v=='--service-role' and i+1<len(words)]
- if any(v not in ('bak','dmz','iot','vpn-egress','router','air') for v in roles):raise RuntimeError('nightly role selection differs')
+ if any(v not in ('bak','dmz','iot','vpn-egress','air') for v in roles):raise RuntimeError('nightly role selection differs')
  nightly={'roles':roles,'all':'--services' in words,'enabled':bool(jobs) and not jobs[0].lstrip().startswith('#'),
           'dom0':any('--dom0' in shlex.split(v) for v in lines)}
 for name in names:

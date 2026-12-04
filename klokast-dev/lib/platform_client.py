@@ -21,6 +21,8 @@ import controller_setup
 REMOTE_REPO='/home/smith/src/klokast/klokast-box'
 # The guard of each controller and this client compute controller authority with the same code.
 GUARD=Path(__file__).resolve().parents[2]/'ansible/roles/ops-controller/files/klokast-controller-guard'
+# The roles that the guardian of a box replaces or updates; platform_source.GUARDED_ROLES on the controller.
+GUARDED=('ops','router','dom0')
 
 
 def remote(user,host,argv,*,data=None,timeout=90,last_json=False,show=False):
@@ -67,13 +69,13 @@ def machine_box(instance,target):
 
 
 def executor(instance,box,role):
-    """Return the controller box that runs work on BOX-ROLE: the guardian for its ops VM and its dom0, else the owner."""
+    """Return the controller box that runs work on BOX-ROLE: the guardian for its ops VM, its router and its dom0, else the owner."""
     value=authority(instance)
-    if role in ('ops','dom0'):
+    if role in GUARDED:
         guardian=value['guardians'][box]
         if guardian is None:
             raise ValueError(box+' has no guardian: a Platform with one controller box cannot replace '+box+
-                             '-ops or update '+box+'-dom0 yet')
+                             '-ops or '+box+'-router, or update '+box+'-dom0 yet')
         return guardian
     return value['owners'][box]
 
@@ -449,9 +451,9 @@ def show_machines(report,value,updates,unread):
             feedback=update_feedback(state,detail)
         else:
             started=finished=None
-            # The guardian keeps the records of the ops VM and the dom0 of a box, the owner the others.
+            # The guardian keeps the records of the ops VM, the router and the dom0 of a box, the owner the others.
             role=m.get('role',target.rsplit('-',1)[-1]);box=target[:-len(role)-1]
-            keeper=(value['guardians'] if role in ('ops','dom0') else value['owners']).get(box)
+            keeper=(value['guardians'] if role in GUARDED else value['owners']).get(box)
             feedback='update record not read' if keeper in unread else 'no update run recorded'
         when=lambda v:utc(v) if type(v) is int else '-'
         return when(started),when(finished),(feedback if m.get('state')=='reachable' else str(m.get('state'))+'; '+feedback)
@@ -489,9 +491,9 @@ def target_status(instance,target):
     # also stop an appliance that it finds unusable, so the owner of the box runs it.
     owner=authority(instance)['owners'][box]
     machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','show','--target',target],timeout=480)
-    # The guardian runs the jobs of the ops VM and the dom0; the owner runs the other jobs.
+    # The guardian runs the jobs of the ops VM, the router and the dom0; the owner runs the other jobs.
     role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
-    jobs=authority(instance)['guardians'][box] if role in ('ops','dom0') else None
+    jobs=authority(instance)['guardians'][box] if role in GUARDED else None
     return machine_report(owner,target,machine,jobs=jobs)
 
 

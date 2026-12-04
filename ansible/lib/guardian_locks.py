@@ -1,4 +1,4 @@
-"""Hold the locks of a guarded controller while its guardian replaces its ops VM or updates its dom0.
+"""Hold the locks of a guarded controller while its guardian replaces its ops VM or router or updates its dom0.
 
 The guardian holds the nightly run lock and the operation lock of BOX-ops through one
 Tailscale SSH session. Thus the owner of the box starts no update work there, and the

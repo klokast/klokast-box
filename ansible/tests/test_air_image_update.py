@@ -438,17 +438,24 @@ class MacCommands(unittest.TestCase):
             path.write_text(json.dumps({'controllers':['boxb','boxa']}))
             self.assertEqual(self.client.declared_controllers(directory),['boxa','boxb'])
 
-    def test_the_owner_runs_vm_work_and_the_guardian_runs_ops_and_dom0_work(self):
+    def test_the_owner_runs_vm_work_and_the_guardian_runs_ops_router_and_dom0_work(self):
         with tempfile.TemporaryDirectory() as directory:
             self.declared(directory)
             for box,role,expected in (('boxa','dmz','boxa'),('boxb','air','boxb'),('boxc','iot','boxa'),
-                                      ('boxa','ops','boxb'),('boxb','dom0','boxa'),('boxc','dom0','boxa')):
+                                      ('boxa','vpn-egress','boxa'),('boxa','ops','boxb'),('boxa','router','boxb'),
+                                      ('boxb','router','boxa'),('boxb','dom0','boxa'),('boxc','dom0','boxa'),
+                                      ('boxc','router','boxa')):
                 with self.subTest(target=box+'-'+role):
                     self.assertEqual(self.client.executor(directory,box,role),expected)
             value=json.loads((Path(directory)/'klokast-instance.json').read_text())
             value.update(controllers=['boxa'])
             (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
             with self.assertRaisesRegex(ValueError,'boxa has no guardian'):self.client.executor(directory,'boxa','ops')
+            with self.assertRaisesRegex(ValueError,'boxa has no guardian'):self.client.executor(directory,'boxa','router')
+
+    def test_the_client_and_the_controller_name_the_same_guardian_roles(self):
+        import platform_source
+        self.assertEqual(self.client.GUARDED,platform_source.GUARDED_ROLES)
 
     def test_guardian_problems_name_each_failed_box(self):
         run={'state':'failed','guarded':[{'box':'boxb','state':'complete','ops_update':'replaced',

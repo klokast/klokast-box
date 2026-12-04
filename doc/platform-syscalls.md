@@ -1,7 +1,7 @@
 # Development controller operations
 
 Run each command as `smith` on the `<box>-ops` controller that has its
-authority: the owner of the box, the guardian of the box for `ops` and `dom0`,
+authority: the owner of the box, the guardian of the box for `ops`, `router` and `dom0`,
 or the platform owner for Platform-scope state. See
 [controller authority](architecture.md#authority).
 The development tools require the root-owned deployment property

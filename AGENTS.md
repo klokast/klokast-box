@@ -15,8 +15,8 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Each box has its own controller `<box>-ops`, which owns that box. Run box
   operations on the owner of the box as `smith`. The guardian of the box, which
-  is the next controller in sorted order, replaces its ops VM and updates its
-  dom0. Platform-scope operations run on the controller of the Instance field
+  is the next controller in sorted order, replaces its ops VM and its router
+  and updates its dom0. Platform-scope operations run on the controller of the Instance field
   `platform-owner`. Image preparation runs on the target box's own `<box>-ops`.
   Follow the [controller authority model](doc/architecture.md#controller).
   `smith` is privileged even when its process UID is non-root.

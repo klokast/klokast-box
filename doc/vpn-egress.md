@@ -380,8 +380,8 @@ explicit proxy. Client programs need no proxy setting for this traffic.
 `configure` installs the gateway listener, its firewall and the router forward
 rule. The policy rules need a router root replacement after a client
 declaration changes: run `kk update BOX-router` from the MacBook, or
-`ansible/bin/platform-update update --box BOX --role router` on the owner of
-the box. The router verification checks the table and the rules. Until
+`ansible/bin/platform-update update --box BOX --role router` on the guardian
+of the box. The router verification checks the table and the rules. Until
 that replacement, a removed client's web traffic still goes to the gateway,
 which no longer accepts it, so it fails.
 

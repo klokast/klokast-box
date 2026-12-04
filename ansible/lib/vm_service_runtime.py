@@ -42,12 +42,12 @@ def declared_state(instance, box, role):
 def target(view, box, role):
     """Return the declared runtime state of BOX-ROLE after the authority check.
 
-    The guardian of the box replaces its ops VM; the owner of the box manages its other VMs.
+    The guardian of the box replaces its ops VM and its router; the owner of the box manages its other VMs.
     See doc/architecture.md#controller.
     """
     state = declared_state(view['instance'], box, role)
     try:
-        if role == 'ops':
+        if role in platform_source.GUARDED_ROLES:
             platform_source.require_guardian(view, box)
         else:
             platform_source.require_owner(view, box)

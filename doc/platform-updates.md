@@ -314,7 +314,8 @@ builder and the upstream Tailscale resolver. Its disposable Xen tests migrate
 native synthetic state, boot two successive roots with the same data disk,
 reboot each root, and verify startup refusal with missing or substituted data.
 Release evidence requires every native test. `platform-update update --box BOX
---role router` uses the same frozen-input workflow as shared and VPN guests.
+--role router` uses the same frozen-input workflow as shared and VPN guests. The
+[guardian of the box](architecture.md#authority) runs it.
 The first replacement requires a protected accepted legacy assignment and its
 exact accepted controller topology record. Missing baseline evidence blocks
 replacement before allocation. Later replacements reattach the recorded data

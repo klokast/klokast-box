@@ -2,8 +2,8 @@
 """Run the nightly updates of one box: the owner run, or the guardian run.
 
 The owner run updates the VMs of a box that this controller owns. The guardian run
-replaces the ops VM of a box that this controller guards, and with --dom0 it updates
-the dom0 of that box. Each box has its own maintenance window; see
+replaces the router and the ops VM of a box that this controller guards, and with --dom0
+it updates the dom0 of that box. Each box has its own maintenance window; see
 doc/architecture.md#schedule-and-locks.
 """
 import argparse
@@ -205,17 +205,46 @@ def outcome(entry, result):
     return result
 
 
-def replace_ops(box, dry_run):
-    """Replace the ops VM of the guarded BOX when its image or its configuration changed."""
+def replace_router(view, box, dry_run):
+    """Replace the router of the guarded BOX when its image or its configuration changed.
+
+    The router carries the network of the controller of BOX, so that controller cannot repair
+    a failed router replacement; see doc/architecture.md#authority.
+    """
+    import vm_service_updates as services
+    if services.target(view, box, 'router') == 'stopped':
+        return {'state': 'skipped', 'box': box, 'role': 'router', 'reason': 'declared stopped'}
+    with runtime.vm_update_installation_lock():
+        builds = {}
+        result = service_run(box, 'router', dry_run, builds)
+        for profile, image in builds.items():
+            services.authority(box, 'router')
+            infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
+        return result
+
+
+def ops_common(box):
+    """Return True when the common VM lifecycle manages the ops VM of the guarded BOX.
+
+    An incomplete legacy controller operation stops the guardian run before it changes the box.
+    """
     with runtime.vm_update_installation_lock():
         replacement.authority(box)
         observed = replacement.records(box)
-        if not observed.get('common'):
-            record = observed['replacement.json']
-            if record and pending(record):
-                raise RuntimeError('incomplete legacy controller operation; resume with: ' + resume_command(box, record))
-            return {'state': 'planned' if dry_run else 'complete', 'replaced': False, 'migration_required': True}
-        command(['sh', '-s'], stdin=CREDENTIALS, timeout=120)
+    if observed.get('common'):
+        return True
+    record = observed['replacement.json']
+    if record and pending(record):
+        raise RuntimeError('incomplete legacy controller operation; resume with: ' + resume_command(box, record))
+    return False
+
+
+def replace_ops(box, dry_run, common):
+    """Replace the ops VM of the guarded BOX when its image or its configuration changed."""
+    if not common:
+        return {'state': 'planned' if dry_run else 'complete', 'replaced': False, 'migration_required': True}
+    with runtime.vm_update_installation_lock():
+        replacement.authority(box)
         builds = {}
         result = service_run(box, 'ops', dry_run, builds)
         for profile, image in builds.items():
@@ -240,18 +269,22 @@ def plan_skip(view, box, plan):
     """
     record = owner_record(view, box)
     if record.get('plan') != plan:
-        return 'the owner run of ' + box + ' did not run in this update plan; its ops VM and its dom0 stay unchanged'
+        return ('the owner run of ' + box + ' did not run in this update plan; its router, its ops VM and its dom0 '
+                'stay unchanged')
     if record.get('state') == 'complete':
         return None
     if record.get('state') in ('failed', 'interrupted', 'skipped'):
         return ('the owner run of ' + box + ' is ' + record['state'] + ' (' +
                 str(record.get('error') or record.get('reason') or 'no detail')[:300] +
-                '); its ops VM and its dom0 stay unchanged')
+                '); its router, its ops VM and its dom0 stay unchanged')
     raise RuntimeError('the owner run of ' + box + ' is ' + str(record.get('state')) + ' after the guardian took its locks')
 
 
 def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
-    """Update the ops VM and, with dom0, the dom0 of one guarded box. Return its result."""
+    """Update the router, the ops VM and, with dom0, the dom0 of one guarded box. Return its result.
+
+    A failed update stops the updates after it.
+    """
     import dom0_updates
     result = {'box': box}
     try:
@@ -271,9 +304,14 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                 print('guardian: ' + skip, flush=True)
                 result.update(state='skipped', reason=skip)
                 return result
+            # All checks come before the first change of the box.
+            common = ops_common(box) if controller else False
+            command(['sh', '-s'], stdin=CREDENTIALS, timeout=120)
+            with updating(updates, box + '-router') as entry:
+                result['router'] = outcome(entry, replace_router(view, box, dry_run))
             if controller:
                 with updating(updates, box + '-ops') as entry:
-                    ops = outcome(entry, replace_ops(box, dry_run))
+                    ops = outcome(entry, replace_ops(box, dry_run, common))
                 result['ops'] = ops
                 result['ops_update'] = (ops['state'] if ops['state'] != 'complete' else
                                         'replaced' if ops.get('replaced') else 'unchanged')
@@ -323,7 +361,7 @@ def utcnow():
 
 
 def guardian_run(box, dom0, dry_run, updates=None, plan=None):
-    """Update the ops VM and, with dom0, the dom0 of one box that this controller guards."""
+    """Update the router, the ops VM and, with dom0, the dom0 of one box that this controller guards."""
     view = authority()
     try:
         platform_source.require_guardian(view, box)
@@ -353,7 +391,6 @@ def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):
         declaration = view['instance']['boxes'][box]
         selected = ['bak','dmz','iot'] + (['vpn-egress'] if declaration.get('vpn-egress') else [])
         if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
-        selected.append('router')  # The runner and service checks need the current router.
         if roles is not None: selected = [role for role in selected if role in roles]
         builds = {}
         for role in selected:
@@ -700,9 +737,9 @@ def main(argv=None):
     mode.add_argument('--dry-run-plan', action='store_true', help='print the plan; write no run record')
     mode.add_argument('--status', action='store_true', help='print the latest run record of the selected kind')
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','router','air'), help='owner run: also update only the selected service roles; repeatable')
-    selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN, router and runner guests')
-    parser.add_argument('--guardian', action='store_true', help='run the guardian run: replace the ops VM of each guarded box')
+    selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','air'), help='owner run: also update only the selected service roles; repeatable')
+    selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN and runner guests')
+    parser.add_argument('--guardian', action='store_true', help='run the guardian run: replace the router and the ops VM of the guarded box')
     parser.add_argument('--dom0', action='store_true', help='guardian run: also update the dom0 of the guarded box')
     parser.add_argument('--box', help='the box of this run: owned for an owner run, guarded for a guardian run')
     parser.add_argument('--plan', help='mark this run as a run of the update plan PLAN; it runs outside its window')

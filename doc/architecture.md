@@ -162,7 +162,7 @@ repair that selection. Do not automatically restore an old root or copy old
 state over the data disk. An abandoned migration before this boundary needs
 a new operation and a fresh stopped-source copy; it cannot reuse a stale seed.
 
-The owner of the box owns router replacement through Platform authority.
+The [guardian of the box](#authority) owns router replacement through Platform authority.
 The common transaction pointer becomes the router boot owner when the first
 replacement is armed, under both common and legacy transaction locks. Legacy
 recovery delegates to that owner, including after pre-start recovery. Legacy
@@ -754,13 +754,16 @@ The guard gives these roles:
 
 | Role | Who | Authority |
 | --- | --- | --- |
-| Owner of a box | The controller of that box. The platform owner for a box that has no controller. | The VMs of the box, except its own ops VM: service VM updates, the router, applications, local image work, VPN egress, box access, health checks, logs and boot history. |
-| Guardian of a box | The next controller in sorted order. The platform owner for a box that has no controller. | The replacement of the ops VM of the box, the dom0 update of the box, and dom0 recovery and boot checks. |
+| Owner of a box | The controller of that box. The platform owner for a box that has no controller. | The VMs of the box, except its ops VM and its router: service VM updates, applications, local image work, VPN egress, box access, health checks, logs and boot history. |
+| Guardian of a box | The next controller in sorted order. The platform owner for a box that has no controller. | The replacement of the ops VM and of the router of the box, the dom0 update of the box, and dom0 recovery and boot checks. |
 | Platform owner | The box that Instance `platform-owner` names. | Platform-scope state: the Tailnet policy, Instance edits such as the nightly time, the nightly schedules, and the Platform machine list. |
 | Controller | Each box in Instance `controllers`. | Enrollment and stale-device removal for the machines of its boxes, credential brokers, and read-only status. |
 
 A guest cannot replace itself, and it cannot update the dom0 that it runs on.
-Thus the guardian of a box is always another controller. With one controller,
+A controller also does not replace the router of its own box: a failed router
+replacement stays unavailable until a corrected image is built, and the
+controller of another box keeps a network to build it. Thus the guardian of a
+box is always another controller. With one controller,
 the box has no guardian; see [one-box Platform](#one-box-platform).
 
 For two controllers `k001` and `k002`, `k001-ops` owns `k001`, and `k002-ops`
@@ -792,17 +795,17 @@ function of Instance only:
 - The owner run of a box starts at the start of its window. It updates the
   service VMs of that box and then checks them.
 - The guardian run of a box starts at the middle of its window. It checks the
-  guardian credentials, replaces the ops VM of the box and, when it is
-  selected, updates the dom0 of the box.
+  guardian credentials, replaces the router and then the ops VM of the box
+  and, when it is selected, updates the dom0 of the box.
 
 For `k001` and `k002` with the update time `19:00`:
 
 | Time (UTC) | Run |
 | --- | --- |
 | 19:00 | `k001-ops` updates `k001`. |
-| 22:00 | `k002-ops` replaces `k001-ops`. |
+| 22:00 | `k002-ops` replaces `k001-router` and `k001-ops`. |
 | 01:00 | `k002-ops` updates `k002`. |
-| 04:00 | `k001-ops` replaces `k002-ops`. |
+| 04:00 | `k001-ops` replaces `k002-router` and `k002-ops`. |
 
 Each controller has one cron job for each box that it owns and one for each box
 that it guards. The platform owner installs them with
@@ -814,8 +817,8 @@ when a run ends after its window. A window is not a lock: a run that ends late
 can overlap the window of the next box.
 
 The guardian holds the `run.lock` and the `operation.lock` of the guarded
-controller during its guardian run, and during each `kk update BOX-ops` and
-`kk update BOX-dom0` job. It holds them through one Tailscale SSH session to
+controller during its guardian run, and during each `kk update BOX-ops`,
+`kk update BOX-router` and `kk update BOX-dom0` job. It holds them through one Tailscale SSH session to
 the guarded controller; the locks open when the session ends. The locks are in
 the ops VM: after a guardian run replaces the ops VM, it takes the locks of the
 new ops VM again before the dom0 update. The new ops VM starts before the
@@ -826,8 +829,8 @@ the box. If it does, the owner run is `skipped` and makes no change, and the job
 stops with an error. If the guardian controller does not answer, the owner work
 continues with a warning: such a guardian cannot hold these locks. Thus the guardian
 work waits until the owner run and the update jobs of the guarded box end, and
-no owner work of that box can start during an ops VM replacement or a dom0
-update. A job holds none of its own locks while it waits, and a cancel request
+no owner work of that box can start during a router or ops VM replacement or
+a dom0 update. A job holds none of its own locks while it waits, and a cancel request
 stops the wait. Image preparation takes only `build.lock`, so these locks cannot
 deadlock. Two controllers that guard each other cannot update each other at the
 same time: the guarded controller refuses to give its locks while it does
@@ -861,8 +864,8 @@ the MacBook merges the logs. See
 3. A guardian run of a plan first takes the
    [guardian locks](#schedule-and-locks), so it waits until the owner run of
    the box ends. Then it reads the owner record of the box. If the owner run
-   of the plan did not complete, the ops VM and the dom0 of the box stay
-   unchanged, and the chain continues with the old ops VM.
+   of the plan did not complete, the router, the ops VM and the dom0 of the
+   box stay unchanged, and the chain continues with the old ops VM.
 4. At its end, the guardian run starts the next guardian run on the controller
    that it updated, detached. A failed guardian run stops the chain. The chain
    ends after it updated the platform owner.
@@ -888,9 +891,9 @@ Suspected compromise also requires provider-side credential revocation.
 
 #### One-box Platform
 
-A Platform with one box has one controller and no guardian. Its ops VM
-replacement and its dom0 update stop with an error that names the missing
-guardian. The planned guardian is a cloud VPS that the operator creates from the
+A Platform with one box has one controller and no guardian. Its ops VM and
+router replacements and its dom0 update stop with an error that names the
+missing guardian. The planned guardian is a cloud VPS that the operator creates from the
 MacBook with Terraform, also during bootstrap. It is a controller of the
 Platform, not a box with workloads. This is later work.
 

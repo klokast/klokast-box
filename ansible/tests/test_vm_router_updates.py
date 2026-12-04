@@ -34,10 +34,13 @@ class RouterUpdates(unittest.TestCase):
     def test_router_selects_native_profile_and_never_podman_probe(self):
         self.assertEqual(vm_service_runtime.profile('router'),'router-alpine-v3')
         import authority_fixture
+        # The guardian of a box replaces its router; a box without a guardian cannot replace it.
+        self.assertEqual(vm_service_runtime.target(authority_fixture.view('boxa'),'boxb','router'),'running')
+        with self.assertRaisesRegex(RuntimeError,'belong to its guardian boxb-ops'):
+            vm_service_runtime.target(authority_fixture.view('boxa'),'boxa','router')
         view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),boxes=('boxa',)))
-        self.assertEqual(vm_service_runtime.target(view,'boxa','router'),'running')
-        with self.assertRaisesRegex(RuntimeError,'belongs to boxb-ops'):
-            vm_service_runtime.target(authority_fixture.view('boxa'),'boxb','router')
+        with self.assertRaisesRegex(RuntimeError,'boxa has no guardian'):
+            vm_service_runtime.target(view,'boxa','router')
         with patch.object(router,'probe',return_value=self.after) as probe:
             self.assertEqual(vm_service_probe.probe('boxa','router'),self.after)
             probe.assert_called_once_with('boxa',repair=False)

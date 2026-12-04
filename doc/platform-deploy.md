@@ -148,7 +148,7 @@ credentials
 ([`kk setup --controller BOX-ops --check`](../klokast-dev/README.md#controller-credentials)).
 
 Authority comes from Instance only. There is no handoff and no promotion. If a
-controller fails, its guardian can still replace its ops VM and update its dom0.
+controller fails, its guardian can still replace its ops VM and its router and update its dom0.
 The owned boxes of the failed controller wait until its replacement is complete.
 
 To remove a controller from the Platform, first revoke its provider clients if
@@ -249,8 +249,8 @@ probes remain disabled; the coordinator adds no continuous health traffic.
 
 A changed image uses the existing replacement and reboot verification commands.
 Incomplete operations block the next scheduled run of that role. Use the exact resume command in the result.
-A failed ops VM update is recorded in the guardian run and stops the dom0 update
-of that box. It does not stop the owner runs. A failed credential check stops
+A failed router or ops VM update is recorded in the guardian run and stops the
+updates after it on that box. It does not stop the owner runs. A failed credential check stops
 the guardian run. Historical controller operations
 can still report `provision-ops-vm --resume` with `--verify-reboot`; common
 operations report `platform-update update --role ROLE --resume OPERATION`. After boot, automatic rollback remains prohibited. Private

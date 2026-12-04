@@ -287,9 +287,9 @@ def wait_idle(box,path,record):
     record.pop('attached',None);record.pop('busy_processes',None)
 
 
-# The guardian replaces the ops VM and updates the dom0 of a box. These jobs stop the owner
-# work of that box, so they hold the locks of its controller; see doc/architecture.md#schedule-and-locks.
-GUARDED=('ops','dom0')
+# The guardian replaces the ops VM and the router and updates the dom0 of a box. These jobs stop the
+# owner work of that box, so they hold the locks of its controller; see doc/architecture.md#schedule-and-locks.
+GUARDED=cycle.source.GUARDED_ROLES
 
 
 @contextlib.contextmanager

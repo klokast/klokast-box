@@ -3,8 +3,9 @@
 
 Authority is a function of the Instance declarations. Each declared controller
 box owns its own box. Its guardian, the next declared controller in name order,
-replaces its ops VM and updates its dom0. The Instance platform-owner runs the
-Platform-scope operations and owns each box that has no controller.
+replaces its ops VM and its router and updates its dom0. The Instance
+platform-owner runs the Platform-scope operations and owns each box that has no
+controller.
 """
 import argparse
 import json
@@ -139,9 +140,9 @@ def refusal(value, args):
         guardian = value['guardians'][args.require_guardian]
         if guardian is None:
             return ('box ' + args.require_guardian + ' has no guardian: a Platform with one controller box '
-                    'cannot replace its ops VM or update its dom0 yet')
+                    'cannot replace its ops VM or its router, or update its dom0 yet')
         if guardian != box:
-            return ('the ops VM and the dom0 of ' + args.require_guardian + ' belong to its guardian ' +
+            return ('the ops VM, the router and the dom0 of ' + args.require_guardian + ' belong to its guardian ' +
                     guardian + '-ops; run the operation there')
     if args.require_platform and value['platform_owner'] != box:
         return ('Platform-scope operations belong to the platform-owner ' + value['platform_owner'] +
