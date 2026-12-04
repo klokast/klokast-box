@@ -172,8 +172,9 @@ class CandidateTests(unittest.TestCase):
         self.job['first_contact'] = {'key':'ssh-ed25519 YQ==', 'backend_address':'192.0.2.2',
                                      'backend_prefix':24,'backend_source_address':'192.0.2.1'}
         with patch.object(personalize, 'environment'), patch.object(personalize.os, 'chown'), \
-                patch.object(candidate.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
-            with self.assertRaisesRegex(ValueError, 'native service syntax'):
+                patch.object(candidate.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=1, stdout=b'', stderr=b'/etc/nftables.nft:3:1-5: Error: syntax error')):
+            with self.assertRaisesRegex(ValueError, 'native service syntax check failed: dnsmasq: /etc/nftables.nft:3:1-5'):
                 candidate.prepare(self.root, self.job)
 
 

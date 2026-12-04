@@ -156,8 +156,12 @@ def declared(box, role, *, repo=REPO):
         return {'vpn': vpn_egress_provisioning.configuration_signature(box, config, topology, repo=repo)}
     if role == 'router':
         import platform_resource_compiler as compiler
-        compiled = json.loads(subprocess.run([str(repo / 'ansible/bin/platform-resources'), 'show'],
-                                             check=True, capture_output=True, text=True, timeout=180).stdout)
+        import command_failure
+        result = subprocess.run([str(repo / 'ansible/bin/platform-resources'), 'show'],
+                                capture_output=True, text=True, timeout=180)
+        if result.returncode:
+            raise RuntimeError('platform-resources show failed (' + command_failure.detail(result) + ')')
+        compiled = json.loads(result.stdout)
         # App include files are excluded: platform-apply changes them in place.
         return {'router': compiler.box_access_router_vars(compiled, box)}
     raise RuntimeError('no declared configuration is defined for role ' + role)

@@ -48,8 +48,8 @@ class ControllerToolchains(unittest.TestCase):
     def test_a_failed_download_names_the_host_and_the_curl_error(self):
         failed = subprocess.CompletedProcess([], 35, '', 'curl: (35) Recv failure: Connection reset by peer\n')
         with patch.object(toolchains.subprocess, 'run', return_value=failed):
-            with self.assertRaisesRegex(RuntimeError, r'from go\.dev \(curl: \(35\) Recv failure: Connection reset '
-                                                      r'by peer\); no replacement was started'):
+            with self.assertRaisesRegex(RuntimeError, r'from go\.dev \(curl exit status 35: curl: \(35\) Recv failure: '
+                                                      r'Connection reset by peer\); no replacement was started'):
                 toolchains.metadata('https://go.dev/dl/?mode=json')
 
     def test_a_response_that_is_not_json_is_named(self):

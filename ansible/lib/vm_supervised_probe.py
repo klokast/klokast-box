@@ -13,7 +13,7 @@ def run(argv, timeout=20):
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
                             text=True, timeout=timeout)
     if result.returncode or len(result.stdout) > 65536:
-        raise RuntimeError('guest check failed: ' + argv[0])
+        raise RuntimeError('guest check failed: ' + argv[0] + ': ' + (result.stderr.strip() or 'exit status ' + str(result.returncode))[-300:])
     return result.stdout
 def sha(path):
     item = P(path)
@@ -89,7 +89,7 @@ def run(argv):
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
                             text=True, timeout=30)
     if result.returncode or len(result.stdout) > 65536:
-        raise RuntimeError('rootless Podman check failed')
+        raise RuntimeError('rootless Podman check failed: ' + (result.stderr.strip() or 'exit status ' + str(result.returncode))[-300:])
     return result.stdout
 info = json.loads(run(['podman', 'info', '--format', 'json']))
 result = {'rootless_podman': info.get('host', {}).get('security', {}).get('rootless') is True}
@@ -110,7 +110,8 @@ def probe(host, timeout=90):
         command = subprocess.run(['tailscale', 'ssh', 'neo@' + host, 'sh', '-s'],
                                  input=script, capture_output=True, text=True, timeout=timeout)
         if command.returncode or len(command.stdout) > 65536:
-            raise RuntimeError('guest identity or service probe failed: ' + host)
+            import command_failure
+            raise RuntimeError('guest identity or service probe failed: ' + host + ' (' + command_failure.detail(command) + ')')
         value = json.loads(command.stdout)
         if not isinstance(value, dict) or set(result) & set(value):
             raise RuntimeError('guest probe returned ambiguous fields')

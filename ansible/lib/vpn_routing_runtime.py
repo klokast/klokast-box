@@ -42,7 +42,9 @@ print(json.dumps({'dns':c['dns'],'rule-providers':c['rule-providers'],
 """
     p = subprocess.run(['tailscale','ssh','neo@'+box+'-vpn-egress','doas python3 -c '+shlex.quote(code)],
                        capture_output=True,text=True,timeout=90)
-    if p.returncode or len(p.stdout)>65536: raise RuntimeError('cannot read installed gateway routing settings')
+    if p.returncode or len(p.stdout)>65536:
+        import command_failure
+        raise RuntimeError('cannot read installed gateway routing settings on '+box+'-vpn-egress ('+command_failure.detail(p)+')')
     value=json.loads(p.stdout)
     return routing_profile.from_config(value), value['uuid']
 

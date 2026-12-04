@@ -44,7 +44,8 @@ def ansible_results(host, variables, *, repo, playbooks=PLAYBOOKS, timeout=300):
             report, end = decoder.raw_decode(text); reports.append(report); text = text[end:].strip()
     except ValueError: reports = []
     if not reports:
-        raise RuntimeError('the playbooks %s returned no result (exit status %d)' % (', '.join(playbooks), result.returncode))
+        import command_failure
+        raise RuntimeError('the playbooks %s returned no result (%s)' % (', '.join(playbooks), command_failure.detail(result)))
     tasks = {}
     for report in reports:
         for play in report.get('plays', []):
@@ -63,7 +64,7 @@ def service_checks(tasks, now):
     found = [check('Proxy service', 'ok', 'started')]
     provider = tasks.get('Read or update the native subscription')
     if provider is None or provider.get('failed'):
-        # The playbook withholds private details; its message says where to look.
+        # The relay command names the cause, with the subscription URL and API secret replaced.
         detail = (provider or {}).get('stderr') or (provider or {}).get('msg') or 'not read'
         return found + [check('Subscription', 'failed', str(detail).strip()[-300:])]
     value = json.loads(provider['stdout'])

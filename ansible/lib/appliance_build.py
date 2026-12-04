@@ -59,7 +59,10 @@ def revoke(hostname,tag):
                                    '--hostname',hostname,'--tag',tag],capture_output=True,text=True)
             if result.returncode==0:break
             time.sleep(5)
-        else:raise RuntimeError('old '+hostname+' identity is not yet safely revocable; retry after checking controller peer status')
+        else:
+            import command_failure
+            raise RuntimeError('old '+hostname+' identity is not yet safely revocable ('+command_failure.detail(result)+
+                               '); check the controller peer status')
 
 
 def operation_context(kind):

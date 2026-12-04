@@ -35,8 +35,10 @@ Public domain-list preparation uses the controller's existing
 [public download path](#controller-public-downloads). Each attempt validates
 the list before the controller caches it. Errors distinguish a failed download
 from an invalid list without printing response content.
-The guest cache and logs are private. Native errors can include the URL; do not
-publish raw logs. The status and refresh commands withhold private error details.
+The guest cache and logs are private. Errors follow the
+[clear error rule](../AGENTS.md#clear-errors): they show the native cause, and
+replace the subscription URL, the API secret and relay credentials. A YAML
+error in a private file gives its line and column only.
 
 ```sh
 ansible/bin/platform-vpn-egress deploy --box k001

@@ -39,7 +39,10 @@ print(json.dumps({'codex':versions(['/usr/local/bin/codex','/home/agent/.codex/p
 PYREMOTE
 """
     if installed is None:
-        result=subprocess.run(['tailscale','ssh','agent@'+box+'-air','sh','-s'],input=script,capture_output=True,text=True,timeout=90,check=True)
+        result=subprocess.run(['tailscale','ssh','agent@'+box+'-air','sh','-s'],input=script,capture_output=True,text=True,timeout=90)
+        if result.returncode:
+            import command_failure
+            raise RuntimeError('cannot read the installed Codex and Claude Code versions on '+box+'-air ('+command_failure.detail(result)+')')
         installed=json.loads(result.stdout)
     if any(version(v)>version(selected) for v in installed['codex']):
         raise RuntimeError('selected image would downgrade Codex; prepare a newer image')

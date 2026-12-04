@@ -102,8 +102,11 @@ def probe(box, *, repair=False, detail_code=''):
 def render(box, manifest, *, repo=REPO):
     """Freeze the current compiler policy through the normal Ansible templates."""
     def compiled():
-        return json.loads(subprocess.run([str(repo/'ansible/bin/platform-resources'),'show'],
-            check=True,capture_output=True,text=True,timeout=180).stdout)
+        import command_failure
+        result=subprocess.run([str(repo/'ansible/bin/platform-resources'),'show'],capture_output=True,text=True,timeout=180)
+        if result.returncode:
+            raise RuntimeError('platform-resources show failed ('+command_failure.detail(result)+')')
+        return json.loads(result.stdout)
     policy=compiled()
     includes=router_updates.rendered_includes(policy,box)
     values=resource_compiler.box_access_router_vars(policy,box)

@@ -103,7 +103,9 @@ def verifier_identity(repo, executable=VERIFIER, record_path=BUILD_RECORD, go_re
         tree = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD:tools/tailscale-distsign'],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        raise UpdateError('cannot verify the checked Tailscale signature verifier source') from error
+        cause = error.stderr if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+        raise UpdateError('cannot verify the checked Tailscale signature verifier source: ' +
+                          (cause.strip() or type(error).__name__)[-300:]) from error
     if (not isinstance(record, dict) or set(record) - {'download_sources'} != {
             'kind', 'source_tree', 'upstream_module', 'go_version', 'go_archive_sha256', 'binary_sha256'} or
             record['kind'] != 'klokast.tailscale-distsign-build.v1' or

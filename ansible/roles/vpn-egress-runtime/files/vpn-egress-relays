@@ -23,7 +23,8 @@ through Ansible variables.
 
 Exit status: 0 when a relay works or the selection is done, 1 when no relay
 works or the selected relay failed its test, 2 on another error.
-Errors withhold Mihomo messages: they can contain the subscription URL.
+Errors show the Mihomo message; the API secret and the subscription URL in it
+are replaced.
 """
 import calendar
 import fcntl
@@ -69,6 +70,23 @@ class Api:
         with self.opener.open(request, timeout=timeout) as response:
             data = response.read()
             return json.loads(data) if data else None
+
+
+def redact(text, config):
+    """Replace the API secret and the subscription URL; keep the rest of the message."""
+    values = []
+    if isinstance(config, dict):
+        values.append(config.get('secret'))
+        try:
+            url = config['proxy-providers'][PROVIDER]['url']
+            split = urllib.parse.urlsplit(url)
+            part = split.path + ('?' + split.query if split.query else '')
+            values += [url] + ([part] if len(part) >= 8 else [])
+        except (KeyError, TypeError, ValueError):
+            pass
+    for value in sorted({str(v) for v in values if v}, key=len, reverse=True):
+        text = text.replace(value, '[redacted]')
+    return ''.join(c if c.isprintable() else '?' for c in text)[-300:]
 
 
 def relay_id(name):
@@ -220,6 +238,7 @@ def main(argv=None, clock=time.monotonic, now=time.time):
         print('usage: vpn-egress-relays status|check|refresh|list|select ID', file=sys.stderr)
         return 2
     action = argv[0]
+    config = None
     try:
         with open(CONFIG) as stream: config = yaml.safe_load(stream)
         if config['proxy-providers'][PROVIDER]['type'] != 'http':
@@ -254,9 +273,15 @@ def main(argv=None, clock=time.monotonic, now=time.time):
     except Refused as error:
         print('vpn-egress-relays ' + action + ': ' + str(error), file=sys.stderr)
         return 2
+    except yaml.YAMLError as error:
+        # The YAML snippet can hold a secret; the position cannot.
+        mark = getattr(error, 'problem_mark', None)
+        print('vpn-egress-relays ' + action + ' failed: ' + CONFIG + ' is invalid YAML' +
+              (' at line %d, column %d' % (mark.line + 1, mark.column + 1) if mark else ''), file=sys.stderr)
+        return 2
     except Exception as error:
-        print('vpn-egress-relays ' + action + ' failed (' + type(error).__name__ +
-              '); inspect the protected guest log. Private details withheld.', file=sys.stderr)
+        print('vpn-egress-relays ' + action + ' failed: ' + type(error).__name__ + ': ' +
+              redact(str(error), config), file=sys.stderr)
         return 2
 
 

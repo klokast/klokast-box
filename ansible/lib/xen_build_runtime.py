@@ -22,7 +22,8 @@ def run(argv, check=True, timeout=60):
     result = subprocess.run([str(v) for v in argv], capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=timeout)
     if check and result.returncode:
-        raise RuntimeError("dom0 builder command failed: " + str(argv[0]))
+        raise RuntimeError("dom0 builder command failed: " + str(argv[0]) + ": " +
+                           (result.stderr.strip() or "exit status " + str(result.returncode))[-300:])
     return result
 
 def checksum(path, count=None):

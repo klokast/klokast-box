@@ -85,7 +85,8 @@ def finalize(root, manifest, *, enrolled_accounts=None, runtime_packages=None, e
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, timeout=120)
         if result.returncode:
-            raise ValueError('native APK could not retire router first-contact packages without network access')
+            raise ValueError('native APK could not retire router first-contact packages without network access: ' +
+                             (result.stderr.strip() or 'exit status ' + str(result.returncode))[-300:])
     after = router_personalize.packages(root)
     validate_packages(before, after, manifest['world'])
     if runtime_packages is not None and after != runtime_packages:

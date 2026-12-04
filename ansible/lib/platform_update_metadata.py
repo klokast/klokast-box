@@ -152,9 +152,10 @@ def invoke(argv, timeout=120):
         result = subprocess.run([str(v) for v in argv], capture_output=True, text=True,
                                 stdin=subprocess.DEVNULL, timeout=timeout, env=alpine_mirrors.direct_environment())
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise UpdateError("required native APK command is unavailable or timed out") from error
+        raise UpdateError("required native APK command is unavailable or timed out: " + str(error)) from error
     if result.returncode:
-        raise UpdateError("native APK command failed; repository evidence is not accepted")
+        cause = (result.stderr.strip() or "exit status " + str(result.returncode))[-300:]
+        raise UpdateError("native APK command failed: " + cause + "; repository evidence is not accepted")
     return result.stdout
 
 

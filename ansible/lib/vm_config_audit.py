@@ -227,9 +227,11 @@ PY
         response = subprocess.run(['tailscale', 'ssh', 'neo@' + host, 'sh', '-s'],
                                   input=script.encode(), capture_output=True, timeout=45)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise ConfigAuditError('selected guest firewall probe failed') from error
+        raise ConfigAuditError('selected guest firewall probe on ' + host + ' could not run: ' + str(error)) from error
     if response.returncode or not 0 < len(response.stdout) <= 16384:
-        raise ConfigAuditError('selected guest firewall probe failed or returned unsafe bytes')
+        import command_failure
+        raise ConfigAuditError('selected guest firewall probe on ' + host + ' failed or returned more than 16 KiB ('
+                               + command_failure.detail(response) + ')')
     return response.stdout
 
 
@@ -298,9 +300,11 @@ def guest_hashes(host):
         response = subprocess.run(['tailscale', 'ssh', 'neo@' + host, 'sh', '-s'],
                                   input=script, text=True, capture_output=True, timeout=45)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise ConfigAuditError('selected guest configuration hash probe failed') from error
+        raise ConfigAuditError('selected guest configuration hash probe on ' + host + ' could not run: ' + str(error)) from error
     if response.returncode or len(response.stdout) > 8192:
-        raise ConfigAuditError('selected guest configuration hash probe failed')
+        import command_failure
+        raise ConfigAuditError('selected guest configuration hash probe on ' + host + ' failed or returned more than 8 KiB ('
+                               + command_failure.detail(response) + ')')
     return parse_guest_hashes(response.stdout)
 
 

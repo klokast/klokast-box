@@ -14,6 +14,11 @@ import router_personalize as personalize
 import router_state
 
 
+def native_error(result):
+    """The native cause of a failed check; this module also runs in the router updater."""
+    return (result.stderr.strip() or result.stdout.strip() or 'exit status ' + str(result.returncode))[-300:]
+
+
 def digest_bytes(value):
     return hashlib.sha256(value).hexdigest()
 
@@ -207,9 +212,9 @@ def _validate_public_key(root, key):
             os.fsync(stream.fileno())
         checked = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-lf',
                                   '/etc/ssh/' + path.name, '-E', 'sha256'],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         if checked.returncode:
-            raise ValueError('router first-contact key is not a valid SSH public key')
+            raise ValueError('router first-contact key is not a valid SSH public key: ' + native_error(checked))
     finally:
         path.unlink(missing_ok=True)
     return key
@@ -268,22 +273,22 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
     personalize.put(root, 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf', sshd_config, 0o644)
     _service_link(root, enable=True)
     command = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-A'],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if command.returncode:
-        raise ValueError('router first-contact host-key generation failed')
+        raise ValueError('router first-contact host-key generation failed: ' + native_error(command))
     checked = subprocess.run(['chroot', str(root), '/usr/sbin/sshd', '-t'],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if checked.returncode:
-        raise ValueError('router first-contact OpenSSH configuration failed its native syntax check')
+        raise ValueError('router first-contact OpenSSH configuration failed its native syntax check: ' + native_error(checked))
     checked = subprocess.run(['chroot', str(root), '/usr/sbin/sshd', '-T', '-f', '/etc/ssh/sshd_config'],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if checked.returncode:
-        raise ValueError('router first-contact OpenSSH configuration failed its effective settings check')
+        raise ValueError('router first-contact OpenSSH configuration failed its effective settings check: ' + native_error(checked))
     verify_effective_sshd_config(checked.stdout, backend_address)
     checked = subprocess.run(['chroot', str(root), 'nft', '-c', '-f', '/etc/nftables.nft'],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if checked.returncode:
-        raise ValueError('router first-contact firewall failed its native syntax check')
+        raise ValueError('router first-contact firewall failed its native syntax check: ' + native_error(checked))
     host_keys, public_keys = {}, {}
     ssh_directory = personalize.directory(root, 'etc/ssh')
     for name in ('rsa', 'ecdsa', 'ed25519'):

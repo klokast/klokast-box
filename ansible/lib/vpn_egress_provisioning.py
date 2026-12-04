@@ -9,7 +9,9 @@ import shutil
 from datetime import datetime, timezone
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 import yaml
+import command_failure
 import platform_resource_compiler as compiler
 import platform_vpn_egress as vpn
 import ops_vpn_proxy
@@ -79,8 +81,47 @@ def private_config(subscription_ref='openclaw-vpn'):
     return value, path
 
 
-def download(url, limit, *, headers=None, public_redirects=False):
-    """Use the controller's IPv4 web path with a total deadline and private stdin."""
+# Relay fields that hold credentials. An error shows the rest of its text.
+CREDENTIAL_FIELDS = frozenset(('password', 'uuid', 'private-key', 'pre-shared-key', 'psk', 'auth', 'auth-str',
+                               'token', 'obfs-password', 'username'))
+
+
+def private_url_values(url):
+    """The values of a private URL that an error must not show: the URL and its path and query."""
+    split = urlsplit(url)
+    part = split.path + ('?' + split.query if split.query else '')
+    return [url] + ([part] if len(part) >= 8 else [])
+
+
+def credential_values(value, found=None):
+    """The credential values in a relay list, so that an error can replace them."""
+    found = [] if found is None else found
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).lower() in CREDENTIAL_FIELDS and isinstance(item, (str, int)) and len(str(item)) >= 4:
+                found.append(str(item))
+            else:
+                credential_values(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            credential_values(item, found)
+    return found
+
+
+def yaml_problem(error):
+    """Name the position and kind of a YAML error without its source snippet, which can hold a secret."""
+    mark = getattr(error, 'problem_mark', None)
+    where = ' at line %d, column %d' % (mark.line + 1, mark.column + 1) if mark else ''
+    return 'invalid YAML' + where + ': ' + (getattr(error, 'problem', None) or type(error).__name__)
+
+
+def download(url, limit, *, headers=None, public_redirects=False, private=False):
+    """Use the controller's IPv4 web path with a total deadline and private stdin.
+
+    A private URL and the header values never appear in the error; the rest of
+    the curl error does.
+    """
+    secrets = list((headers or {}).values()) + (private_url_values(url) if private else [])
     try:
         if not url.startswith('https://'):
             raise ValueError('HTTPS required')
@@ -94,15 +135,19 @@ def download(url, limit, *, headers=None, public_redirects=False):
                 '--connect-timeout', '15', '--max-time', '90', '--max-filesize', str(limit),
                 '--output', str(path), '--write-out', '%{url_effective}', '--config', '-'],
                 input=settings, text=True, capture_output=True, timeout=95)
-            if result.returncode or (public_redirects and not routing_profile.public_https(result.stdout)):
-                raise ValueError('HTTPS download failed or redirected to an unsupported URL')
+            if result.returncode:
+                raise ValueError('curl ' + command_failure.detail(result, secrets))
+            if public_redirects and not routing_profile.public_https(result.stdout):
+                raise ValueError('the download redirected to an unsupported URL: ' + command_failure.redact(result.stdout, secrets))
             with path.open('rb') as stream:
                 data = stream.read(limit + 1)
         if len(data) > limit:
             raise ValueError('size limit exceeded')
         return data
-    except Exception:
-        raise RuntimeError('VPN download failed or exceeded its size or time limit; private URL was withheld') from None
+    except Exception as error:
+        source = 'the private subscription URL' if private else urlsplit(url).hostname or 'an invalid URL'
+        raise RuntimeError('VPN download from ' + source + ' failed: ' +
+                           command_failure.detail(error, secrets)) from None
 
 
 def atomic_artifact(path, data):
@@ -116,11 +161,19 @@ def atomic_artifact(path, data):
 
 
 def validate_subscription(data, binary, provider):
-    """Use the pinned native parser and the runtime filters, without network tests."""
+    """Use the pinned native parser and the runtime filters, without network tests.
+
+    The error names the cause; the subscription URL and relay credentials are replaced.
+    """
+    secrets = private_url_values(provider.get('url', ''))
     try:
         if len(data) > vpn.SUBSCRIPTION_SIZE_LIMIT:
             raise ValueError('subscription too large')
-        subscription = yaml.safe_load(data)
+        try:
+            subscription = yaml.safe_load(data)
+        except yaml.YAMLError as error:
+            raise ValueError(yaml_problem(error)) from None
+        secrets += credential_values(subscription)
         payload = subscription['proxies']
         if not isinstance(payload, list) or not payload:
             raise ValueError('missing proxies')
@@ -136,16 +189,17 @@ def validate_subscription(data, binary, provider):
             shutil.copyfile(binary, executable); executable.chmod(0o700)
             path = root / 'config.yml'; path.write_text(yaml.safe_dump(config)); path.chmod(0o600)
             result = subprocess.run([str(executable), '-t', '-d', directory, '-f', str(path)],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                                    capture_output=True, text=True, timeout=30)
             if result.returncode:
-                raise ValueError('native parser rejected subscription')
-    except Exception:
-        raise RuntimeError('VPN subscription failed pinned Mihomo validation; private details were withheld') from None
+                raise ValueError('native parser rejected the subscription (' + command_failure.detail(result, secrets) + ')')
+    except Exception as error:
+        raise RuntimeError('VPN subscription failed pinned Mihomo validation: ' +
+                           command_failure.detail(error, secrets)) from None
 
 
 def subscription_seed(private, binary):
     data = download(private['subscription_url'], vpn.SUBSCRIPTION_SIZE_LIMIT,
-                    headers={'User-Agent': vpn.SUBSCRIPTION_USER_AGENT})
+                    headers={'User-Agent': vpn.SUBSCRIPTION_USER_AGENT}, private=True)
     validate_subscription(data, binary, vpn.relay_provider(private['subscription_url']))
     path = binary.parent / ('subscription-' + hashlib.sha256(data).hexdigest() + '.yaml')
     atomic_artifact(path, data)
@@ -246,8 +300,8 @@ def validate_domain_list(data):
 def prepare_configuration(box, config, topology, profile):
     try:
         private, binary = private_config(config['vpn_egress'].get('subscription_ref', 'openclaw-vpn'))
-    except yaml.YAMLError:
-        raise RuntimeError('private VPN inputs are invalid; parser details were withheld') from None
+    except yaml.YAMLError as error:
+        raise RuntimeError('private VPN inputs are invalid: ' + yaml_problem(error)) from None
     values = variables(box, config, topology, profile)
     values.update(vpn_egress_binary=str(binary), vpn_egress_config=vpn.render_config(
         private['subscription_url'], topology['vpn_egress']['ipv4_address'], values['vpn_egress_client_addresses'],

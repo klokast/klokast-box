@@ -62,7 +62,7 @@ class FakeMihomo:
         self.in_flight += 1; self.most_in_flight = max(self.most_in_flight, self.in_flight)
         try:
             if (method, path) == ('PUT', 'providers/proxies/relays'):
-                if self.renewed is None: raise urllib.error.HTTPError(path, 503, 'https://private.invalid/token', {}, io.BytesIO())
+                if self.renewed is None: raise urllib.error.HTTPError(path, 503, 'https://subscription.invalid/token', {}, io.BytesIO())
                 self.load(self.renewed, 0)
                 return None
             if (method, path) == ('PUT', 'proxies/VPN'):
@@ -171,13 +171,21 @@ class RelayCheckTests(unittest.TestCase):
             {'name': 'A', 'alive': False, 'history': [{}]}] + [{'name': n, 'alive': True, 'history': []} for n in 'BCD']},
             {'working': True}, NOW))
 
-    def test_a_failed_renewal_keeps_the_list_and_withholds_the_url(self):
+    def test_a_failed_renewal_keeps_the_list_and_names_the_cause_without_the_url(self):
         api = FakeMihomo([('A', False)], age=7 * DAY, renewed=None)
         code, value, err = self.run_main(api)
         self.assertEqual((code, value['check']['renewed'], value['server_count']), (1, False, 1))
         code, value, err = self.run_main(FakeMihomo([('A', True)], renewed=None), 'refresh')
         self.assertEqual((code, value), (2, None))
-        self.assertIn('HTTPError', err); self.assertNotIn('private.invalid', err)
+        self.assertIn('HTTPError: HTTP Error 503: [redacted]', err); self.assertNotIn('subscription.invalid', err)
+
+    def test_an_invalid_configuration_names_the_line_and_not_its_text(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'config.yml'; path.write_text('secret: x\nurl: [https://subscription.invalid/token\n')
+        err = io.StringIO()
+        with patch.object(self.m, 'CONFIG', str(path)), contextlib.redirect_stderr(err):
+            self.assertEqual(self.m.main(['status']), 2)
+        self.assertIn('is invalid YAML at line 3', err.getvalue()); self.assertNotIn('subscription.invalid', err.getvalue())
 
     def test_refresh_renews_then_checks_and_status_only_reads(self):
         api = FakeMihomo([('A', True)], renewed=[('B', True)])

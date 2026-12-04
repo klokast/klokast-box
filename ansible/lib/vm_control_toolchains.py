@@ -11,6 +11,7 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+import command_failure
 import ops_vpn_proxy
 
 GALAXY='https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/community/general/'
@@ -23,7 +24,7 @@ def metadata(url):
         '--proto','=https','--proto-redir','=https','--connect-timeout','10','--max-time','60',url],
         capture_output=True,text=True,timeout=75)
     if result.returncode:
-        detail=(result.stderr.strip().splitlines() or ['curl exit status '+str(result.returncode)])[-1][-300:]
+        detail='curl '+command_failure.detail(result)
     elif len(result.stdout)>4*1024**2:
         detail='the response is larger than 4 MiB'
     else:

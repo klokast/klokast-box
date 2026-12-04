@@ -805,7 +805,8 @@ def announce(record,target,controller,work):
 
 
 def ended(code,target,work):
-    if code:say('inspect: kk status '+target+'. Restart the same job: kk '+work+' '+target)
+    # The line above names the cause. The same request without a fix fails again; see AGENTS.md#root-causes-not-retries.
+    if code:say('inspect: kk status '+target+' and kk log '+target+'. Fix the cause before a new request: kk '+work+' '+target)
     return code
 
 

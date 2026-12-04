@@ -174,8 +174,8 @@ def main(argv=None):
                     return 0
                 try:
                     variables_.update(provisioning.prepare_configuration(args.box, config, topology, selected))
-                except yaml.YAMLError:
-                    raise RuntimeError('private subscription YAML is invalid; details were withheld') from None
+                except yaml.YAMLError as error:
+                    raise RuntimeError('private subscription YAML is invalid: ' + provisioning.yaml_problem(error)) from None
                 if assignment['state'] == 'absent' and args.action != 'deploy':
                     raise RuntimeError('gateway is absent; use deploy for first creation')
                 provisioning.configure(args.box, variables_, repo=REPO)

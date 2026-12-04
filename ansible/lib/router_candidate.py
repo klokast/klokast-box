@@ -238,5 +238,7 @@ def prepare(root, request):
         completed = subprocess.run(['chroot',str(root),*argv], stdin=subprocess.DEVNULL,
                                    capture_output=True,timeout=30)
         if completed.returncode:
-            raise ValueError('router candidate native service syntax check failed: ' + argv[0])
+            raise ValueError('router candidate native service syntax check failed: ' + argv[0] + ': ' +
+                             (completed.stderr.decode('utf-8', 'replace').strip() or
+                              'exit status ' + str(completed.returncode))[-300:])
     return {**evidence, 'service_syntax':True}

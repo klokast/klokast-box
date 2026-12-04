@@ -8,6 +8,7 @@ import gzip
 import hashlib
 from pathlib import Path
 import tempfile
+import yaml
 import unittest
 from unittest.mock import patch
 from platform_resource_test_support import ResourceTestCase, REPO_ROOT, model, compiler
@@ -57,7 +58,7 @@ class VPNEgressTests(ResourceTestCase):
                                   'x'*32,profile=PROFILE)
         self.assertNotIn('192.168.200.41/32',revoked['lan-allowed-ips'])
 
-    def test_private_download_uses_stdin_and_withholds_transport_errors(self):
+    def test_private_download_uses_stdin_and_replaces_the_url_in_errors(self):
         import subprocess
         import vpn_egress_provisioning as provisioning
         secret_url='https://subscription.example:5000/private-token'
@@ -71,8 +72,38 @@ class VPNEgressTests(ResourceTestCase):
         with patch.object(provisioning.subprocess, 'run', side_effect=run):
             self.assertEqual(provisioning.download(secret_url, 100), b'fixture')
         with patch.object(provisioning.subprocess, 'run', side_effect=RuntimeError(secret_url)):
-            with self.assertRaises(RuntimeError) as error: provisioning.download(secret_url,100)
+            with self.assertRaises(RuntimeError) as error: provisioning.download(secret_url,100,private=True)
             self.assertNotIn(secret_url,str(error.exception))
+        failed=subprocess.CompletedProcess([],22,stdout='',stderr='curl: (22) The requested URL returned error: 403 for '+secret_url)
+        with patch.object(provisioning.subprocess, 'run', return_value=failed):
+            with self.assertRaises(RuntimeError) as error: provisioning.download(secret_url,100,private=True)
+        self.assertIn('the private subscription URL failed: curl exit status 22: curl: (22) The requested URL returned '
+                      'error: 403 for [redacted]',str(error.exception))
+        self.assertNotIn('private-token',str(error.exception))
+        # A public URL stays visible.
+        with patch.object(provisioning.subprocess, 'run', return_value=failed):
+            with self.assertRaises(RuntimeError) as error: provisioning.download('https://lists.example/a.yaml',100)
+        self.assertIn('from lists.example failed',str(error.exception))
+
+    def test_subscription_errors_replace_the_url_and_relay_credentials(self):
+        import subprocess
+        import vpn_egress_provisioning as provisioning
+        url='https://subscription.example:5000/private-token'
+        data=yaml.safe_dump({'proxies':[{'name':'A','type':'ss','server':'a.example','port':1,'password':'relay-secret-1'}]})
+        rejected=subprocess.CompletedProcess([],1,stdout='level=error msg="proxy A: password relay-secret-1 from '+url+' is invalid"',stderr='')
+        with patch.object(provisioning.subprocess,'run',return_value=rejected), \
+                patch.object(provisioning.shutil,'copyfile'), patch.object(provisioning.Path,'chmod'):
+            with self.assertRaises(RuntimeError) as error:
+                provisioning.validate_subscription(data.encode(),Path('/nonexistent/mihomo'),vpn.relay_provider(url))
+        text=str(error.exception)
+        self.assertIn('native parser rejected the subscription (exit status 1: level=error msg="proxy A: password [redacted] '
+                      'from [redacted] is invalid")',text)
+        self.assertNotIn('relay-secret-1',text); self.assertNotIn('private-token',text)
+        broken=b'proxies:\n  - {name: A, password: relay-secret-1\n'
+        with self.assertRaises(RuntimeError) as error:
+            provisioning.validate_subscription(broken,Path('/nonexistent/mihomo'),vpn.relay_provider(url))
+        self.assertRegex(str(error.exception),r'invalid YAML at line \d+, column \d+')
+        self.assertNotIn('relay-secret-1',str(error.exception))
 
     def test_controller_seed_downloads_have_no_workload_router_grant(self):
         topology = model.load_topology(repo_root=REPO_ROOT)

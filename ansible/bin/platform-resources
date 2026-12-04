@@ -199,7 +199,10 @@ def requested_apps_present(compiled, app_filter):
 def registry_source_input(args):
     try:
         result = subprocess.run(["/usr/local/sbin/platform-registry", "read", "--registry", str(Path(args.registry).expanduser()), "--json"], text=True, capture_output=True, check=False)
-        value = json.loads(result.stdout) if result.returncode == 0 else None
+        if result.returncode:
+            import command_failure
+            model.die("verified registry client failed (" + command_failure.detail(result) + ")")
+        value = json.loads(result.stdout)
     except (OSError, ValueError) as error:
         model.die("verified registry client is unavailable or returned invalid JSON: " + str(error))
     if not isinstance(value, dict) or set(value) - {"installed_routing_profiles", "installed_air_bootstrap"} != {"schema_version", "kind", "source", "registry_path", "registry_sha256", "registry"} or value.get("kind") != "klokast.registry-read.v1" or value.get("schema_version") != 1:

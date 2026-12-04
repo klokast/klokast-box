@@ -50,10 +50,18 @@ def published(repo, commit):
     try:
         upstream(repo, 'fetch', '--quiet', 'origin', 'refs/heads/main')
     except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError('cannot fetch upstream main to check the recorded source: ' + str(repo)) from error
-    if subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD'],
-                      capture_output=True, timeout=60).returncode:
+        import command_failure
+        raise RuntimeError('cannot fetch upstream main to check the recorded source: ' + str(repo) + ' (' +
+                           command_failure.detail(error) + ')') from error
+    # Exit status 1 is the answer "not an ancestor"; another status is a failure.
+    checked = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD'],
+                             capture_output=True, text=True, timeout=60)
+    if checked.returncode == 1:
         raise RuntimeError('recorded source is no longer on upstream main; start a new update: ' + str(repo))
+    if checked.returncode:
+        import command_failure
+        raise RuntimeError('cannot check the recorded source against upstream main: ' + str(repo) + ' (' +
+                           command_failure.detail(checked) + ')')
 
 
 def update_checkout(repo):

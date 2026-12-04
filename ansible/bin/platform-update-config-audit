@@ -23,9 +23,12 @@ def invoke(argv, timeout=90, accepted=(0,)):
         result = subprocess.run([str(v) for v in argv], cwd=REPO, text=True,
                                 capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise audit.ConfigAuditError('controller source or management command failed') from error
+        raise audit.ConfigAuditError('controller source or management command could not run: ' + str(argv[0]) + ': ' +
+                                     str(error)) from error
     if result.returncode not in accepted or len(result.stdout) > 16 * 1024 * 1024:
-        raise audit.ConfigAuditError('controller source or management command failed: ' + str(argv[0]))
+        import command_failure
+        raise audit.ConfigAuditError('controller source or management command failed: ' + str(argv[0]) + ' (' +
+                                     command_failure.detail(result) + ')')
     try:
         return json.loads(result.stdout)
     except (ValueError, TypeError) as error:
@@ -37,9 +40,11 @@ def git(*args):
         result = subprocess.run(['git', '-C', str(REPO), *args], text=True,
                                 capture_output=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise audit.ConfigAuditError('public engine source is unavailable') from error
+        raise audit.ConfigAuditError('public engine source is unavailable: ' + str(error)) from error
     if result.returncode:
-        raise audit.ConfigAuditError('public engine source is unavailable')
+        import command_failure
+        raise audit.ConfigAuditError('public engine source is unavailable (git ' + args[0] + ': ' +
+                                     command_failure.detail(result) + ')')
     return result.stdout.strip()
 
 

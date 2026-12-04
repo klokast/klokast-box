@@ -120,9 +120,12 @@ class RouterInitialContactTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as temporary:
                     root = Path(temporary)
                     (root / 'etc/ssh').mkdir(parents=True)
-                    with patch.object(contact.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
-                        with self.assertRaises(ValueError):
+                    with patch.object(contact.subprocess, 'run', return_value=SimpleNamespace(
+                            returncode=1, stdout='', stderr='key.pub is not a public key file.')):
+                        with self.assertRaises(ValueError) as error:
                             contact._validate_public_key(root, key)
+                    if key == 'ssh-ed25519 YQ==':  # the only key that reaches ssh-keygen
+                        self.assertIn('is not a valid SSH public key: key.pub is not a public key file', str(error.exception))
 
     def test_public_key_parser_accepts_controller_key_comment_with_spaces(self):
         key = 'ssh-ed25519 YQ== klokast VM admin key'

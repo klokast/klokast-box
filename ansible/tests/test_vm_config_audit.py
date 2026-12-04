@@ -88,14 +88,15 @@ class ConfigAuditTests(unittest.TestCase):
         self.assertEqual(receipt['authority'], 'comparison-only')
         self.assertFalse(receipt['approved_engine'])
 
-    def test_guest_firewall_probe_rejects_invalid_target_and_failed_read(self):
+    def test_guest_firewall_probe_rejects_invalid_target_and_names_a_failed_read(self):
         with self.assertRaises(audit.ConfigAuditError):
             audit.guest_firewall_bytes('k001-bak')
         with patch.object(audit.subprocess, 'run', return_value=SimpleNamespace(
-                returncode=1, stdout=b'', stderr=b'private diagnostic')):
+                returncode=1, stdout=b'', stderr=b'doas: nft: permission denied')):
             with self.assertRaises(audit.ConfigAuditError) as error:
                 audit.guest_firewall_bytes('k001-dmz')
-            self.assertNotIn('private diagnostic', str(error.exception))
+            self.assertIn('on k001-dmz failed or returned more than 16 KiB (exit status 1: doas: nft: permission denied)',
+                          str(error.exception))
 
     def test_shadow_comparison_binds_checked_admin_source_without_raw_hash(self):
         source = audit.yaml.safe_load((REPO / audit.ADMIN_HASH_SOURCE).read_text())

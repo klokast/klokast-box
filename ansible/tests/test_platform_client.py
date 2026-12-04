@@ -187,12 +187,13 @@ class ImageUpdate(unittest.TestCase):
         _code,out,_calls=self.run_status([self.MACHINE,dict(operation='c'*24,box='k001',state='waiting',reason='x',checks=[check])])
         self.assertIn('unknown: '+check,out);self.assertIn('unknown: Waiting: x',out)
 
-    def test_failed_job_prints_the_error_and_the_restart_command(self):
+    def test_failed_job_prints_the_error_and_how_to_inspect_it(self):
         code,out,_calls=self.run_update([],[dict(operation='c'*24,box='k001',state='updating',reason='x',request='restarted',previous='failed'),
             dict(operation='c'*24,box='k001',state='failed',error='AIR became busy')])
         self.assertEqual(code,1);self.assertIn('Failed: AIR became busy',out)
         self.assertIn(' k001-ops k001-air: restarting the failed update job '+'c'*24+'. ',out)
-        self.assertTrue(out.splitlines()[-1].endswith(' kk: inspect: kk status k001-air. Restart the same job: kk update k001-air'))
+        self.assertTrue(out.splitlines()[-1].endswith(' kk: inspect: kk status k001-air and kk log k001-air. '
+                                                      'Fix the cause before a new request: kk update k001-air'))
         self.assertNotIn('--resume',out)
 
     def test_detach_and_status_do_not_follow(self):

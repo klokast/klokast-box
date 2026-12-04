@@ -96,8 +96,26 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
   unresolved difficulties, and handoffs there. The journal is private working
   context, not execution authority. Do not keep operational notes in the public
   repository, the Instance repository, or a local `.run/todo.md`.
-- Error messages should be expressive and understandable.
-- Operating the wrappers and other code should generate best-practices logs.
+
+# Clear errors
+
+- An error names what failed, where (machine, path or step), and the native
+  error text of the command that failed. Logs keep the full native output.
+- Never drop or hide error text. When the text can contain a secret value,
+  replace only that value; keep the rest. Use
+  `ansible/lib/command_failure.py`. A YAML error in a private file gives its
+  line, column and problem, not its source text.
+- `ansible/tests/test_clear_errors.py` fails when a function captures or
+  discards the error text of a command and then raises an error without it.
+
+# Root causes, not retries
+
+- Fix the cause of a failure. Do not add a retry, an attempt counter, a
+  fallback path or a cleanup that hides a failure.
+- A wait for a known state change, with a deadline, is not a retry: for
+  example, a wait for a VM to boot.
+- A failed job tells the operator the cause and how to inspect it. It does
+  not suggest that the operator repeat the same request.
 
 # Design Rules For Agents
 

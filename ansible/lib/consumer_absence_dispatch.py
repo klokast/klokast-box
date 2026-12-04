@@ -187,7 +187,10 @@ def main(program):
             source_event('inventory')
         except FileNotFoundError:
             checked = subprocess.run([os.environ['KLOKAST_ABSENCE_INVENTORY'], *inventories, '--list'],
-                                     text=True, capture_output=True, check=True)
+                                     text=True, capture_output=True)
+            if checked.returncode:
+                import command_failure
+                raise RuntimeError('inventory listing failed (' + command_failure.detail(checked) + ')')
             graph = stable(json.loads(checked.stdout), view)
             temporary = cache / (cache_key + '.' + str(os.getpid()))
             temporary.write_text(json.dumps(graph))

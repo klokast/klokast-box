@@ -212,9 +212,11 @@ def unmanaged_source_status(box, role):
         response = subprocess.run(['tailscale', 'ssh', 'neo@' + box + '-dom0', 'sh', '-s'],
                                   input=script, text=True, capture_output=True, timeout=210)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise UpdateError('unmanaged Xen source inspection failed') from error
+        raise UpdateError('unmanaged Xen source inspection on ' + box + '-dom0 could not run: ' + str(error)) from error
     if response.returncode or not 0 < len(response.stdout) <= 16384:
-        raise UpdateError('installed dom0 source reader is unavailable or returned unsafe output')
+        import command_failure
+        raise UpdateError('installed dom0 source reader on ' + box + '-dom0 failed or returned no output or more than 16 KiB ('
+                          + command_failure.detail(response) + ')')
     try:
         return json.loads(response.stdout, object_pairs_hook=unique_object)
     except (ValueError, TypeError) as error:
@@ -230,9 +232,11 @@ def dom0_assignment_status(box, role):
         response = subprocess.run(['tailscale', 'ssh', 'neo@' + box + '-dom0', 'sh', '-s'],
                                   input=script, text=True, capture_output=True, timeout=20)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise UpdateError('protected dom0 assignment reader is unavailable') from error
+        raise UpdateError('protected dom0 assignment reader on ' + box + '-dom0 could not run: ' + str(error)) from error
     if response.returncode or not 0 < len(response.stdout) <= 65536:
-        raise UpdateError('protected dom0 assignment reader is unavailable or returned unsafe output')
+        import command_failure
+        raise UpdateError('protected dom0 assignment reader on ' + box + '-dom0 failed or returned no output or more than 64 KiB ('
+                          + command_failure.detail(response) + ')')
     try:
         result = json.loads(response.stdout, object_pairs_hook=unique_object)
     except (ValueError, TypeError) as error:

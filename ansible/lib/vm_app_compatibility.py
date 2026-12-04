@@ -80,7 +80,8 @@ def invoke(argv, timeout=300):
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
                             env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'})
     if result.returncode or len(result.stdout) > MIB:
-        raise RuntimeError('application image staging failed: ' + argv[0])
+        raise RuntimeError('application image staging failed: ' + argv[0] + ': ' +
+                           (result.stderr.decode('utf-8', 'replace').strip() or 'exit status ' + str(result.returncode))[-300:])
     return result.stdout
 
 
