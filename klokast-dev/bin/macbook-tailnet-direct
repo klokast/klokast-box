@@ -234,6 +234,27 @@ test_url() {
     esac
   fi
 
+  # The first packets to an idle peer go through a DERP relay. A relay far
+  # away can pass SSH and a small page but stall a large script.
+  printf '%s\n' "-- Tailscale path (tailscale ping stops at the first direct pong):"
+  if command -v tailscale >/dev/null 2>&1; then
+    if answer="$(tailscale ping --timeout 5s "$host" 2>&1)"; then
+      printf '%s\n' "$answer" | sed 's/^/   /'
+    else
+      printf '%s\n' "$answer" | sed 's/^/   /'
+      case "$answer" in
+        *"via DERP"*)
+          printf '   WARN relay only; a large page can stay blank until the path is direct\n'
+          ;;
+        *)
+          failed=1
+          ;;
+      esac
+    fi
+  else
+    printf '   skipped: tailscale CLI not found\n'
+  fi
+
   printf '%s\n' "-- curl with the system proxy environment:"
   curl -sS -o /dev/null -w '   HTTP %{http_code} via %{remote_ip}\n' \
     --connect-timeout 5 --max-time 20 "$url" || failed=1

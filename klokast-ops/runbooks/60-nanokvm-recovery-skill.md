@@ -142,7 +142,7 @@ find /tmp/server/web -maxdepth 2 -type f | sed -n '1,80p' || true
 
 Interpretation:
 - `NanoKVM-Server` running, `*:80` and `*:443` listening, and local `https://127.0.0.1/` returning `200 OK` means NanoKVM itself is serving the UI.
-- If the local HTML contains `<div id="root"></div>` plus JS/CSS assets under `/assets/`, the UI is the normal NanoKVM single-page app. A blank browser page can then be stale cached JS/CSS, blocked assets, or client-side failure. Hard-refresh or clear site data for `oob.<tailnet>.ts.net`.
+- If the local HTML contains `<div id="root"></div>` plus JS/CSS assets under `/assets/`, the UI is the normal NanoKVM single-page app. A black or blank browser page means that the main script did not run. In the browser developer tools, open Network and reload. If `/assets/index-*.js` stays pending, the transfer is slow: run `klokast-dev/bin/macbook-tailnet-direct test` on the MacBook, which shows if the Tailscale path is a DERP relay. If the script fails or comes from an old cache, clear site data for `oob.<tailnet>.ts.net`.
 - If SSH over Tailscale works but HTTP/HTTPS from `ops` time out, check the Tailscale policy before changing NanoKVM. Current policy can intentionally allow `tag:ops` to reach `tag:oob` only on SSH while allowing `group:operators` to reach `tag:oob` on TCP `80` and `443`.
 - If local HTTPS fails or no `80`/`443` listener exists, restart NanoKVM and re-check `/etc/kvm/server.yaml` and `/etc/init.d/S95nanokvm`.
 
@@ -199,8 +199,9 @@ https://oob.<tailnet>.ts.net (tailnet only)
 |-- / proxy https+insecure://localhost:443
 ```
 
-Use the full MagicDNS URL. A request to the Tailscale IP can bypass Serve and
-still receive the NanoKVM self-signed certificate.
+Use the full MagicDNS URL. Serve also answers on port 443 of the Tailscale
+IP, but a request to an IP sends no TLS server name. The handshake then
+fails, for example with Chrome `ERR_SSL_PROTOCOL_ERROR`.
 
 Verify from an operator-owned device without `-k`:
 
