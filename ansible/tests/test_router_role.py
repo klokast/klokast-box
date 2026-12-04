@@ -85,6 +85,12 @@ class RouterRoleTest(unittest.TestCase):
         self.assertIn("verify_router_ip_route.stdout is search((router_ops_ipv4_address", ROUTER_VERIFY)
         self.assertIn('("interface=" ~ router_ops_interface) in verify_router_dnsmasq_conf.stdout', ROUTER_VERIFY)
         self.assertNotIn("is not search((router_ops_ipv4_address", ROUTER_VERIFY)
+        # The controller's public traffic leaves through the router.
+        for source in ("verify_router_nft_conf", "verify_router_nft_ruleset"):
+            self.assertIn("'\"ops-vm-wan-web-egress-tcp\" in " + source + ".stdout'", ROUTER_VERIFY)
+        self.assertNotIn('"ops-vm-wan-web-egress-tcp" not in', ROUTER_VERIFY)
+        rules = yaml.safe_load(ROUTER_VARS)['router_base_wan_web_egress_rules']
+        self.assertIn('ops-vm-wan-web-egress', [rule['comment'] for rule in rules])
 
     def test_controller_temp_paths_are_user_scoped(self):
         self.assertIn("fact_caching_connection = ~/.ansible/facts", ANSIBLE_CONFIG)
