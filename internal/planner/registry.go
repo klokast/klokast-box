@@ -112,7 +112,7 @@ func ResolveRegistry(snapshot contract.Snapshot) (RegistryProjection, error) {
 			}
 		}
 		if vpn := snapshot.Instance.Boxes[id].VPNEgress; vpn != nil {
-			settings := map[string]any{"clients": vpn.Clients}
+			settings := map[string]any{}
 			if vpn.SubscriptionRef != "" {
 				settings["subscription_ref"] = vpn.SubscriptionRef
 			}

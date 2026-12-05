@@ -69,10 +69,10 @@ class RoutingProfiles(unittest.TestCase):
         for selected in (CN, FR):
             with self.subTest(selected=selected['domain-list-url']):
                 rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',[],'x'*32,
-                                           profile=selected,controller_tunnel=True)
+                                           profile=selected)
                 self.assertEqual(profile.from_config(rendered),selected)
         rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',[],'x'*32,
-                                   profile=CN,controller_tunnel=True)
+                                   profile=CN)
         for key in ('rule-set:selected','pkgs.tailscale.com','go.dev'):
             del rendered['dns']['nameserver-policy'][key]
             if key == 'rule-set:selected':

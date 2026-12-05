@@ -87,21 +87,10 @@
         "vpn-egress": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "clients"
-          ],
           "properties": {
             "subscription-ref": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,62}$"
-            },
-            "clients": {
-              "type": "array",
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-              }
             }
           }
         },

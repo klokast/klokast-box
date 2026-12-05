@@ -150,9 +150,6 @@ func ResolveInventory(snapshot contract.Snapshot) (InventoryProjection, error) {
 				}
 				vars["ops_controller_nightly_time"] = time
 			}
-			if vpn := snapshot.Instance.Boxes[box].VPNEgress; vpn != nil {
-				vars["platform_vpn_egress_clients"] = vpn.Clients
-			}
 			hostvars[host] = vars
 		}
 	}

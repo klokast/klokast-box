@@ -54,16 +54,14 @@ class NativeTransport(unittest.TestCase):
             with patch.object(workspace,'CODEX',str(root/'absent')):
                 with self.assertRaisesRegex(RuntimeError,'not installed in the runner image'):workspace.codex_binary()
 
-    def test_stdio_app_server_uses_the_managed_proxy_environment(self):
-        proxy={'https_proxy':'http://192.168.200.41:7890','NO_PROXY':'localhost,.ts.net'}
+    def test_stdio_app_server_drops_ambient_proxy_settings(self):
         process=Mock(stdin=io.BytesIO(),stdout=io.BytesIO())
-        with patch.dict(os.environ,{'https_proxy':'http://old.invalid','KEEP':'caller'},clear=True), \
-                patch.object(workspace.platform_proxy,'environment',return_value=proxy), \
+        with patch.dict(os.environ,{'https_proxy':'http://old.invalid','NO_PROXY':'x','KEEP':'caller'},clear=True), \
                 patch.object(workspace,'codex_binary',return_value='/usr/local/bin/codex'), \
                 patch.object(workspace.RPC,'call',return_value={}), \
                 patch.object(workspace.subprocess,'Popen',return_value=process) as launch:
             with workspace.RPC():pass
-        self.assertEqual(launch.call_args.kwargs['env'],dict(proxy,KEEP='caller'))
+        self.assertEqual(launch.call_args.kwargs['env'],{'KEEP':'caller'})
 
 
 class Restore(unittest.TestCase):

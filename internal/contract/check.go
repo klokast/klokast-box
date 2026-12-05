@@ -302,26 +302,7 @@ func (c *checker) validateInstance(instance InstanceDocument, providers map[stri
 		}
 		vpnEnabled := hasConnectivityProfile(value, "vpn-wan-egress")
 		if vpnEnabled != (value.VPNEgress != nil) {
-			c.add(InstancePath+"$.boxes."+box+".vpn-egress", "vpn.configuration", "vpn-wan-egress and vpn-egress.clients must be declared together")
-		}
-		if value.VPNEgress != nil {
-			allowed := map[string]bool{}
-			for _, role := range []string{"bak", "dmz", "iot"} {
-				allowed[box+"-"+role] = true
-			}
-			if slices.Contains(instance.Controllers, box) {
-				allowed[box+"-ops"] = true
-			}
-			for _, runner := range instance.Airunners {
-				if runner == box+"-air" {
-					allowed[runner] = true
-				}
-			}
-			for _, client := range value.VPNEgress.Clients {
-				if !allowed[client] {
-					c.add(InstancePath+"$.boxes."+box+".vpn-egress.clients", "vpn.client", "VPN clients must be declared same-box ops, air, bak, dmz, or iot VMs")
-				}
-			}
+			c.add(InstancePath+"$.boxes."+box+".vpn-egress", "vpn.configuration", "vpn-wan-egress and vpn-egress must be declared together")
 		}
 		for _, suffix := range reservedRuntimeSuffixes {
 			if box == suffix || strings.HasSuffix(box, "-"+suffix) {

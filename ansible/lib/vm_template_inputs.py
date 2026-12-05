@@ -533,7 +533,7 @@ AIR_ROOT_FILES = {
     'usr/local/bin/klokast-air-workspace': ('lib/air_workspace.py', 0o755),
     'usr/local/bin/air-update': ('bin/air-update', 0o755),
     **{'usr/local/lib/klokast-air/' + name: ('lib/' + name, 0o644)
-       for name in ('platform_proxy.py', 'codex_live.py', 'codex_workspace.py', 'air_image_workspace.py',
+       for name in ('codex_live.py', 'codex_workspace.py', 'air_image_workspace.py',
                     'air_workspace.py')},
 }
 

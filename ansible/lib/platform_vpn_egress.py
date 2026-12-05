@@ -10,10 +10,7 @@ import routing_profile
 RELAY_PORTS = [443, 16616, 16617, 16618, 16622, 16626, 16632, 16641, 16644, 16645, 16648]
 RELAY_UDP_PORTS = [1443]
 SUBSCRIPTION_PORTS = [443, 5000]
-# Web ports that the gateway redirects from a declared client address. Only a
-# router from before the per-zone redirect sends them with the client source;
-# they go with the clients list. REDIRECT_PORT is the Mihomo redirect listener.
-REDIRECT_TCP_PORTS = [80, 443]
+# The Mihomo redirect listener for the public TCP that the router sends.
 REDIRECT_PORT = 7892
 RELAY_TEST_URL = 'https://www.gstatic.com/generate_204'
 PRIVATE4 = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
@@ -26,31 +23,23 @@ def valid_subscription_ref(value):
     return isinstance(value, str) and re.fullmatch('[a-z][a-z0-9-]{0,62}', value) is not None
 
 
-def clients(box, config, topology):
+def declared(config):
+    """Validate the gateway declaration of a box; return True when it declares one.
+
+    The router sends the traffic of every VM of the box to the gateway, so the
+    declaration names no clients; see doc/vpn-egress.md#router-redirection.
+    """
     value = config.get('vpn_egress')
     enabled = 'vpn-egress' in config.get('access', {}).get('enabled_capabilities', [])
     if value is not None and not enabled:
-        raise ValueError('vpn-egress capability and clients must be declared together')
+        raise ValueError('vpn-egress capability and declaration must be declared together')
     if value is None:
-        return []
-    if not isinstance(value, dict) or set(value) - {'clients', 'subscription_ref'} or 'clients' not in value or not isinstance(value['clients'], list):
-        raise ValueError('vpn-egress requires a clients list')
+        return False
+    if not isinstance(value, dict) or set(value) - {'subscription_ref'}:
+        raise ValueError('vpn-egress accepts only subscription_ref')
     if not valid_subscription_ref(value.get('subscription_ref', 'openclaw-vpn')):
         raise ValueError('invalid VPN subscription secret reference')
-    result, seen = [], set()
-    for name in value['clients']:
-        if not isinstance(name, str) or name in seen:
-            raise ValueError('VPN clients must be unique VM names')
-        seen.add(name)
-        roles = {box + '-' + role: role for role in ('ops', 'air', 'bak', 'dmz', 'iot')}
-        if name not in roles:
-            raise ValueError('VPN client must be a supported same-box VM')
-        role = roles[name]
-        allocation = topology['air'] if role == 'air' else None
-        zone = topology['control_zones']['ops'] if role == 'ops' else topology['zones'][allocation['zone'] if allocation else role]
-        result.append({'hostname': name, 'role': role, 'address': allocation['ipv4_address'] if allocation else zone['vm_ipv4_address'],
-                       'interface': zone['router_interface']})
-    return result
+    return True
 
 
 def redirected_boxes(configs, installed_profiles):
@@ -107,11 +96,8 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
         raise ValueError('VPN egress address must be reserved')
     guests, rules, vm_rules = [], [], []
     for box, config in sorted(configs.items()):
-        selected = clients(box, config, topology)
-        if 'vpn_egress' not in config:
+        if not declared(config):
             continue
-        if any(c['role'] == 'air' and c['hostname'] not in registry.get('airunners', []) for c in selected):
-            raise ValueError('VPN client air VM must be declared')
         guests.append({'node': box, 'app': 'platform', 'resource': 'vpn-egress',
                        'hostname': box + '-vpn-egress', 'tailnet_hostname': box + '-vpn-egress',
                        'inventory_hostname': box + '-vpn-egress', 'guest_name': 'vpn-egress',
@@ -135,13 +121,6 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
                              if installed_profiles and box in installed_profiles else bootstrap_dns(config)):
                 add('dns', zone['router_interface'], wan, address, resolver, protocol, [53])
         add('tailscale', zone['router_interface'], wan, address, '', 'udp', [3478, 41641])
-        for client in selected:
-            # Explicit proxy and DNS access of declared clients. VM DNS and public TCP use
-            # router redirection; see doc/vpn-egress.md#router-redirection.
-            if client['role'] != 'ops' and client['interface'] != zone['router_interface']:
-                add('client-' + client['role'], client['interface'], zone['router_interface'], client['address'], address, 'tcp', [allocation['port']])
-                for protocol in ('tcp', 'udp'):
-                    add('client-dns-' + client['role'], client['interface'], zone['router_interface'], client['address'], address, protocol, [53])
     return guests, rules, vm_rules
 
 
@@ -167,7 +146,7 @@ def routing_rules(profile):
     # selects the VPN, the public download hosts of Platform tools use it too.
     if listed:
         rules += ['DOMAIN,' + host + ',VPN' for host in PLATFORM_DOWNLOAD_HOSTS]
-    # Redirected clients cannot choose a path: their Tailscale control and relay
+    # Redirected VMs cannot choose a path: their Tailscale control and relay
     # connections arrive here and keep the direct path. The sniffed name selects it.
     rules += ['AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT']
     rules += ['DOMAIN-SUFFIX,tailscale.com,REJECT']
@@ -266,7 +245,8 @@ def dns_servers(profile):
                                   **{'rule-set:' + name: vpn_dns for name in providers}}}
 
 
-def render_config(subscription_url, address, client_addresses, secret, *, profile, controller_tunnel=False):
+def render_config(subscription_url, address, allowed_addresses, secret, *, profile):
+    """allowed_addresses are the LAN sources Mihomo accepts: the router address of the gateway zone."""
     provider = relay_provider(subscription_url)
     if not isinstance(secret, str) or len(secret) < 24:
         raise ValueError('controller secret is too short')
@@ -274,8 +254,7 @@ def render_config(subscription_url, address, client_addresses, secret, *, profil
     resolvers = profile['bootstrap-dns']
     servers = dns_servers(profile)
     return {'mixed-port': 7890, 'allow-lan': True, 'bind-address': address,
-            'lan-allowed-ips': ([value + '/32' for value in client_addresses] +
-                                ([address + '/32'] if controller_tunnel else [])) or ['192.0.2.1/32'],
+            'lan-allowed-ips': [value + '/32' for value in allowed_addresses] or ['192.0.2.1/32'],
             'mode': 'rule', 'ipv6': False, 'log-level': 'warning', 'find-process-mode': 'off',
             'external-controller': '127.0.0.1:19090', 'secret': secret,
             'tun': {'enable': False}, 'profile': {'store-selected': False},
@@ -288,7 +267,7 @@ def render_config(subscription_url, address, client_addresses, secret, *, profil
                     'proxy-server-nameserver': resolvers,
                     'nameserver-policy': {urlsplit(subscription_url).hostname: resolvers,
                                           **servers['nameserver-policy']}},
-            **({'listeners': [redirect_listener(address)], 'sniffer': sniffer()} if client_addresses else {}),
+            **({'listeners': [redirect_listener(address)], 'sniffer': sniffer()} if allowed_addresses else {}),
             'proxy-providers': {'relays': provider},
             'proxy-groups': [relay_group()],
             'rule-providers': rule_providers(profile), 'rules': routing_rules(profile)}

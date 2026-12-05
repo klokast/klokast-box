@@ -246,7 +246,7 @@ class MihomoFailoverTests(unittest.TestCase):
                 with self.subTest(listed=selected['domain-list-url'] is not None), contextlib.ExitStack() as run:
                     direct.names.clear(); tunnel.names.clear()
                     config = vpn.render_config('https://subscription.invalid/token', '127.0.0.1', [],
-                        'test-only-secret-with-no-authority', profile=selected, controller_tunnel=True)
+                        'test-only-secret-with-no-authority', profile=selected)
                     dns, port = config['dns'], unused_port()
                     dns.update({'listen': '127.0.0.1:' + str(port), 'nameserver': local(dns['nameserver']),
                                 'default-nameserver': bootstrap, 'proxy-server-nameserver': bootstrap,

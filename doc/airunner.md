@@ -63,14 +63,12 @@ and replace the root.
 
 The image also contains the runner firewall. The files that depend on Instance
 values are the Git author, the Claude Code controller permissions, and the DNS
-and proxy setting of a declared [VPN client](vpn-egress.md). Before the freeze,
-the controller renders them with `74-air-candidate-render.yml` (role
-`air-candidate`), which uses the templates of the `vm-dns` and
-`vpn-egress-client` roles. The finalizer writes them before the first boot;
+setting. Before the freeze, the controller renders them with
+`74-air-candidate-render.yml` (role `air-candidate`), which uses the templates
+of the `vm-dns` role. The finalizer writes them before the first boot;
 `RUNNER_FILES` in `vm_infrastructure_personalize.py` is the exact list. After
 boot, only checks run: they compare these files and the DNS source with the
-frozen inputs. A change of these values, for example of the declared VPN
-clients, changes the [configuration identity](platform-updates.md#configuration-identity),
+frozen inputs. A change of these values changes the [configuration identity](platform-updates.md#configuration-identity),
 so the next update replaces the root. `platform-vpn-egress configure` does not
 change a runner.
 

@@ -92,7 +92,7 @@ def main(argv=None):
         view['installed_air_bootstrap'] = vpn_routing_runtime.installed_air_bootstrap(view['registry'])
         variables_ = provisioning.variables(args.box, config, topology, selected)
         variables_['vpn_egress_intent_sha256'] = source.snapshot()['instance_sha256']
-        status = {'box': args.box, 'declared': enabled, 'clients': config.get('vpn_egress', {}).get('clients', []),
+        status = {'box': args.box, 'declared': enabled,
                   'installed_routing_profile': selected if assignment['state'] != 'absent' else None,
                   'desired_routing_profile': config['routing_profile'],
                   'replacement_needed_for_profile': selected != config['routing_profile']}
@@ -165,11 +165,7 @@ def main(argv=None):
                     raise RuntimeError('gateway is absent; use deploy for first creation')
                 provisioning.configure(args.box, variables_, repo=REPO)
                 provisioning.network(args.box, view, repo=REPO)
-                # Require successful requests before changing the clients' default environment.
                 ansible('69-vpn-egress-verify.yml', args.box, variables_)
-            hosts = provisioning.client_hosts(args.box, config, topology, repo=REPO)
-            if hosts:
-                ansible('69-vpn-egress-clients.yml', ','.join(hosts), variables_)
         print(json.dumps({'state': 'converged', 'box': args.box, 'declared': enabled}))
         return 0
     except (RuntimeError, ValueError, OSError, source.SourceError, subprocess.SubprocessError) as error:

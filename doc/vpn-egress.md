@@ -3,17 +3,17 @@
 Run from `~/src/klokast/klokast-box` as `smith` on the owner of the box; see
 [controller authority](architecture.md#authority).
 [Instance](klokast-instance-specification.md#shared-vm-vpn-egress) declares the
-gateway and its clients. The [architecture](architecture.md#box-vpn-egress)
+gateway. The [architecture](architecture.md#box-vpn-egress)
 owns its authority and trust boundaries. This service is separate from the
 household LAN VPN.
 
-Mihomo runs as the unprivileged `vpn-egress` account. Its proxy listener
-(TCP 7890) and DNS listener bind the DMZ address; its management API binds
-loopback. The guest firewall redirects TCP/UDP port 53 of the router and of
-declared clients to DNS port 1053, so the service needs no new process
-capability. Through [router redirection](#router-redirection), the public TCP
+Mihomo runs as the unprivileged `vpn-egress` account. Its listeners bind the
+DMZ address; its management API binds loopback. The guest firewall accepts
+only the router address: it redirects TCP/UDP port 53 of the router to DNS
+port 1053, so the service needs no new process capability, and drops the
+proxy port TCP 7890 from every address. Through [router redirection](#router-redirection), the public TCP
 and the DNS of all VMs of the box go through the gateway, whatever the
-settings of the client program. Their local and Tailnet paths stay available. The gateway has no TUN device, subnet
+settings of the program. Their local and Tailnet paths stay available. The gateway has no TUN device, subnet
 advertisement, exit-node role or packet-forwarding role.
 
 Before the first deployment, converge the controller tools and run
@@ -94,10 +94,9 @@ private-destination probes. It holds the installation lock.
 `configure` converges an installed gateway, its network rules, and client
 settings from the protected source record and qualified artifacts. It uses the same controller
 authority and installation lock as deployment. It does not prepare an image
-or replace an existing subscription cache. It fetches and validates a seed for a missing cache. Use it after changing Platform implementation or the declared client list.
-It does not change a runner: the runner root contains its client setting, so a
-change of the declared clients requires `kk update <box>-air`; see
-[runner configuration](airunner.md#runner-configuration).
+or replace an existing subscription cache. It downloads and validates a new subscription copy and the selected domain
+list on the controller; the gateway receives the subscription only when its
+cache is missing. Use it after changing Platform implementation.
 It preserves the installed routing profile. Profile edits apply only at guest
 creation or replacement. Converge the controller CLI before using new Instance
 fields. During migration, configure can record an existing profile only when
@@ -129,7 +128,7 @@ replaces this placeholder when loading succeeds. This prevents Mihomo v1.19.25
 from selecting its built-in direct fallback for an empty group.
 
 `check` runs the [relay check](#relay-check). `refresh` renews the list now,
-then runs the same check. Neither restarts the service, converges clients or
+then runs the same check. Neither restarts the service nor
 runs deployment probes. The native provider retains its loaded list on download
 or parse failure. It has no retry timer: the next check tries again. `status`
 reports update time, server count, selected relay and existing test history; it
@@ -156,9 +155,8 @@ A different URL has a different cache. A null URL omits the domain provider and 
 An update failure retains the last usable list. Verification requires a loaded, nonempty list when a URL is selected. List matches use the VPN; other public destinations use the
 gateway's direct Internet connection. This is list-based routing, not a
 per-request reachability test. Private destination rejection has priority
-over the maintained list. The gateway rejects Tailscale control and relay
-names (`ts.net`, `tailscale.com`) on the explicit proxy. Redirected connections
-to `tailscale.com` names use the direct path. With a list, the public download
+over the maintained list. Redirected connections to `tailscale.com` names
+use the direct path; the gateway rejects them on any other inbound. With a list, the public download
 hosts of Platform tools use the VPN even when the list omits them, because
 China blocks or poisons them on the direct path: `pkgs.tailscale.com` (signed
 Tailscale archives for image builds), `go.dev` (the Go release and archive)
@@ -225,9 +223,9 @@ current. Mihomo still tests and selects the relays.
   old. It renews it earlier when too many relays fail: no relay works, or at
   least half of the relays failed their last test. This earlier renewal needs a
   list at least one hour old. After a renewal, the check runs again.
-- It runs at each start of the service, after a failed controller download
-  through the gateway, before the retry, in the owner run of the box owner
-  after the updates, and with the `check` and `refresh` commands.
+- It runs at each start of the service, in `verify` before its traffic
+  probes, in the owner run of the box owner after the updates, and with the
+  `check` and `refresh` commands.
   Checks from different triggers wait for each other. One check takes at most
   about 45 seconds, and a check with a renewal at most about 2 minutes. A failed
   check at a start does not stop the service.
@@ -293,20 +291,21 @@ OpenRC captures native warnings and errors in
 The existing `platform-vpn-egress status --box BOX` command reports the native
 selected relay, provider state and health history without requesting new tests.
 This is local feedback; it does not collect logs centrally or trigger an agent.
-Client routing and direct fallback when the gateway is unavailable are separate
-from Mihomo's recovery inside the gateway.
+There is no direct fallback when the gateway is unavailable; Mihomo's
+recovery inside the gateway is separate.
 
 The service runs under OpenRC and starts after networking and nftables.
-It provides DNS on the gateway address at TCP/UDP port 53 for the same declared
-clients. The guest firewall redirects these requests to unprivileged port 1053.
+It provides DNS on the gateway address at TCP/UDP port 53 for the router of
+the box, which forwards the DNS of the VMs. The guest firewall redirects these requests to unprivileged port 1053.
 With a maintained list, names on the list and the Platform download hosts resolve with
 HTTPS DNS through the VPN group, because they are blocked or poisoned from
 China. All other names use the installed bootstrap resolvers directly: their
 traffic goes direct, so their lookups do not depend on a relay. Without a list,
-all names use HTTPS DNS through the VPN group. Clients use the gateway as their managed
-OpenResolv source and block ordinary DNS bypass. A gateway outage does not add
-a direct resolver fallback. Verification checks TCP and UDP answers before
-client convergence, with bounded retries for the first relay selection after a restart, then checks system resolution and Tailscale DNS health.
+all names use HTTPS DNS through the VPN group. The router intercepts every
+VM DNS request, so a VM cannot bypass it. A gateway outage does not add a
+direct resolver fallback. Verification first runs the [relay check](#relay-check),
+then checks name resolution and public HTTPS from the controller once, then
+checks system resolution and Tailscale DNS health.
 The network startup hook registers a persistent OpenResolv source on each boot.
 Guest creation and replacement record the selected bootstrap policy.
 Controller convergence restores its declared client DNS after a gateway
@@ -351,9 +350,8 @@ of the box. Another controller skips this traffic check.
 
 On a box with an installed gateway, the router sends each public TCP
 connection that it permits from a VM to the gateway. Mihomo then selects the
-VPN or the direct path with the same rules as for the explicit proxy. This
-applies to each VM zone and to the controller link, not to a client list. VM
-programs need no proxy setting.
+VPN or the direct path by its rules. This applies to each VM zone and to the
+controller link. VM programs need no proxy setting, and no VM has one.
 
 - Start. The redirection starts when Instance declares the gateway and the
   box dom0 records an installed gateway. Before the first deployment, the
@@ -407,11 +405,7 @@ verification checks the table, the rules and the ICMP redirect settings; the
 template comparison checks the grants, the DNS interception and the address
 translation.
 
-Remove a client from Instance and run `deploy` to revoke access and remove its
-managed settings. The guest input filter also ends its established connections. All online supported same-box VMs are reconciled. An offline
-former client retains its local settings until it returns and deployment runs
-again; its gateway access is already denied. An empty client list denies all
-clients. Remove both the capability and gateway object, then run `deploy` to
+Remove both the capability and gateway object, then run `deploy` to
 stop the gateway and disable autostart. Storage is retained. Disk deletion
 requires a separate explicit retirement decision. Read the root LV UUID from
 `lvs -o lv_name,lv_uuid vg0` on the box dom0, then run on the owner of the box:
@@ -474,11 +468,11 @@ so the next update after a profile edit replaces the root, also with an
 unchanged image.
 
 The protected dom0 assignment records installed routing inputs. Existing
-resource execution reads these inputs for gateway DNS flows, while current
-Instance client grants and gateway capability remain authoritative. Unknown
+resource execution reads these inputs for gateway DNS flows, while the current
+Instance gateway capability remains authoritative. Unknown
 or incomplete assignments stop maintenance with recovery instructions.
 Network execution uses the installed gateway's DNS endpoints until replacement
-selects a new profile. An installed profile cannot grant clients or enable an
+selects a new profile. An installed profile cannot grant access or enable an
 undeclared gateway; historical assignment data is lifecycle input, not an
 authorization source.
 Creation and replacement may select new DNS flows. No new daemon or

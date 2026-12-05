@@ -9,11 +9,6 @@
     argv: [python3, /usr/local/libexec/klokast/ops_network_guest.py, verify]
   changed_when: false
 
-- name: Verify controller proxy reconstruction without periodic VPN traffic
-  ansible.builtin.import_role:
-    name: vpn-egress-client
-    tasks_from: verify
-
 - name: Verify retained controller data and its download-source bind
   ansible.builtin.command:
     argv: [python3, /usr/local/libexec/vm_ops_data.py, --box, "{{ node_name }}", --verify]
@@ -101,7 +96,6 @@
       }}
 
 - name: Check authorized ops controller APK packages
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv: "{{ ['/sbin/apk', 'info', '-e'] + ops_controller_packages }}"
   register: ops_controller_check_packages
@@ -118,7 +112,6 @@
       {{ ops_controller_check_packages.stderr }}
 
 - name: Verify NanoKVM Python dependency is importable
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - python3
@@ -129,13 +122,11 @@
   failed_when: false
 
 - name: Collect ops controller runtime hostname
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command: hostname
   register: ops_controller_check_hostname
   changed_when: false
 
 - name: Collect ops controller OS release
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - cat
@@ -144,7 +135,6 @@
   changed_when: false
 
 - name: Collect ops controller Tailscale runtime status
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - tailscale
@@ -158,7 +148,6 @@
     ops_controller_check_tailscale_json: "{{ ops_controller_check_tailscale_status.stdout | from_json }}"
 
 - name: Check required ops controller users
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - id
@@ -170,7 +159,6 @@
   failed_when: false
 
 - name: Check required ops controller commands
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - /bin/sh
@@ -184,7 +172,6 @@
   failed_when: false
 
 - name: Verify installed application transport support without connecting
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - python3
@@ -198,13 +185,11 @@
   changed_when: false
 
 - name: Verify installed application Ansible invocation support without connecting
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv: [/usr/local/bin/platform-ansible, --help]
   changed_when: false
 
 - name: Read the pinned controller Go version
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv: [go, version]
   register: ops_controller_check_go_version
@@ -226,7 +211,6 @@
     ops_controller_check_distsign: "{{ ops_controller_check_distsign_record.content | b64decode | from_json }}"
 
 - name: Check the public source tree for the installed verifier
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv: [git, -c, "safe.directory={{ ops_controller_check_repo_path }}", -C, "{{ ops_controller_check_repo_path }}", rev-parse, HEAD:tools/tailscale-distsign]
   register: ops_controller_check_distsign_source_tree
@@ -266,7 +250,6 @@
     - ops_controller_check_source_current | default(true) | bool
 
 - name: Read ops controller repository state
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - /bin/su
@@ -303,7 +286,6 @@
   register: ops_controller_check_obsolete_git_keys
 
 - name: Verify that Codex is not installed on the controller
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - /usr/bin/python3
@@ -335,7 +317,6 @@
   register: ops_controller_check_ha_guard_stat
 
 - name: Read ops controller HA authority state
-  environment: '{{ platform_download_environment | default({}) }}'
   ansible.builtin.command:
     argv:
       - /usr/local/sbin/klokast-controller-guard

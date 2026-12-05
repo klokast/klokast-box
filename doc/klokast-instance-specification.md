@@ -76,7 +76,7 @@ profile. Ordinary reboots, subscription refresh, and explicit configuration
 maintenance preserve the installed profile. The selected domain list's contents
 can still refresh daily. With a list, `vpn-dns` resolves the listed names and
 other names use `bootstrap-dns`; see [VPN egress](vpn-egress.md). Null means no
-list-based VPN web routing; normal gateway DNS still uses VPN transport. Declaring a profile grants no VPN clients and does
+list-based VPN web routing; normal gateway DNS still uses VPN transport. Declaring a profile does
 not enable a gateway. See [VPN egress architecture](architecture.md#box-vpn-egress).
 
 ## AI runner placement
@@ -123,18 +123,11 @@ application instructions for installation. See
 
 ## Shared VM VPN egress
 
-Declare `vpn-wan-egress` in a box's `connectivity`, with
-`"vpn-egress": {"clients": ["<box>-ops"]}` on that box. Both fields are required
-together. The list can be empty to revoke all clients. It accepts only exact
-same-box names: the declared controller, declared `air` VM, and shared `bak`,
-`dmz`, or `iot` VM. It does not accept household clients or another box.
-For `<box>-ops`, membership permits explicit downloads through the existing
-same-box SSH maintenance path. It does not select gateway DNS or a global proxy.
-Workload clients retain their managed proxy and DNS behavior. See the
-[controller network contract](architecture.md#box-ops). The list does not
-select the [router redirection](vpn-egress.md#router-redirection): once the
-gateway is installed, the router sends the public TCP and the DNS of all VMs
-of the box to it.
+Declare `vpn-wan-egress` in a box's `connectivity`, with a `"vpn-egress"`
+object on that box. Both are required together. The object accepts only the
+optional `subscription-ref`. Once the gateway is installed, the
+[router redirection](vpn-egress.md#router-redirection) sends the public TCP and
+the DNS of all VMs of the box to it; no VM is selected one by one.
 
 The Platform maps this capability to its existing `vpn-egress` network
 capability. It owns the VM address, image, proxy port and relay transport

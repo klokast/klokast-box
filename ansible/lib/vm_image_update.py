@@ -328,9 +328,6 @@ def guardian_idle(box):
 def dom0_worker(box,operation,path,record):
     """Run the recorded dom0 host update. Its runner check refuses instead of waiting."""
     import dom0_updates
-    import platform_proxy
-    # The same download settings as platform-update, which runs this update by hand.
-    os.environ.update(platform_proxy.environment())
     target=box+'-dom0';reboot=record.get('reboot',False)
     with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

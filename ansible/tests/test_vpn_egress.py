@@ -19,44 +19,31 @@ from test_infrastructure_guest import load
 
 
 class VPNEgressTests(ResourceTestCase):
-    def test_controller_reconstruction_converges_client_policy_before_git(self):
+    def test_controller_dns_is_converged_before_git_and_no_client_role_remains(self):
         import yaml
         tasks=yaml.safe_load((REPO_ROOT/'ansible/roles/ops-controller/tasks/main.yml').read_text())
-        client=next(i for i,t in enumerate(tasks) if t.get('ansible.builtin.import_role',{}).get('name')=='vpn-egress-client')
+        network=next(i for i,t in enumerate(tasks) if t.get('ansible.builtin.import_role',{}).get('name')=='ops-network')
         clone=next(i for i,t in enumerate(tasks) if t.get('name')=='Clone missing public infra repositories')
-        self.assertLess(client,clone)
-        defaults=yaml.safe_load((REPO_ROOT/'ansible/roles/vpn-egress-client/defaults/main.yml').read_text())
-        self.assertEqual(defaults['vpn_egress_environment'],'{{ platform_vpn_egress_environment }}')
-        client_tasks=yaml.safe_load((REPO_ROOT/'ansible/roles/vpn-egress-client/tasks/main.yml').read_text())
-        git=next(t['ansible.builtin.blockinfile'] for t in client_tasks if 'ansible.builtin.blockinfile' in t)
-        # The role and the runner render (air-candidate) share this template.
-        self.assertIn("'gitconfig-proxy.j2'",git['block'])
-        block=(REPO_ROOT/'ansible/roles/vpn-egress-client/templates/gitconfig-proxy.j2').read_text()
-        import subprocess
-        with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/'gitconfig'
-            path.write_text(block.replace('{{ vpn_egress_environment.https_proxy }}','http://192.168.200.41:7890'))
-            result=subprocess.check_output(['git','config','--file',str(path),'--get-urlmatch','http.proxy','https://github.com/klokast/klokast-box.git'],text=True)
-            self.assertEqual(result.strip(),'http://192.168.200.41:7890')
+        self.assertLess(network,clone)
+        # The router of the box sends the traffic of every VM to the gateway; no VM has proxy settings.
+        self.assertFalse((REPO_ROOT/'ansible/roles/vpn-egress-client').exists())
+        self.assertFalse((REPO_ROOT/'ansible/playbooks/69-vpn-egress-clients.yml').exists())
+        self.assertFalse((REPO_ROOT/'ansible/lib/platform_proxy.py').exists())
 
     def config(self):
         return {'access': {'enabled_capabilities': ['overlay', 'vpn-egress']},
-                'vpn_egress': {'clients': ['boxa-ops']}}
+                'vpn_egress': {}}
 
-    def test_controller_tunnel_does_not_restore_underlay_client_access(self):
+    def test_mihomo_accepts_only_the_router(self):
         import vpn_egress_provisioning as provisioning
         topology=model.load_topology(repo_root=REPO_ROOT)
-        config=dict(self.config(),routing_profile=PROFILE)
-        values=provisioning.variables('boxa',config,topology)
-        self.assertEqual(values['vpn_egress_client_addresses'],[])
-        self.assertTrue(values['vpn_egress_ops_downloads'])
-        rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',[],
-                                   'x'*32,profile=PROFILE,controller_tunnel=True)
-        self.assertEqual(rendered['lan-allowed-ips'],['192.168.200.41/32'])
+        values=provisioning.variables('boxa',dict(self.config(),routing_profile=PROFILE),topology)
+        for removed in ('vpn_egress_client_addresses','vpn_egress_ops_downloads','vpn_egress_environment','vpn_egress_redirect_ports'):
+            self.assertNotIn(removed,values)
+        rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',
+                                   [values['vpn_egress_router_address']],'x'*32,profile=PROFILE)
+        self.assertEqual(rendered['lan-allowed-ips'],['192.168.200.1/32'])
         self.assertEqual(rendered['bind-address'],'192.168.200.41')
-        revoked=vpn.render_config('https://subscription.example/token','192.168.200.41',[],
-                                  'x'*32,profile=PROFILE)
-        self.assertNotIn('192.168.200.41/32',revoked['lan-allowed-ips'])
 
     def test_private_download_uses_stdin_and_replaces_the_url_in_errors(self):
         import subprocess
@@ -118,13 +105,13 @@ class VPNEgressTests(ResourceTestCase):
     def test_subscription_reference_does_not_change_network_authority(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         config = self.config()
-        before = vpn.clients('boxa', config, topology)
+        before = vpn.compile_network({'boxes': {'boxa': config}}, {'boxa': config}, topology)
         config['vpn_egress']['subscription_ref'] = 'family-vpn'
-        self.assertEqual(vpn.clients('boxa', config, topology), before)
+        self.assertEqual(vpn.compile_network({'boxes': {'boxa': config}}, {'boxa': config}, topology), before)
         for value in ('../private', '/tmp/secret', 'a.yml', '', 'https://provider/token'):
             config['vpn_egress']['subscription_ref'] = value
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'secret reference'):
-                vpn.clients('boxa', config, topology)
+                vpn.declared(config)
 
     def test_subscription_references_use_separate_private_caches(self):
         import yaml
@@ -151,29 +138,21 @@ class VPNEgressTests(ResourceTestCase):
             with self.assertRaisesRegex(RuntimeError, 'secret reference'):
                 cli.private_config(subscription_ref='../escape')
 
-    def test_exact_same_box_clients_and_revocation(self):
+    def test_gateway_rules_and_the_removed_clients_list(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         config = self.config()
         registry = {'boxes': {'boxa': config}}
         guests, rules, vm_rules = vpn.compile_network(registry, registry['boxes'], topology)
         self.assertEqual(guests[0]['hostname'], 'boxa-vpn-egress')
         self.assertFalse(any(v['ports'] == [7890] for v in rules))
-        config['vpn_egress']['clients'].append('boxa-bak')
-        _, rules, vm_rules = vpn.compile_network(registry, registry['boxes'], topology)
-        client = next(v for v in rules if v['ports'] == [7890])
-        self.assertEqual((client['source'], client['destination']), ('192.168.100.10', '192.168.200.41'))
-        self.assertTrue(all(v['app'] == 'platform' for v in rules + vm_rules))
+        self.assertTrue(all(v['app'] == 'platform' and v['source'] == '192.168.200.41' for v in rules + vm_rules))
         subscription = next(v for v in rules if v['resource'] == 'vpn-egress-subscription')
         self.assertEqual(subscription['ports'], [5000])
-        self.assertEqual(subscription['source'], '192.168.200.41')
-        config['vpn_egress']['clients'] = []
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
-        self.assertFalse(any(v['ports'] == [7890] for v in rules))
-        for invalid in (['boxb-ops'], ['boxa-dom0'], ['boxa-ops', 'boxa-ops'], ['boxa-air']):
-            config['vpn_egress']['clients'] = invalid
-            with self.assertRaises(ValueError): vpn.compile_network(registry, registry['boxes'], topology)
+        config['vpn_egress']['clients'] = ['boxa-bak']
+        with self.assertRaisesRegex(ValueError, 'accepts only subscription_ref'):
+            vpn.compile_network(registry, registry['boxes'], topology)
 
-    def test_country_dns_and_client_revocation(self):
+    def test_country_dns(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         config = self.config()
         config['bootstrap_dns'] = ['223.5.5.5', '119.29.29.29']
@@ -181,23 +160,14 @@ class VPNEgressTests(ResourceTestCase):
         _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
         bootstrap = [r for r in rules if r['source'] == '192.168.200.41' and r['ports'] == [53]]
         self.assertEqual({r['destination'] for r in bootstrap}, set(config['bootstrap_dns']))
-        client = [r for r in rules if r['source'] == '192.168.125.10' and r['ports'] == [53]]
-        self.assertEqual(client, [])
-        config['vpn_egress']['clients'].append('boxa-bak')
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
-        workload = [r for r in rules if r['source'] == '192.168.100.10' and r['ports'] == [53]]
-        self.assertEqual(len(workload), 2)
-        self.assertEqual({r['destination'] for r in workload}, {'192.168.200.41'})
-        config['vpn_egress']['clients'] = []
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
-        self.assertFalse(any(r['source'] == '192.168.125.10' and r['ports'] == [53] for r in rules))
+        self.assertEqual([r for r in rules if r['source'] != '192.168.200.41'], [])
         for invalid in (['223.5.5.5'] * 2, ['not-an-ip', '8.8.8.8'], [[], {}], ['127.0.0.1', '8.8.8.8']):
             with self.subTest(invalid=invalid), self.assertRaises(SystemExit):
                 model.bootstrap_dns({'bootstrap_dns': invalid})
 
-    def registry(self, clients):
+    def registry(self):
         access = {'available_capabilities': ['overlay', 'vpn-egress'], 'enabled_capabilities': ['overlay', 'vpn-egress']}
-        return {'schema_version': 1, 'boxes': {'boxa': {'access': access, 'vpn_egress': {'clients': clients},
+        return {'schema_version': 1, 'boxes': {'boxa': {'access': access, 'vpn_egress': {},
                                                         'routing_profile': PROFILE}, 'boxb': {}},
                 'airunners': ['boxa-air', 'boxb-air'], 'apps': {}}
 
@@ -213,7 +183,7 @@ class VPNEgressTests(ResourceTestCase):
 
     def test_the_router_redirects_every_zone_only_after_the_gateway_is_installed(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
-        registry = self.registry([])
+        registry = self.registry()
         before = self.compile(registry, {})
         self.assertEqual(before['vpn_egress_redirect'], {})
         # Before the first deployment the box routes as a box without a gateway.
@@ -239,7 +209,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(self.router_lines(before, 'boxb'), self.router_lines(after, 'boxb'))
 
     def test_the_router_health_check_and_candidate_render_the_same_redirect(self):
-        registry = self.registry([])
+        registry = self.registry()
         for installed in ({}, {'boxa': PROFILE}):
             view = {'registry': registry, 'registry_path': '/instance', 'registry_sha256': '0' * 64,
                     'installed_routing_profiles': installed, 'installed_air_bootstrap': {}}
@@ -274,15 +244,8 @@ class VPNEgressTests(ResourceTestCase):
                 self.assertEqual(value['out_interface'], interface)
                 self.assertEqual(value.get('destination_exclusions'), exclusions)
 
-    def test_explicit_clients_keep_proxy_grants_without_their_own_redirect(self):
-        topology = model.load_topology(repo_root=REPO_ROOT)
+    def test_only_a_declared_and_installed_gateway_redirects(self):
         config = self.config()
-        config['vpn_egress']['clients'].append('boxa-bak')
-        registry = {'boxes': {'boxa': config}}
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
-        self.assertFalse(any('redirect' in r['resource'] for r in rules))
-        self.assertEqual({(r['resource'], r['destination']) for r in rules if r['source'] == '192.168.100.10'},
-                         {('vpn-egress-client-bak', '192.168.200.41'), ('vpn-egress-client-dns-bak', '192.168.200.41')})
         self.assertEqual(vpn.redirected_boxes({'boxa': config, 'boxb': {}}, {'boxa': PROFILE, 'boxb': PROFILE}), ['boxa'])
         self.assertEqual(vpn.redirected_boxes({'boxa': config}, {}), [])
 
@@ -311,7 +274,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(vpn.dns_servers(dict(PROFILE, **{'domain-list-url': None})),
                          {'nameserver': vpn_dns, 'nameserver-policy': {}})
         unlisted = vpn.render_config('https://subscription.example/token', '192.168.200.41', [], 'x' * 32,
-                                     profile=dict(PROFILE, **{'domain-list-url': None}), controller_tunnel=True)
+                                     profile=dict(PROFILE, **{'domain-list-url': None}))
         self.assertEqual(unlisted['dns']['nameserver-policy'], {'subscription.example': PROFILE['bootstrap-dns']})
 
     def test_platform_checks_only_the_relay_in_use(self):
@@ -343,7 +306,7 @@ class VPNEgressTests(ResourceTestCase):
                                              'sniff': {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}}})
         self.assertEqual(config['bind-address'], '192.168.200.41')
         controller_only = vpn.render_config('https://subscription.example/token', '192.168.200.41', [], 'x' * 32,
-                                            profile=PROFILE, controller_tunnel=True)
+                                            profile=PROFILE)
         self.assertNotIn('listeners', controller_only)
         self.assertNotIn('sniffer', controller_only)
         for profile in (PROFILE, dict(PROFILE, **{'domain-list-url': None})):
@@ -419,7 +382,7 @@ class VPNEgressTests(ResourceTestCase):
         redirected = dnsmasq.render(**dns, router_vpn_egress_redirect=self.redirect())
         self.assertEqual([line for line in redirected.splitlines() if line.startswith('server=')], ['server=192.168.200.41'])
 
-    def test_router_configuration_identity_changes_only_with_redirected_clients(self):
+    def test_router_configuration_identity_changes_only_with_redirection(self):
         compiled = {'box_configs': {'boxa': {'access': {}}, 'boxb': {'access': {}}},
                     'vpn_egress_redirect': {'boxa': {'sources': ['192.168.175.11']}}}
         with patch.object(compiler, 'router_managed_dhcp_hosts', return_value=[]):
@@ -429,7 +392,7 @@ class VPNEgressTests(ResourceTestCase):
             del compiled['vpn_egress_redirect']
             self.assertNotIn('router_vpn_egress_redirect', compiler.box_access_router_vars(compiled, 'boxa'))
 
-    def test_gateway_serves_the_router_and_declared_clients_only(self):
+    def test_gateway_serves_the_router_only(self):
         import jinja2
         import vpn_egress_provisioning as provisioning
         environment = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
@@ -440,21 +403,19 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(values['vpn_egress_expected_redirect'],
                          {'listeners': [vpn.redirect_listener('192.168.200.41')], 'sniffer': vpn.sniffer()})
         common = dict(platform_vpn_egress={'ipv4_address': '192.168.200.41'}, vpn_egress_router_address='192.168.200.1',
-                      vpn_egress_private4=vpn.PRIVATE4, vpn_egress_redirect_ports=vpn.REDIRECT_TCP_PORTS,
+                      vpn_egress_private4=vpn.PRIVATE4,
                       vpn_egress_redirect_port=vpn.REDIRECT_PORT, vpn_egress_user={'uid': 101})
-        rendered = template.render(vpn_egress_client_addresses=['192.168.175.11'], **common)
+        rendered = template.render(**common)
         redirect = [line.strip() for line in rendered.splitlines() if 'redirect to :7892' in line]
         self.assertEqual(redirect, [
-            'iifname "eth0" ip saddr 192.168.200.1 ip daddr != { ' + ', '.join(vpn.PRIVATE4) + ' } ip protocol tcp redirect to :7892',
-            'iifname "eth0" ip saddr 192.168.175.11 ip daddr != { ' + ', '.join(vpn.PRIVATE4) + ' } tcp dport { 80, 443 } redirect to :7892'])
+            'iifname "eth0" ip saddr 192.168.200.1 ip daddr != { ' + ', '.join(vpn.PRIVATE4) + ' } ip protocol tcp redirect to :7892'])
         for port in ('udp dport 53 redirect to :1053', 'tcp dport 53 redirect to :1053', 'udp dport 1053 accept',
                      'tcp dport 1053 accept', 'tcp dport 7892 accept'):
             self.assertIn('ip saddr 192.168.200.1 ip daddr 192.168.200.41 ' + port, rendered)
-        self.assertIn('ip saddr 192.168.175.11 ip daddr 192.168.200.41 tcp dport 7892 accept', rendered)
+        accepted = [line.strip() for line in rendered.splitlines() if line.strip().endswith(' accept') and 'saddr' in line]
+        self.assertTrue(all('ip saddr 192.168.200.1 ' in line for line in accepted), accepted)
         self.assertIn('tcp dport { 7890, 7892 } drop', rendered)
         self.assertIn('chain forward {\n        type filter hook forward priority 0; policy drop;\n    }', rendered)
-        unused = template.render(vpn_egress_client_addresses=[], **common)
-        self.assertEqual(sum('redirect to :7892' in line for line in unused.splitlines()), 1)
         # Mihomo accepts the redirected connections of the router.
         private = {'subscription_url': 'https://subscription.example/token', 'controller': {'secret': 'x' * 32}}
         with tempfile.TemporaryDirectory() as directory, \
@@ -463,7 +424,7 @@ class VPNEgressTests(ResourceTestCase):
                 patch.object(provisioning, 'domain_list', return_value=None):
             config = provisioning.prepare_configuration('boxa', dict(self.config(), routing_profile=PROFILE),
                                                         topology, PROFILE)['vpn_egress_config']
-        self.assertIn('192.168.200.1/32', config['lan-allowed-ips'])
+        self.assertEqual(config['lan-allowed-ips'], ['192.168.200.1/32'])
         self.assertEqual(config['listeners'], [vpn.redirect_listener('192.168.200.41')])
 
     def test_gateway_creation_has_no_bootstrap_ssh_flow_or_key(self):
@@ -642,11 +603,11 @@ class VPNEgressTests(ResourceTestCase):
 
 
 class InstalledRoutingNetworkTests(ResourceTestCase):
-    def test_installed_resolvers_survive_desired_edits_but_client_revocation_applies(self):
+    def test_installed_resolvers_survive_desired_edits(self):
         from test_routing_profile import CN, FR
         config={'access':{'enabled_capabilities':['overlay','vpn-egress']},
                 'bootstrap_dns':FR['bootstrap-dns'],'routing_profile':FR,
-                'vpn_egress':{'clients':[]}}
+                'vpn_egress':{}}
         topology=model.load_topology(repo_root=REPO_ROOT)
         _,rules,_=vpn.compile_network({'boxes':{'boxa':config}},{'boxa':config},topology,installed_profiles={'boxa':CN})
         self.assertEqual({r['destination'] for r in rules if r['resource']=='vpn-egress-dns'},set(CN['bootstrap-dns']))

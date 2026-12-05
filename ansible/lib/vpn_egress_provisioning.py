@@ -222,19 +222,14 @@ def subscription_seed(private, binary, *, offline=False):
 
 def variables(box, config, topology, profile=None):
     profile = routing_profile.validate(profile or config["routing_profile"])
-    selected = vpn.clients(box, config, topology)
     allocation = topology['vpn_egress']
-    proxy = 'http://' + allocation['ipv4_address'] + ':' + str(allocation['port'])
-    bypass = 'localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,.ts.net,.local,.lan'
-    return {'infrastructure_box': box, 'vpn_egress_client_addresses': [v['address'] for v in selected if v['role'] != 'ops'],
-            'vpn_egress_ops_downloads': any(v['role'] == 'ops' for v in selected),
+    return {'infrastructure_box': box,
             'vpn_egress_bootstrap_dns': profile['bootstrap-dns'],
             'vpn_egress_expected_dns': vpn.dns_servers(profile),
             'vpn_egress_dns_address': allocation['ipv4_address'],
             # The router forwards VM DNS and redirected public TCP from this address.
             'vpn_egress_router_address': topology['zones'][allocation['zone']]['router_ipv4_address'],
             'vpn_egress_private4': vpn.PRIVATE4,
-            'vpn_egress_redirect_ports': vpn.REDIRECT_TCP_PORTS,
             'vpn_egress_redirect_port': vpn.REDIRECT_PORT,
             'vpn_egress_expected_redirect': {'listeners': [vpn.redirect_listener(allocation['ipv4_address'])], 'sniffer': vpn.sniffer()},
             'vpn_egress_expected_rules': vpn.routing_rules(profile),
@@ -244,21 +239,7 @@ def variables(box, config, topology, profile=None):
             'vpn_egress_expected_relay_override': vpn.relay_provider('https://fixture.invalid/subscription')['override'],
             'vpn_egress_expected_relay_exclude_filter': vpn.relay_provider('https://fixture.invalid/subscription')['exclude-filter'],
             'vpn_egress_expected_relay_group': vpn.relay_group(),
-            'vpn_egress_expected_relay_health_check': vpn.relay_health_check(),
-            'vpn_egress_environment': {'http_proxy': proxy, 'https_proxy': proxy, 'HTTP_PROXY': proxy,
-                                       'HTTPS_PROXY': proxy, 'no_proxy': bypass, 'NO_PROXY': bypass},
-            'vpn_egress_controller_hostname': socket.gethostname().split('.')[0]}
-
-
-def client_hosts(box, config, topology, *, repo):
-    selected = {v['hostname'] for v in vpn.clients(box, config, topology)}
-    status = json.loads(command(['tailscale', 'status', '--json'], repo=repo))
-    peers = list(status.get('Peer', {}).values()) + [status.get('Self', {})]
-    candidates = {box + '-' + role for role in ('ops', 'bak', 'dmz', 'iot')}
-    # Converge all online supported VMs so removing a client also removes its setting.
-    # A runner receives this setting from its root: a change requires a root replacement.
-    return sorted((selected - {box + '-air'}) | {v.get('HostName') for v in peers if v.get('Online') and v.get('HostName') in candidates})
-
+            'vpn_egress_expected_relay_health_check': vpn.relay_health_check()}
 
 
 def creation_config(box, topology, profile):
@@ -321,8 +302,7 @@ def prepare_configuration(box, config, topology, profile, *, offline=False):
     values = variables(box, config, topology, profile)
     values.update(vpn_egress_binary=str(binary), vpn_egress_config=vpn.render_config(
         private['subscription_url'], topology['vpn_egress']['ipv4_address'],
-        values['vpn_egress_client_addresses'] + [values['vpn_egress_router_address']],
-        private['controller']['secret'], profile=profile, controller_tunnel=values['vpn_egress_ops_downloads']))
+        [values['vpn_egress_router_address']], private['controller']['secret'], profile=profile))
     seed = subscription_seed(private, binary, offline=offline)
     values.update(vpn_egress_subscription_seed=str(seed),
                   vpn_egress_subscription_mtime=datetime.fromtimestamp(seed.stat().st_mtime, timezone.utc).strftime('%Y%m%d%H%M.%S'))
@@ -408,10 +388,6 @@ def finish_creation(box, work, variables, public):
     require_network_authority(view)
     network(box,view,repo=repo,inventory=inventory)
     ansible('69-vpn-egress-verify.yml',box,values,repo=repo,inventory=inventory)
-    topology=model.load_topology(repo_root=repo)
-    config=model.registry_box_configs(view['registry'],topology)[box]
-    hosts=client_hosts(box,config,topology,repo=repo)
-    if hosts:ansible('69-vpn-egress-clients.yml',','.join(hosts),values,repo=repo,inventory=inventory)
     return {'state':'converged','box':box,'declared':True}
 
 
@@ -429,7 +405,7 @@ def configuration_signature(box, config, topology, *, repo):
            'ansible/roles/vpn-egress-runtime/files/vpn-egress-relays',
            'ansible/roles/vpn-egress-runtime/templates/nftables.nft.j2','ansible/roles/vm-dns/tasks/main.yml',
            'ansible/roles/vm-dns/templates/dns-hook.sh.j2','ansible/roles/vm-dns/templates/dns-filter.nft.j2')
-    return digest({'profile':config['routing_profile'],'clients':vpn.clients(box,config,topology),
+    return digest({'profile':config['routing_profile'],
         'allocation':topology['vpn_egress'],'reference':reference,
         'private_record':protected_hash(private),
         'recipe':{name:hashlib.sha256((repo/name).read_bytes()).hexdigest() for name in files}})

@@ -128,71 +128,40 @@
           - (vpn_egress_identity.stdout | from_json).Self.Tags | sort == ['tag:vm', 'tag:vpn-egress']
           - (vpn_egress_identity.stdout | from_json).BackendState == 'Running'
 
-- name: Verify declared clients can use the VPN proxy
-  hosts: ops:air:backend:dmz:iot
+# A start of the service runs the relay check; this check waits for it and
+# leaves a working relay in use, so the probes below make one attempt each.
+# See doc/vpn-egress.md#relay-check.
+- name: Test the relay in use before the traffic probes
+  ansible.builtin.import_playbook: 69-vpn-egress-provider.yml
+  vars:
+    vpn_egress_provider_action: check
+
+# The router sends the DNS and public TCP of the controller through the
+# installed gateway; see doc/vpn-egress.md#router-redirection.
+- name: Verify the traffic of the controller of the box
+  hosts: vpn_egress
   gather_facts: false
-  pre_tasks:
-    - name: Skip VMs that are not clients
-      ansible.builtin.meta: end_host
-      when: node_domain_role | default('') == 'ops' or inventory_hostname not in (platform_vpn_egress_clients | default([]))
-    - name: Use local transport on the controller
-      ansible.builtin.set_fact:
-        ansible_connection: local
-      when: inventory_hostname == vpn_egress_controller_hostname
   tasks:
-    - name: Verify UDP and TCP DNS through the gateway before selecting it
+    - name: Resolve public names through the router of the box
       ansible.builtin.command:
         argv:
           - python3
           - -c
           - |
-            import secrets, socket, struct, sys
-            for transport in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
-                ident = secrets.randbelow(65536)
-                name = b''.join(bytes([len(label)]) + label.encode() for label in 'controlplane.tailscale.com'.split('.')) + b'\0'
-                query = struct.pack('!6H', ident, 0x100, 1, 0, 0, 0) + name + struct.pack('!2H', 1, 1)
-                with socket.socket(socket.AF_INET, transport) as sock:
-                    sock.settimeout(20)
-                    sock.connect((sys.argv[1], 53))
-                    if transport == socket.SOCK_DGRAM:
-                        sock.send(query); reply = sock.recv(4096)
-                    else:
-                        sock.sendall(struct.pack('!H', len(query)) + query)
-                        def read(size):
-                            data = b''
-                            while len(data) < size:
-                                chunk = sock.recv(size - len(data))
-                                if not chunk: raise RuntimeError('DNS TCP response ended early')
-                                data += chunk
-                            return data
-                        reply = read(struct.unpack('!H', read(2))[0])
-                header = struct.unpack('!6H', reply[:12])
-                assert header[0] == ident and header[1] & 0x8000 and header[1] & 15 == 0 and header[3] > 0, 'Gateway DNS query failed'
-            print('Gateway DNS: UDP and TCP passed')
-          - '{{ vpn_egress_dns_address }}'
+            import socket
+            for name in ('controlplane.tailscale.com', 'github.com', 'www.baidu.com'):
+                socket.getaddrinfo(name, 443, socket.AF_INET, socket.SOCK_STREAM)
+            print('Controller DNS through the router passed')
+      delegate_to: localhost
+      become: false
       changed_when: false
-      # After a restart, the first relay can be dead until failures trigger a test round.
-      register: vpn_egress_dns_probe
-      retries: 3
-      delay: 10
-      until: vpn_egress_dns_probe.rc == 0
 
-    - name: Verify public HTTPS through the explicit proxy
+    - name: Verify public HTTPS from the controller
       ansible.builtin.command:
-        argv: [curl, --fail, --silent, --show-error, --location, --connect-timeout, '10', --max-time, '60', --proxy, 'http://{{ platform_vpn_egress.ipv4_address }}:7890', --noproxy, '', --output, /dev/null, '{{ item }}']
+        argv: [curl, --fail, --silent, --show-error, --location, --noproxy, '*', --connect-timeout, '10', --max-time, '60', --output, /dev/null, '{{ item }}']
       # The rate-limit endpoint remains usable when a shared relay's anonymous
       # API quota is exhausted. This check verifies transport, not API allowance.
       loop: [https://github.com, https://api.github.com/rate_limit, https://raw.githubusercontent.com, https://www.google.com/generate_204, https://www.baidu.com, http://www.baidu.com]
+      delegate_to: localhost
+      become: false
       changed_when: false
-      register: vpn_egress_probe
-      retries: 3
-      delay: 10
-      until: vpn_egress_probe.rc == 0
-
-    - name: Verify the proxy refuses private destinations
-      ansible.builtin.command:
-        argv: [curl, --fail, --silent, --max-time, '5', --proxy, 'http://{{ platform_vpn_egress.ipv4_address }}:7890', --noproxy, '', 'https://{{ item }}']
-      loop: [127.0.0.1, 192.168.125.10, 100.100.100.100, 169.254.169.254, localhost]
-      changed_when: false
-      register: vpn_egress_denied
-      failed_when: vpn_egress_denied.rc == 0

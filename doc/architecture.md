@@ -310,17 +310,16 @@ Optional Platform-owned shared VPN egress for the VMs of the same box.
 Instance `vpn-wan-egress` owns its placement. When the box dom0 records an
 installed gateway, the router sends each public TCP connection that it
 permits from a VM zone or the controller link to the gateway, and forwards all
-VM DNS to it. Instance `vpn-egress.clients` owns the explicit proxy authority:
-the Platform compiler grants exact client source IPs on TCP 7890 and TCP/UDP
-53. The gateway occupies reserved DMZ address
+VM DNS to it. No VM has a proxy setting, and the gateway accepts only the
+router address. The gateway occupies reserved DMZ address
 `192.168.200.41`, with 1 GiB RAM, two vCPUs and an 8 GiB root disk. Its identity
 has exactly `tag:vm` and `tag:vpn-egress`. It has no controller credentials or
 authority. [VPN egress](vpn-egress.md) describes its design and operations.
 
-- Mihomo runs as an unprivileged account in this Xen VM. It receives explicit
-  proxy connections, DNS queries and redirected connections. Mihomo,
-  not the configuration of each client program, selects the VPN or the direct
-  path for each connection.
+- Mihomo runs as an unprivileged account in this Xen VM. It receives the DNS
+  queries and the redirected connections of the router. Mihomo, not the
+  configuration of each program, selects the VPN or the direct path for each
+  connection.
 - Redirection uses source policy routing on the router and an nftables
   `redirect` on the gateway, which gives the connection to Mihomo with its
   original destination. Mihomo needs no TUN device or process capability. The
@@ -347,10 +346,10 @@ authority. [VPN egress](vpn-egress.md) describes its design and operations.
   and the shared installation lock. It keeps the protected subscription source
   for reconstruction. Enrollment uses a fresh single-use key.
 
-The named attackers are an undeclared VM, a malicious proxy client, a
-compromised VPN process or provider, and a compromised public list maintainer:
+The named attackers are a compromised VM of the box, a compromised VPN
+process or provider, and a compromised public list maintainer:
 
-- Exact router flows and guest input rules exclude undeclared clients. Guest
+- The guest input rules accept only the router address. Guest
   output rules prevent the proxy account from opening private-network
   connections. Xen contains guest compromise; router rules limit its cross-zone
   access. The router forward rule for redirected traffic accepts only public

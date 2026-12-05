@@ -21,9 +21,7 @@ def run(argv, *, input=None):
 # The controller renders these runner files from Instance values
 # (vm_control_configuration.runner_files). The image owns all other runner files.
 RUNNER_FILES = {'etc/gitconfig': 0o644, 'etc/claude-code/managed-settings.json': 0o644,
-                'etc/klokast/dns-filter.nft': 0o644, 'etc/network/if-up.d/10-klokast-dns': 0o755,
-                'etc/klokast/vpn-egress.json': 0o644, 'etc/profile.d/vpn-egress.sh': 0o644}
-PROXY_FILES = {'etc/klokast/vpn-egress.json', 'etc/profile.d/vpn-egress.sh'}
+                'etc/klokast/dns-filter.nft': 0o644, 'etc/network/if-up.d/10-klokast-dns': 0o755}
 
 
 def validate_runner_files(value):
@@ -32,8 +30,7 @@ def validate_runner_files(value):
         raise RuntimeError('only the runner role requires its rendered runner files')
     if files is None:
         return
-    if (not isinstance(files, dict) or not set(RUNNER_FILES) - PROXY_FILES <= set(files) <= set(RUNNER_FILES) or
-            len(PROXY_FILES & set(files)) == 1 or
+    if (not isinstance(files, dict) or set(files) != set(RUNNER_FILES) or
             any(not isinstance(v, str) or not v or len(v) > 65536 or '\0' in v for v in files.values())):
         raise RuntimeError('the rendered runner files are incomplete or invalid')
 

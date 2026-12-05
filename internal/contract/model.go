@@ -39,8 +39,7 @@ type MemberDocument struct {
 }
 
 type VPNEgressDocument struct {
-	Clients         []string `json:"clients"`
-	SubscriptionRef string   `json:"subscription-ref,omitempty"`
+	SubscriptionRef string `json:"subscription-ref,omitempty"`
 }
 
 type RoutingProfileDocument struct {

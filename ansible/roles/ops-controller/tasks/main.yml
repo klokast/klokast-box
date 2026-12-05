@@ -61,9 +61,11 @@
 - name: Use the retained Alpine mirror choice
   ansible.builtin.import_tasks: ../../ops-data/tasks/mirrors.yml
 
-- name: Restore declared DNS and GitHub proxy access before controller downloads
+# The controller resolves and routes through the router of its box; see
+# doc/architecture.md#controller-network.
+- name: Keep controller DNS on the router of its box before controller downloads
   ansible.builtin.import_role:
-    name: vpn-egress-client
+    name: ops-network
 
 - name: Converge the declared controller package set
   ansible.builtin.import_tasks: packages.yml

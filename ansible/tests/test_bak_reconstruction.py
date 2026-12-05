@@ -159,8 +159,7 @@ class BAKUpdateDecisions(unittest.TestCase):
 
     def test_cli_accepts_an_explicit_image_for_rebuild(self):
         cli = shared.load('bak_update_cli', shared.ROOT/'ansible/bin/platform-update')
-        with patch.object(cli.platform_proxy, 'environment', return_value={}), \
-                patch.object(updates, 'execute', return_value={'state': 'complete'}) as execute, \
+        with patch.object(updates, 'execute', return_value={'state': 'complete'}) as execute, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(['update', '--box', 'boxa', '--role', 'bak',
                                       '--image', 'a'*24, '--rebuild']), 0)

@@ -601,21 +601,23 @@ func runGit(t *testing.T, root string, args ...string) {
 	}
 }
 
-func TestVPNEgressClients(t *testing.T) {
+func TestVPNEgressDeclaration(t *testing.T) {
+	// The router of the box sends the traffic of every VM to the gateway; a
+	// clients list no longer exists. See doc/vpn-egress.md#router-redirection.
 	for _, test := range []struct {
-		name, client, code string
-		capability         bool
+		name, code string
+		settings   map[string]any
+		capability bool
 	}{
-		{"same-box", "boxa-ops", "", true},
-		{"cross-box", "boxb-ops", "vpn.client", true},
-		{"dom0", "boxa-dom0", "vpn.client", true},
-		{"missing-capability", "boxa-ops", "vpn.configuration", false},
+		{"declared", "", map[string]any{}, true},
+		{"removed-clients-list", "schema.invalid", map[string]any{"clients": []string{"boxa-ops"}}, true},
+		{"missing-capability", "vpn.configuration", map[string]any{}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := prepareInstance(t, "single", func(root string) {
 				mutateInstanceJSON(t, root, func(value map[string]any) {
 					box := value["boxes"].(map[string]any)["boxa"].(map[string]any)
-					box["vpn-egress"] = map[string]any{"clients": []string{test.client}}
+					box["vpn-egress"] = test.settings
 					if test.capability {
 						box["connectivity"] = append(box["connectivity"].([]any), "vpn-wan-egress")
 					}
@@ -640,7 +642,7 @@ func TestVPNEgressSubscriptionReference(t *testing.T) {
 				mutateInstanceJSON(t, root, func(value map[string]any) {
 					box := value["boxes"].(map[string]any)["boxa"].(map[string]any)
 					box["connectivity"] = append(box["connectivity"].([]any), "vpn-wan-egress")
-					box["vpn-egress"] = map[string]any{"clients": []string{"boxa-ops"}, "subscription-ref": reference}
+					box["vpn-egress"] = map[string]any{"subscription-ref": reference}
 				})
 			})
 			report, err := Check(root, testEngine)

@@ -120,7 +120,8 @@ def report(box, status, variables, *, repo):
     """Return the health checks of the declared gateway of the box."""
     if not status['declared']:
         return {'checks': [check('Declaration', 'failed', 'Instance declares no VPN gateway on ' + box)]}
-    found = [check('Declaration', 'ok', 'clients: ' + (', '.join(status['clients']) or 'none')), profile_check(status)]
+    found = [check('Declaration', 'ok', 'the router sends the traffic of every VM of ' + box + ' to the gateway'),
+             profile_check(status)]
     try: found += service_checks(ansible_results(box + '-vpn-egress', variables, repo=repo), time.time())
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         return {'checks': found + [check('Gateway status', 'failed', str(error)[:300])]}

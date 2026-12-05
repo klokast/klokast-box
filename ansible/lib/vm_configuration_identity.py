@@ -40,15 +40,13 @@ RECIPES = {
         # The image recipe owns the static runner root files (vm_template_inputs.AIR_ROOT_FILES)
         # and the runner firewall. air-candidate renders these templates of other roles.
         'files': ('ansible/roles/vm-dns/templates/dns-filter.nft.j2',
-                  'ansible/roles/vm-dns/templates/dns-hook.sh.j2',
-                  'ansible/roles/vpn-egress-client/templates/gitconfig-proxy.j2',
-                  'ansible/roles/vpn-egress-client/templates/vpn-egress.sh.j2'),
+                  'ansible/roles/vm-dns/templates/dns-hook.sh.j2'),
     },
     'ops': {
         'playbooks': {'74-vm-infrastructure-configure.yml': 'ops'},
         'roles': ('alpine-mirror', 'ops-controller', 'ops-controller-verification', 'ops-data', 'ops-network',
                   'podman-vm-firewall', 'router-boot-assignment', 'tailscale-client', 'vm-base',
-                  'vm-boot-assignment', 'vm-dns', 'vpn-egress-client'),
+                  'vm-boot-assignment'),
         # The playbook and ops-controller import only these task files of other roles.
         'files': NETWORK + ('ansible/roles/ops-replacement/tasks/configure.yml',
                             'ansible/roles/ops-replacement/tasks/preflight.yml',

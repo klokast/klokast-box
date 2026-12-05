@@ -8,7 +8,6 @@ import tempfile
 
 import platform_resource_model as model
 import platform_source
-import platform_vpn_egress
 import routing_profile
 import vm_service_runtime as service
 
@@ -20,18 +19,14 @@ def configuration(box, *, repo, role='dmz'):
     if role not in ROLES: raise RuntimeError('image provisioning supports BAK, DMZ and IoT only')
     snapshot=platform_source.snapshot()
     topology=model.load_topology(repo_root=repo)
-    declared=model.registry_box_configs(snapshot['rendered']['projection']['registry'],topology)[box]
     profile=routing_profile.validate(snapshot['instance']['boxes'][box]['routing-profile'])
     zone=topology['zones'][role]
     public={'kind':'klokast.infrastructure-config.v1','box':box,'role':role,
             'bridge':zone['bridge'],'address':zone['vm_ipv4_address']+'/'+str(zone['router_ipv4_prefix']),
             'gateway':zone['router_ipv4_address'],'bootstrap_dns':profile['bootstrap-dns'],
             'agent_uid':1004,'agent_gid':1004}
-    client=any(v['role']==role for v in platform_vpn_egress.clients(box,declared,topology))
     runtime={'dmz_box':box,'shared_guest_role':role,'vm_dns_preserve_bootstrap':False,
-             'vm_dns_bootstrap_resolvers':profile['bootstrap-dns'],
-             'vm_dns_resolvers':[topology['vpn_egress']['ipv4_address']] if client else profile['bootstrap-dns'],
-             'vm_dns_vpn_client':client}
+             'vm_dns_bootstrap_resolvers':profile['bootstrap-dns'],'vm_dns_resolvers':profile['bootstrap-dns']}
     return public,runtime
 
 

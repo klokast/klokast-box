@@ -18,7 +18,6 @@ import time
 import uuid
 
 from codex_live import LiveRPC
-import platform_proxy
 
 HOME=Path('/home/agent/.codex')
 # The checkpoints keep this earlier directory name: workspaces/OPERATION/.
@@ -28,7 +27,8 @@ CLAUDE_BINARY='/usr/local/bin/claude'
 
 
 def codex_environment():
-    return dict(os.environ, **platform_proxy.environment())
+    # The router of the box selects the path of Codex traffic; ambient proxy settings are dropped.
+    return {k: v for k, v in os.environ.items() if k.lower() not in ('http_proxy', 'https_proxy', 'all_proxy', 'no_proxy')}
 
 
 def codex_binary():
@@ -303,9 +303,7 @@ def restore(value,operation):
     # Save the start intent first. An archived discussion cannot resume.
     with RPC() if value['discussions'] else contextlib.nullcontext(None) as rpc:
         for sid in value['discussions']:unarchive_if_needed(rpc,sid)
-    env=codex_environment();options=[]
-    for key in sorted(platform_proxy.KEYS):
-        if key in env:options+=['-e',key+'='+env[key]]
+    options=[]
     for number,session in enumerate(value['sessions']):
         stage='restore-'+operation[:12]+'-'+str(number)
         if tmux('has-session','-t','='+stage,check=False).returncode==0:

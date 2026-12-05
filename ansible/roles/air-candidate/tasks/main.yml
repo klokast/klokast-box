@@ -36,16 +36,12 @@
       - air_candidate_hostnames | reject('match', '^[a-z][a-z0-9-]{0,30}-ops$') | list | length == 0
     fail_msg: platform-source returned no controller or an unsupported controller hostname
 
-- name: Select the declared DNS and proxy client setting
-  ansible.builtin.set_fact:
-    vm_dns_vpn_client: '{{ inventory_hostname in (platform_vpn_egress_clients | default([])) }}'
-    vm_dns_installed_bootstrap: '{{ air_candidate_bootstrap_dns }}'
-    vpn_egress_environment: '{{ platform_vpn_egress_environment }}'
-
+# The router of the box answers runner DNS and sends its public TCP through
+# the gateway of the box; see doc/vpn-egress.md#router-redirection.
 - name: Select the declared DNS resolvers
   ansible.builtin.set_fact:
-    vm_dns_effective_resolvers: >-
-      {{ [platform_vpn_egress.ipv4_address] if vm_dns_vpn_client | bool else vm_dns_installed_bootstrap }}
+    vm_dns_installed_bootstrap: '{{ air_candidate_bootstrap_dns }}'
+    vm_dns_effective_resolvers: '{{ air_candidate_bootstrap_dns }}'
 
 - name: Require declared IPv4 DNS inputs
   ansible.builtin.assert:
@@ -72,10 +68,7 @@
                                        | map('regex_replace', '^', 'Bash(tailscale ssh smith@')
                                        | map('regex_replace', '$', ':*)') | list}} | to_nice_json),
           'etc/klokast/dns-filter.nft': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-filter.nft.j2'),
-          'etc/network/if-up.d/10-klokast-dns': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-hook.sh.j2')}
-         | combine({'etc/klokast/vpn-egress.json': vpn_egress_environment | to_json,
-                    'etc/profile.d/vpn-egress.sh': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vpn-egress-client/templates/vpn-egress.sh.j2')}
-                   if vm_dns_vpn_client | bool else {}) }}
+          'etc/network/if-up.d/10-klokast-dns': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-hook.sh.j2')} }}
 
 - name: Write the bounded runner files on the controller
   ansible.builtin.copy:
