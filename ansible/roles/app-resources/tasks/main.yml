@@ -44,24 +44,6 @@
     - /etc/klokast/app-resources/router-forward.nft
     - /etc/klokast/app-resources/vm-input.nft
 
-- name: Ensure app-resource reconcile helper directory exists
-  ansible.builtin.file:
-    path: /usr/local/libexec
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-
-- name: Install app-resource reconcile helper
-  ansible.builtin.copy:
-    src: reconcile-app-resources.py
-    dest: /usr/local/libexec/klokast-app-resources-reconcile
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-
 - name: Converge declared LAN print resources
   ansible.builtin.import_tasks: lan-print.yml
   become: true
@@ -69,23 +51,34 @@
     - node_domain_role == 'router'
     - not (platform_resources_apply_scope_apps | default([])) or 'print-server' in platform_resources_apply_scope_apps
 
+# Each apply and verification stages its own copy of the helper, so a
+# replaced guest root needs no installed helper.
 - name: Reconcile app-resource rules with a temporary desired ledger
   when: node_domain_role in ['router', 'backend', 'dmz', 'iot', 'usr', 'ops']
   block:
-    - name: Allocate a volatile desired ledger path
+    - name: Allocate a volatile app-resource work directory
       ansible.builtin.tempfile:
-        state: file
+        state: directory
         path: /run
         prefix: klokast-platform-resources-
-        suffix: .json
       become: true
-      register: app_resources_desired_file
+      register: app_resources_work
       changed_when: false
 
     - name: Stage desired platform-resource ledger for keyed materialization
       ansible.builtin.copy:
-        dest: "{{ app_resources_desired_file.path }}"
+        dest: "{{ app_resources_work.path }}/desired.json"
         content: "{{ platform_resources_desired_json }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      become: true
+      changed_when: false
+
+    - name: Stage the app-resource reconcile helper
+      ansible.builtin.copy:
+        src: reconcile-app-resources.py
+        dest: "{{ app_resources_work.path }}/reconcile.py"
         owner: root
         group: root
         mode: "0600"
@@ -98,10 +91,10 @@
           {{
             [
               '/usr/bin/python3',
-              '/usr/local/libexec/klokast-app-resources-reconcile',
+              app_resources_work.path ~ '/reconcile.py',
               'apply',
               '--desired',
-              app_resources_desired_file.path,
+              app_resources_work.path ~ '/desired.json',
               '--node-name',
               node_name,
               '--node-role',
@@ -128,13 +121,21 @@
       become: true
       changed_when: app_resources_reconcile.changed | default(false)
   always:
-    - name: Remove the volatile app-resource desired ledger
+    - name: Remove the staged ledger and helper
       ansible.builtin.file:
-        path: "{{ app_resources_desired_file.path }}"
+        path: "{{ app_resources_work.path }}/{{ item }}"
         state: absent
+      loop: [desired.json, reconcile.py]
       become: true
       changed_when: false
-      when: app_resources_desired_file.path is defined
+      when: app_resources_work.path is defined
+
+    - name: Remove the volatile app-resource work directory only when it is empty
+      ansible.builtin.command:
+        argv: [rmdir, "{{ app_resources_work.path }}"]
+      become: true
+      changed_when: false
+      when: app_resources_work.path is defined
 
 - name: Converge application DHCP reservations through the router include
   when: node_domain_role == 'router'

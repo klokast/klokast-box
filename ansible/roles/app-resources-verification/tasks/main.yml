@@ -1,43 +1,31 @@
 ---
-- name: Inspect the installed app-resource reconcile helper
-  ansible.builtin.stat:
-    path: /usr/local/libexec/klokast-app-resources-reconcile
-    follow: false
-    get_checksum: true
-    checksum_algorithm: sha256
-  become: true
-  changed_when: false
-  register: app_resources_verify_helper
-
-- name: Refuse app-resource verification with a missing or changed helper
-  ansible.builtin.assert:
-    that:
-      - app_resources_verify_helper.stat.isreg | default(false)
-      - not (app_resources_verify_helper.stat.islnk | default(false))
-      - app_resources_verify_helper.stat.uid | default(-1) == 0
-      - app_resources_verify_helper.stat.gid | default(-1) == 0
-      - app_resources_verify_helper.stat.mode | default('') == '0755'
-      - >-
-        (app_resources_verify_helper.stat.checksum | default('')) ==
-        (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/app-resources/files/reconcile-app-resources.py', rstrip=False) | hash('sha256'))
-    fail_msg: The installed app-resource helper differs from approved source. Apply Platform resources before verification.
-
+# Verification runs its own staged copy of the approved helper; see the
+# app-resources role.
 - name: Verify app-resource rules with a temporary desired ledger
   when: node_domain_role in ['router', 'backend', 'dmz', 'iot', 'usr', 'ops']
   block:
-    - name: Allocate a volatile desired ledger path for verification
+    - name: Allocate a volatile app-resource verification directory
       ansible.builtin.tempfile:
-        state: file
+        state: directory
         path: /run
         prefix: klokast-platform-resources-
-        suffix: .json
       become: true
-      register: app_resources_verify_desired_file
+      register: app_resources_verify_work
+      changed_when: false
+
+    - name: Stage the approved app-resource reconcile helper for verification
+      ansible.builtin.copy:
+        src: "{{ role_path }}/../app-resources/files/reconcile-app-resources.py"
+        dest: "{{ app_resources_verify_work.path }}/reconcile.py"
+        owner: root
+        group: root
+        mode: "0600"
+      become: true
       changed_when: false
 
     - name: Stage desired platform-resource ledger for verification
       ansible.builtin.copy:
-        dest: "{{ app_resources_verify_desired_file.path }}"
+        dest: "{{ app_resources_verify_work.path }}/desired.json"
         content: "{{ platform_resources_desired_json }}\n"
         owner: root
         group: root
@@ -51,10 +39,10 @@
           {{
             [
               '/usr/bin/python3',
-              '/usr/local/libexec/klokast-app-resources-reconcile',
+              app_resources_verify_work.path ~ '/reconcile.py',
               'verify',
               '--desired',
-              app_resources_verify_desired_file.path,
+              app_resources_verify_work.path ~ '/desired.json',
               '--node-name',
               node_name,
               '--node-role',
@@ -70,13 +58,21 @@
       become: true
       changed_when: false
   always:
-    - name: Remove the volatile app-resource verification ledger
+    - name: Remove the staged verification ledger and helper
       ansible.builtin.file:
-        path: "{{ app_resources_verify_desired_file.path }}"
+        path: "{{ app_resources_verify_work.path }}/{{ item }}"
         state: absent
+      loop: [desired.json, reconcile.py]
       become: true
       changed_when: false
-      when: app_resources_verify_desired_file.path is defined
+      when: app_resources_verify_work.path is defined
+
+    - name: Remove the volatile verification directory only when it is empty
+      ansible.builtin.command:
+        argv: [rmdir, "{{ app_resources_verify_work.path }}"]
+      become: true
+      changed_when: false
+      when: app_resources_verify_work.path is defined
 
 - name: Verify compiler-owned LAN print configuration
   when:

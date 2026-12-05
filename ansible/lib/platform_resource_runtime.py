@@ -448,10 +448,17 @@ for stage_parent in /home/neo/.cache /home/neo/.cache/klokast-platform-resources
     exit 64
   fi
 done
+# Root runs only its own copy of the helper in root_dir; nothing is installed.
+root_dir=
 cleanup_stage() {
   rm -f -- "$desired_path" "$helper_path" "$last_applied_path"
   if ! rmdir -- "$staging_dir" 2>/dev/null; then
     echo "Platform resource staging directory has unexpected content; review its exact files" >&2
+  fi
+  if [ -n "$root_dir" ]; then
+    doas -n rm -f -- "$root_dir/reconcile.py"
+    doas -n rmdir -- "$root_dir" ||
+      echo "Platform resource helper directory $root_dir has unexpected content; review its exact files" >&2
   fi
 }
 trap cleanup_stage 0
@@ -464,13 +471,14 @@ if [ ! -x /usr/sbin/nft ] || [ ! -f /etc/nftables.nft ]; then
   exit 42
 fi
 
-doas -n install -d -o root -g root -m 0755 /usr/local/libexec
-doas -n install -o root -g root -m 0755 "$helper_path" /usr/local/libexec/klokast-app-resources-reconcile
+root_dir="$(doas -n mktemp -d /run/klokast-platform-resources-XXXXXX)"
+doas -n install -o root -g root -m 0600 "$helper_path" "$root_dir/reconcile.py"
+helper="$root_dir/reconcile.py"
 doas -n install -d -o root -g root -m 0755 /etc/klokast/platform-resources
 
 if [ "$mode" = "apply" ]; then
   apply_output="$(
-    doas -n /usr/bin/python3 /usr/local/libexec/klokast-app-resources-reconcile \
+    doas -n /usr/bin/python3 "$helper" \
       apply \
       --desired "$desired_path" \
       --node-name "$node_name" \
@@ -488,14 +496,14 @@ if [ "$mode" = "apply" ]; then
   fi
   doas -n install -o root -g root -m 0644 "$desired_path" /etc/klokast/platform-resources/desired.json
   doas -n install -o root -g root -m 0644 "$last_applied_path" /etc/klokast/platform-resources/last-applied.json
-  doas -n /usr/bin/python3 /usr/local/libexec/klokast-app-resources-reconcile \
+  doas -n /usr/bin/python3 "$helper" \
     verify \
     --desired "$desired_path" \
     --node-name "$node_name" \
     --node-role "$node_role" \
     "$@"
 else
-  doas -n /usr/bin/python3 /usr/local/libexec/klokast-app-resources-reconcile \
+  doas -n /usr/bin/python3 "$helper" \
     verify \
     --desired "$desired_path" \
     --node-name "$node_name" \
