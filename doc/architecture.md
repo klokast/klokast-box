@@ -1319,9 +1319,12 @@ containers that install Alpine packages. Image builds use the mirror of the
 box where downloads occur. Container runtime downloads use their host box's
 choice. Alpine requests use direct HTTPS, outside the web proxy. Repository
 branches, upstream signing keys, APK signature verification, frozen input
-checksums, and image qualification remain binding. A transport failure can
-try the saved fallback once for that download; it cannot substitute different
-frozen bytes or change the saved choice.
+checksums, and image qualification remain binding. An image build reads the
+newest stable branch from the release record of the same mirror
+(`latest-stable/releases/ARCH/latest-releases.yaml`): the official Alpine
+sites are not reachable from every country, for example from China. A
+transport failure fails the build with its native error; no other mirror
+replaces the selected one for that download.
 No new daemon or scheduled benchmark is required.
 
 Country selects transport, not package versions or controller authority.

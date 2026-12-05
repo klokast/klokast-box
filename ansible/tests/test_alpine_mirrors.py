@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -162,27 +163,42 @@ class MirrorTests(unittest.TestCase):
         self.assertFalse(m.valid_repositories('https://mirror.example/alpine/v3.24/main', 'v3.24'))
         self.assertFalse(m.valid_repositories([], 'v3.24'))
 
-    def test_freeze_retries_once_before_publication_and_keeps_other_failures(self):
-        for error, expected in ((inputs.AlpineDownloadError('download'), 2), (inputs.UpdateError('bad signature'), 1)):
-            with tempfile.TemporaryDirectory() as temp:
-                output = Path(temp) / 'inputs'
-                calls = []
-                def freeze(path, *args, **kwargs):
-                    calls.append(kwargs['mirror'])
-                    if len(calls) == 1: raise error
-                    path.mkdir(); (path/'inputs.json').write_text('{}')
-                    return {'verified':True}
-                # The fallback serves this download only; the saved selection stays.
-                with patch.object(m, 'read', return_value=self.choice()), patch.object(inputs, 'freeze', side_effect=freeze), \
-                        patch.object(m, 'publish') as publish:
-                    if expected == 2:
-                        self.assertEqual(inputs.freeze_local(output, {}, 'v3.24', 'a'*40), {'verified':True})
-                        self.assertTrue((output/'inputs.json').is_file())
-                    else:
-                        with self.assertRaises(inputs.UpdateError): inputs.freeze_local(output, {}, 'v3.24', 'a'*40)
-                        self.assertFalse(output.exists())
-                    publish.assert_not_called()
-                self.assertEqual(len(calls), expected)
+    def test_freeze_uses_only_the_selected_mirror_and_keeps_the_native_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / 'inputs'
+            calls = []
+            def freeze(path, *args, **kwargs):
+                calls.append(kwargs['mirror'])
+                raise inputs.UpdateError('template input command /sbin/apk update failed: exit status 1: '
+                                         'ERROR: https://mirror.example/alpine/v3.24/main: temporary error (try again later)')
+            with patch.object(m, 'read', return_value=self.choice()), patch.object(inputs, 'freeze', side_effect=freeze), \
+                    patch.object(m, 'publish') as publish:
+                with self.assertRaisesRegex(inputs.UpdateError, 'temporary error'):
+                    inputs.freeze_local(output, {}, 'v3.24', 'a'*40)
+                publish.assert_not_called()
+            self.assertEqual(calls, [self.choice()['primary']])
+            self.assertFalse(output.exists())
+
+    def test_a_stopped_download_keeps_the_native_output_and_names_the_reason(self):
+        script = 'import sys,time; print("fetch https://mirror.example/alpine/v3.24/main", file=sys.stderr, flush=True); time.sleep(60)'
+        for timeout, reason in ((60, r'wrote \d+ B/s in the last \d+ s, below 1000000000 B/s, after \d+ s'),
+                                (1, r'reached its 1 s deadline')):
+            with self.subTest(reason=reason):
+                result = m.fetch_packages([sys.executable, '-c', script], None, timeout, dict(os.environ),
+                                          minimum_rate=10 ** 9, interval=1)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('fetch https://mirror.example/alpine/v3.24/main', result.stderr)
+                self.assertRegex(result.stderr, 'the download was stopped: apk ' + reason)
+
+    def test_a_failed_apk_command_names_its_native_error(self):
+        failed = subprocess.CompletedProcess(['/sbin/apk'], 1, '', 'WARNING: fetching index\nERROR: unable to select packages:\x1b[31m\n')
+        with patch.object(inputs.subprocess, 'run', return_value=failed):
+            with self.assertRaisesRegex(inputs.UpdateError, r'/sbin/apk verify failed: exit status 1: '
+                                        r'WARNING: fetching index \| ERROR: unable to select packages:\?\[31m'):
+                inputs.invoke(['/sbin/apk', 'verify'])
+        with patch.object(inputs.subprocess, 'run', return_value=failed), patch.object(inputs.alpine_mirrors, 'fetch_packages', return_value=failed):
+            with self.assertRaisesRegex(inputs.UpdateError, r'command /sbin/apk fetch failed: exit status 1'):
+                inputs.invoke(['/sbin/apk', '--root', '/r', 'fetch', '--recursive', 'podman', 'zstd'])
 
     def test_frozen_repository_origin_keeps_the_recorded_mirror(self):
         import re, yaml

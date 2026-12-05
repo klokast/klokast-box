@@ -1,5 +1,4 @@
 """Controller-owned build and retirement of the fixed disposable appliances."""
-import datetime
 import fcntl
 import json
 import os
@@ -16,7 +15,7 @@ import platform_resource_runtime
 import router_tailscale
 import vm_template_inputs
 import vm_local_images
-from platform_update_metadata import fetch_json,newest_stable_branch
+from platform_update_metadata import mirror_stable_branch
 
 REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
@@ -132,8 +131,7 @@ def build(kind,box,config,spec,tag,files):
     directory,operation,evidence=operation_context(kind)
     profile_name=kind+'-alpine-v1'
     profile=json.loads((REPO/'ansible/update-profiles'/(profile_name+'.json')).read_text())
-    metadata,_=fetch_json(profile['release_metadata'])
-    branch=newest_stable_branch(metadata,datetime.datetime.now(datetime.timezone.utc),0)
+    branch,_=mirror_stable_branch(profile['architecture'])
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(prefix=kind+'-',dir='/var/cache/klokast/updates') as temporary:

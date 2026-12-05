@@ -12,7 +12,7 @@ import router_tailscale
 import platform_source
 import vm_local_images
 import vm_template_inputs as inputs
-from platform_update_metadata import fetch_json, newest_stable_branch
+from platform_update_metadata import mirror_stable_branch
 from platform_update_runtime import CACHE, REPO, STATE, command, load, now, write
 from platform_updates import UpdateError, timestamp
 
@@ -31,7 +31,6 @@ def profile(repo=REPO):
             'architecture': 'x86_64', 'packages': sorted(set(world) | tools), 'dom0_world': world,
             'dom0_linux_args': policy['dom0_linux_args'],
             'repositories': ['main', 'community'], 'repository_origin': inputs.ORIGIN,
-            'release_metadata': 'https://alpinelinux.org/releases.json',
             'recipe': {name: inputs.sha256(repo / 'ansible' / name) for name in (
                 'roles/dom0-image-builder/files/dom0-build-guest',
                 'roles/dom0-image-builder/files/dom0-build-host', 'lib/vm_template_inputs.py',
@@ -98,9 +97,8 @@ def prepare(box, inputs_only=False, test_app=None):
         inventory = vm_local_images.inventory(REPO, result / 'inventory', box,
                                               json.loads(command(['tailscale', 'status', '--json'])))
         selected = profile()
-        releases, metadata_sha256 = fetch_json(selected['release_metadata'])
+        branch, metadata_sha256 = mirror_stable_branch(selected['architecture'])
         observed = now()
-        branch = newest_stable_branch(releases, observed, 0)
         write(result / 'selection.json', {'box': box, 'operation_id': operation, 'branch': branch,
               'observed_at': timestamp(observed), 'metadata_sha256': metadata_sha256, 'engine_commit': revision})
         frozen = inputs.freeze_local(work / 'inputs', selected, branch, revision,

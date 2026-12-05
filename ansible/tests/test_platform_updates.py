@@ -229,6 +229,27 @@ class MetadataErrorTests(unittest.TestCase):
                 m.read_json('https://example.invalid/releases.json')
 
 
+class MirrorBranchTests(unittest.TestCase):
+    """The stable branch comes from the selected mirror of the box, not from an official site."""
+    def read(self, body):
+        response = type('Response', (), {'__enter__': lambda self: self, '__exit__': lambda self, *a: None,
+                                          'read': lambda self, limit: body})()
+        opener = type('Opener', (), {'open': lambda self, url, timeout: response})()
+        with patch.object(m.alpine_mirrors, 'read', return_value={'primary': 'https://mirrors.ustc.edu.cn/alpine'}), \
+                patch.object(m.urllib.request, 'build_opener', return_value=opener):
+            return m.mirror_stable_branch()
+
+    def test_the_branch_comes_from_the_release_record_of_the_mirror(self):
+        body = b'---\n-\n  branch: v3.25\n  version: 3.25.0\n-\n  branch: v3.25\n  version: 3.25.0\n'
+        branch, checksum = self.read(body)
+        self.assertEqual(branch, 'v3.25'); self.assertEqual(len(checksum), 64)
+        for body, message in ((b'-\n  branch: v3.25\n-\n  branch: v3.24\n', 'one stable branch: v3.24, v3.25'),
+                              (b'-\n  branch: edge\n', 'one stable branch: edge'),
+                              (b'{a: [', 'not valid YAML')):
+            with self.subTest(message=message), self.assertRaisesRegex(u.UpdateError, message):
+                self.read(body)
+
+
 class SafetyRulesTests(unittest.TestCase):
     def test_one_branch_at_a_time(self):
         self.assertEqual(u.next_branch("v3.21", ["v3.23", "v3.24"]), "v3.21")
@@ -494,8 +515,7 @@ class ControllerTests(unittest.TestCase):
                     return '{}'
                 with patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \
                         patch.object(cli.platform_source, 'require_local_image'), patch.object(cli, 'image_preflight'), patch.object(cli, 'command', side_effect=command), \
-                        patch.object(cli, 'fetch_json', return_value=({}, 'd' * 64)), \
-                        patch.object(cli, 'newest_stable_branch', return_value='v3.23') as select, \
+                        patch.object(cli, 'mirror_stable_branch', return_value=('v3.23', 'd' * 64)) as select, \
                         patch.object(cli, 'cleanup_template', return_value={'status': 'deferred' if mode == 'cleanup-failed' else 'complete',
                                      'complete': mode != 'cleanup-failed', 'retired_candidates': [], 'kept_candidates': [], 'references': [], 'unknown_unchanged': []}) as cleanup, \
                         patch.object(cli, 'clean_template_cache') as cache_cleanup, \
@@ -513,7 +533,7 @@ class ControllerTests(unittest.TestCase):
                         self.assertTrue(result['base_tests']['retained_data_stage'])
                         self.assertTrue(result['base_tests']['retained_identity'])
                         self.assertTrue(result['openrc_tests']['default_rootless_podman'])
-                        self.assertEqual(select.call_args.args[-1], 0)
+                        select.assert_called_once_with('x86_64')
                         self.assertEqual(result['branch'], 'v3.23')
                         self.assertEqual(bootstrap.call_args.kwargs['tools'], cli.vm_template_inputs.BUILDER)
                         if mode == 'diagnostic':

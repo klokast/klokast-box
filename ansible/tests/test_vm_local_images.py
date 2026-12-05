@@ -155,7 +155,7 @@ class PreparationBoundaryTests(unittest.TestCase):
     def test_authority_failure_before_download_or_inventory(self):
         cli = load_cli('platform_update_images')
         with patch.object(cli.platform_source, 'require_local_image', side_effect=RuntimeError('wrong box')), \
-                patch.object(cli, 'fetch_json') as download, patch.object(cli, 'command') as command:
+                patch.object(cli, 'mirror_stable_branch') as download, patch.object(cli, 'command') as command:
             with self.assertRaisesRegex(RuntimeError, 'wrong box'): cli.prepare('boxb')
             download.assert_not_called(); command.assert_not_called()
 
@@ -167,7 +167,7 @@ class PreparationBoundaryTests(unittest.TestCase):
                     patch.object(cli.platform_source, 'require_local_image'), \
                     patch.object(cli, 'command', return_value='a' * 40), \
                     patch.object(cli, 'image_preflight', side_effect=UpdateError('dom0 unavailable')) as preflight, \
-                    patch.object(cli, 'fetch_json') as download:
+                    patch.object(cli, 'mirror_stable_branch') as download:
                 with self.assertRaisesRegex(UpdateError, 'dom0 unavailable'): cli.prepare('boxa')
                 download.assert_not_called()
                 preflight.reset_mock()

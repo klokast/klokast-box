@@ -12,6 +12,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 import alpine_mirrors
+import yaml
 
 from platform_updates import UpdateError, branch_number, parse_apk_database, timestamp, unique_object
 
@@ -196,6 +197,32 @@ def read_json(url):
     except (OSError, ValueError) as error:
         raise UpdateError("official metadata could not be read from " + url + ": " +
                           type(error).__name__ + ": " + str(error)) from error
+
+
+def mirror_stable_branch(architecture="x86_64"):
+    """Return the newest stable branch on the selected Alpine mirror of this box, and its record checksum.
+
+    The official Alpine sites are not reachable from every country. The branch
+    comes from the mirror that also serves the packages of the build.
+    """
+    url = alpine_mirrors.read()["primary"] + "/latest-stable/releases/" + architecture + "/latest-releases.yaml"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), SameOriginRedirect())
+    try:
+        with opener.open(url, timeout=30) as response:
+            content = response.read(65537)
+        if len(content) > 65536:
+            raise UpdateError("the release record exceeds its size limit")
+        rows = yaml.safe_load(content)
+    except (OSError, ValueError) as error:
+        raise UpdateError("Alpine release record could not be read from " + url + ": " +
+                          type(error).__name__ + ": " + str(error)) from error
+    except yaml.YAMLError as error:
+        raise UpdateError("Alpine release record from " + url + " is not valid YAML: " + str(error)) from error
+    branches = {row.get("branch") for row in rows if isinstance(row, dict)} if isinstance(rows, list) else set()
+    if len(branches) != 1 or not isinstance(next(iter(branches)), str) or not re.fullmatch(r"v[0-9]+\.[0-9]+", next(iter(branches))):
+        raise UpdateError("Alpine release record from " + url + " does not name one stable branch: " +
+                          ", ".join(sorted(str(v) for v in branches)))
+    return next(iter(branches)), hashlib.sha256(content).hexdigest()
 
 
 def collect_branch(branch, cache_root, profile, now):

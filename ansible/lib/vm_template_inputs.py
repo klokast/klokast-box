@@ -5,6 +5,7 @@ or authorize a Xen operation. All paths are controller-local staging paths.
 """
 
 import alpine_mirrors
+import command_failure
 import hashlib
 import json
 import io
@@ -52,13 +53,11 @@ def sha256(path):
     return value.hexdigest()
 
 
-class AlpineDownloadError(UpdateError):
-    pass
+APK_APPLETS = frozenset({'add', 'del', 'fetch', 'index', 'info', 'mkpkg', 'update', 'verify', 'version'})
 
 
 def invoke(argv, *, cwd=None, timeout=900):
     downloading = str(argv[0]) == '/sbin/apk' and any(v in argv for v in ('update', 'fetch')) and '--no-network' not in argv
-    failure = AlpineDownloadError if downloading else UpdateError
     try:
         environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
         if downloading and 'fetch' in argv:
@@ -67,11 +66,20 @@ def invoke(argv, *, cwd=None, timeout=900):
             result = subprocess.run([str(v) for v in argv], cwd=cwd, timeout=timeout,
                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise failure("template input command is unavailable or timed out") from error
+        raise UpdateError("template input command " + command_name(argv) + " failed: " +
+                          command_failure.detail(error)) from error
     if result.returncode:
-        # Package metadata is untrusted text. Do not emit it as a log instruction.
-        raise failure("template input command failed: " + str(argv[0]) + " (exit " + str(result.returncode) + ")")
+        # The native text names the cause. detail() replaces control characters,
+        # so untrusted package text cannot change the terminal of the reader.
+        raise UpdateError("template input command " + command_name(argv) + " failed: " +
+                          command_failure.detail(result))
     return result.stdout
+
+
+def command_name(argv):
+    """Name the program and, for APK, its applet; package lists can be long."""
+    applet = next((str(v) for v in argv[1:] if str(v) in APK_APPLETS), None) if str(argv[0]) == '/sbin/apk' else None
+    return str(argv[0]) + (' ' + applet if applet else '')
 
 
 def package_info(path):
@@ -455,28 +463,22 @@ def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
 
 
 def freeze_local(directory, profile, branch, engine_commit, **options):
-    """Resolve on the cached primary, retrying the saved fallback only once.
+    """Resolve on the selected mirror of this box.
 
     Nothing is published until the complete signed input set is frozen. A
-    resumed build consumes those local bytes without further downloads.
-    One transient failure does not change the saved selection.
+    resumed build consumes those local bytes without further downloads. A
+    failed download fails the build with its native error; no other mirror
+    hides it.
     """
     directory = Path(directory)
     if directory.exists() or directory.is_symlink():
         raise UpdateError('refusing to overwrite frozen template inputs')
-    selected = alpine_mirrors.read()
-    for index, mirror in enumerate((selected['primary'], selected['fallback'])):
-        with tempfile.TemporaryDirectory(prefix='alpine-inputs-', dir=directory.parent) as temporary:
-            attempt = Path(temporary) / 'inputs'
-            try:
-                value = freeze(attempt, profile, branch, engine_commit, mirror=mirror, **options)
-            except AlpineDownloadError:
-                if index: raise
-                import sys
-                print('platform-update: Alpine download failed; retry the saved fallback once', file=sys.stderr)
-                continue
-            attempt.rename(directory)
-        return value
+    mirror = alpine_mirrors.read()['primary']
+    with tempfile.TemporaryDirectory(prefix='alpine-inputs-', dir=directory.parent) as temporary:
+        attempt = Path(temporary) / 'inputs'
+        value = freeze(attempt, profile, branch, engine_commit, mirror=mirror, **options)
+        attempt.rename(directory)
+    return value
 
 
 def personalization_fixture(repo, output, *, containers=True):

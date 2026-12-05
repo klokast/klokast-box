@@ -31,8 +31,11 @@ def direct_environment():
             if key.lower() not in ('http_proxy', 'https_proxy', 'all_proxy', 'ftp_proxy', 'no_proxy')}
 
 
-def fetch_packages(argv, cwd, timeout, environment):
-    """Bound one native fetch, including a continuously slow connection."""
+def fetch_packages(argv, cwd, timeout, environment, *, minimum_rate=32768, interval=30):
+    """Bound one native fetch, including a continuously slow connection.
+
+    A stopped fetch returns the native output of APK and the reason for the stop.
+    """
     started = checked = time.monotonic()
     written = 0
     with subprocess.Popen([str(v) for v in argv], cwd=cwd, env=environment,
@@ -41,24 +44,30 @@ def fetch_packages(argv, cwd, timeout, environment):
         try:
             while True:
                 try:
-                    stdout, stderr = process.communicate(timeout=10)
+                    stdout, stderr = process.communicate(timeout=min(10, interval))
                     return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
                 except subprocess.TimeoutExpired:
                     now = time.monotonic()
                     if now - started >= timeout:
-                        raise subprocess.TimeoutExpired(argv, timeout)
-                    if now - checked < 30: continue
+                        reason = 'reached its %d s deadline' % timeout
+                        break
+                    if now - checked < interval: continue
                     # Native APK writes verified downloads. This counts output
                     # bytes without a second network request or packet capture.
                     counters = dict(line.split(':', 1) for line in Path(f'/proc/{process.pid}/io').read_text().splitlines())
                     current = int(counters['wchar'])
-                    if (current - written) / (now - checked) < 32768:
-                        raise subprocess.TimeoutExpired(argv, now - started)
+                    rate = (current - written) / (now - checked)
+                    if rate < minimum_rate:
+                        reason = ('wrote %d B/s in the last %d s, below %d B/s, after %d s' %
+                                  (rate, now - checked, minimum_rate, now - started))
+                        break
                     written, checked = current, now
         finally:
             if process.poll() is None:
                 process.kill()
-                process.communicate()
+        stdout, stderr = process.communicate()
+        return subprocess.CompletedProcess(argv, process.returncode, stdout,
+                                           (stderr or '') + '\nthe download was stopped: apk ' + reason + '\n')
 
 
 def mirror_url(value):

@@ -11,7 +11,7 @@ import socket
 import sys
 import tempfile
 from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
-from platform_update_metadata import fetch_json, newest_stable_branch
+from platform_update_metadata import mirror_stable_branch
 import vm_template_inputs
 import vm_app_compatibility
 import platform_source
@@ -314,9 +314,8 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         print('platform-update: check local image prerequisites on ' + box + '; operation ' + operation, file=sys.stderr)
         image_preflight(box, operation, result)
         work.mkdir(mode=0o700)
-        releases, metadata_sha256 = fetch_json(profile['release_metadata'])
+        branch, metadata_sha256 = mirror_stable_branch(profile['architecture'])
         observed = now()
-        branch = newest_stable_branch(releases, observed, 0)
         print("platform-update: freeze template inputs for " + branch + "; operation " + operation, file=sys.stderr)
         write(result / 'selection.json', {'branch': branch, 'branch_delay_days': 0,
               'observed_at': timestamp(observed), 'metadata_sha256': metadata_sha256,
