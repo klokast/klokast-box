@@ -2,7 +2,8 @@
 
 Nextcloud v2 uses a target-local application runner for convergence.
 
-The source and tests are under `apps/nextcloud-v2/cmd/klokast-node/`. The
+The source is [`node/klokast-node`](../node/klokast-node) and its tests are
+[`test_klokast_node.py`](../../../ansible/tests/test_klokast_node.py). The
 application-owned installer is
 [`82-klokast-node.yml`](../ansible/playbooks/82-klokast-node.yml).
 The installed command is `/usr/local/sbin/klokast-node` and accepts

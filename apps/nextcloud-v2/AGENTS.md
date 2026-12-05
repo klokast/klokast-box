@@ -10,9 +10,12 @@ Nextcloud. Do not modify `apps/nextcloud` when working on v2.
 - Runtime work is target-local: `klokast-node` validates desired JSON, renders
   Podman kube YAML, calls handlers from
   `/usr/lib/klokast/apps/nextcloud-v2/`, and writes status JSON.
-- Runner source and tests are in `cmd/klokast-node/` under this application.
-  Its installer is `ansible/playbooks/82-klokast-node.yml` under this application.
-  Keep both here; foundation automation must not invoke this runtime.
+- The runner source is `node/klokast-node` under this application. It is
+  Python and needs only the `python3` package of the Podman VM image. Its
+  tests are in `ansible/tests/test_klokast_node.py`. Its installer is
+  `ansible/playbooks/82-klokast-node.yml` under this application. Keep the
+  source and the installer here; foundation automation must not invoke this
+  runtime.
 - Active/passive placement uses `<box>-bak` for backend containers and
   `<box>-dmz` for private ingress/proxy services.
 - Backend and ingress state live in named Podman volumes.

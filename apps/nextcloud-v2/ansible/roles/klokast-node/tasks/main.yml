@@ -1,33 +1,24 @@
 ---
-- name: Prepare Nextcloud v2 controller build and image directories
+- name: Prepare the Nextcloud v2 controller image directory
   ansible.builtin.file:
-    path: "{{ item.path }}"
+    path: /var/cache/klokast/nextcloud-v2/oci
     state: directory
     owner: smith
     group: smith
-    mode: "{{ item.mode }}"
+    mode: '0700'
   become: true
   become_method: community.general.doas
   delegate_to: localhost
   run_once: true
-  loop:
-    - {path: "{{ klokast_node_build_dir }}", mode: '0750'}
-    - {path: /var/cache/klokast/nextcloud-v2/oci, mode: '0700'}
 
-- name: Build klokast-node on the controller
-  ansible.builtin.command:
-    argv:
-      - go
-      - build
-      - -o
-      - "{{ klokast_node_binary }}"
-      - ./apps/nextcloud-v2/cmd/klokast-node
-  args:
-    chdir: "{{ klokast_node_repo_root }}"
-  become: false
+- name: Remove the build directory of the retired compiled runner
+  ansible.builtin.file:
+    path: /var/cache/klokast/node-build
+    state: absent
+  become: true
+  become_method: community.general.doas
   delegate_to: localhost
   run_once: true
-  changed_when: true
 
 - name: Ensure klokast-node target directories exist
   ansible.builtin.file:
@@ -46,9 +37,9 @@
     - /var/lib/klokast/rendered
     - /etc/periodic/15min
 
-- name: Install klokast-node binary
+- name: Install the klokast-node runner
   ansible.builtin.copy:
-    src: "{{ klokast_node_binary }}"
+    src: "{{ klokast_node_source }}"
     dest: /usr/local/sbin/klokast-node
     owner: root
     group: root

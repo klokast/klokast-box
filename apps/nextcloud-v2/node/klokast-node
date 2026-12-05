@@ -1,0 +1,466 @@
+#!/usr/bin/python3
+"""Apply, verify or remove nextcloud-v2 on this Podman VM; see ../docs/architecture.md.
+
+The controller writes the desired bundle to
+/var/lib/klokast/desired/nextcloud-v2.json. This runner checks the bundle,
+renders the Podman kube YAML, runs one application handler from
+/usr/lib/klokast/apps/nextcloud-v2 and writes the status JSON. Exit status 1
+names the failure.
+"""
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+APP = 'nextcloud-v2'
+COMMANDS = ('apply', 'verify', 'remove')
+ROOT = Path('/')
+DEFAULT_TIMEOUT = 600
+SECRET_WORDS = ('password', 'token', 'secret', 'private_key', 'auth_key')
+MEANINGS = {0: 'ok', 10: 'validation-error', 20: 'drift', 30: 'transient-error', 40: 'permanent-error'}
+FIELDS = {'schema_version': int, 'app': str, 'operation': str, 'runtime_state': str, 'target_box': str,
+          'target_role': str, 'site_role': str, 'placement': dict, 'resource_grant_sha256': str,
+          'wipe_data': bool, 'images': dict, 'runtime': dict, 'timeout_seconds': int}
+TYPE_NAMES = {int: 'an integer', str: 'a string', bool: 'a boolean', dict: 'an object'}
+STATUS_FIELDS = ('schema_version', 'app', 'command', 'operation', 'ok', 'state', 'started_at', 'finished_at',
+                 'desired_sha256', 'pod_spec_sha256', 'handler', 'redactions')
+HANDLER_FIELDS = ('path', 'exit_code', 'meaning', 'stdout', 'stderr')
+VOLUMES = {'postgres': 'klokast-nextcloud-v2-postgres', 'redis': 'klokast-nextcloud-v2-redis',
+           'html': 'klokast-nextcloud-v2-html', 'config': 'klokast-nextcloud-v2-config',
+           'custom_apps': 'klokast-nextcloud-v2-custom-apps', 'data': 'klokast-nextcloud-v2-data',
+           'backups': 'klokast-nextcloud-v2-backups', 'tailscale_state': 'klokast-nextcloud-v2-ingress-ts-state'}
+
+BACKEND = '''apiVersion: v1
+kind: Pod
+metadata:
+  name: %s
+  labels:
+    app: nextcloud-v2
+    site-role: %s
+spec:
+  containers:
+    - name: postgres
+      image: %s
+      volumeMounts:
+        - name: postgres-data
+          mountPath: /var/lib/postgresql/data
+    - name: redis
+      image: %s
+      volumeMounts:
+        - name: redis-data
+          mountPath: /data
+    - name: app
+      image: %s
+      volumeMounts:
+        - name: app-html
+          mountPath: /var/www/html
+        - name: app-config
+          mountPath: /var/www/html/config
+        - name: app-custom-apps
+          mountPath: /var/www/html/custom_apps
+        - name: app-data
+          mountPath: /var/www/html/data
+    - name: web
+      image: %s
+      ports:
+        - containerPort: 8080
+          hostIP: %s
+          hostPort: %d
+      volumeMounts:
+        - name: app-html
+          mountPath: /var/www/html
+          readOnly: true
+  volumes:
+    - name: postgres-data
+      persistentVolumeClaim:
+        claimName: %s
+    - name: redis-data
+      persistentVolumeClaim:
+        claimName: %s
+    - name: app-html
+      persistentVolumeClaim:
+        claimName: %s
+    - name: app-config
+      persistentVolumeClaim:
+        claimName: %s
+    - name: app-custom-apps
+      persistentVolumeClaim:
+        claimName: %s
+    - name: app-data
+      persistentVolumeClaim:
+        claimName: %s
+    - name: app-backups
+      persistentVolumeClaim:
+        claimName: %s
+'''
+
+DMZ = '''apiVersion: v1
+kind: Pod
+metadata:
+  name: %s
+  labels:
+    app: nextcloud-v2
+    site-role: %s
+spec:
+  containers:
+    - name: proxy
+      image: %s
+      ports:
+        - containerPort: 8443
+          hostPort: %d
+    - name: tailscale
+      image: %s
+      env:
+        - name: NEXTCLOUD_TAILSCALE_HOSTNAME
+          value: %s
+        - name: NEXTCLOUD_TAILSCALE_TAG
+          value: %s
+        - name: NEXTCLOUD_SITE_ROLE
+          value: %s
+      command:
+        - /bin/sh
+        - -c
+        - |
+          set -eu
+          if [ "${NEXTCLOUD_SITE_ROLE:-active}" != "active" ]; then
+              while :; do sleep 3600; done
+          fi
+          socket_dir=/tmp/tailscale
+          socket="$socket_dir/tailscaled.sock"
+          state_dir=/var/lib/tailscale
+          authkey_file=/run/secrets/tailscale-authkey
+          mkdir -p "$socket_dir" "$state_dir"
+          /usr/sbin/tailscaled --statedir="$state_dir" --socket="$socket" --tun=userspace-networking --port=0 &
+          ts_pid="$!"
+          trap 'kill "$ts_pid" >/dev/null 2>&1 || true; wait "$ts_pid" 2>/dev/null || true' INT TERM
+          for _ in $(seq 1 30); do
+              [ -S "$socket" ] && break
+              sleep 1
+          done
+          [ -S "$socket" ] || exit 1
+          if ! tailscale --socket "$socket" status --json 2>/dev/null | jq -e --arg hostname "$NEXTCLOUD_TAILSCALE_HOSTNAME" --arg tag "$NEXTCLOUD_TAILSCALE_TAG" '.BackendState == "Running" and .Self.HostName == $hostname and (.Self.Online == true) and ((.Self.Tags // []) | index($tag))' >/dev/null; then
+              [ -s "$authkey_file" ] || exit 1
+              authkey="$(sed -n '1p' "$authkey_file")"
+              tailscale --socket "$socket" up --auth-key="$authkey" --hostname="$NEXTCLOUD_TAILSCALE_HOSTNAME" --advertise-tags="$NEXTCLOUD_TAILSCALE_TAG" --accept-dns=false --force-reauth --timeout=30s
+          fi
+          for _ in $(seq 1 60); do
+              nc -z 127.0.0.1 8443 >/dev/null 2>&1 && break
+              sleep 1
+          done
+          nc -z 127.0.0.1 8443 >/dev/null 2>&1 || exit 1
+          tailscale --socket "$socket" set --hostname="$NEXTCLOUD_TAILSCALE_HOSTNAME" --accept-dns=false
+          tailscale --socket "$socket" serve reset >/dev/null 2>&1 || true
+          tailscale --socket "$socket" serve --bg --yes --https=443 http://127.0.0.1:8443 >/dev/null
+          wait "$ts_pid"
+      volumeMounts:
+        - name: tailscale-state
+          mountPath: /var/lib/tailscale
+        - name: tailscale-authkey
+          mountPath: /run/secrets/tailscale-authkey
+          readOnly: true
+  volumes:
+    - name: tailscale-state
+      persistentVolumeClaim:
+        claimName: %s
+    - name: tailscale-authkey
+      hostPath:
+        path: %s
+        type: File
+'''
+
+
+class NodeError(RuntimeError):
+    pass
+
+
+def paths():
+    state = ROOT / 'var/lib/klokast'
+    return {'desired': state / 'desired' / (APP + '.json'), 'status': state / 'status' / (APP + '.json'),
+            'pod': state / 'rendered' / APP / 'pod.yml', 'handlers': ROOT / 'usr/lib/klokast/apps' / APP,
+            'lock': ROOT / 'run/lock' / ('klokast-node-' + APP + '.lock')}
+
+
+def stamp():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def lock(path):
+    """Take the exclusive run lock; the caller closes the returned descriptor."""
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(descriptor)
+        raise NodeError('another klokast-node run is active') from None
+    return descriptor
+
+
+def reject_constant(name):
+    raise ValueError('JSON constant ' + name + ' is not permitted')
+
+
+def parse(raw):
+    """Read the desired bundle; a missing or null field has the empty value of its type."""
+    try:
+        value = json.loads(raw, parse_constant=reject_constant)
+    except ValueError as error:
+        raise NodeError('desired bundle is not valid JSON: ' + str(error)) from error
+    if not isinstance(value, dict):
+        raise NodeError('desired bundle is not a JSON object')
+    bundle = {}
+    for name, kind in FIELDS.items():
+        item = value.get(name)
+        if item is None:
+            item = kind()
+        elif not isinstance(item, kind) or (kind is int and isinstance(item, bool)):
+            raise NodeError('desired ' + name + ' must be ' + TYPE_NAMES[kind])
+        bundle[name] = item
+    for key, item in bundle['placement'].items():
+        if item is not None and not isinstance(item, str):
+            raise NodeError('desired placement ' + key + ' must be a string')
+    if bundle['schema_version'] != 1:
+        raise NodeError('desired schema_version must be 1')
+    if bundle['app'] != APP:
+        raise NodeError('desired app must be ' + APP)
+    if not bundle['operation']:
+        raise NodeError('operation is required')
+    if (bundle['runtime_state'] or 'running') not in ('running', 'stopped'):
+        raise NodeError('runtime_state must be running or stopped')
+    if bundle['target_role'] not in ('backend', 'dmz'):
+        raise NodeError('target_role must be backend or dmz')
+    if bundle['site_role'] not in ('active', 'passive', 'removed'):
+        raise NodeError('site_role must be active, passive, or removed')
+    if bundle['operation'] != 'remove':
+        if not bundle['placement'].get('active_master') or not bundle['placement'].get('passive_backup'):
+            raise NodeError('placement active_master and passive_backup are required')
+        if not bundle['resource_grant_sha256']:
+            raise NodeError('resource_grant_sha256 is required')
+    return bundle
+
+
+def redactions(raw):
+    """Name the secret-looking keys of the desired bundle; arrays add no index."""
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return []  # parse() reports the invalid JSON.
+    found = set()
+
+    def visit(node, path):
+        if isinstance(node, dict):
+            for key, child in node.items():
+                child_path = path + '.' + key if path else key
+                if any(word in key.lower() for word in SECRET_WORDS):
+                    found.add(child_path)
+                else:
+                    visit(child, child_path)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child, path)
+    visit(value, '')
+    return sorted(found)
+
+
+def section(bundle, name):
+    value = bundle['images'].get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def upstream_image(bundle, name):
+    item = section(bundle, 'upstream_images').get(name)
+    if (not isinstance(item, dict) or not isinstance(item.get('canonical'), str) or
+            not isinstance(item.get('digest'), str)):
+        raise NodeError('images.upstream_images.' + name + ' needs canonical and digest strings')
+    return item['canonical'] + '@' + item['digest']
+
+
+def built_image(bundle, name):
+    item = section(bundle, 'built_images').get(name)
+    item = item if isinstance(item, dict) else {}
+    image, digest = (item.get(key) if isinstance(item.get(key), str) else '' for key in ('image', 'digest'))
+    return image + '@' + digest if image and digest else image
+
+
+def runtime_string(bundle, key, fallback):
+    value = bundle['runtime'].get(key)
+    return value if isinstance(value, str) and value else fallback
+
+
+def runtime_int(bundle, key, fallback):
+    value = bundle['runtime'].get(key)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else fallback
+
+
+def volumes(bundle):
+    chosen = bundle['runtime'].get('volumes')
+    chosen = chosen if isinstance(chosen, dict) else {}
+    return {key: chosen[key] if isinstance(chosen.get(key), str) and chosen[key] else default
+            for key, default in VOLUMES.items()}
+
+
+def render(bundle):
+    name, site, volume = runtime_string(bundle, 'pod_name', APP), bundle['site_role'], volumes(bundle)
+    if bundle['target_role'] == 'backend':
+        return (BACKEND % (name, site, upstream_image(bundle, 'postgres'), upstream_image(bundle, 'redis'),
+                           built_image(bundle, 'nextcloud-v2-app'), built_image(bundle, 'nextcloud-v2-web'),
+                           runtime_string(bundle, 'backend_http_bind', '192.168.100.10'),
+                           runtime_int(bundle, 'backend_http_port', 8080), volume['postgres'], volume['redis'],
+                           volume['html'], volume['config'], volume['custom_apps'], volume['data'],
+                           volume['backups'])).encode()
+    proxy = built_image(bundle, 'nextcloud-v2-dmz-proxy')
+    return (DMZ % (name, site, proxy, runtime_int(bundle, 'dmz_https_port', 8443), proxy,
+                   runtime_string(bundle, 'tailscale_hostname', 'next'),
+                   runtime_string(bundle, 'tailscale_tag', 'tag:nextcloud'), site, volume['tailscale_state'],
+                   runtime_string(bundle, 'tailscale_authkey_file',
+                                  '/etc/klokast/apps/nextcloud-v2/secrets/tailscale-authkey'))).encode()
+
+
+def atomic_write(path, data, mode):
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    try:
+        with os.fdopen(descriptor, 'wb') as stream:
+            stream.write(data)
+            os.fchmod(stream.fileno(), mode)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def write_status(path, status):
+    handler = {key: status['handler'][key] for key in HANDLER_FIELDS
+               if key in status['handler'] and (key not in ('stdout', 'stderr') or status['handler'][key])}
+    document = {key: handler if key == 'handler' else status[key] for key in STATUS_FIELDS
+                if key in status and (key not in ('pod_spec_sha256', 'redactions') or status[key])}
+    try:
+        atomic_write(path, (json.dumps(document, indent=2, ensure_ascii=False) + '\n').encode(), 0o640)
+    except OSError as error:
+        raise NodeError('write status ' + str(path) + ': ' + str(error)) from error
+
+
+def fail(path, status, error):
+    """Record a failure before the handler runs, then raise it."""
+    try:
+        write_status(path, status)
+    except NodeError as write_error:
+        raise NodeError(str(error) + '; ' + str(write_error)) from error
+    raise error
+
+
+def previous_pod_sha256(path):
+    try:
+        value = json.loads(path.read_bytes())
+    except (FileNotFoundError, ValueError):
+        return ''  # No earlier status, or an invalid one, counts as a changed pod specification.
+    return value.get('pod_spec_sha256', '') if isinstance(value, dict) else ''
+
+
+def text(data):
+    return (data or b'').decode('utf-8', 'replace').strip()
+
+
+def run_handler(path, environment, timeout):
+    """Run one handler; return its status entry and whether it reached the deadline."""
+    result = {'path': str(path), 'exit_code': 127, 'meaning': 'handler-missing'}
+    try:
+        path.stat()
+    except OSError as error:
+        result['stderr'] = str(error)
+        return result, False
+    try:
+        completed = subprocess.run([str(path)], env=os.environ | environment, stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        result.update(exit_code=-1, meaning='timeout', stdout=text(error.stdout), stderr=text(error.stderr))
+        return result, True
+    except OSError as error:
+        result.update(exit_code=126, meaning=str(error))
+        return result, False
+    result.update(exit_code=completed.returncode, meaning=MEANINGS.get(completed.returncode, 'handler-error'),
+                  stdout=text(completed.stdout), stderr=text(completed.stderr))
+    return result, False
+
+
+def run(arguments):
+    if len(arguments) != 2:
+        raise NodeError('usage: klokast-node apply|verify|remove nextcloud-v2')
+    command, app = arguments
+    if app != APP:
+        raise NodeError('unsupported app ' + json.dumps(app))
+    if command not in COMMANDS:
+        raise NodeError('unsupported command ' + json.dumps(command))
+    location = paths()
+    descriptor = lock(location['lock'])
+    try:
+        execute(command, location)
+    finally:
+        os.close(descriptor)
+
+
+def execute(command, location):
+    started = stamp()
+    try:
+        raw = location['desired'].read_bytes()
+    except OSError as error:
+        raise NodeError('read desired bundle: ' + str(error)) from error
+    status = {'schema_version': 1, 'app': APP, 'command': command, 'operation': '', 'ok': False,
+              'state': 'started', 'started_at': started, 'finished_at': stamp(), 'desired_sha256': sha256(raw),
+              'handler': {'path': '', 'exit_code': 0, 'meaning': ''}, 'redactions': redactions(raw)}
+    try:
+        bundle = parse(raw)
+    except NodeError as error:
+        status['state'], status['handler']['meaning'] = 'invalid-desired', str(error)
+        fail(location['status'], status, error)
+    status['operation'] = bundle['operation']
+    rendered = command in ('apply', 'verify') and bundle['runtime_state'] != 'stopped'
+    if rendered:
+        try:
+            pod = render(bundle)
+        except NodeError as error:
+            status['state'], status['handler']['meaning'] = 'render-error', str(error)
+            fail(location['status'], status, error)
+        status['pod_spec_sha256'] = sha256(pod)
+        if command == 'apply':
+            try:
+                atomic_write(location['pod'], pod, 0o640)
+            except OSError as error:
+                status['state'], status['handler']['meaning'] = 'render-write-error', str(error)
+                fail(location['status'], status, NodeError('write ' + str(location['pod']) + ': ' + str(error)))
+    changed = rendered and not (command == 'apply' and
+                                previous_pod_sha256(location['status']) == status['pod_spec_sha256'])
+    handler, timed_out = run_handler(location['handlers'] / command, {
+        'KLOKAST_APP': APP, 'KLOKAST_DESIRED_PATH': str(location['desired']),
+        'KLOKAST_RENDERED_KUBE_PATH': str(location['pod']), 'KLOKAST_POD_SPEC_CHANGED': str(changed).lower(),
+        'KLOKAST_PODMAN_USER': runtime_string(bundle, 'podman_user', 'neo')},
+        bundle['timeout_seconds'] if bundle['timeout_seconds'] > 0 else DEFAULT_TIMEOUT)
+    status.update(handler=handler, ok=handler['exit_code'] == 0 and not timed_out,
+                  state=handler['meaning'], finished_at=stamp())
+    write_status(location['status'], status)
+    if not status['ok']:
+        output = handler.get('stderr') or handler.get('stdout') or ''
+        raise NodeError('handler ' + handler['path'] + ' failed: ' + status['state'] +
+                        ' (exit status ' + str(handler['exit_code']) + ')' + (': ' + output[-2000:] if output else ''))
+
+
+def main(arguments):
+    try:
+        run(arguments)
+    except (NodeError, OSError) as error:
+        print('klokast-node: ' + str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
