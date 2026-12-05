@@ -270,7 +270,15 @@ Reuse does not run image retirement. `previous_cleanup` reports the original
 build's cleanup status; the current `cleanup.status` is `not-run`.
 The command removes the completed request's input cache after reuse.
 Completed new-build input caches are removed after successful retirement.
-Diagnostic and failed build inputs remain for inspection.
+The controller input caches of diagnostic and failed builds remain for inspection.
+On dom0, the builder deletes its staged inputs (the capsule and the bootstrap
+files) when it has released its build resources, also after a failure. The
+compact evidence and the logs stay in `klokast-vm-templates/staging/BUILD_ID`.
+A build that could not release its resources keeps its inputs. Each dom0 image
+cleanup also deletes the staged inputs of the earlier builds of the box that
+left no image and released their resources, for example after an interrupted
+input transfer. The cleanup field `failed_builds` names them;
+`unknown_unchanged` names each build that keeps its inputs, with the reason.
 
 `--inputs-only` stops before the Xen build. `--test-app static-site-web` tests
 the declared application image with synthetic data. Neither diagnostic mode

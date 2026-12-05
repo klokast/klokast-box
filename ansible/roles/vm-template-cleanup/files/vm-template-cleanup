@@ -437,6 +437,49 @@ def input_scope(work, request):
     return (value['profile'], value['architecture'])
 
 
+def build_inputs(request):
+    """Build inputs are disposable: a build is never resumed. Keep all compact evidence."""
+    inputs = {'capsule.tar': request['capsule'], 'bootstrap-kernel': request['bootstrap']['kernel'],
+              'bootstrap-initramfs': request['bootstrap']['initramfs']}
+    if 'app_test' in request:
+        inputs['app-test.tar'] = request['app_test']['capsule']
+    return inputs
+
+
+def failed_builds(box, referenced):
+    """Inputs of the builds of this box that left no candidate.
+
+    The caller holds the build lock, so no build reads them. A build whose
+    resources are not released keeps its inputs, and is reported."""
+    removals, unknown = [], []
+    for work in sorted((BASE / 'staging').iterdir()):
+        operation = work.name
+        candidate = BASE / 'candidates' / operation
+        if operation in referenced or candidate.exists() or candidate.is_symlink():
+            continue
+        try:
+            if not OP.fullmatch(operation):
+                raise Refused('unknown staging directory name')
+            safe(work, True)
+            request = read(work / 'request.json')
+            if (request.get('kind') != 'klokast.vm-template-build-request.v1' or
+                    request.get('box') != box or request.get('operation_id') != operation):
+                raise Refused('failed build request names another box or build')
+            for name, prefix in (('lifecycle.json', 'vm-build-'), ('test-lifecycle.json', 'vm-test-')):
+                path = work / name
+                if path.exists() or path.is_symlink():
+                    record = read(path)
+                    if record.get('stage') != 'cleaned' or record.get('domain') != prefix + operation:
+                        raise Refused('failed build has not released its resources: ' + name)
+            files = [checked_file(work / name, expected) for name, expected in build_inputs(request).items()
+                     if (work / name).exists() or (work / name).is_symlink()]
+            if files:
+                removals.append({'operation_id': operation, 'request_sha256': digest(request), 'files': files})
+        except (Refused, OSError, ValueError, KeyError, TypeError) as error:
+            unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
+    return removals, unknown
+
+
 def require_qualification(candidate):
     release = read(candidate['work'] / 'release-evidence.json')
     if ('app_test' in candidate['request'] or release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
@@ -526,12 +569,7 @@ def plan(box, current, referenced, preserve_qualified=False):
             if operation not in kept:
                 files.extend(checked_file(BASE / 'candidates' / operation / name, record['artifacts'][name])
                              for name in ('root', 'kernel', 'initramfs'))
-            # Build inputs are disposable. Keep all compact evidence.
-            inputs = {'capsule.tar': request['capsule'], 'bootstrap-kernel': request['bootstrap']['kernel'],
-                      'bootstrap-initramfs': request['bootstrap']['initramfs']}
-            if 'app_test' in request:
-                inputs['app-test.tar'] = request['app_test']['capsule']
-            for name, expected in inputs.items():
+            for name, expected in build_inputs(request).items():
                 path = BASE / 'staging' / operation / name
                 if path.exists() or path.is_symlink():
                     files.append(checked_file(path, expected))
@@ -540,11 +578,13 @@ def plan(box, current, referenced, preserve_qualified=False):
                                  'retire_candidate': operation not in kept, 'files': files})
         except (Refused, OSError, ValueError, KeyError, TypeError) as error:
             unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
+    failed, failed_unknown = failed_builds(box, referenced)
+    unknown.extend(failed_unknown)
     result = {'kind': 'klokast.vm-template-cleanup-plan.v1', 'box': box, 'current': current,
               'profile': selected['scope'][0], 'architecture': selected['scope'][1],
               'kept_candidates': sorted(kept & known), 'references': sorted(referenced),
-              'unknown_unchanged': unknown, 'removals': removals,
-              'allocated_bytes': sum(v['allocated_bytes'] for op in removals for v in op['files'])}
+              'unknown_unchanged': unknown, 'removals': removals, 'failed_builds': failed,
+              'allocated_bytes': sum(v['allocated_bytes'] for op in removals + failed for v in op['files'])}
     result['plan_sha256'] = digest(result)
     return result
 
@@ -568,11 +608,22 @@ def pending_plan(box, current):
     return proposal
 
 
+def remove_files(item):
+    for entry in item['files']:
+        path = BASE / entry['path']
+        if not path.is_relative_to(BASE) or '..' in path.parts:
+            raise Refused('planned cleanup path leaves image storage')
+        if path.exists() or path.is_symlink():
+            if checked_file(path, {k: entry[k] for k in ('sha256', 'bytes')}) != entry:
+                raise Refused('artifact metadata changed before removal')
+            path.unlink(); syncdir(path.parent)
+
+
 def apply(proposal, expected):
     if proposal['plan_sha256'] != expected:
         raise Refused('cleanup plan changed; inspect the new plan before retrying')
     referenced = references()
-    if any(item['operation_id'] in referenced for item in proposal['removals']):
+    if any(item['operation_id'] in referenced for item in proposal['removals'] + proposal['failed_builds']):
         raise Refused('planned image acquired a live or protected reference')
     if not verify(proposal['box'], proposal['current'])['verified']:
         raise Refused('retained qualified image is no longer intact')
@@ -587,23 +638,23 @@ def apply(proposal, expected):
         if digest(record) != item['candidate_sha256']:
             raise Refused('candidate metadata changed before removal')
         save_once(saved, record)
-        for entry in item['files']:
-            path = BASE / entry['path']
-            if not path.is_relative_to(BASE) or '..' in path.parts:
-                raise Refused('planned cleanup path leaves image storage')
-            if path.exists() or path.is_symlink():
-                if checked_file(path, {k: entry[k] for k in ('sha256', 'bytes')}) != entry:
-                    raise Refused('artifact metadata changed before removal')
-                path.unlink(); syncdir(path.parent)
+        remove_files(item)
         if item['retire_candidate'] and candidate.exists():
             if {p.name for p in candidate.iterdir()} - {'candidate.json'}:
                 raise Refused('candidate acquired unknown files; metadata retained in place')
             (candidate / 'candidate.json').unlink(missing_ok=True); candidate.rmdir(); syncdir(candidate.parent)
         save_once(directory / (operation + '-complete.json'), {'removed': True, 'operation_id': operation})
+    for item in proposal['failed_builds']:
+        candidate = BASE / 'candidates' / item['operation_id']
+        if (candidate.exists() or candidate.is_symlink() or
+                digest(read(BASE / 'staging' / item['operation_id'] / 'request.json')) != item['request_sha256']):
+            raise Refused('failed build changed before removal: ' + item['operation_id'])
+        remove_files(item)
     result = {'complete': not proposal['unknown_unchanged'], 'plan_sha256': expected,
               'current': proposal['current'], 'kept_candidates': proposal['kept_candidates'],
               'unknown_unchanged': proposal['unknown_unchanged'],
               'retired_candidates': [v['operation_id'] for v in proposal['removals'] if v['retire_candidate']],
+              'failed_builds': [v['operation_id'] for v in proposal['failed_builds']],
               'allocated_bytes_removed': proposal['allocated_bytes']}
     save_once(directory / 'complete.json', result)
     return result

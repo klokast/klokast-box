@@ -398,6 +398,53 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(result['complete'])
         self.assertEqual(result['retired_candidates'], [self.ids[2]])
 
+    def failed_build(self, operation, lifecycle=None, box='a'):
+        work = self.base / 'staging' / operation; work.mkdir()
+        def artifact(name):
+            (work / name).write_bytes(b'failed input ' + name.encode())
+            return {'sha256': hashlib.sha256((work / name).read_bytes()).hexdigest(), 'bytes': (work / name).stat().st_size}
+        request = {'kind': 'klokast.vm-template-build-request.v1', 'box': box, 'operation_id': operation,
+                   'inputs_sha256': 'e' * 64, 'capsule': artifact('capsule.tar'),
+                   'bootstrap': {name: artifact('bootstrap-' + name) for name in ('kernel', 'initramfs')}}
+        c.store(work / 'request.json', request)
+        if lifecycle:
+            c.store(work / 'lifecycle.json', {'stage': lifecycle, 'domain': 'vm-build-' + operation})
+        return work
+
+    def test_inputs_of_failed_builds_are_removed_and_their_evidence_stays(self):
+        cleaned = self.failed_build('a' * 24, 'cleaned')
+        interrupted = self.failed_build('b' * 24)
+        (interrupted / 'capsule.tar').unlink()
+        plan = c.plan('a', self.ids[-1], set())
+        self.assertEqual([v['operation_id'] for v in plan['failed_builds']], ['a' * 24, 'b' * 24])
+        self.assertFalse(plan['unknown_unchanged'])
+        result = c.apply(plan, plan['plan_sha256'])
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['failed_builds'], ['a' * 24, 'b' * 24])
+        self.assertEqual(sorted(p.name for p in cleaned.iterdir()), ['lifecycle.json', 'request.json'])
+        self.assertEqual(sorted(p.name for p in interrupted.iterdir()), ['request.json'])
+
+    def test_failed_build_with_unreleased_resources_or_other_box_keeps_its_inputs(self):
+        for name, lifecycle, box in (('a' * 24, 'allocated', 'a'), ('b' * 24, 'cleaned', 'z')):
+            work = self.failed_build(name, lifecycle, box)
+            plan = c.plan('a', self.ids[-1], set())
+            self.assertFalse(plan['failed_builds'])
+            self.assertEqual([v['operation_id'] for v in plan['unknown_unchanged']], [name])
+            self.assertFalse(c.apply(plan, plan['plan_sha256'])['complete'])
+            self.assertTrue((work / 'capsule.tar').exists())
+            for path in sorted(work.iterdir()): path.unlink()
+            work.rmdir()
+
+    def test_referenced_or_changed_failed_build_keeps_its_inputs(self):
+        work = self.failed_build('a' * 24, 'cleaned')
+        self.assertFalse(c.plan('a', self.ids[-1], {'a' * 24})['failed_builds'])
+        plan = c.plan('a', self.ids[-1], set())
+        with patch.object(c, 'references', return_value={'a' * 24}), self.assertRaisesRegex(c.Refused, 'reference'):
+            c.apply(plan, plan['plan_sha256'])
+        (work / 'capsule.tar').write_bytes(b'changed')
+        with self.assertRaises(c.Damaged): c.apply(plan, plan['plan_sha256'])
+        self.assertEqual((work / 'capsule.tar').read_bytes(), b'changed')
+
     def test_incomplete_lifecycle_is_not_cleanup_authority(self):
         path = self.base / 'staging' / self.ids[0] / 'lifecycle.json'
         path.write_text(json.dumps({'stage': 'allocated', 'domain': 'vm-build-' + self.ids[0]}))
