@@ -196,7 +196,7 @@ dom0_bridges:
   - name: "{{ platform_network_realms.wan.bridge }}"
     method: dhcp
     ports: []
-  - name: "{{ platform_network_realms.lan.bridge }}"
+  - name: "{{ platform_network_realms.household.bridge }}"
     method: manual
     ports: "{{ dom0_bridge_physical_ports.lan | default([]) }}"
   - name: "{{ platform_zones.dmz.bridge }}"

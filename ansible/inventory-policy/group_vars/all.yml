@@ -138,19 +138,6 @@ platform_network_realms:
     cidr: 10.10.30.0/24
     dhcp_start: 10.10.30.20
     dhcp_end: 10.10.30.80
-  # Transitional alias for older code paths. New local-presence policy should
-  # use household/admin explicitly.
-  lan:
-    router_interface: eth1.10
-    parent_interface: eth1
-    vlan_id: 10
-    bridge: br-lan
-    router_ipv4_address: 10.10.10.1
-    router_ipv4_prefix: 24
-    router_ipv4_netmask: 255.255.255.0
-    cidr: 10.10.10.0/24
-    dhcp_start: 10.10.10.50
-    dhcp_end: 10.10.10.150
 
 # High-entropy placeholder hash so VM admin accounts are valid Unix logins for
 # public-key SSH without depending on a human-set password.

@@ -2,15 +2,6 @@
 xen_guest_config_dir: /etc/xen
 xen_guest_autostart_dir: /etc/xen/auto
 
-dom0_bridge_names:
-  wan: "{{ platform_network_realms.wan.bridge }}"
-  lan: "{{ platform_network_realms.lan.bridge }}"
-  dmz: "{{ platform_zones.dmz.bridge }}"
-  backend: "{{ platform_zones.bak.bridge }}"
-  iot: "{{ platform_zones.iot.bridge }}"
-  usr: "{{ platform_zones.usr.bridge }}"
-  ops: "{{ platform_control_zones.ops.bridge }}"
-
 xen_shared_installer_iso_path: "{{ dom0_xen_images_path }}/alpine-virt.iso"
 xen_shared_installer_kernel_path: "{{ dom0_xen_images_path }}/vmlinuz-virt"
 xen_shared_installer_initramfs_path: "{{ dom0_xen_images_path }}/initramfs-virt"
@@ -34,7 +25,7 @@ node_xen_guest_specs:
     vifs:
       - bridge: "{{ platform_network_realms.wan.bridge }}"
         mac: "00:16:3e:{{ node_xen_mac_octet }}:00:01"
-      - bridge: "{{ platform_network_realms.lan.bridge }}"
+      - bridge: "{{ platform_network_realms.household.bridge }}"
         mac: "00:16:3e:{{ node_xen_mac_octet }}:11:02"
       - bridge: "{{ platform_zones.dmz.bridge }}"
         mac: "00:16:3e:{{ node_xen_mac_octet }}:11:03"

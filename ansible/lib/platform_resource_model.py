@@ -579,7 +579,7 @@ def load_topology(*, repo_root):
         if target not in zones:
             die(f"platform_zone_aliases.{alias} points to unknown zone {target}")
 
-    for required_realm in ("wan", "lan"):
+    for required_realm in ("wan", "household"):
         if required_realm not in realms:
             die(f"platform_network_realms.{required_realm} is required")
     for realm_name, realm in realms.items():
@@ -906,7 +906,8 @@ def registry_box_configs(registry, topology):
     if not isinstance(boxes, dict):
         die("boxes must be a mapping")
 
-    valid_bridge_keys = set(topology["zones"]) | set(topology["aliases"]) | set(topology["realms"])
+    # "lan" names br-lan, the bridge that the household, admin and ap-uplink realms share.
+    valid_bridge_keys = set(topology["zones"]) | set(topology["aliases"]) | set(topology["realms"]) | {"lan"}
     normalized = {}
     for box, config in boxes.items():
         validate_box(box, f"boxes.{box}")
