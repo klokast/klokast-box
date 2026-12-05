@@ -544,9 +544,9 @@ allocation record; repeat `deploy` to resume from the recorded inputs. Resume ch
 modules, inventory and Ansible roles. Current authority is checked separately.
 
 An update with an unchanged image and configuration identity performs health
-checks only. A rebuild prepares the current image and inputs, then replaces the
-root even when both are unchanged. It cannot accompany
-image selection, resume or retirement. It can repair packages and managed
+checks only. A rebuild prepares the current image, or uses the image that
+`--image` selects, then replaces the root even when the image and the
+configuration are unchanged. It cannot accompany resume or retirement. It can repair packages and managed
 configuration while maintenance access and numeric ownership remain valid.
 Unknown persistent storage stops it. A failed boot or configuration check
 leaves the new generation pending; use the reported resume command.
@@ -563,3 +563,32 @@ selects this role on each controller after live qualification. Each owner run
 updates the gateways of its boxes. It waits for retirement, image preparation,
 replacement and reboot verification. It adds no relay test round; the
 nightly [relay check](#relay-check) is a separate step of the same run.
+
+
+### Recovery without downloads
+
+On a box with [router redirection](#router-redirection), the controller
+downloads through the gateway. A broken gateway must therefore be repairable
+without a download. A gateway replacement never downloads:
+
+- It uses the Mihomo archive in the controller cache.
+- It uses the last subscription copy and the last copy of the selected domain
+  list that `deploy` or `configure` validated:
+  `~/private/klokast/vpn-egress/subscription-validated.yaml` and
+  `~/private/klokast/vpn-egress/domain-list-<SHA-256 of the URL>.yaml`. Only
+  `deploy` and `configure` download them. The gateway refreshes its own
+  subscription and list while it runs; these copies only start a new root.
+- If a copy is absent or invalid, the replacement stops before shutdown and
+  names the file.
+
+To repair a broken gateway, rebuild it from its installed image, so that no
+image is prepared. Read `installed_image` from the plan, then run the rebuild
+on the owner of the box:
+
+```sh
+ansible/bin/platform-update update --box BOX --role vpn-egress --dry-run-plan
+ansible/bin/platform-update update --box BOX --role vpn-egress --rebuild --image IMAGE
+```
+
+A failed new root that booted returns to the previous root with
+`--resume ID --return-previous`, which also needs no download.

@@ -135,6 +135,56 @@ class DomainListDownloads(unittest.TestCase):
         self.tunnel.assert_not_called()
 
 
+class OfflineReplacementInputs(unittest.TestCase):
+    """A gateway replacement uses only the copies that deploy or configure validated."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cache = Path(temporary.name)
+        self.profile = dict(FR, **{'domain-list-url': 'https://example.org/domains.yaml'})
+        self.private = {'subscription_url': 'https://subscription.example/token'}
+        self.binary = self.cache / 'mihomo'
+        patcher = patch.object(vpn, 'CACHE', self.cache)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def test_downloads_write_the_copies_that_a_replacement_reads(self):
+        with patch.object(vpn, 'download', return_value=b'proxies: [fixture]') as download, \
+                patch.object(vpn, 'validate_subscription') as validate:
+            written = vpn.subscription_seed(self.private, self.binary)
+            download.reset_mock()
+            self.assertEqual(vpn.subscription_seed(self.private, self.binary, offline=True), written)
+        download.assert_not_called()
+        self.assertEqual(validate.call_args.args[0], b'proxies: [fixture]')
+        self.assertEqual((written.name, written.stat().st_mode & 0o777), ('subscription-validated.yaml', 0o600))
+        valid = b'payload: ["+.example.org", example.net]'
+        with patch.object(vpn, 'download', return_value=valid), patch.object(ops_vpn_proxy, 'ENABLED', False):
+            written = vpn.domain_list(self.profile)
+        with patch.object(vpn, 'download') as download:
+            self.assertEqual(vpn.domain_list(self.profile, offline=True), written)
+        download.assert_not_called()
+        self.assertEqual(written.name, 'domain-list-' + hashlib.sha256(self.profile['domain-list-url'].encode()).hexdigest() + '.yaml')
+
+    def test_a_replacement_without_validated_copies_names_the_missing_file(self):
+        with patch.object(vpn, 'download') as download:
+            with self.assertRaisesRegex(RuntimeError, 'no validated subscription copy in .*subscription-validated.yaml; '
+                                        'a gateway replacement does not download; run platform-vpn-egress configure'):
+                vpn.subscription_seed(self.private, self.binary, offline=True)
+            with self.assertRaisesRegex(RuntimeError, 'no validated copy of the selected domain list in .*domain-list-'):
+                vpn.domain_list(self.profile, offline=True)
+            (self.cache / ('domain-list-' + hashlib.sha256(self.profile['domain-list-url'].encode()).hexdigest() + '.yaml')).write_bytes(b'payload: []')
+            with self.assertRaisesRegex(RuntimeError, 'domain list copy .* is invalid'):
+                vpn.domain_list(self.profile, offline=True)
+            private = self.cache / 'openclaw-vpn.yml'
+            private.write_text('schema_version: 1\nenabled: true\nsubscription_url: https://subscription.example/token\n'
+                               'mihomo: {download_url: https://example.org/mihomo.gz, sha256: "' + 'a' * 64 + '"}\n')
+            private.chmod(0o600)
+            with patch.object(vpn, 'PRIVATE', private), \
+                    self.assertRaisesRegex(RuntimeError, 'pinned Mihomo archive is not cached in .*mihomo.gz'):
+                vpn.private_config(offline=True)
+        download.assert_not_called()
+
+
 class RebuildAndSelection(unittest.TestCase):
     def test_same_image_rebuild_prepares_current_inputs_and_starts_clean_reconstruction(self):
         before={'root_partition':'','accounts':{'neo':[1000,1000],'vpn-egress':[102,103]},'source_files':{},'workloads':{}}
@@ -178,6 +228,9 @@ class RebuildAndSelection(unittest.TestCase):
             # The next update compares this recorded identity with the declared one.
             self.assertEqual(variables['service_configuration']['configuration_sha256'],'d'*64)
             self.assertIn('vpn_runtime',variables);self.assertIn('vpn_network',variables)
+            # A replacement must work while the gateway is down, so it never downloads.
+            prepare=mocks[[v.attribute for v in patches].index('prepare_configuration')]
+            self.assertEqual(prepare.call_args.kwargs,{'offline':True})
 
     def test_rebuild_cannot_select_resume_or_an_unsupported_role(self):
         with self.assertRaises(RuntimeError):updates.execute('boxa','vpn-egress',rebuild=True,resume='a'*24)

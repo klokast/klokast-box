@@ -50,7 +50,13 @@ def network(box, view, *, repo, inventory=None):
         'airunner_controller_hostname': socket.gethostname().split('.')[0]}, repo=repo, inventory=inventory)
 
 
-def private_config(subscription_ref='openclaw-vpn'):
+# A replacement never downloads. It uses the Mihomo archive and the last copies
+# that deploy or configure validated; see doc/vpn-egress.md#recovery-without-downloads.
+OFFLINE_HINT = ('a gateway replacement does not download; run platform-vpn-egress configure '
+                'on the owner of the box while the gateway works')
+
+
+def private_config(subscription_ref='openclaw-vpn', *, offline=False):
     """Read reconstruction credentials and prepare the pinned executable only."""
     if not vpn.valid_subscription_ref(subscription_ref):
         raise RuntimeError('invalid VPN subscription secret reference')
@@ -64,6 +70,8 @@ def private_config(subscription_ref='openclaw-vpn'):
     vpn.relay_provider(value['subscription_url'])
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     archive = cache / 'mihomo.gz'
+    if not archive.exists() and offline:
+        raise RuntimeError('the pinned Mihomo archive is not cached in ' + str(archive) + '; ' + OFFLINE_HINT)
     if not archive.exists():
         data = download(value['mihomo']['download_url'], 64 * 1024 * 1024)
         if hashlib.sha256(data).hexdigest() != value['mihomo']['sha256']:
@@ -197,11 +205,18 @@ def validate_subscription(data, binary, provider):
                            command_failure.detail(error, secrets)) from None
 
 
-def subscription_seed(private, binary):
+def subscription_seed(private, binary, *, offline=False):
+    """Return the last validated subscription copy; download a new one unless offline."""
+    path = binary.parent / 'subscription-validated.yaml'
+    provider = vpn.relay_provider(private['subscription_url'])
+    if offline:
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('no validated subscription copy in ' + str(path) + '; ' + OFFLINE_HINT)
+        validate_subscription(path.read_bytes(), binary, provider)
+        return path
     data = download(private['subscription_url'], vpn.SUBSCRIPTION_SIZE_LIMIT,
                     headers={'User-Agent': vpn.SUBSCRIPTION_USER_AGENT}, private=True)
-    validate_subscription(data, binary, vpn.relay_provider(private['subscription_url']))
-    path = binary.parent / ('subscription-' + hashlib.sha256(data).hexdigest() + '.yaml')
+    validate_subscription(data, binary, provider)
     atomic_artifact(path, data)
     return path
 
@@ -257,11 +272,20 @@ def creation_config(box, topology, profile):
             'agent_uid': 1004, 'agent_gid': 1004}
 
 
-def domain_list(profile):
-    """Fetch and validate the selected domain provider before stopping a VM."""
+def domain_list(profile, *, offline=False):
+    """Return the last validated copy of the selected domain list; download it unless offline."""
     url = routing_profile.validate(profile)['domain-list-url']
     if url is None:
         return None
+    path = CACHE / ('domain-list-' + hashlib.sha256(url.encode()).hexdigest() + '.yaml')
+    if offline:
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError('no validated copy of the selected domain list in ' + str(path) + '; ' + OFFLINE_HINT)
+        try:
+            validate_domain_list(path.read_bytes())
+        except (ValueError, yaml.YAMLError) as error:
+            raise RuntimeError('the domain list copy ' + str(path) + ' is invalid (' + str(error) + '); ' + OFFLINE_HINT) from None
+        return path
     def fetch():
         try:
             data = download(url, 4 * 1024 * 1024, public_redirects=True)
@@ -276,12 +300,7 @@ def domain_list(profile):
         return data
     data = ops_vpn_proxy.public_download(fetch, 'VPN domain list download')
     CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = CACHE / ('domains-' + hashlib.sha256(data).hexdigest() + '.yaml')
-    if not path.exists():
-        with path.open('xb') as stream:
-            path.chmod(0o600); stream.write(data)
-    if path.is_symlink() or path.read_bytes() != data:
-        raise RuntimeError('domain list cache differs from the verified artifact')
+    atomic_artifact(path, data)
     return path
 
 
@@ -298,9 +317,9 @@ def validate_domain_list(data):
     return value
 
 
-def prepare_configuration(box, config, topology, profile):
+def prepare_configuration(box, config, topology, profile, *, offline=False):
     try:
-        private, binary = private_config(config['vpn_egress'].get('subscription_ref', 'openclaw-vpn'))
+        private, binary = private_config(config['vpn_egress'].get('subscription_ref', 'openclaw-vpn'), offline=offline)
     except yaml.YAMLError as error:
         raise RuntimeError('private VPN inputs are invalid: ' + yaml_problem(error)) from None
     values = variables(box, config, topology, profile)
@@ -308,10 +327,10 @@ def prepare_configuration(box, config, topology, profile):
         private['subscription_url'], topology['vpn_egress']['ipv4_address'],
         values['vpn_egress_client_addresses'] + [values['vpn_egress_router_address']],
         private['controller']['secret'], profile=profile, controller_tunnel=values['vpn_egress_ops_downloads']))
-    seed = subscription_seed(private, binary)
+    seed = subscription_seed(private, binary, offline=offline)
     values.update(vpn_egress_subscription_seed=str(seed),
                   vpn_egress_subscription_mtime=datetime.fromtimestamp(seed.stat().st_mtime, timezone.utc).strftime('%Y%m%d%H%M.%S'))
-    selected = domain_list(profile)
+    selected = domain_list(profile, offline=offline)
     if selected:
         values['vpn_egress_domain_list'] = str(selected)
         values['vpn_egress_domain_path'] = next(iter(routing_profile.providers(profile).values()))['path'].removeprefix('./')

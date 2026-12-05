@@ -735,7 +735,9 @@ definitions, networking, DNS, firewall, OpenRC service and VPN configuration
 come from Platform code, Instance and protected controller inputs. Packages
 come from the qualified image. Mihomo comes from the approved, checksum-verified
 artifact. Caches are reconstructed. Required private artifacts and the selected
-domain list must be validated and frozen before shutdown.
+domain list must be validated and frozen before shutdown. A replacement does
+not download them; see
+[recovery without downloads](vpn-egress.md#recovery-without-downloads).
 
 An explicit VPN rebuild replaces the root even when the image is unchanged.
 It can repair package and managed configuration drift. Conflicting ownership,

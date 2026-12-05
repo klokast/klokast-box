@@ -329,7 +329,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 snapshot = platform_source.snapshot()
                 topology = model.load_topology(repo_root=REPO)
                 declared = model.registry_box_configs(snapshot['rendered']['projection']['registry'], topology)[box]
-                values = vpn_egress_provisioning.prepare_configuration(box, declared, topology, selected)
+                # A replacement must work while the gateway is down, so it never downloads.
+                values = vpn_egress_provisioning.prepare_configuration(box, declared, topology, selected, offline=True)
                 values.update(vpn_egress_uid=before['accounts']['vpn-egress'][0],
                               vpn_egress_gid=before['accounts']['vpn-egress'][1])
                 config['vpn_creation'] = vpn_egress_provisioning.creation_config(box, topology, selected)
