@@ -112,7 +112,7 @@ fallback.
 3. **SHA-1 labels.** `ansible/bin/render-node-inventory`,
    `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files,
    `ansible/lib/platform_resource_guests.py` and
-   `internal/planner/inventory.go` derive a MAC octet and guest resource
+   `ansible/lib/klokast_instance.py` derive a MAC octet and guest resource
    names with SHA-1. These are not security functions. A change to SHA-256
    changes live MAC addresses and guest names. Options: add an exception for
    non-security labels; or migrate with a rename procedure.

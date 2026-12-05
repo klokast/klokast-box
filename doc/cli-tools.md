@@ -17,15 +17,21 @@ Locus terms:
 
 ## Klokast Instance Specification CLI
 
-Source: `cmd/klokast/`. Development controller setup builds the mutable CLI
-with vendored dependencies and installs it at `/usr/local/bin/klokast`.
+Source: [`ansible/bin/klokast`](../ansible/bin/klokast) and
+[`ansible/lib/klokast_instance.py`](../ansible/lib/klokast_instance.py).
+Development controller setup installs root-owned copies: the command at
+`/usr/local/bin/klokast` and the module in `/usr/local/lib/klokast`. The
+command reads the schema, the application manifests and the Instance template
+from the public checkout `/home/smith/src/klokast/klokast-box`. It runs as
+`smith` and refuses to run as `root`. It needs the Alpine package
+`py3-jsonschema`.
 See [Development controller operations](platform-syscalls.md) for setup and
 supported commands. Execution authority follows
 [Platform lifecycle](platform-lifecycle.md).
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `klokast version --json` | trusted local host | Reports embedded engine repository, ref, and commit identifiers. Direct development builds report an unverified repository and ref, and a zero commit. |
+| `klokast version --json` | trusted local host | Reports engine repository, ref, and commit identifiers. The development command reports an unverified repository and ref, and a zero commit. |
 | `klokast init` | trusted local host | Creates and stages a new offline Instance Specification v1 repository from one complete strict JSON instance file. It does not create a commit or remote. |
 | `klokast check` | trusted local host | Performs an offline, non-mutating validation of a standalone Instance Specification v1 repository. |
 | `klokast plan` | trusted local host | Validates Instance desired state and shows an advisory preview. Optional observations check runtime health. The preview does not apply changes or create execution authority. See [Instance desired state](klokast-instance-specification.md). |

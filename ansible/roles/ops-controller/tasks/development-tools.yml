@@ -76,7 +76,7 @@
         platform_resource_compiler, platform_resource_runtime;
         import platform_update_images, platform_update_inspection,
         vpn_egress_provisioning, vm_service_updates, vm_service_runtime,
-        vm_service_execution, dmz_provisioning
+        vm_service_execution, dmz_provisioning, klokast_instance
   changed_when: false
 
 - name: Install the checked Platform resource compiler
@@ -221,26 +221,19 @@
     group: smith
     mode: '0660'
 
-- name: Build the mutable development CLI with vendored dependencies
-  ansible.builtin.command:
-    argv: [/usr/local/bin/go, build, -mod=vendor, -trimpath, -o, /home/smith/private/klokast/klokast-development, ./cmd/klokast]
-    chdir: /home/smith/src/klokast/klokast-box
-  environment:
-    GOTOOLCHAIN: local
-    GOPROXY: 'off'
-    GOSUMDB: 'off'
-  become: true
-  become_user: smith
-  changed_when: true
-
-- name: Install the development CLI
+# The command imports the root-owned module copy in /usr/local/lib/klokast.
+- name: Install the klokast Instance command
   ansible.builtin.copy:
-    src: /home/smith/private/klokast/klokast-development
+    src: '{{ playbook_dir }}/../bin/klokast'
     dest: /usr/local/bin/klokast
-    remote_src: true
     owner: root
     group: root
     mode: '0755'
+
+- name: Remove the output of the retired compiled Instance command build
+  ansible.builtin.file:
+    path: /home/smith/private/klokast/klokast-development
+    state: absent
 
 - name: Install the current VM enrollment validator
   ansible.builtin.copy:

@@ -41,6 +41,7 @@ AUTHORIZED_PACKAGES = [
     "openssh-client-default",
     "openssl",
     "podman",
+    "py3-jsonschema",
     "py3-pygithub",
     "rsync",
     "skopeo",

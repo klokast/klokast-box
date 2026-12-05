@@ -681,7 +681,8 @@ Runner migration from containers is described in [AI runner](airunner.md#migrati
 
 ### `klokast`
 
-`klokast` is the Platform's versioned Go tooling.
+`klokast` is the Platform's versioned tooling. It is Python code that uses
+only Alpine packages of the controller.
 
 Its responsibilities include Platform and Instance contracts, validation, derived views, diagnostics, and other deterministic control-plane functions.
 

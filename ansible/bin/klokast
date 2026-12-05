@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Check a private Instance repository and print its projections; see doc/cli-tools.md.
+
+Exit status: 0 for success, 1 for an operational error, 2 for an invalid
+Instance, an unhealthy observation, or wrong usage.
+"""
+import json
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path('/usr/local/lib/klokast') if Path('/usr/local/lib/klokast/klokast_instance.py').is_file()
+                       else Path(__file__).resolve().parents[1] / 'lib'))
+import klokast_instance as instance
+
+USAGE = {
+    'check': 'klokast check --instance PATH [--json]',
+    'init': 'klokast init --instance PATH --values FILE [--json]',
+    'plan': 'klokast plan --instance PATH [--observation FILE] [--json]',
+    'doctor': 'klokast doctor --instance PATH --observation FILE [--json]',
+    'registry': 'klokast registry --instance PATH --json',
+    'inventory': 'klokast inventory --instance PATH --json',
+}
+OPTIONS = {'check': ('instance',), 'init': ('instance', 'values'), 'plan': ('instance', 'observation'),
+           'doctor': ('instance', 'observation'), 'registry': ('instance',), 'inventory': ('instance',)}
+REQUIRED = {'check': ('instance',), 'init': ('instance', 'values'), 'plan': ('instance',),
+            'doctor': ('instance', 'observation'), 'registry': ('instance', 'json'),
+            'inventory': ('instance', 'json')}
+
+
+def options(command, arguments):
+    """Read the flags of one command as the Go flag package did; return None for wrong usage."""
+    values = {name: '' for name in OPTIONS[command]} | {'json': False}
+    index = 0
+    while index < len(arguments):
+        token = arguments[index]
+        if token == '--':
+            index += 1
+            break
+        if len(token) < 2 or not token.startswith('-'):
+            break
+        name = token[2:] if token.startswith('--') else token[1:]
+        if not name or name[0] in '-=':
+            return None
+        name, has_value, value = name.partition('=')
+        if name == 'json':
+            if has_value and value not in ('1', 't', 'T', 'TRUE', 'true', 'True', '0', 'f', 'F', 'FALSE',
+                                           'false', 'False'):
+                return None
+            values['json'] = not has_value or value in ('1', 't', 'T', 'TRUE', 'true', 'True')
+        elif name in OPTIONS[command]:
+            if not has_value:
+                index += 1
+                if index == len(arguments):
+                    return None
+                value = arguments[index]
+            values[name] = value
+        else:
+            return None
+        index += 1
+    if index != len(arguments) or not all(values[name] for name in REQUIRED[command]):
+        return None
+    return values
+
+
+def write(value):
+    sys.stdout.write(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':')) + '\n')
+
+
+def lines(entries):
+    for entry in entries:
+        print(entry['path'] + ': ' + entry['code'] + ': ' + entry['message'], file=sys.stderr)
+
+
+def main(arguments):
+    if arguments == ['version', '--json']:
+        write({'name': 'klokast', 'version': instance.VERSION, 'engine_repository': instance.ENGINE['repository'],
+               'engine_ref': instance.ENGINE['ref'], 'engine_commit': instance.ENGINE['commit']})
+        return 0
+    command = arguments[0] if arguments else ''
+    if command not in USAGE:
+        print('usage: klokast version --json | init | check | plan | doctor | registry | inventory', file=sys.stderr)
+        return 2
+    flags = options(command, arguments[1:])
+    if flags is None:
+        print('usage: ' + USAGE[command], file=sys.stderr)
+        return 2
+    try:
+        if command == 'check':
+            report = instance.check(flags['instance'])
+            if flags['json']:
+                write(report)
+            elif report['valid']:
+                print('klokast check: valid')
+            lines([] if flags['json'] else report['diagnostics'])
+            return 0 if report['valid'] else 2
+        if command == 'init':
+            try:
+                result = instance.init(flags['instance'], flags['values'])
+            except instance.InitRefused as refused:
+                if flags['json']:
+                    write({'created': False, 'diagnostics': refused.diagnostics})
+                else:
+                    lines(refused.diagnostics)
+                return 2
+            if flags['json']:
+                write(result)
+            else:
+                print('klokast init: created ' + result['instance_path'])
+            return 0
+        if command in ('registry', 'inventory'):
+            result = instance.registry(flags['instance']) if command == 'registry' else \
+                instance.inventory(flags['instance'])
+            write(result)
+            return 0 if result['valid'] else 2
+        if command == 'doctor':
+            result = instance.doctor(flags['instance'], flags['observation'])
+            if flags['json']:
+                write(result)
+            elif not result['valid']:
+                lines(result['diagnostics'])
+            elif not result['healthy']:
+                lines(result['findings'])
+            else:
+                print('klokast doctor: healthy')
+            return 0 if result['valid'] and result['healthy'] else 2
+        result = instance.plan(flags['instance'])
+        if flags['observation']:
+            health = instance.doctor(flags['instance'], flags['observation'])
+            if not health['valid'] or not health['healthy']:
+                result['deployable'] = False
+        if flags['json']:
+            write(result)
+        else:
+            print('klokast plan: valid=' + str(result['valid']).lower() + ' ready=' +
+                  str(result['deployable']).lower() + ' (advisory preview)')
+        return 0 if result['valid'] and result['deployable'] else 2
+    except instance.InstanceError as error:
+        if command in ('registry', 'inventory'):
+            write({'valid': False, 'operational_error': str(error)})
+        elif command == 'plan':
+            print('klokast plan: ' + str(error), file=sys.stderr)
+        elif flags['json']:
+            write({'created' if command == 'init' else 'valid': False, 'operational_error': str(error)})
+        else:
+            print('klokast ' + command + ': operational failure: ' + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    if os.geteuid() == 0:
+        sys.exit('klokast: run as smith, not root: the command reads the smith checkout and Instance')
+    sys.exit(main(sys.argv[1:]))

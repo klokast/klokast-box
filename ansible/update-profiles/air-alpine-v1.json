@@ -23,6 +23,7 @@
     "nftables",
     "openresolv",
     "procps-ng",
+    "py3-jsonschema",
     "py3-pygithub",
     "ripgrep",
     "rsync",

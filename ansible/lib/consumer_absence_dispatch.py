@@ -64,7 +64,7 @@ def replaced(target, name, value):
 
 @contextmanager
 def source_fixture(view):
-    """Supply controller and Go projection replies only in a test process.
+    """Supply controller and `klokast` projection replies only in a test process.
 
     The real snapshot and reader validation still run. No production reader
     accepts a fixture flag or environment switch.
