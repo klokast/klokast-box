@@ -230,10 +230,22 @@
     group: root
     mode: '0755'
 
-- name: Remove the output of the retired compiled Instance command build
+# The Platform has no Go code to compile: klokast and the Tailscale verifier are Python.
+- name: Find the retired controller Go toolchains and archives
+  ansible.builtin.find:
+    paths: [/usr/local/share/klokast/toolchains, /var/cache/klokast]
+    patterns: ['go[0-9]*']
+    file_type: any
+  register: ops_controller_retired_go
+
+- name: Remove the retired controller Go toolchain, its build caches and the compiled Instance command
   ansible.builtin.file:
-    path: /home/smith/private/klokast/klokast-development
+    path: '{{ item }}'
     state: absent
+  loop: >-
+    {{ ops_controller_retired_go.files | map(attribute='path') | list +
+       ['/usr/local/bin/go', '/usr/local/share/klokast/toolchains/go.json', '/home/smith/.cache/go-build',
+        '/home/smith/go', '/home/smith/private/klokast/klokast-development'] }}
 
 - name: Install the current VM enrollment validator
   ansible.builtin.copy:

@@ -159,8 +159,7 @@ over the maintained list. Redirected connections to `tailscale.com` names
 use the direct path; the gateway rejects them on any other inbound. With a list, the public download
 hosts of Platform tools use the VPN even when the list omits them, because
 China blocks or poisons them on the direct path: `pkgs.tailscale.com` (signed
-Tailscale archives for image builds), `go.dev` (the Go release and archive)
-and `ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com`, the storage to
+Tailscale archives for image builds) and `ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com`, the storage to
 which `galaxy.ansible.com` redirects `community.general` archive downloads.
 The official Alpine hosts `alpinelinux.org` (branch support dates),
 `secdb.alpinelinux.org` (security fixes), `mirrors.alpinelinux.org` (mirror
@@ -453,7 +452,7 @@ The controller of a box routes through the router of the box like the other
 VMs. On a box with an installed gateway, [router
 redirection](#router-redirection) therefore sends every public download of the
 controller through the gateway: public source Git fetches, Alpine indexes and
-packages, official release metadata, the Go and `community.general` archives,
+packages, official release metadata, the `community.general` archive,
 the signed upstream Tailscale archive, and the Codex and Claude Code artifacts.
 The download commands set no proxy and ignore ambient proxy variables. On a box
 without a gateway, the router routes them direct.

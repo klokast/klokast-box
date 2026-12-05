@@ -130,7 +130,6 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
 # by a frozen SHA-256. A new entry needs evidence that the direct path fails.
 PLATFORM_DOWNLOAD_HOSTS = (
     'pkgs.tailscale.com',  # signed Tailscale archives for image builds
-    'go.dev',  # Go release metadata and the controller Go archive
     # community.general archives: galaxy.ansible.com redirects to this bucket.
     'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com',
     # Official Alpine metadata that no mirror in China carries: branch support

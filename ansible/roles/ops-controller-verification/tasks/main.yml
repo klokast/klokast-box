@@ -63,7 +63,6 @@
       - ansible-playbook
       - doas
       - git
-      - go
       - jq
       - openssl
       - platform-ansible

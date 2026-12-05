@@ -112,7 +112,6 @@ class InstallationBoundaryTests(unittest.TestCase):
         self.assertEqual(imports, ['../roles/ops-controller/tasks/package-policy.yml',
                                   '../roles/ops-controller/tasks/packages.yml',
                                   '../roles/ops-controller/tasks/ansible-toolchain.yml',
-                                  '../roles/ops-controller/tasks/go-toolchain.yml',
                                   '../roles/ops-controller/tasks/development-tools.yml'])
         tasks = yaml.safe_load((TASKS / 'development-tools.yml').read_text())
         self.assertFalse(any('ansible.builtin.blockinfile' in task for task in tasks))

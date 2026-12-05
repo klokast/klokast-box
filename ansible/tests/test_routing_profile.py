@@ -73,7 +73,7 @@ class RoutingProfiles(unittest.TestCase):
                 self.assertEqual(profile.from_config(rendered),selected)
         rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',[],'x'*32,
                                    profile=CN)
-        for key in ('rule-set:selected','pkgs.tailscale.com','go.dev'):
+        for key in ('rule-set:selected','pkgs.tailscale.com'):
             del rendered['dns']['nameserver-policy'][key]
             if key == 'rule-set:selected':
                 with self.assertRaisesRegex(ValueError,'VPN transport'): profile.from_config(rendered)
@@ -87,7 +87,7 @@ class GatewayRules(unittest.TestCase):
     def test_only_the_platform_download_hosts_follow_the_vpn_list(self):
         import platform_vpn_egress as vpn
         rules = vpn.routing_rules(CN)
-        self.assertEqual(vpn.PLATFORM_DOWNLOAD_HOSTS, ('pkgs.tailscale.com', 'go.dev',
+        self.assertEqual(vpn.PLATFORM_DOWNLOAD_HOSTS, ('pkgs.tailscale.com',
                          'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com', 'alpinelinux.org',
                          'secdb.alpinelinux.org', 'mirrors.alpinelinux.org', 'dl-cdn.alpinelinux.org'))
         for host in vpn.PLATFORM_DOWNLOAD_HOSTS:

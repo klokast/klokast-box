@@ -132,9 +132,8 @@ def as_controller(argv):
 
 def implementation():
     names = as_controller(['git', '-C', REPO, 'ls-files', '-z', '--cached', '--others',
-                           '--exclude-standard', '--', 'cmd', 'internal', 'schemas', 'ansible',
-                           'klokast-ops', 'apps', 'templates/instance', 'vendor', 'assets.go',
-                           'cloud-providers.json', 'go.mod', 'go.sum']).split('\0')
+                           '--exclude-standard', '--', 'schemas', 'ansible', 'klokast-ops', 'apps',
+                           'templates/instance', 'cloud-providers.json']).split('\0')
     content = hashlib.sha256()
     for name in sorted(set(names) - {''}):
         path = REPO / name

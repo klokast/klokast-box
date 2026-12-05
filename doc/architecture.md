@@ -261,8 +261,8 @@ A failed router replacement cuts the network of the controller of the box;
 the [guardian](#authority) has another network and does the replacement.
 
 New controller and runner images select the latest stable Alpine release and
-current packages at build time. Controller tool setup selects current stable
-Go and Ansible collection releases. Runner builds select current stable Codex
+current packages at build time. Controller tool setup selects the current
+stable Ansible collection release. Runner builds select current stable Codex
 and Claude Code.
 Do not put fixed OS or package versions in their desired configuration. Record
 resolved versions and verified artifact checksums as build evidence; image
@@ -1266,9 +1266,9 @@ inventory supplies the selected sources to the target's installation tasks.
 Only the selected box's settings and public inputs are needed on the
 controller of that box; its private Instance repository is not replicated for downloads.
 
-A controller gets its Go and `community.general` archives as `smith`. When
+A controller gets its `community.general` archive as `smith`. When
 the inventory of the operation declares it a client of its same-box VPN
-gateway, it downloads them through that gateway, then once directly if the
+gateway, it downloads the archive through that gateway, then once directly if the
 gateway attempt fails; see
 [controller public downloads](vpn-egress.md#controller-public-downloads).
 The download task makes a maximum of four such attempts. `root` installs an

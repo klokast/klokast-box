@@ -70,9 +70,8 @@ For local tool installation, run
 `ansible/bin/converge-ops-controller --box BOX --tools-only -- -e ops_controller_deployment_lifecycle=development`
 as `smith` on a controller. The target must be a declared controller. Both
 public checkouts must be clean and at the same commit.
-The Go installer verifies the public archive on the execution controller and
-copies it to the target. It reuses the controller package and tool installers.
-It rejects package drift and does not allow package pruning.
+Tools-only setup reuses the controller package and tool installers. It
+rejects package drift and does not allow package pruning.
 
 Tools-only setup does not configure credentials or run network or service
 convergence. It removes the retired controller HA files. Use `klokast check`,
