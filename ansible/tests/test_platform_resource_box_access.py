@@ -1,6 +1,8 @@
 """Box access policy, capabilities, shared guests and box-level resources."""
 from platform_resource_test_support import ResourceTestCase, REPO_ROOT
 import io
+import json
+import re
 import unittest
 from contextlib import redirect_stderr
 import platform_resource_model as model
@@ -414,22 +416,35 @@ class BoxAccessTest(ResourceTestCase):
                 compiler.compile_registry(path, [], repo_root=REPO_ROOT)
 
     def test_box_bridge_ports_reject_unknown_bridge_key(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxa": {
-                        "dom0_bridge_ports": {
-                            "unknown": ["eth3"],
+        # dom0 reads none of these keys, so their ports would be ignored.
+        for key in ("unknown", "backend", "wan", "ops", "household", "admin", "ap-uplink"):
+            with self.subTest(key=key):
+                path = self.write_registry(
+                    {
+                        "schema_version": 1,
+                        "boxes": {
+                            "boxa": {
+                                "dom0_bridge_ports": {
+                                    key: ["eth3"],
+                                },
+                            },
                         },
-                    },
-                },
-                "apps": {},
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+                        "apps": {},
+                    }
+                )
+                with self.assertRaises(SystemExit):
+                    with redirect_stderr(io.StringIO()):
+                        compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+
+    def test_bridge_port_keys_are_the_keys_that_dom0_reads(self):
+        schema = json.loads((REPO_ROOT / "schemas/klokast-instance-v1.schema.json").read_text())
+        substrate = schema["$defs"]["substrate"]["properties"]
+        schema_keys = set(substrate["bridge-ports"]["propertyNames"]["enum"])
+        dom0_text = (REPO_ROOT / "ansible/inventory-policy/group_vars/dom0.yml").read_text()
+        dom0_keys = set(re.findall(r"dom0_bridge_physical_ports\.([a-z-]+)", dom0_text))
+        model_keys = model.dom0_bridge_keys(model.load_topology(repo_root=REPO_ROOT))
+        self.assertEqual(schema_keys, dom0_keys)
+        self.assertEqual(model_keys, dom0_keys)
 
     def test_box_access_requires_one_exact_configured_box(self):
         compiled = {"box_configs": {"boxa": {}}}

@@ -126,11 +126,6 @@ func (c *checker) validateRegistrySettings(instance InstanceDocument, manifests 
 				ports[port] = bridge
 			}
 		}
-		if _, bak := value.BridgePorts["bak"]; bak {
-			if _, alias := value.BridgePorts["backend"]; alias {
-				c.add(path+".bridge-ports", "bridge.alias", "use only one name for the backend bridge")
-			}
-		}
 		for index, reservation := range value.DHCPReservations {
 			device(box, reservation, fmt.Sprintf("%s.dhcp-reservations[%d]", path, index))
 		}

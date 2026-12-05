@@ -79,10 +79,20 @@ func TestRegistryCheckpointClosedSchemaAndReferences(t *testing.T) {
 		{"duplicate-interface", "bridge.port-duplicate", func(v map[string]any) {
 			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["lan"] = []string{"eth2"}
 		}},
-		{"bridge-alias", "bridge.alias", func(v map[string]any) {
-			p := nested(v, "boxes", "boxa", "substrate", "bridge-ports")
-			p["bak"] = []string{"eth4"}
-			p["backend"] = []string{"eth5"}
+		{"bridge-backend-alias", "schema.invalid", func(v map[string]any) {
+			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["backend"] = []string{"eth4"}
+		}},
+		{"bridge-wan", "schema.invalid", func(v map[string]any) {
+			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["wan"] = []string{"eth4"}
+		}},
+		{"bridge-household-realm", "schema.invalid", func(v map[string]any) {
+			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["household"] = []string{"eth4"}
+		}},
+		{"bridge-admin-realm", "schema.invalid", func(v map[string]any) {
+			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["admin"] = []string{"eth4"}
+		}},
+		{"bridge-ap-uplink-realm", "schema.invalid", func(v map[string]any) {
+			nested(v, "boxes", "boxa", "substrate", "bridge-ports")["ap-uplink"] = []string{"eth4"}
 		}},
 		{"unknown-guest", "schema.invalid", func(v map[string]any) {
 			nested(v, "boxes", "boxa", "substrate", "shared-guests")["ops"] = map[string]any{}
