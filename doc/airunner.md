@@ -265,7 +265,9 @@ replacement and reboot verification. AIR replacements with local workspace
 checkpoints verify tmux restoration before accepting the new generation. The
 check compares the windows and, for each pane, its position, size, directory
 and discussion. It does not compare the layout text: tmux 3.8 reports a layout
-that tmux 3.7 saved in a different format. An
+that tmux 3.7 saved in a different format. The restore receipt records the
+boot that wrote it; a new root, for example after a fence, ignores the receipt
+of another boot and starts the restore again. An
 interrupted restore keeps the VM operation pending and the
 [runner closed](#runner-closure). Resume that exact VM operation. If the closure
 has no checkpoint, the runner cannot recreate it. Completion then releases the

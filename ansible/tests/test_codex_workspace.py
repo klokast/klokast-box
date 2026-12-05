@@ -14,6 +14,11 @@ sys.path.insert(0,str(REPO/'ansible/tests'))
 import live_tmux_guard  # noqa: F401  Before the workspace code.
 import codex_workspace as workspace
 
+# A fixed boot of this test run; a restore receipt of another boot is stale.
+BOOT_DIRECTORY=tempfile.TemporaryDirectory()
+workspace.BOOT_ID=Path(BOOT_DIRECTORY.name)/'boot_id'
+workspace.BOOT_ID.write_text('boot-a\n')
+
 
 class WorkspaceIdentity(unittest.TestCase):
     def test_interactive_shell_stays_frozen_until_its_foreground_client_resumes(self):
@@ -98,7 +103,7 @@ class Restore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
             stage='restore-'+operation[:12]+'-0'
-            (directory/'restored.json').write_text(json.dumps({'phase':'starting','operation':operation,
+            (directory/'restored.json').write_text(json.dumps({'phase':'starting','operation':operation,'boot_id':'boot-a',
                 'discussions':['one'],'sessions':[{'name':'main','stage':stage}]}))
             with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value={'one'}), \
                     patch.object(workspace,'tmux',return_value=Mock(returncode=0)) as tmux, \
@@ -114,7 +119,7 @@ class Restore(unittest.TestCase):
     def test_partial_native_start_never_creates_another_workspace(self):
         with tempfile.TemporaryDirectory() as d:
             operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
-            (directory/'restored.json').write_text(json.dumps({'phase':'starting','discussions':['one','two'],'sessions':[]}))
+            (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'boot-a','discussions':['one','two'],'sessions':[]}))
             with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value={'one'}), \
                     patch.object(workspace,'tmux') as tmux:
                 with self.assertRaisesRegex(RuntimeError,'partial native start'):
@@ -125,7 +130,7 @@ class Restore(unittest.TestCase):
         for command,attached in (('vim','0'),('bash','1')):
             with self.subTest(command=command,attached=attached),tempfile.TemporaryDirectory() as d:
                 operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
-                (directory/'restored.json').write_text(json.dumps({'phase':'starting','discussions':['one'],'sessions':[]}))
+                (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'boot-a','discussions':['one'],'sessions':[]}))
                 def tmux(*args,**kw):
                     return Mock(returncode=0,stdout=command+'\n' if args[0]=='list-panes' else attached+'\n')
                 with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value=set()), \
@@ -134,6 +139,26 @@ class Restore(unittest.TestCase):
                         workspace.restore({'version':1,'operation':operation,'sessions':[{}]},operation)
                     self.assertFalse(any(c.args[0] in ('kill-session','new-session') for c in calls.call_args_list))
 
+
+    def test_a_receipt_of_another_boot_starts_the_workspace_again(self):
+        # A fenced root wrote this receipt; its tmux sessions ended with its boot.
+        for receipt in ({'phase':'complete','boot_id':'boot-old','discussions':[],'sessions':[{'name':'main','stage':'s'}]},
+                        {'phase':'complete','discussions':[],'sessions':[{'name':'main','stage':'s'}]}):
+            with self.subTest(receipt=receipt),tempfile.TemporaryDirectory() as d:
+                operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
+                (directory/'restored.json').write_text(json.dumps(receipt))
+                def tmux(*args,**kw):
+                    if args[0]=='new-session':raise RuntimeError('activation reached')
+                    return Mock(returncode=1,stdout='')
+                value={'version':1,'operation':operation,'discussions':[],'sessions':[{'name':'main','windows':[
+                    {'index':0,'name':'bash','active':True,'width':80,'height':24,'layout':'aca0,80x24,0,0,3',
+                     'panes':[{'index':0,'cwd':'/home/agent','discussion':None,'active':True}]}]}]}
+                with patch.object(workspace,'ROOT',root),patch.object(workspace,'tmux',side_effect=tmux), \
+                        patch.object(workspace,'verify_restored') as verify:
+                    with self.assertRaisesRegex(RuntimeError,'activation reached'):workspace.restore(value,operation)
+                verify.assert_not_called()
+                started=json.loads((directory/'restored.json').read_text())
+                self.assertEqual((started['phase'],started['boot_id']),('starting','boot-a'))
 
 
 class WorkspaceShape(unittest.TestCase):

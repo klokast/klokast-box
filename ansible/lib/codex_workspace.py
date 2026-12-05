@@ -326,13 +326,21 @@ def unarchive_if_needed(rpc,sid):
         rpc.call('thread/unarchive',{'threadId':sid})
 
 
+BOOT_ID=Path('/proc/sys/kernel/random/boot_id')
+
+
 def restore(value,operation):
     """Start the saved workspace again in staged sessions, then give them their names."""
     if value.get('version')!=1 or value.get('operation')!=operation:raise RuntimeError('workspace checkpoint differs from its operation')
     directory=ROOT/'workspaces'/operation
     receipt=directory/'restored.json'
-    if receipt.exists():
-        saved=json.loads(receipt.read_text())
+    boot=BOOT_ID.read_text().strip()
+    saved=json.loads(receipt.read_text()) if receipt.exists() else None
+    if saved is not None and saved.get('boot_id')!=boot:
+        # The receipt of another boot, for example of a fenced root, names tmux
+        # sessions and native clients that ended with that boot. Start again.
+        saved=None
+    if saved is not None:
         saved['workspace']=value
         if saved['phase']=='complete':
             verify_restored(saved);return saved
@@ -353,7 +361,7 @@ def restore(value,operation):
             if attached!='0' or not commands or any(c not in ('bash','sh','ash','zsh','fish') for c in commands):
                 raise RuntimeError('interrupted workspace stage contains work or a client; preserve it for reconciliation')
             tmux('kill-session','-t','='+stage)
-    saved={'phase':'starting','operation':operation,'discussions':value['discussions'],'sessions':[],'workspace':value}
+    saved={'phase':'starting','operation':operation,'boot_id':boot,'discussions':value['discussions'],'sessions':[],'workspace':value}
     if value.get('claude'):saved['claude']=value['claude']
     atomic(receipt,saved)
     # Save the start intent first. An archived discussion cannot resume.
