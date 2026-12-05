@@ -173,7 +173,9 @@ deployment credentials.
 
 Each profile also resolves the latest upstream stable Tailscale release from
 `pkgs.tailscale.com`. The controller verifies the upstream signature of the
-archive with `tailscale-distsign` and freezes the archive, the binary hashes,
+archive with
+[`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py) and freezes
+the archive, the binary hashes,
 and the checked-in OpenRC service file. No profile requests the Alpine
 `tailscale` package: an Alpine stable branch keeps an older Tailscale release.
 The build guest installs the two binaries, the `tailscale` account, and the

@@ -19,9 +19,6 @@ CONTROLLER_TASKS = REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" 
 VERIFY_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "ops-controller-verification" / "tasks" / "main.yml"
 )
-TAILSCALE_DIST_SIGN_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" / "tailscale-distsign.yml"
-)
 DEVELOPMENT_TOOLS_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" / "development-tools.yml"
 )
@@ -189,36 +186,21 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertIn("- skopeo", text)
         self.assertIn("import bcrypt", text)
 
-    def test_controller_template_and_convergence_install_verified_distsign_toolchain(self):
-        tasks = yaml.safe_load(CONTROLLER_TASKS.read_text(encoding="utf-8"))
-        install = next(task for task in tasks if task.get("name") == "Install the current Go and Tailscale signature verifier toolchain")
-        self.assertEqual(install["ansible.builtin.import_tasks"], "tailscale-distsign.yml")
-        self.assertIn("ops-controller-tailscale-distsign", install["tags"])
-        tools = yaml.safe_load((REPO_ROOT / "ansible/playbooks/67-ops-controller-tools.yml").read_text())
-        imports = [task.get("ansible.builtin.import_tasks", "") for task in tools[0]["tasks"]]
-        self.assertIn("../roles/ops-controller/tasks/tailscale-distsign.yml", imports)
-        self.assertNotIn("../roles/ops-controller/tasks/go-toolchain.yml", imports)
-        source = yaml.safe_load(TAILSCALE_DIST_SIGN_TASKS.read_text(encoding="utf-8"))
-        self.assertTrue(any(task.get("ansible.builtin.import_tasks") == "go-toolchain.yml" for task in source))
-        compiler = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/go-toolchain.yml").read_text())
-        self.assertTrue(any(task.get("name") == "Download the checksum-verified current stable Go toolchain" for task in compiler))
-        self.assertTrue(any(task.get("name") == "Build the checksum-frozen verifier in a networkless user namespace" for task in source))
-        verification = VERIFY_TASKS.read_text(encoding="utf-8")
-        self.assertIn("ops_controller_check_distsign.binary_sha256 == ops_controller_check_distsign_binary.stat.checksum", verification)
-        self.assertIn("ops_controller_check_distsign.go_version ~ ' linux/amd64'", verification)
-
-    def test_verifier_uses_compiled_sources_and_checks_source_drift(self):
-        source = yaml.safe_load(TAILSCALE_DIST_SIGN_TASKS.read_text())
-        self.assertIn('ansible.builtin.assert', source[0])
-        fetch = next(t for t in source if t.get('name') == 'Fetch and verify exact Go module dependencies without credentials')
-        self.assertEqual(fetch['environment'], {'GOPROXY': '{{ platform_download_sources.go_proxy }}'})
-        self.assertIn('tailscale-build', fetch['ansible.builtin.command']['argv'])
-        record = next(t for t in source if t.get('name') == 'Record the verifier source and binary identity')
-        self.assertIn("'download_sources': platform_download_sources", record['ansible.builtin.copy']['content'])
-        checks = yaml.safe_load(VERIFY_TASKS.read_text())
-        check = next(t for t in checks if t.get('name') == 'Require the installed compiler and matching verifier build record')
-        self.assertIn('ops_controller_check_distsign.download_sources | default({}) == platform_download_sources',
-                      check['ansible.builtin.assert']['that'])
+    def test_tailscale_archives_are_verified_by_a_module_and_the_compiled_verifier_is_retired(self):
+        self.assertFalse((REPO_ROOT / "ansible/roles/ops-controller/tasks/tailscale-distsign.yml").exists())
+        self.assertFalse((REPO_ROOT / "tools/tailscale-distsign").exists())
+        for path in (CONTROLLER_TASKS, REPO_ROOT / "ansible/playbooks/67-ops-controller-tools.yml", VERIFY_TASKS):
+            self.assertNotIn("tailscale-distsign", path.read_text(encoding="utf-8"))
+        tools = yaml.safe_load(DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8"))
+        retired = next(t for t in tools if t.get("name") == "Remove the retired compiled Tailscale signature verifier and its build state")
+        self.assertEqual(retired["ansible.builtin.file"]["state"], "absent")
+        self.assertIn("/usr/local/bin/tailscale-distsign", retired["loop"])
+        self.assertIn("/var/cache/klokast/tailscale-distsign-build", retired["loop"])
+        account = [t for t in tools if t.get("ansible.builtin.user", t.get("ansible.builtin.group", {})).get("name") == "tailscale-build"]
+        self.assertEqual([t.get("ansible.builtin.user", t.get("ansible.builtin.group"))["state"] for t in account], ["absent", "absent"])
+        checks = yaml.safe_load(VERIFY_TASKS.read_text(encoding="utf-8"))
+        module = next(t for t in checks if t.get("name") == "Verify the installed Tailscale signature verifier module without connecting")
+        self.assertIn("import tailscale_distsign", module["ansible.builtin.command"]["argv"][-1])
 
     def test_public_tool_download_runs_once_as_smith_and_root_installs_after_the_hash(self):
         source = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/public-tool-download.yml").read_text())

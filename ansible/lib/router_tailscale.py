@@ -8,7 +8,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import stat
 import subprocess
 import tarfile
 import urllib.request
@@ -16,15 +15,13 @@ import urllib.request
 from platform_updates import UpdateError
 
 METADATA = 'https://pkgs.tailscale.com/stable/?mode=json'
-VERIFIER = Path('/usr/local/bin/tailscale-distsign')
-BUILD_RECORD = Path('/usr/local/share/klokast/toolchains/tailscale-distsign.json')
+VERIFIER_SOURCE = 'ansible/lib/tailscale_distsign.py'
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 HASH = re.compile(r'[0-9a-f]{64}')
 SOURCE_TREE = re.compile(r'[0-9a-f]{40}')
 MAX_METADATA = 64 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_BINARY = 64 * 1024 * 1024
-GO_RECORD = Path('/usr/local/share/klokast/toolchains/go.json')
 OPENRC = Path(__file__).resolve().parents[1] / 'roles/router-alpine-rootfs/files/tailscale-openrc'
 # The other profiles keep the file paths and conf.d settings of the Alpine package.
 COMMON_OPENRC = Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/tailscale-openrc'
@@ -80,44 +77,29 @@ def fetch_metadata():
     return select(raw)
 
 
-def verifier_identity(repo, executable=VERIFIER, record_path=BUILD_RECORD, go_record=GO_RECORD):
-    executable, record_path = Path(executable), Path(record_path)
-    try:
-        info = executable.lstat()
-        record_info = record_path.lstat()
-    except OSError as error:
-        raise UpdateError('installed Tailscale signature verifier or build record is missing') from error
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or
-            not 0 < info.st_size <= 32 * 1024 * 1024):
-        raise UpdateError('installed Tailscale signature verifier is not root-owned and fixed')
-    if (not stat.S_ISREG(record_info.st_mode) or record_info.st_uid != 0 or
-            record_info.st_mode & 0o022 or not 0 < record_info.st_size <= 4096):
-        raise UpdateError('Tailscale signature verifier build record is unsafe')
-    try:
-        record = json.loads(record_path.read_text(), object_pairs_hook=unique)
-        go_info = Path(go_record).lstat()
-        if (not stat.S_ISREG(go_info.st_mode) or go_info.st_uid != 0 or
-                go_info.st_mode & 0o022 or not 0 < go_info.st_size <= 4096):
-            raise UpdateError('installed Go build record is unsafe')
-        go = json.loads(Path(go_record).read_text(), object_pairs_hook=unique)
-        tree = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD:tools/tailscale-distsign'],
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True).stdout.strip()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        cause = error.stderr if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
-        raise UpdateError('cannot verify the checked Tailscale signature verifier source: ' +
-                          (cause.strip() or type(error).__name__)[-300:]) from error
-    if (not isinstance(record, dict) or set(record) - {'download_sources'} != {
-            'kind', 'source_tree', 'upstream_module', 'go_version', 'go_archive_sha256', 'binary_sha256'} or
-            record['kind'] != 'klokast.tailscale-distsign-build.v1' or
-            not SOURCE_TREE.fullmatch(tree) or record['source_tree'] != tree or
-            record['upstream_module'] != 'tailscale.com@v1.102.4' or
-            not re.fullmatch(r'go[0-9]+\.[0-9]+\.[0-9]+', record['go_version']) or
-            not HASH.fullmatch(record['go_archive_sha256']) or
-            record['go_version'] != go.get('version') or
-            record['go_archive_sha256'] != go.get('sha256') or
-            record['binary_sha256'] != sha256(executable)):
-        raise UpdateError('installed Tailscale signature verifier differs from its checked source')
-    return tree, record['binary_sha256']
+def verifier_identity(repo, verifier=None):
+    """Name the committed verifier source that this process runs.
+
+    The record field keeps its name: it holds the Git object ID of the
+    verifier source, as it held the tree of the earlier compiled verifier.
+    """
+    # Only the controller verifies signatures; dom0 stages this module without the verifier.
+    import tailscale_distsign
+    verifier = Path(verifier or tailscale_distsign.__file__)
+    objects = []
+    for arguments in (['rev-parse', 'HEAD:' + VERIFIER_SOURCE], ['hash-object', '--no-filters', '--', str(verifier)]):
+        try:
+            objects.append(subprocess.run(['git', '-C', str(repo), *arguments], stdin=subprocess.DEVNULL,
+                                          capture_output=True, text=True, timeout=10, check=True).stdout.strip())
+        except (OSError, subprocess.SubprocessError) as error:
+            cause = error.stderr if isinstance(error, subprocess.CalledProcessError) and error.stderr else str(error)
+            raise UpdateError('cannot identify the Tailscale signature verifier source: git ' + arguments[0] + ': ' +
+                              (cause.strip() or type(error).__name__)[-300:]) from error
+    committed, running = objects
+    if not SOURCE_TREE.fullmatch(committed) or running != committed:
+        raise UpdateError('the Tailscale signature verifier ' + str(verifier) + ' differs from ' +
+                          VERIFIER_SOURCE + ' at HEAD of ' + str(repo) + '; commit it or install the committed modules')
+    return committed, sha256(verifier)
 
 
 def inspect_archive(path, version):
@@ -161,12 +143,13 @@ def inspect_archive(path, version):
     return binaries
 
 
-def freeze(directory, repo, *, executable=VERIFIER, record_path=BUILD_RECORD,
-           metadata=None, openrc=OPENRC):
+def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
+    import tailscale_distsign
+    download = download or tailscale_distsign.download
     directory = Path(directory)
     if not directory.is_dir() or directory.is_symlink():
         raise UpdateError('Tailscale source requires a new template input directory')
-    tree, verifier_sha256 = verifier_identity(repo, executable, record_path)
+    tree, verifier_sha256 = verifier_identity(repo)
     version, archive_name, metadata_sha256 = metadata or fetch_metadata()
     if (not isinstance(version, str) or not VERSION.fullmatch(version) or
             archive_name != 'tailscale_' + version + '_amd64.tgz' or
@@ -178,30 +161,11 @@ def freeze(directory, repo, *, executable=VERIFIER, record_path=BUILD_RECORD,
     except OSError as error:
         raise UpdateError('Tailscale source requires a new empty component directory') from error
     try:
-        result = subprocess.run([str(executable), '--archive', archive_name, '--directory', str(components)],
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                timeout=240, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise UpdateError('Tailscale archive signature verifier failed or timed out') from error
-    if result.returncode or len(result.stdout) > 4096:
-        # Keep the verifier's own reason: a network failure, a timeout, and a bad signature need different actions.
-        reason = ' '.join(result.stderr.split())[-300:] or 'exit status ' + str(result.returncode)
-        raise UpdateError('Tailscale archive signature verification failed: ' + reason)
-    try:
-        proof = json.loads(result.stdout, object_pairs_hook=unique)
-    except ValueError as error:
-        raise UpdateError('Tailscale archive verifier returned an invalid result') from error
+        # The verifier's own reason: a network failure, a timeout, and a bad signature need different actions.
+        proof = download(archive_name, components, limit=MAX_ARCHIVE)
+    except tailscale_distsign.DistsignError as error:
+        raise UpdateError('Tailscale archive signature verification failed: ' + str(error)) from error
     path = components / archive_name
-    if (not isinstance(proof, dict) or set(proof) != {
-            'kind', 'archive', 'sha256', 'bytes', 'verifier', 'signed'} or
-            proof['kind'] != 'klokast.tailscale-upstream-archive.v1' or
-            proof['archive'] != archive_name or proof['signed'] is not True or
-            proof['verifier'] != 'tailscale.com/clientupdate/distsign@v1.102.4' or
-            not isinstance(proof['bytes'], int) or type(proof['bytes']) is not int or
-            not 0 < proof['bytes'] <= MAX_ARCHIVE or not HASH.fullmatch(proof['sha256']) or
-            path.is_symlink() or not path.is_file() or path.stat().st_size != proof['bytes'] or
-            sha256(path) != proof['sha256']):
-        raise UpdateError('Tailscale verifier proof differs from the downloaded archive')
     binaries = inspect_archive(path, version)
     service = directory / OPENRC_FILE
     if (openrc not in (OPENRC, COMMON_OPENRC) or openrc.is_symlink() or not openrc.is_file() or

@@ -129,6 +129,27 @@
     group: root
     mode: '0755'
 
+# ansible/lib/tailscale_distsign.py verifies Tailscale archives; nothing is compiled for it.
+- name: Remove the retired compiled Tailscale signature verifier and its build state
+  ansible.builtin.file:
+    path: '{{ item }}'
+    state: absent
+  loop:
+    - /usr/local/bin/tailscale-distsign
+    - /usr/local/share/klokast/toolchains/tailscale-distsign.json
+    - /var/cache/klokast/tailscale-distsign-build
+    - /var/cache/klokast/tailscale-distsign-source.tar
+
+- name: Remove the retired verifier build account
+  ansible.builtin.user:
+    name: tailscale-build
+    state: absent
+
+- name: Remove the retired verifier build group
+  ansible.builtin.group:
+    name: tailscale-build
+    state: absent
+
 # Instance declarations select controller authority; see doc/architecture.md#controller.
 - name: Remove the retired active/standby marker, switch tools and switch records
   ansible.builtin.file:

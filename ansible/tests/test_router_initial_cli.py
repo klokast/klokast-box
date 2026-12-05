@@ -477,7 +477,7 @@ class InitialCliTests(unittest.TestCase):
 class InitialStageModuleTests(unittest.TestCase):
     # Functions that only the controller calls import these, for example
     # router_updates.rendered_includes. dom0 needs every other import of a staged module.
-    CONTROLLER_ONLY = {'platform_lan_print', 'platform_resource_compiler', 'platform_source'}
+    CONTROLLER_ONLY = {'platform_lan_print', 'platform_resource_compiler', 'platform_source', 'tailscale_distsign'}
 
     def test_staged_modules_import_only_staged_modules(self):
         import ast

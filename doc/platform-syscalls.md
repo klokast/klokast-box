@@ -72,11 +72,7 @@ as `smith` on a controller. The target must be a declared controller. Both
 public checkouts must be clean and at the same commit.
 The Go installer verifies the public archive on the execution controller and
 copies it to the target. It reuses the controller package and tool installers.
-Verifier dependencies are downloaded on the target from its compiled
-[country-selected source](architecture.md#public-download-sources). The build
-record stores that selection, and controller verification detects source drift.
-It rejects package drift
-and does not allow package pruning.
+It rejects package drift and does not allow package pruning.
 
 Tools-only setup does not configure credentials or run network or service
 convergence. It removes the retired controller HA files. Use `klokast check`,

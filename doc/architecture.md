@@ -1265,14 +1265,6 @@ inventory supplies the selected sources to the target's installation tasks.
 Only the selected box's settings and public inputs are needed on the
 controller of that box; its private Instance repository is not replicated for downloads.
 
-Go module downloads use `https://goproxy.cn` for `CN` and
-`https://proxy.golang.org` for other countries. Both use the signed
-`sum.golang.org` checksum database, which the module proxy can relay.
-The checked-in `go.sum` remains binding. A malicious mirror must not be able
-to replace a recorded dependency or disable verification. A failed download
-stops the operation; it does not permit an unchecked source or a cross-box
-module cache transfer. Verifier build records include the selected sources.
-
 A controller gets its Go and `community.general` archives as `smith`. When
 the inventory of the operation declares it a client of its same-box VPN
 gateway, it downloads them through that gateway, then once directly if the

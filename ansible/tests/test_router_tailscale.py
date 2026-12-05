@@ -3,16 +3,17 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from platform_updates import UpdateError
 import router_tailscale as source
+import tailscale_distsign
 
 
 def archive(path, *, extra=False, symlink=False):
@@ -45,23 +46,28 @@ def archive(path, *, extra=False, symlink=False):
 
 
 class TailscaleSourceTests(unittest.TestCase):
-    def test_verifier_uses_protected_installed_toolchain_and_exact_source(self):
+    def test_verifier_identity_names_the_committed_source_that_runs(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary); binary=root/'verifier'; record=root/'build.json'; go=root/'go.json'
-            binary.write_bytes(b'verifier'); binary.chmod(0o755)
-            value=dict(kind='klokast.tailscale-distsign-build.v1',source_tree='a'*40,
-                upstream_module='tailscale.com@v1.102.4',go_version='go1.27.2',go_archive_sha256='b'*64,
-                binary_sha256=source.sha256(binary),download_sources={'country':'FR'})
-            record.write_text(json.dumps(value));go.write_text(json.dumps(dict(version='go1.27.2',sha256='b'*64)))
-            real=Path.lstat
-            def metadata(path):
-                item=real(path)
-                return SimpleNamespace(st_uid=0,st_mode=item.st_mode,st_size=item.st_size)
-            with patch.object(Path,'lstat',metadata),patch.object(source.subprocess,'run',return_value=SimpleNamespace(stdout='a'*40)):
-                self.assertEqual(source.verifier_identity(root,binary,record,go),('a'*40,value['binary_sha256']))
-                for field, changed in (('source_tree','c'*40),('go_version','go1.26.6'),('binary_sha256','d'*64)):
-                    record.write_text(json.dumps(dict(value,**{field:changed})))
-                    with self.assertRaises(UpdateError): source.verifier_identity(root,binary,record,go)
+            repo = Path(temporary)
+            module = repo / source.VERIFIER_SOURCE
+            module.parent.mkdir(parents=True)
+            module.write_bytes(Path(tailscale_distsign.__file__).read_bytes())
+            git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+            for arguments in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'verifier']):
+                subprocess.run(git + arguments, check=True, capture_output=True)
+            blob = subprocess.run(git + ['rev-parse', 'HEAD:' + source.VERIFIER_SOURCE], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            self.assertEqual(source.verifier_identity(repo, module), (blob, source.sha256(module)))
+            # An installed copy elsewhere is accepted when it has the committed bytes.
+            copy = repo / 'installed.py'
+            copy.write_bytes(module.read_bytes())
+            self.assertEqual(source.verifier_identity(repo, copy)[0], blob)
+            copy.write_bytes(module.read_bytes() + b'# changed\n')
+            with self.assertRaisesRegex(UpdateError, 'differs from ansible/lib/tailscale_distsign.py at HEAD'):
+                source.verifier_identity(repo, copy)
+            with tempfile.TemporaryDirectory() as elsewhere, \
+                    self.assertRaisesRegex(UpdateError, 'git rev-parse: fatal: not a git repository'):
+                source.verifier_identity(elsewhere, module)
 
     def test_latest_stable_metadata_requires_matching_static_archive(self):
         valid = {'Version': '1.102.4', 'TarballsVersion': '1.102.4',
@@ -114,18 +120,29 @@ class TailscaleSourceTests(unittest.TestCase):
 
 
     def test_failed_verification_reports_the_verifier_reason(self):
+        def download(name, directory, limit):
+            self.assertEqual((name, limit), ('tailscale_1.104.7_amd64.tgz', source.MAX_ARCHIVE))
+            raise tailscale_distsign.DistsignError(
+                'cannot download https://pkgs.tailscale.com/stable/x: <urlopen error timed out>')
         with tempfile.TemporaryDirectory() as temporary:
-            failed = SimpleNamespace(returncode=1, stdout='', stderr=(
-                'tailscale-distsign: upstream archive signature verification failed:\n'
-                'Get "https://pkgs.tailscale.com/stable/x": context deadline exceeded\n'))
-            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)), \
-                    patch.object(source.subprocess, 'run', return_value=failed):
+            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)):
                 with self.assertRaises(UpdateError) as caught:
-                    source.freeze(temporary, temporary, metadata=(
+                    source.freeze(temporary, temporary, download=download, metadata=(
                         '1.104.7', 'tailscale_1.104.7_amd64.tgz', 'c' * 64))
-        self.assertIn('verification failed: tailscale-distsign: upstream', str(caught.exception))
-        self.assertIn('context deadline exceeded', str(caught.exception))
-        self.assertNotIn('\n', str(caught.exception))
+        self.assertIn('verification failed: cannot download https://pkgs.tailscale.com/stable/x', str(caught.exception))
+        self.assertIn('timed out', str(caught.exception))
+
+    def test_freeze_records_the_verified_archive(self):
+        def download(name, directory, limit):
+            archive(Path(directory) / name)
+            path = Path(directory) / name
+            return {'archive': name, 'bytes': path.stat().st_size, 'sha256': source.sha256(path)}
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)):
+                record = source.freeze(temporary, temporary, download=download, metadata=(
+                    '1.102.4', 'tailscale_1.102.4_amd64.tgz', 'c' * 64))
+            self.assertEqual((record['verifier_source_tree'], record['verifier_sha256']), ('a' * 40, 'b' * 64))
+            self.assertEqual(source.verify(temporary, record), record)
 
 
 if __name__ == '__main__':

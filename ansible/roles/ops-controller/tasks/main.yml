@@ -420,9 +420,9 @@
   tags:
     - ops-controller-apply
 
-- name: Install the current Go and Tailscale signature verifier toolchain
-  ansible.builtin.import_tasks: tailscale-distsign.yml
-  tags: ops-controller-tailscale-distsign
+- name: Install the current Go toolchain for the development CLI
+  ansible.builtin.import_tasks: go-toolchain.yml
+  tags: ops-controller-go-toolchain
 
 - name: Install development controller tools
   ansible.builtin.import_tasks: development-tools.yml
