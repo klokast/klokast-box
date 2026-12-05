@@ -10,8 +10,8 @@ household LAN VPN.
 Mihomo runs as the unprivileged `vpn-egress` account. Its listeners bind the
 DMZ address; its management API binds loopback. The guest firewall accepts
 only the router address: it redirects TCP/UDP port 53 of the router to DNS
-port 1053, so the service needs no new process capability, and drops the
-proxy port TCP 7890 from every address. Through [router redirection](#router-redirection), the public TCP
+port 1053, so the service needs no new process capability. Mihomo opens no
+proxy port: its only listeners are DNS port 1053 and the redirection port. Through [router redirection](#router-redirection), the public TCP
 and the DNS of all VMs of the box go through the gateway, whatever the
 settings of the program. Their local and Tailnet paths stay available. The gateway has no TUN device, subnet
 advertisement, exit-node role or packet-forwarding role.
