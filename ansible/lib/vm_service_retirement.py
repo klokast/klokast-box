@@ -55,7 +55,7 @@ def released(m, work, record):
             raise RuntimeError('retired service boot file remains; preserve image references')
     audit = proof.get('audit_files', {})
     if audit:
-        if (not request or record.get('stage') != 'abandoned' or
+        if (not request or not never_accepted(m, work, record) or
                 set(audit) != {'new.cfg'} or audit['new.cfg']['sha256'] != request['new_config_sha256']):
             raise RuntimeError('retired candidate audit configuration differs from its request')
         for name, expected in audit.items():
@@ -65,14 +65,21 @@ def released(m, work, record):
     return True
 
 
-def resource(m, work, record, request=None, *, boot_sha256=None, abandoned=False):
+def never_accepted(m, work, record):
+    """True for a candidate that dom0 never selects again: abandoned before boot, or failed.
+
+    A failed operation selects the last accepted generation, never its own candidate.
+    """
+    journal = m.read(work/'journal.json') if (work/'journal.json').exists() else {}
+    return (record.get('stage') == 'abandoned' and journal.get('stage') == 'recovered') or journal.get('stage') == 'failed'
+
+
+def resource(m, work, record, request=None, *, boot_sha256=None, unused=False):
     if released(m, work, record): return None
     if request:
         journal = m.read(work/'journal.json')
-        # A fenced root is never selected again once a later root replaced it.
-        fenced = journal['stage'] == 'failed' and journal.get('fenced_side')
-        finished = (journal['stage'] == 'recovered' and record.get('stage') == 'abandoned') if abandoned else (
-                        journal['stage'] == 'complete' and record['reboot_verification']['status'] == 'complete' or fenced == 'new')
+        finished = never_accepted(m, work, record) if unused else (
+                        journal['stage'] == 'complete' and record['reboot_verification']['status'] == 'complete')
         if (not finished or
                 request['new_disks'] != record['new_disks'] or request['new_uuid'] != record['new_uuid'] or
                 len(record['new_disks']) not in ((1,2) if record.get('role') in ('bak','iot') else (2,) if record.get('role') in ('dmz','router','ops','air') else (1,))):
@@ -111,7 +118,7 @@ def resource(m, work, record, request=None, *, boot_sha256=None, abandoned=False
         files[name] = {'sha256':expected[name]['sha256'],'bytes':path.stat().st_size}
     # Recovery reads both staged configurations even after an unused candidate
     # disk is retired. Keep the small checked configuration as audit evidence.
-    audit = {'new.cfg':files.pop('new.cfg')} if abandoned else {}
+    audit = {'new.cfg':files.pop('new.cfg')} if unused else {}
     return dict(state, bytes=actual['bytes'], files=files, audit_files=audit,
                 record_sha256=m.t.digest(record), request_sha256=m.t.digest(request) if request else None)
 
@@ -122,7 +129,8 @@ def plan(m, box, role='vpn-egress'):
     assignment = observed['assignment']; current = observed['installed']
     fenced = bool(assignment) and assignment.get('stage') == 'failed'
     if fenced:
-        # No root older than a fenced generation boots again. Keep only the fenced root.
+        # A failed operation selects the last accepted generation, stopped. Keep
+        # that root; the failed candidates are deleted below.
         current = next((m.read(path) for path in (m.t.BASE/'operations').glob('*/service.json')
                         if m.read(path).get('new_uuid') == assignment['vm_uuid']), None)
     if not current: return {'kind':('klokast.'+role+'-retirement.v1' if role in RETAINED else 'klokast.vpn-retirement.v1'),'box':box,'role':role,'current':None,'items':[],'records':{},'unknown_unchanged':[]}
@@ -158,7 +166,8 @@ def plan(m, box, role='vpn-egress'):
     kept = 1
     for work, record in chain[kept:]:
         try:
-            item=resource(m,work,record,m.read(work/'request.json'))
+            # A root that an older failed operation selected keeps its staged configuration.
+            item=resource(m,work,record,m.read(work/'request.json'),unused=never_accepted(m,work,record))
             if item:
                 items.append(item)
                 for name in ('request.json','journal.json'):
@@ -166,11 +175,12 @@ def plan(m, box, role='vpn-egress'):
         except (RuntimeError,OSError,KeyError) as error:
             unknown.append({'resource':str(work),'reason':str(error)})
     # Abandonment proves that boot was never attempted and the source was
-    # recovered. Its unused root can then use the same checked deletion.
+    # recovered. A failed operation selects the last accepted generation. No
+    # boot selects either candidate again, so its root uses the same checked deletion.
     for guest_uuid, (work, record) in records.items():
-        if guest_uuid in seen or record.get('stage') != 'abandoned': continue
+        if guest_uuid in seen or not never_accepted(m, work, record): continue
         try:
-            item=resource(m,work,record,m.read(work/'request.json'),abandoned=True)
+            item=resource(m,work,record,m.read(work/'request.json'),unused=True)
             if item:
                 items.append(item)
                 bindings[str(work/'service.json')]=record

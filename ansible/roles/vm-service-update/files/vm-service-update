@@ -77,7 +77,7 @@ def main():
             work = t.BASE / 'operations' / args.operation; state = engine.read(work / 'service.json')
             if state['box'] != args.box or state['role'] != args.role: raise RuntimeError('service operation target differs')
             journal = engine.read(work / 'journal.json') if (work / 'journal.json').exists() else None
-            warning = None
+            warning = None; retired = None
             if args.action == 'abandon':
                 result = engine.abandon(work,state)
                 print(json.dumps(result,sort_keys=True)); return
@@ -85,6 +85,13 @@ def main():
                 # Only the runner has the failed state; see doc/architecture.md.
                 if args.role != 'air': raise RuntimeError('only a runner candidate can be fenced')
                 t.invoke(args.operation, 'fail')
+                # Dom0 now selects the last accepted root, and no boot selects
+                # the failed candidate again: delete its root at once.
+                try:
+                    with t.budget(300), t.operation_lock(t.BASE):
+                        retired = vm_service_retirement.retire(engine, args.box, role=args.role)
+                except (RuntimeError, OSError, ValueError, KeyError) as error:
+                    raise RuntimeError('the runner is fenced, but the deletion of the failed candidate root failed: '+str(error)) from error
             elif args.action == 'return':
                 if args.role not in t.RETURN_ROLES:
                     raise RuntimeError('only a router, VPN gateway or controller candidate can return to its previous root')
@@ -128,7 +135,8 @@ def main():
                 else: state['reboot_verification']['status'] = 'complete'
                 engine.write(work / 'service.json', state)
             result = dict(engine.read(work / 'service.json'), journal=t.read(work / 'journal.json'),
-                          **({'history_warning': warning} if warning else {}))
+                          **({'history_warning': warning} if warning else {}),
+                          **({'retirement': retired} if retired else {}))
     print(json.dumps(result, sort_keys=True))
 
 

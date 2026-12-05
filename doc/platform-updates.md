@@ -972,18 +972,22 @@ guest starts, recovery keeps the new disk and boot assignment. For roles other
 than `air`, a failed health or reboot check stays incomplete, and the updater
 does not automatically roll back.
 
-For `air`, a failure after the candidate booted fences the candidate, as the
+For `air`, a failure after the candidate booted fences the runner, as the
 [lifecycle rules](architecture.md#complete-before-boot-accepted-or-fenced)
 require. A resume of a booted runner candidate also fences it, because a
-resume never repeats a configuration step. The error message reports the
-fence. The runner then stays stopped. The next `kk update BOX-air`, or
+resume never repeats a configuration step. In the same dom0 step, dom0 selects
+the last accepted root, stopped, and deletes the failed candidate root. The
+controller then deletes the images that no root uses and keeps the image of the
+last accepted root (`platform-update cleanup` with that image). The error
+message reports the fence and the deleted images. The runner then stays
+stopped. The next `kk update BOX-air`, or
 `platform-update update --box BOX --role air`, creates a new root from current
 inputs on the same retained data volume. It does not wait for an idle runner,
-because no agent can run on a stopped runner. Its source root is the fenced
-candidate, which no probe read: the frozen inputs carry no file checksums for
-it, and the finalizer checks its hostname and numeric accounts. A `kk update` job that restarts
-on a fenced operation starts this new attempt itself. To fence a booted
-candidate of an operation that older code started, use:
+because no agent can run on a stopped runner. Its source root is the last
+accepted root, which the frozen evidence of the first failed operation
+describes. A `kk update` job that restarts on a fenced operation starts this
+new attempt itself. To fence a booted candidate, or to finish the deletion
+after a failed fence step, use:
 
 ```sh
 ansible/bin/platform-update update --box BOX --role air --resume ID --fence
@@ -991,14 +995,12 @@ ansible/bin/platform-update update --box BOX --role air --resume ID --fence
 
 The fence installs the dom0 recovery code that knows the `failed` stage, also
 while that operation is unfinished. It refuses an operation that is not the
-current one of the role, or one whose candidate has not booted. A host update
-and a controller migration accept a `failed` operation as finished. No root
-older than the fenced one boots again, so `--retire-older` on a fenced runner
-keeps only the fenced root. Use it when the replacement reports insufficient
-LVM capacity. The cleanup after the next accepted root deletes the fenced root.
-A replacement whose recovery ended over the fenced root before boot keeps its
-unused root; cleanup reports it as unknown, so examine and remove it
-separately.
+current one of the role, or one whose candidate has not booted. On a `failed`
+operation, it selects the last accepted root again and deletes the roots and
+images of every failed candidate. Older code kept a failed candidate selected;
+this request moves such a runner back to its last accepted root. A host update
+and a controller migration accept a `failed` operation as finished. The
+cleanup after the next accepted root deletes the previous accepted root.
 
 For `router`, `vpn-egress` and `ops`, a candidate that fails a check after boot
 keeps running, because it can carry the network that a corrected image needs.

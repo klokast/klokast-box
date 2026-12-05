@@ -417,14 +417,19 @@ common lifecycle:
    identity does not need a step after boot. After boot, only read-only checks
    run: a step after boot never changes the root.
 2. **A booted candidate is accepted or fenced.** When a check after boot fails,
-   the candidate stops and cannot start again, also after a dom0 reboot. The
-   operation then ends in the state `failed`. The next update starts a new
-   operation from current inputs and attaches the same retained data LV. It
-   never boots the older root: the candidate has used the retained data, and
-   its software can have changed the data format.
+   the runner stops and cannot start again, also after a dom0 reboot. The
+   operation then ends in the state `failed`. Dom0 selects the last accepted
+   root again, stopped and without autostart, and deletes the failed candidate
+   root at once. The controller then deletes the images that only failed
+   candidates used. The last accepted root and its image are the only rollback
+   material: a failed candidate has no value. No check or timer starts the last
+   accepted root again, because the candidate has used the retained data and
+   its software can have changed the data format. The next update starts a new
+   operation from current inputs, from the last accepted root, and attaches the
+   same retained data LV.
 3. **A freeze ends at a terminal state.** The terminal states are `complete`,
    `abandoned` (failed before boot; the old generation runs) and `failed`
-   (failed after boot; the candidate is fenced). A resume only brings the dom0
+   (failed after boot; the runner is fenced). A resume only brings the dom0
    disk and boot transaction to a terminal state. It never repeats a
    configuration step, and no timer ends a freeze.
 
@@ -452,15 +457,18 @@ For the other roles, the [common VM replacement](platform-updates.md#common-vm-r
 describes the current behavior.
 
 The dom0 transaction implements the `failed` state. The record of `failed`
-is durable before the candidate stops. The fenced generation then has no
-autostart link, and boot recovery stops it again if it runs. Runtime
-reconciliation refuses to start it. The next replacement arms with the
-fenced generation stopped, and its own pre-boot recovery also ends in
-`failed`: it never starts the fenced root or an older one. The probe of a
-fenced runner is not possible, so the next replacement checks the new root
-against the evidence that the failed operation froze from the last accepted
-generation. The closure of the runner belongs to the operation that closed it,
-and the next accepted root releases that closure.
+is durable before the candidate stops. The boot definition of the role then
+selects the last accepted root without an autostart link, and boot recovery
+stops any guest of the role that runs. Runtime reconciliation refuses to start
+it. A failed operation that started over a stopped runner selects what the
+failure before it selected, so a chain of failures always ends on the last
+accepted root. The next replacement arms with that root stopped as its old
+generation, and its own pre-boot recovery also ends in `failed`: it never
+starts an old root. The probe of a stopped runner is not possible, so the next
+replacement checks its source root against the evidence that the first failed
+operation froze from the last accepted root. The closure of the runner belongs
+to the operation that closed it, and the next accepted root releases that
+closure.
 
 
 ### Dedicated VPN

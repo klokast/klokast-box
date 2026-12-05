@@ -56,15 +56,19 @@ class InfrastructureAuthority(unittest.TestCase):
         tx=SimpleNamespace(journal={'stage':'recovered'},
             request={'old_uuid':'old','old_disks':disks,'new_uuid':'candidate','new_disks':{}},
             assignment_content=lambda side: b'old boot' if side=='old' else b'new boot')
+        tx.published=lambda: (tx,'old') if tx.journal['stage'] in ('recovered','failed') else None
         engine=SimpleNamespace(t=SimpleNamespace(current_assignment=lambda *a,**k: contextlib.nullcontext(tx)))
         boot=hashlib.sha256(b'old boot').hexdigest()
         config={'infrastructure_source':None,'before':{'retained_uuid':None}}
         source.require(engine,'boxa','ops',config,'old',disks,boot)
         for identity, selected, checksum in (('candidate',disks,boot),('old',{},boot),('old',disks,'0'*64)):
-            with self.assertRaisesRegex(RuntimeError,'recovered or fenced common assignment'):
+            with self.assertRaisesRegex(RuntimeError,'recovered or failed common assignment'):
                 source.require(engine,'boxa','ops',config,identity,selected,checksum)
+        # A failed operation selects the last accepted generation, its old side.
+        tx.journal['stage']='failed'
+        source.require(engine,'boxa','ops',config,'old',disks,boot)
         tx.journal['stage']='booted'
-        with self.assertRaisesRegex(RuntimeError,'recovered or fenced common assignment'):
+        with self.assertRaisesRegex(RuntimeError,'recovered or failed common assignment'):
             source.require(engine,'boxa','ops',config,'old',disks,boot)
 
 
@@ -194,12 +198,15 @@ class ServiceDecisions(unittest.TestCase):
         operation={'operation_id':'a'*24,'box':'boxa','role':'air'}
         def observed(stage,current='a'*24):
             return {'pending':[operation],'operation':operation,'assignment':{'operation_id':current,'stage':stage}}
-        for stage in ('booted','starting','tested'):
-            self.step.reset_mock();self.step.side_effect=[observed(stage),{}]
-            self.assertEqual(updates.execute('boxa','air',resume='a'*24,fence=True)['state'],'failed')
+        deleted={'kept_image':'e'*24,'removed_images':['d'*24]}
+        # A failed operation is fenced again: dom0 selects the last accepted root and deletes what remains.
+        for stage in ('booted','starting','tested','failed'):
+            self.step.reset_mock();self.step.side_effect=[observed(stage),{'retirement':{'removed_disks':['/dev/vg0/failed']}}]
+            with patch.object(updates,'delete_failed_images',return_value=deleted) as images:
+                result=updates.execute('boxa','air',resume='a'*24,fence=True)
+            self.assertEqual((result['state'],result['removed_disks'],result['images']),('failed',['/dev/vg0/failed'],deleted))
             self.assertEqual([call.args[2] for call in self.step.call_args_list],['status','fence'])
-        self.step.reset_mock();self.step.side_effect=[observed('failed')]
-        self.assertEqual(updates.execute('boxa','air',resume='a'*24,fence=True)['state'],'failed')
+            images.assert_called_once_with('boxa','air')
         for value,message in ((observed('stopped'),'only a booted candidate'),(observed('booted','b'*24),'current operation')):
             self.step.side_effect=[value]
             with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):
@@ -207,6 +214,34 @@ class ServiceDecisions(unittest.TestCase):
         self.step.side_effect=None
         with self.assertRaisesRegex(RuntimeError,'runner candidate'):updates.execute('boxa','bak',resume='a'*24,fence=True)
         with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','air',fence=True)
+
+    def test_failed_images_are_deleted_and_the_image_of_the_last_accepted_root_is_kept(self):
+        import platform_update_images
+        self.step.return_value={'accepted':{'image':'e'*24}}
+        done={'status':'complete','retired_candidates':['d'*24],'unknown_unchanged':[],'log':'/cleanup.log'}
+        with patch.object(platform_update_images,'cleanup_images',return_value=done) as cleanup:
+            self.assertEqual(updates.delete_failed_images('boxa','air')['removed_images'],['d'*24])
+        cleanup.assert_called_once_with('boxa','air-alpine-v1','e'*24)
+        refused={'status':'deferred','complete':False,'log':'/cleanup.log','error':'dom0 refused the plan'}
+        with patch.object(platform_update_images,'cleanup_images',return_value=refused):
+            with self.assertRaisesRegex(RuntimeError,'images failed: dom0 refused the plan; log: /cleanup.log'):
+                updates.delete_failed_images('boxa','air')
+        self.step.return_value={'accepted':None}
+        with self.assertRaisesRegex(RuntimeError,'no image was deleted'):updates.delete_failed_images('boxa','air')
+
+    def test_a_fenced_attempt_deletes_its_image_and_keeps_the_native_error(self):
+        self.step.return_value={'assignment':{'operation_id':'a'*24,'stage':'failed'}}
+        with patch.object(updates,'delete_failed_images',return_value={'kept_image':'e'*24,'removed_images':['d'*24]}):
+            self.assertEqual(updates.failed_images('boxa','air','a'*24),'; deleted images: '+'d'*24+'; kept image '+'e'*24)
+        with patch.object(updates,'delete_failed_images',side_effect=RuntimeError('build lock is held')):
+            self.assertIn('also failed: build lock is held; delete it with:',updates.failed_images('boxa','air','a'*24))
+        # Another operation, an unfenced attempt or another role deletes nothing.
+        with patch.object(updates,'delete_failed_images') as images:
+            self.assertEqual(updates.failed_images('boxa','air','b'*24),'')
+            self.step.return_value={'assignment':{'operation_id':'a'*24,'stage':'recovered'}}
+            self.assertEqual(updates.failed_images('boxa','air','a'*24),'')
+            self.assertEqual(updates.failed_images('boxa','ops','a'*24),'')
+        images.assert_not_called()
 
     def test_return_selects_only_a_booted_current_candidate_of_a_network_role(self):
         operation={'operation_id':'a'*24,'box':'boxa','role':'vpn-egress'}

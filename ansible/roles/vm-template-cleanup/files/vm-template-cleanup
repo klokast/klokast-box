@@ -147,13 +147,13 @@ def service_retired(work, record):
     if disk.exists() or disk.is_symlink():raise Refused('retired service LV name exists again; preserve images')
     audit=proof.get('audit_files',{})
     if audit:
-        # Each service role retires an abandoned candidate with this audit copy.
-        if (not request or record.get('stage') != 'abandoned' or
+        # Each service role retires an abandoned or failed candidate with this audit copy.
+        journal=read(work/'journal.json') if request and (work/'journal.json').exists() else {}
+        if (not request or not (record.get('stage') == 'abandoned' or journal.get('stage') == 'failed') or
                 set(audit) != {'new.cfg'} or audit['new.cfg']['sha256'] != request.get('new_config_sha256') or
                 'new.cfg' in proof.get('files',{})):
             raise Refused('retired candidate audit configuration differs from its request')
-        journal=read(work/'journal.json')
-        if journal.get('stage') != 'recovered' or journal.get('request_sha256') != digest(request):
+        if journal.get('stage') not in ('recovered', 'failed') or journal.get('request_sha256') != digest(request):
             raise Refused('retired candidate lacks matching recovery evidence')
         path=work/'new.cfg';info=safe(path,maximum=1024*1024)
         if info.st_size != audit['new.cfg']['bytes'] or hashlib.sha256(path.read_bytes()).hexdigest() != audit['new.cfg']['sha256']:
@@ -162,6 +162,25 @@ def service_retired(work, record):
         if name in audit:continue
         if (work/name).exists() or (work/name).is_symlink():raise Refused('retired service boot files remain')
     return True
+
+
+def failed_source(operation):
+    """Return the request whose old side a failed operation selects: the first failure of its chain.
+
+    A failed operation selects the last accepted generation. An operation that
+    started over a stopped runner selects what the failure before it selected.
+    """
+    for _ in range(64):
+        work = UPDATES / 'operations' / operation
+        request, journal = read(work / 'request.json'), read(work / 'journal.json')
+        if journal.get('stage') != 'failed' or journal.get('request_sha256') != digest(request):
+            raise Refused('a failed operation names a predecessor that did not fail; preserve images')
+        if not journal.get('old_fenced'):
+            return request
+        operation = (journal.get('previous_assignment') or {}).get('operation_id', '')
+        if not isinstance(operation, str) or not OP.fullmatch(operation):
+            raise Refused('a failed operation names no predecessor; preserve images')
+    raise Refused('failed operations exceed the inspection bound; preserve images')
 
 
 def recovery_references():
@@ -197,8 +216,10 @@ def recovery_references():
             if service_retired(work, service):
                 requests[work.name] = request
                 retired_requests.add(work.name)
-                if journal['stage'] == 'recovered' and service.get('stage') == 'abandoned' and service.get('role') in ('ops','air'):
-                    # The pointer records recovery to the accepted source. Its
+                if (journal['stage'] == 'recovered' and service.get('stage') == 'abandoned' or
+                        journal['stage'] == 'failed') and service.get('role') in ('ops','air'):
+                    # The pointer records recovery to the accepted source, or a
+                    # failed runner stopped on its last accepted root. Its
                     # unused candidate can be retired before the next build.
                     recovered_retirements.add(work.name)
                 continue
@@ -222,7 +243,11 @@ def recovery_references():
                 path.name != request.get('role', '') + '.json'):
             raise Refused('active VM assignment differs from its retained transaction')
         if value['operation_id'] in recovered_retirements:
-            previous=read(UPDATES/'operations'/value['operation_id']/'journal.json').get('previous_assignment') or {}
+            journal=read(UPDATES/'operations'/value['operation_id']/'journal.json')
+            if journal.get('stage') == 'failed':
+                request=failed_source(value['operation_id'])
+                journal=read(UPDATES/'operations'/request['operation_id']/'journal.json')
+            previous=journal.get('previous_assignment') or {}
             matches=[source for source in accepted_sources
                      if source.get('role') == request['role'] and source.get('box') == request.get('box') and
                      source.get('new_uuid') == request.get('old_uuid') and request.get('old_uuid') and

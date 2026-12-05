@@ -371,8 +371,39 @@ class Transaction:
                           for key, value in config.items()) + '\n').encode()
 
     def fenced(self):
-        """The side that a failed operation keeps stopped, or None."""
+        """The side whose failure ended a failed operation, or None.
+
+        `new`: the candidate booted and failed. `old`: the operation started
+        over a stopped runner and ended before its candidate booted.
+        """
         return self.journal['fenced_side'] if self.journal and self.journal['stage'] == 'failed' else None
+
+    def published(self):
+        """Return the transaction and side of the generation that this operation selects, or None.
+
+        A failed operation selects the last accepted generation, stopped. That
+        is its old side, or, when it started over a stopped runner, the
+        selection of the failed operation before it. A failed candidate root
+        is never selected, so it can be deleted.
+        """
+        tx = self
+        for _ in range(64):
+            stage = tx.journal['stage'] if tx.journal else None
+            if stage in {'accepted', 'complete'}:
+                return tx, 'new'
+            if stage in {'adopted', 'recovered'}:
+                return tx, 'old'
+            if stage != 'failed':
+                return None
+            if not tx.journal.get('old_fenced'):
+                return tx, 'old'
+            previous = tx.journal['previous_assignment']
+            older = Transaction(BASE / 'operations' / previous['operation_id'], self.native, self.clock)
+            if (previous['request_sha256'] != digest(older.request) or
+                    older.request['role'] != tx.request['role'] or older.fenced() is None):
+                raise Refused('a failed operation names a predecessor that did not fail')
+            tx = older
+        raise Refused('failed operations of this role exceed the inspection bound')
 
     def selection(self, side):
         if self.fenced():
@@ -485,16 +516,16 @@ class Transaction:
                 fenced = older.fenced() is not None
                 if fenced and (self.request['kind'] not in SERVICE_KINDS or not self.request['autostart']):
                     raise Refused('only a running service replacement can follow a fenced generation')
-                side = older.fenced() or ('new' if older.journal['stage'] == 'complete' else 'old')
-                if (self.request['old_uuid'] != older.request[side + '_uuid'] or
-                        self.request['old_disks'] != older.request[side + '_disks'] or
-                        self.request['old_artifacts'] != older.request[side + '_artifacts'] or
-                        self.request['old_config_sha256'] != hashlib.sha256(older.assignment_content(side)).hexdigest() or
+                holder, side = older.published()
+                if (self.request['old_uuid'] != holder.request[side + '_uuid'] or
+                        self.request['old_disks'] != holder.request[side + '_disks'] or
+                        self.request['old_artifacts'] != holder.request[side + '_artifacts'] or
+                        self.request['old_config_sha256'] != hashlib.sha256(holder.assignment_content(side)).hexdigest() or
                         (not fenced and self.request['autostart'] != (older.runtime_intent()['runtime_state'] == 'running'))):
                     raise Refused('old generation differs from the protected previous assignment')
-                if self.request['role'] == 'router' and older.request['router_state'] != self.request['router_state'] and side == 'new':
+                if self.request['role'] == 'router' and holder.request['router_state'] != self.request['router_state'] and side == 'new':
                     raise Refused('router replacement cannot change its retained disk identity or accounts')
-                previous_assignment = dict(previous, **older.release_identity(side))
+                previous_assignment = dict(previous, **holder.release_identity(side))
         return previous_assignment, fenced
 
     def adopt_old(self):
@@ -570,7 +601,7 @@ class Transaction:
             self._complete()
         elif action == 'fail' and self.request['kind'] in SERVICE_KINDS and stage in {'starting', 'booted', 'tested', 'failed'}:
             if stage != 'failed':
-                # Durable before the guest changes: boot recovery then keeps it stopped.
+                # Durable before the guest changes: boot recovery then keeps the runner stopped.
                 self.record('failed', fenced_side='new')
             self._fence()
         elif (action == 'return' and self.request['kind'] in SERVICE_KINDS and
@@ -660,21 +691,31 @@ class Transaction:
         self.record('complete')
 
     def _fence(self):
-        """Stop the fenced generation and keep its boot definition without autostart."""
-        side = self.fenced()
-        self.assignment(side)
-        guest = self.guest((side,))
-        if guest:
+        """Stop the guest of the role and select the last accepted generation without autostart.
+
+        The failed candidate root can be deleted after this step: no boot
+        definition names it, and boot recovery does not read its disks.
+        """
+        holder, side = self.published()
+        holder.assignment(side)
+        for graceful in (True, False):
+            guest = self._role_guest()
+            if guest is None:
+                break
             try:
-                self.native.stop(guest, True)
+                self.native.stop(guest, graceful)
             except Refused:
-                pass  # The forced stop below ends a guest that did not stop within its bound.
-        guest = self.guest((side,))
-        if guest:
-            # A failed generation holds no accepted state, so a forced stop is safe.
-            self.native.stop(guest, False)
-        if self.guest((side,)) is not None:
-            raise Refused('the fenced generation is still running')
+                if not graceful:
+                    raise
+                # The forced stop ends a guest that did not stop within its bound.
+                # A runner that failed after boot holds no accepted state.
+        if self._role_guest() is not None or holder.guest((side,)) is not None:
+            raise Refused('the stopped runner generation is still running')
+
+    def _role_guest(self):
+        """Return the Xen guest that has the name of this role, of any generation, or None."""
+        return next((record for record in self.native.inventory()
+                     if record['domid'] != 0 and record['config']['c_info']['name'] == self.request['role']), None)
 
     def recover(self):
         if not self.journal:
@@ -852,27 +893,27 @@ def current_assignment(role, native=None, *, lock_held=False):
 def assignment_report(tx):
     stage = tx.journal['stage']
     role = tx.request['role']
-    side = tx.fenced() or ('new' if stage in {'accepted', 'complete'} else ('old' if stage in {'adopted', 'recovered'} else None))
-    release = tx.release_identity(side) if side else {'release_sha256': None, 'profile': None}
+    holder, side = tx.published() or (tx, None)
+    release = holder.release_identity(side) if side else {'release_sha256': None, 'profile': None}
     result = {'kind': 'klokast.vm-boot-assignment.v1', 'role': role, 'managed': True,
               'operation_id': tx.work.name, 'request_sha256': digest(tx.request),
-              'stage': stage, 'selection': tx.selection(side) if side else 'pending',
+              'stage': stage, 'selection': holder.selection(side) if side else 'pending',
               'release_sha256': release['release_sha256'],
               'engine_commit': tx.request['engine_commit'],
               'profile': release['profile']}
     if side:
-        tx.artifacts(side)
-        guest = tx.guest((side,))
-        expected = tx.assignment_content(side)
+        holder.artifacts(side)
+        guest = holder.guest((side,))
+        expected = holder.assignment_content(side)
         path = XEN / (role + '.cfg')
         current = secure(path).read_bytes() if path.exists() or path.is_symlink() else None
         link = XEN / 'auto' / (role + '.cfg')
         autostart = not tx.fenced() and tx.runtime_intent()['runtime_state'] == 'running'
         valid_link = link.is_symlink() and os.readlink(link) in {'../' + link.name, str(XEN / link.name)}
         autostart_drift = not valid_link if autostart else link.exists() or link.is_symlink()
-        result.update(vm_uuid=tx.request[side + '_uuid'],
-                      boot_configuration=tx.configs[side], disks=tx.request[side + '_disks'],
-                      artifacts=tx.request[side + '_artifacts'], autostart=autostart,
+        result.update(vm_uuid=holder.request[side + '_uuid'],
+                      boot_configuration=holder.configs[side], disks=holder.request[side + '_disks'],
+                      artifacts=holder.request[side + '_artifacts'], autostart=autostart,
                       runtime='running' if guest else 'stopped',
                       configuration_sha256=hashlib.sha256(expected).hexdigest(),
                       configuration_drift=current != expected, autostart_drift=bool(autostart_drift))

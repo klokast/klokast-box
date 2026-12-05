@@ -102,11 +102,6 @@ def finalize(work, state):
             raise RuntimeError('retained service disk copy did not verify')
     value = {k: config[k] for k in ('box', 'role', 'root_partition', 'source_files', 'accounts')}
     value['kind'] = 'klokast.vm-service-finalize.v1'
-    if infrastructure and state.get('fenced_source'):
-        # The source root is a fenced candidate that no probe read; see vm_control_personalize.validate.
-        if config['source_files'] != {}:
-            raise RuntimeError('a fenced source root has no preflight file checksums; the frozen inputs have them')
-        value['fenced_source'] = True
     for key in ('bootstrap_dns', 'routing_profile', 'vpn_routing', 'vpn_creation'):
         if not router and not infrastructure and key in config: value[key] = config[key]
     if 'vpn_creation' in config:

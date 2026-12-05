@@ -55,9 +55,10 @@ def fence_failed(box, role, operation, options):
             progress('fencing the candidate '+box+'-'+role+': it did not pass its checks')
             service.step(box, role, 'fence', **options)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
-        return ('; fencing the candidate also failed: '+str(error)+'; fence it with: ansible/bin/platform-update update --box '+
+        return ('; the fence step also failed: '+str(error)+'; fence it with: ansible/bin/platform-update update --box '+
                 box+' --role '+role+' --resume '+operation+' --fence')
-    return ('; the candidate is fenced: it is stopped and cannot start again. A new update creates a new root from current inputs: '
+    return ('; the candidate is fenced: the runner is stopped on its last accepted root, and the failed candidate root is deleted. '
+            'A new update creates a new root from current inputs: '
             'ansible/bin/platform-update update --box '+box+' --role '+role)
 
 

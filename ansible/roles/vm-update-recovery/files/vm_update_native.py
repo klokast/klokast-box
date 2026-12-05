@@ -24,8 +24,9 @@ HEX = re.compile(r'[0-9a-f]{64}')
 LV = re.compile(r'/dev/[A-Za-z0-9_+.-]+/[A-Za-z0-9_+.-]+')
 PRE_ACCEPT = {'armed', 'stopping', 'stopped', 'starting', 'booted', 'tested', 'recovering'}
 TERMINAL = {'adopted', 'accepted', 'complete', 'recovered', 'recovery-failed', 'failed'}
-# Ended operations. In `failed`, the generation that `fenced_side` names is
-# stopped and has no autostart; only a new replacement can use its data disk.
+# Ended operations. A `failed` operation selects the last accepted generation
+# stopped and without autostart; only a new replacement can use its data disk.
+# Its failed candidate root is never selected again.
 FINISHED = {'adopted', 'complete', 'recovered', 'failed'}
 HELPER = '/usr/local/sbin/vm-update-transaction'
 

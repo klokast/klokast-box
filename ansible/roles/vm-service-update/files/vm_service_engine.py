@@ -91,6 +91,9 @@ def status(box, role, *, lock_held=False):
     if assignment and assignment.get('stage') == 'failed':
         # Its frozen configuration holds the evidence of the last accepted generation.
         result['failed'] = read(t.BASE / 'operations' / assignment['operation_id'] / 'service.json')
+        # The failed operation selects the last accepted generation; its record names the image to keep.
+        records = [read(path) for path in sorted((t.BASE / 'operations').glob('*/service.json'))]
+        result['accepted'] = next((v for v in records if v.get('new_uuid') == assignment['vm_uuid']), None)
     if role in roles.INFRASTRUCTURE and not assignment:
         result['infrastructure_source'] = vm_infrastructure_source.source(sys.modules[__name__], box, role)
     if role == 'router' and not assignment:
@@ -99,11 +102,12 @@ def status(box, role, *, lock_held=False):
 
 
 def fenced_generation(role, *, lock_held=True):
-    """The Xen UUID of the generation that a failed operation of `role` keeps stopped, or None."""
+    """The Xen UUID of the last accepted generation that a failed operation of `role` keeps stopped, or None."""
     if not t.BASE.exists(): return None
     with t.current_assignment(role, lock_held=lock_held) as tx:
-        side = tx.fenced() if tx else None
-        return tx.request[side + '_uuid'] if side else None
+        if not tx or not tx.fenced(): return None
+        holder, side = tx.published()
+        return holder.request[side + '_uuid']
 
 
 def legacy_source(box):

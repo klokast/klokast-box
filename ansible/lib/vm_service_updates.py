@@ -35,9 +35,12 @@ RUNNER_BUSY = 'runner busy or activity check unavailable'
 def fence_candidate(box, role, operation):
     """Fence the booted candidate of a pending runner operation that did not pass its checks.
 
-    The candidate stops and cannot start again, also after a dom0 reboot. The
-    operation ends in the state `failed`. The next update creates a new root
-    from current inputs. See doc/architecture.md, "accepted or fenced".
+    The runner stops and cannot start again, also after a dom0 reboot. The
+    operation ends in the state `failed`, dom0 selects the last accepted root,
+    and the failed candidate root and image are deleted. On a failed operation,
+    the fence selects the last accepted root again and deletes what remains.
+    The next update creates a new root from current inputs. See
+    doc/architecture.md, "accepted or fenced".
     """
     if role != 'air': raise RuntimeError('only a runner candidate can be fenced; see the lifecycle rules in doc/architecture.md')
     observed = step(box, role, 'status', operation=operation)
@@ -46,15 +49,33 @@ def fence_candidate(box, role, operation):
     if not record or record['box'] != box or record['role'] != role or assignment.get('operation_id') != operation:
         raise RuntimeError('--fence selects only the current operation of '+box+'-'+role)
     result = {'state':'failed','box':box,'role':role,'operation_id':operation,
-              'reason':'the candidate is stopped and cannot start again. Start a new update; it creates a new root '
-                       'from current inputs: ansible/bin/platform-update update --box '+box+' --role '+role}
-    if assignment['stage'] == 'failed': return result
-    if assignment['stage'] not in ('starting','booted','tested'):
+              'reason':'the runner is stopped on its last accepted root, and the failed candidate is deleted. Start a new '
+                       'update; it creates a new root from current inputs: ansible/bin/platform-update update --box '+box+' --role '+role}
+    if assignment['stage'] not in ('starting','booted','tested','failed'):
         raise RuntimeError('operation '+operation+' is '+assignment['stage']+'; only a booted candidate can be fenced. '
                            'Recover an unbooted attempt with --abandon-unbooted')
     progress('fencing the candidate '+box+'-'+role+' of operation '+operation)
-    step(box, role, 'fence', operation=operation)
-    return result
+    fenced = step(box, role, 'fence', operation=operation)
+    return dict(result, removed_disks=fenced.get('retirement', {}).get('removed_disks', []),
+                images=delete_failed_images(box, role))
+
+
+def delete_failed_images(box, role):
+    """Delete the images that only failed candidates used; keep the image of the last accepted root.
+
+    Dom0 deleted the failed candidate roots when it fenced the runner, so no
+    root refers to their images. A failed deletion raises its native error.
+    """
+    import platform_update_images
+    accepted = step(box, role, 'status').get('accepted')
+    if not accepted or not accepted.get('image'):
+        raise RuntimeError(box+'-'+role+' has no accepted root record that names the image to keep; no image was deleted')
+    progress('deleting the images of the failed '+box+'-'+role+' candidates; keeping '+accepted['image'])
+    outcome = platform_update_images.cleanup_images(box, profile(role), accepted['image'])
+    if 'error' in outcome:
+        raise RuntimeError('the deletion of the failed '+box+'-'+role+' images failed: '+outcome['error']+'; log: '+outcome['log'])
+    return {'kept_image': accepted['image'], 'removed_images': outcome.get('retired_candidates', []),
+            'unknown_unchanged': outcome.get('unknown_unchanged', []), 'log': outcome.get('log')}
 
 
 # These roles carry the network that the next update needs; see doc/architecture.md,
@@ -269,12 +290,9 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                     raise RuntimeError('shared guest already uses persistent storage; omit --discard-root-data')
             config={k:before[k] for k in ('root_partition','accounts','source_files')}
             if failed:
-                # A fenced root is an image root. Its closure belongs to the operation that closed the runner.
-                # No probe read the fenced root: the evidence above is of an older root, whose file
-                # checksums differ when the images differ. The finalizer reads the fenced root itself
-                # and checks its hostname and numeric accounts.
-                config.update(root_partition='',source_files={},
-                              fenced_operation=failed['requested_configuration'].get('fenced_operation') or failed['operation_id'])
+                # The source root is the last accepted root, which the evidence above describes.
+                # The runner closure belongs to the operation that closed the runner.
+                config.update(fenced_operation=failed['requested_configuration'].get('fenced_operation') or failed['operation_id'])
             if role not in ('router','ops'):
                 selected = platform_source.snapshot()['instance']['boxes'][box].get('routing-profile')
                 if selected is None: raise RuntimeError('declare a routing-profile before starting a new replacement')
@@ -293,7 +311,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 claude=frozen.get('claude',{}).get('version')
                 progress('checking that the image has the latest Codex and Claude Code releases')
                 if failed:
-                    # The fenced runner is stopped; its frozen versions are the installed evidence.
+                    # The runner is stopped. The failed candidate used the retained home last,
+                    # so its frozen versions are the oldest tools that the new image may have.
                     recorded=failed['requested_configuration']
                     config['fenced_versions']={'codex':[recorded['codex_version']] if recorded.get('codex_version') else [],
                                                'claude':[recorded['claude_version']] if recorded.get('claude_version') else []}
@@ -355,11 +374,27 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
         if dry_run: return {'state':'planned','box':box,'role':role,'resume':operation,'image':image}
         if operation_started:
             operation_started(operation, work, observed)
-        result = finish_frozen(box, role, work, variables, observed, operation, image, checksum,
-                               resume=resume, abandon=abandon)
+        try:
+            result = finish_frozen(box, role, work, variables, observed, operation, image, checksum,
+                                   resume=resume, abandon=abandon)
+        except RuntimeError as error:
+            raise RuntimeError(str(error)+failed_images(box, role, operation)) from error
         if result.get('state') == 'complete' and result.get('replaced'):
             result['retirement'] = retire_older(box, role)
         return result
+
+
+def failed_images(box, role, operation):
+    """After dom0 fenced this runner operation, delete its image at once. Return a note for the error."""
+    if role != 'air': return ''
+    try:
+        assignment = step(box, role, 'status').get('assignment') or {}
+        if assignment.get('operation_id') != operation or assignment.get('stage') != 'failed': return ''
+        deleted = delete_failed_images(box, role)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return ('; the deletion of the failed image also failed: '+str(error)+'; delete it with: ansible/bin/platform-update '
+                'update --box '+box+' --role '+role+' --resume '+operation+' --fence')
+    return '; deleted images: '+(', '.join(deleted['removed_images']) or 'none')+'; kept image '+deleted['kept_image']
 
 
 def retire_older(box, role):

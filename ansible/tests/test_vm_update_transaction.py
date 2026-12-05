@@ -1107,7 +1107,7 @@ class RunnerReturnTransactions(ReturnTransactions):
 
 
 class FencedRunnerTransactions(unittest.TestCase):
-    """A booted runner candidate that fails its checks is fenced, and a new root replaces it."""
+    """A booted runner candidate that fails its checks stops; dom0 selects the last accepted root, stopped."""
     role = 'air'
     tx = Transactions.tx
     save = PersistentDataTransactions.save
@@ -1130,6 +1130,27 @@ class FencedRunnerTransactions(unittest.TestCase):
         self.assertFalse((self.xen / 'auto' / 'air.cfg').exists() or (self.xen / 'auto' / 'air.cfg').is_symlink())
         self.assertIn('"selection":"fenced"', (self.xen / 'air.cfg').read_text())
         self.assertEqual(tx.journal['stage'] in t.TERMINAL and tx.journal['stage'] in t.FINISHED, True)
+
+    def test_fail_selects_the_last_accepted_root_so_the_candidate_root_can_be_deleted(self):
+        tx = self.fenced()
+        self.assertEqual((self.xen / 'air.cfg').read_bytes(), tx.assignment_content('old'))
+        self.assertEqual(t.assignment_report(tx)['vm_uuid'], self.request['old_uuid'])
+        lv = self.backend.lv
+        def deleted(path):
+            if path == '/dev/vg0/new-os': raise t.Refused('logical volume is missing')
+            return lv(path)
+        self.backend.lv = deleted
+        self.assertEqual(self.tx().recover(), 'failed')
+        report = t.assignment_report(self.tx())
+        self.assertEqual((report['vm_uuid'], report['runtime'], report['configuration_drift']),
+                         (self.request['old_uuid'], 'stopped', False))
+
+    def test_fence_stops_a_runner_of_any_generation(self):
+        self.fenced()
+        self.backend.running = 'old'  # Started by hand.
+        self.assertEqual(self.tx().recover(), 'failed')
+        self.assertIsNone(self.backend.running)
+        self.assertEqual([c for c in self.backend.calls if c[0] == 'start'], [('start', 'new')])
 
     def test_boot_recovery_keeps_a_fenced_candidate_stopped(self):
         self.fenced()
@@ -1188,13 +1209,12 @@ class FencedRunnerTransactions(unittest.TestCase):
     def replacement(self, first):
         work = self.base / 'operations' / ('b' * 24); work.mkdir()
         data = self.request['retained_disks']
-        old = first.assignment_content('new')
+        old = first.assignment_content('old')
         new = (self.work / 'new.cfg').read_text().replace(self.request['new_uuid'], '33333333-3333-4333-8333-333333333333')
         new = new.replace('/dev/vg0/new-os', '/dev/vg0/next-os').replace('/mnt/dom0_data/new-', '/mnt/dom0_data/next-')
         (work / 'old.cfg').write_bytes(old); (work / 'new.cfg').write_text(new)
-        request = dict(self.request, operation_id=work.name, old_uuid=self.request['new_uuid'],
+        request = dict(self.request, operation_id=work.name,
                        new_uuid='33333333-3333-4333-8333-333333333333',
-                       old_disks=self.request['new_disks'], old_artifacts=self.request['new_artifacts'],
                        new_disks={'/dev/vg0/next-os': {'uuid': 'next-os-identity', 'bytes': 4096}, **data},
                        new_artifacts={'/mnt/dom0_data/next-' + n: {'sha256': 'd' * 64, 'bytes': 4096} for n in ('kernel', 'initramfs')},
                        old_config_sha256=hashlib.sha256(old).hexdigest(),
@@ -1226,4 +1246,44 @@ class FencedRunnerTransactions(unittest.TestCase):
         self.assertEqual((after.journal['stage'], after.journal['fenced_side'], backend.running), ('failed', 'old', None))
         self.assertNotIn(('start', 'old'), backend.calls)
         self.assertFalse((self.xen / 'auto' / 'air.cfg').is_symlink())
-        self.assertEqual(t.assignment_report(after)['vm_uuid'], self.request['new_uuid'])
+        self.assertEqual(t.assignment_report(after)['vm_uuid'], self.request['old_uuid'])
+
+    def test_a_candidate_that_earlier_code_selected_returns_to_the_last_accepted_root(self):
+        # Earlier code kept a failed candidate selected, and the next attempt replaced it.
+        first = self.fenced()
+        legacy = first.assignment_content('new')
+        (self.xen / 'air.cfg').write_bytes(legacy)
+        work = self.base / 'operations' / ('b' * 24); work.mkdir()
+        new = (self.work / 'new.cfg').read_text().replace(self.request['new_uuid'], '33333333-3333-4333-8333-333333333333')
+        new = new.replace('/dev/vg0/new-os', '/dev/vg0/next-os').replace('/mnt/dom0_data/new-', '/mnt/dom0_data/next-')
+        (work / 'old.cfg').write_bytes(legacy); (work / 'new.cfg').write_text(new)
+        request = dict(self.request, operation_id=work.name, old_uuid=self.request['new_uuid'],
+                       new_uuid='33333333-3333-4333-8333-333333333333',
+                       old_disks=self.request['new_disks'], old_artifacts=self.request['new_artifacts'],
+                       new_disks={'/dev/vg0/next-os': {'uuid': 'next-os-identity', 'bytes': 4096}, **self.request['retained_disks']},
+                       new_artifacts={'/mnt/dom0_data/next-' + n: {'sha256': 'd' * 64, 'bytes': 4096} for n in ('kernel', 'initramfs')},
+                       old_config_sha256=hashlib.sha256(legacy).hexdigest(),
+                       new_config_sha256=hashlib.sha256(new.encode()).hexdigest())
+        (work / 'request.json').write_text(json.dumps(request))
+        backend = Xen(request); backend.running = None
+        identities = {**self.request['old_disks'], **self.request['new_disks'], **request['new_disks']}
+        backend.lv = lambda path: {**identities[path], 'device': backend.device(path)}
+        with patch.object(t.Transaction, 'published', lambda tx: (tx, tx.fenced() or 'new')):
+            second = t.Transaction(work, backend, lambda: self.now); second.arm()
+        second.step('stop'); second.step('start'); second.step('fail')
+        self.assertEqual((second.journal['old_fenced'], backend.running), (True, None))
+        # The failed chain selects the old side of its first failure: the last accepted root.
+        self.assertEqual((self.xen / 'air.cfg').read_bytes(), first.assignment_content('old'))
+        report = t.assignment_report(t.Transaction(work, backend, lambda: self.now))
+        self.assertEqual((report['vm_uuid'], report['operation_id'], report['configuration_drift']),
+                         (self.request['old_uuid'], work.name, False))
+
+    def test_a_failed_chain_refuses_a_predecessor_that_did_not_fail(self):
+        first = self.fenced()
+        work, request, backend = self.replacement(first)
+        second = t.Transaction(work, backend, lambda: self.now); second.arm(); second.step('stop'); second.step('start')
+        second.step('fail')
+        journal = t.read(self.work / 'journal.json')
+        t.store(self.work / 'journal.json', dict({k: v for k, v in journal.items() if k != 'fenced_side'}, stage='complete'))
+        with self.assertRaisesRegex(t.Refused, 'predecessor that did not fail'):
+            t.Transaction(work, backend, lambda: self.now).published()

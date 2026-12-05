@@ -153,6 +153,49 @@ class Cleanup(unittest.TestCase):
                     (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(previous)}))
                     with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
 
+    def test_retired_failed_chain_keeps_only_the_image_of_its_last_accepted_root(self):
+        updates,work,record,request,proof=self.retired_candidate('air')
+        source=updates/'operations'/('f'*24);source.mkdir()
+        accepted={'kind':'klokast.vm-switch.v5','operation_id':source.name,'box':'a','role':'air',
+                  'new_uuid':request['old_uuid'],'new_disks':request['old_disks'],
+                  'new_artifacts':request['old_artifacts'],'release_sha256':'c'*64,'image_profile':'air-alpine-v1'}
+        c.store(source/'request.json',accepted)
+        (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(accepted)}))
+        c.store(source/'service.json',{'operation_id':source.name,'box':'a','role':'air',
+                'image':self.ids[1],'reboot_verification':{'status':'complete'}})
+        # The first failure started over the accepted root; a later one started over the stopped runner.
+        record['stage']='finalized'
+        (work/'service.json').write_bytes(c.canonical(record))
+        (work/'journal.json').write_bytes(c.canonical({'stage':'failed','fenced_side':'new','request_sha256':c.digest(request),
+                'previous_assignment':{'operation_id':source.name,'profile':'air-alpine-v1','release_sha256':'c'*64}}))
+        (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha256=c.digest(record))))
+        later=updates/'operations'/('d'*24);later.mkdir()
+        root='/dev/vg0/vmupd_'+later.name+'_root'
+        config=later/'new.cfg';config.write_text('later candidate audit')
+        checksum=hashlib.sha256(config.read_bytes()).hexdigest()
+        second=dict(request,operation_id=later.name,new_config_sha256=checksum,old_uuid='failed-candidate',
+                    old_disks={'failed-root':{}},old_artifacts={'failed-kernel':{}})
+        failed={'kind':'klokast.vm-service-update.v1','operation_id':later.name,'box':'a','role':'air',
+                'stage':'finalized','image':self.ids[2],'new_disks':{root:{}}}
+        c.store(later/'request.json',second);c.store(later/'service.json',failed)
+        c.store(later/'journal.json',{'stage':'failed','fenced_side':'new','old_fenced':True,'request_sha256':c.digest(second),
+                'previous_assignment':{'operation_id':work.name,'request_sha256':c.digest(request)}})
+        c.store(later/'retired.json',{'kind':'klokast.air-generation-retired.v1','record_sha256':c.digest(failed),
+                'request_sha256':c.digest(second),'plan_sha256':'b'*64,'root_lv':root,'files':{},
+                'audit_files':{'new.cfg':{'sha256':checksum,'bytes':config.stat().st_size}}})
+        (updates/'active/air.json').write_bytes(c.canonical({'operation_id':later.name,'request_sha256':c.digest(second)}))
+        with patch.object(c,'UPDATES',updates):
+            references=c.recovery_references()
+            self.assertIn(str(self.base/'candidates'/self.ids[1]),references)
+            self.assertFalse(any(str(self.base/'candidates'/self.ids[i]) in references for i in (0,2)))
+            # The accepted root must still be unretired history.
+            (source/'journal.json').write_bytes(c.canonical({'stage':'recovered','request_sha256':c.digest(accepted)}))
+            with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
+            (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(accepted)}))
+            (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(request)}))
+            with self.assertRaisesRegex(c.Refused,'predecessor that did not fail|audit configuration differs'):
+                c.recovery_references()
+
     def test_active_retired_accepted_generation_still_refuses_image_cleanup(self):
         updates,work,record,request,proof=self.retired_candidate()
         record['stage']='complete';proof['record_sha256']=c.digest(record);proof['audit_files']={}

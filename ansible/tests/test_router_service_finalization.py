@@ -166,8 +166,8 @@ class Finalization(unittest.TestCase):
         self.assertEqual(record['stage'],'finalized')
 
 
-class FencedRunnerSource(unittest.TestCase):
-    """After a fence, the source root is the stopped candidate that no probe read."""
+class RunnerSourceEvidence(unittest.TestCase):
+    """The source root of a runner replacement is the last accepted root, which a probe read."""
     def value(self, **change):
         accounts={'agent':[1004,1004]}
         return dict({'kind':'klokast.vm-service-finalize.v1','box':'boxa','role':'air','root_partition':'',
@@ -176,14 +176,12 @@ class FencedRunnerSource(unittest.TestCase):
                      'infrastructure_storage':{'role':'air','box':'boxa','accounts':accounts,'operation':'c'*24,
                                                'migrate':False,'initialize':False}},**change)
 
-    def test_only_a_fenced_source_has_no_file_checksums(self):
+    def test_every_source_root_has_file_checksums(self):
         import vm_control_personalize as personalize
         with patch.object(personalize.base,'validate',side_effect=lambda v:v),patch.object(personalize.storage,'contract'):
             personalize.validate(self.value())
-            personalize.validate(self.value(source_files={},fenced_source=True))
             for change,message in (({'source_files':{}},'source account evidence'),
-                                   ({'fenced_source':True},'no preflight file checksums'),
-                                   ({'source_files':{},'fenced_source':'yes'},'fenced source flag')):
+                                   ({'fenced_source':True},'inputs are incomplete')):
                 with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,message):
                     personalize.validate(self.value(**change))
 
