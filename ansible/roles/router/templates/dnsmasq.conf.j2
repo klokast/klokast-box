@@ -8,6 +8,9 @@ interface={{ interface }}
 {% endfor %}
 bind-interfaces
 
+{# Only the declared servers answer. /etc/resolv.conf names the Tailscale
+   resolver, which forwards public names directly and bypasses the gateway. #}
+no-resolv
 {% if router_vpn_egress_redirect is defined %}
 {# VM DNS uses the gateway; the router's own lookups keep the bootstrap resolvers. #}
 server={{ router_vpn_egress_redirect.gateway }}

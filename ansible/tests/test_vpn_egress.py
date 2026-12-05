@@ -381,6 +381,10 @@ class VPNEgressTests(ResourceTestCase):
         self.assertIn('server=1.1.1.1\nserver=8.8.8.8\n', dnsmasq.render(**dns))
         redirected = dnsmasq.render(**dns, router_vpn_egress_redirect=self.redirect())
         self.assertEqual([line for line in redirected.splitlines() if line.startswith('server=')], ['server=192.168.200.41'])
+        # dnsmasq must not add the resolvers of /etc/resolv.conf: Tailscale's resolver answers directly.
+        for rendered in (dnsmasq.render(**dns), redirected):
+            self.assertIn('\nno-resolv\n', rendered)
+            self.assertNotIn('resolv-file', rendered)
 
     def test_router_configuration_identity_changes_only_with_redirection(self):
         compiled = {'box_configs': {'boxa': {'access': {}}, 'boxb': {'access': {}}},

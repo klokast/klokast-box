@@ -369,8 +369,10 @@ controller link. VM programs need no proxy setting, and no VM has one.
   closed. UDP grants (NTP, Tailscale) and ICMP keep the direct path. A grant to
   a private address, for example a LAN device, keeps the direct path.
 - DNS. The router answers all VM DNS on port 53, also queries to other
-  addresses, and forwards them to the gateway. The router's own lookups keep
-  the bootstrap resolvers.
+  addresses, and forwards them to the gateway only: its dnsmasq has
+  `no-resolv`, because `/etc/resolv.conf` names the Tailscale resolver, which
+  answers public names directly. The router's own lookups keep the bootstrap
+  resolvers.
 - Gateway. The router sends this traffic with its own DMZ address as the
   source. The gateway firewall redirects TCP from that address to the Mihomo
   redirect listener on TCP 7892, and DNS to the gateway DNS. A VM that sends
