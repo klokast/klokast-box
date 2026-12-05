@@ -176,3 +176,25 @@ class ApplicationDHCPTests(unittest.TestCase):
         roles = [task.get('ansible.builtin.import_role', {}).get('name') for task in plays[0]['tasks']]
         self.assertNotIn('router', roles)
         self.assertIn('router-accepted-health-verification', roles)
+
+    @unittest.skipIf(Environment is None, 'Jinja is supplied by the controller Ansible toolchain')
+    def test_router_candidate_and_apply_write_the_same_reservation_bytes(self):
+        # Ansible templates use trim_blocks and keep the final newline. Different bytes
+        # made the first apply after each router replacement rewrite
+        # the include and reload dnsmasq.
+        import sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(REPO / 'ansible/lib'))
+        import router_updates
+        hosts = [dict(node='boxa', app='print-server', mac='02:00:00:00:00:78', address='192.168.150.78', name='boxa-printer'),
+                 dict(node='boxa', app='print-server', mac='02:00:00:00:00:7a', address='192.168.150.79', name='boxa-printer-2'),
+                 dict(node='boxa', app='', mac='02:00:00:00:00:81', address='192.168.150.81', name='boxa-other')]
+        compiled = dict(compiler='platform-resources', registry_sha256='a' * 64, box_configs={'boxa': {}},
+                        app_resource_effective_files=[])
+        with patch('platform_lan_print.router_files', return_value={}), \
+                patch('platform_resource_compiler.router_managed_dhcp_hosts', return_value=hosts):
+            candidate = router_updates.rendered_includes(compiled, 'boxa')['/etc/dnsmasq.d/klokast-print-server-devices.conf']
+        template = (ROLES / 'app-resources/templates/managed-dhcp-hosts.conf.j2').read_text()
+        applied = Environment(trim_blocks=True, keep_trailing_newline=True).from_string(template).render(
+            router_managed_dhcp_hosts=hosts, node_name='boxa', item='print-server')
+        self.assertEqual(candidate, applied)

@@ -206,9 +206,12 @@ def rendered_includes(compiled, box):
     from platform_resource_compiler import router_managed_dhcp_hosts
     hosts = [h for h in router_managed_dhcp_hosts(compiled) if h['node'] == box and h.get('app')]
     for app in sorted({h['app'] for h in hosts}):
-        files['/etc/dnsmasq.d/klokast-' + app + '-devices.conf'] = ''.join(
-            'dhcp-host=' + h['mac'] + ',' + h['address'] + ',' + h['name'] + '\n'
-            for h in hosts if h['app'] == app)
+        # Same bytes as roles/app-resources/templates/managed-dhcp-hosts.conf.j2, so a
+        # later apply does not rewrite the file of a replaced router.
+        files['/etc/dnsmasq.d/klokast-' + app + '-devices.conf'] = (
+            '# Managed by Platform app-resources from Instance. Do not edit.\n' + ''.join(
+                'dhcp-host=' + h['mac'] + ',' + h['address'] + ',' + h['name'] + '\n'
+                for h in hosts if h['app'] == app))
     if len(files) > 1024 or sum(len(content.encode()) for content in files.values()) > 512 * 1024:
         raise UpdateError('compiled router includes exceed the bounded personalization contract')
     return files
