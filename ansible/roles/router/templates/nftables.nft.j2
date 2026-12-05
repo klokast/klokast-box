@@ -75,11 +75,13 @@ table inet filter {
 table ip nat {
     include "/etc/klokast/app-resources/lan-print-nat.nft"
 {% if router_vpn_egress_redirect is defined %}
-    {# The router answers all VM DNS and forwards it to the gateway. #}
+    {# The router answers all VM DNS and forwards it to the gateway. The gateway's own
+       queries go to its bootstrap resolvers through its forward grants; a redirect of
+       them would send them back to the gateway in a loop. #}
     chain vm_dns {
         type nat hook prerouting priority dstnat; policy accept;
-        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } udp dport 53 redirect comment "vm-dns-udp-to-router"
-        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } tcp dport 53 redirect comment "vm-dns-tcp-to-router"
+        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } ip saddr != {{ router_vpn_egress_redirect.gateway }} udp dport 53 redirect comment "vm-dns-udp-to-router"
+        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } ip saddr != {{ router_vpn_egress_redirect.gateway }} tcp dport 53 redirect comment "vm-dns-tcp-to-router"
     }
 {% endif %}
     chain postrouting {

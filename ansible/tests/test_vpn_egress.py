@@ -372,8 +372,10 @@ class VPNEgressTests(ResourceTestCase):
         # A household network is not a VM zone and keeps its direct grants.
         self.assertIn('iifname "eth9" ip saddr 192.168.8.0/24 oifname "eth0" tcp dport { 53, 80, 443 } accept', rendered)
         interfaces = '{ ' + ', '.join('"' + i + '"' for i in self.redirect()['interfaces']) + ' }'
-        self.assertIn('iifname ' + interfaces + ' udp dport 53 redirect comment "vm-dns-udp-to-router"', rendered)
-        self.assertIn('iifname ' + interfaces + ' tcp dport 53 redirect comment "vm-dns-tcp-to-router"', rendered)
+        # The gateway's own DNS to its bootstrap resolvers is not sent back to the gateway.
+        gateway = self.redirect()['gateway']
+        self.assertIn('iifname ' + interfaces + ' ip saddr != ' + gateway + ' udp dport 53 redirect comment "vm-dns-udp-to-router"', rendered)
+        self.assertIn('iifname ' + interfaces + ' ip saddr != ' + gateway + ' tcp dport 53 redirect comment "vm-dns-tcp-to-router"', rendered)
         self.assertIn('oifname "eth2" ip daddr != ' + bypass + ' masquerade comment "vm-public-tcp-to-gateway"', rendered)
         dnsmasq = self.router_template('dnsmasq.conf.j2')
         dns = dict(router_internal_interfaces=['eth2'], router_dns_upstreams=['1.1.1.1', '8.8.8.8'], router_dhcp_ranges=[],

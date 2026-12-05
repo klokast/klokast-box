@@ -372,7 +372,10 @@ controller link. VM programs need no proxy setting, and no VM has one.
   addresses, and forwards them to the gateway only: its dnsmasq has
   `no-resolv`, because `/etc/resolv.conf` names the Tailscale resolver, which
   answers public names directly. The router's own lookups keep the bootstrap
-  resolvers.
+  resolvers. The gateway's own DNS is not redirected: its forward grants allow
+  only its bootstrap resolvers on port 53. A redirect would send those queries
+  back to the gateway in a loop, and names outside the maintained list would
+  not resolve.
 - Gateway. The router sends this traffic with its own DMZ address as the
   source. The gateway firewall redirects TCP from that address to the Mihomo
   redirect listener on TCP 7892, and DNS to the gateway DNS. A VM that sends
