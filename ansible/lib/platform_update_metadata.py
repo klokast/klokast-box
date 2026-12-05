@@ -194,7 +194,8 @@ def read_json(url):
             raise UpdateError("official metadata is not an object")
         return value, hashlib.sha256(content).hexdigest()
     except (OSError, ValueError) as error:
-        raise UpdateError("official metadata could not be read") from error
+        raise UpdateError("official metadata could not be read from " + url + ": " +
+                          type(error).__name__ + ": " + str(error)) from error
 
 
 def collect_branch(branch, cache_root, profile, now):

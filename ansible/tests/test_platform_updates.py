@@ -219,6 +219,16 @@ class EvidenceTests(unittest.TestCase):
             report, verification, NOW, selected_hosts={"k001-dmz"})], ['discovery.partial'])
 
 
+class MetadataErrorTests(unittest.TestCase):
+    def test_a_failed_metadata_read_names_the_url_and_the_native_error(self):
+        opener = type('Opener', (), {'open': lambda self, url, timeout: (_ for _ in ()).throw(
+            OSError('[Errno -3] Temporary failure in name resolution'))})()
+        with patch.object(m.urllib.request, 'build_opener', return_value=opener):
+            with self.assertRaisesRegex(u.UpdateError, 'from https://example.invalid/releases.json: '
+                                        'OSError: .Errno -3. Temporary failure in name resolution'):
+                m.read_json('https://example.invalid/releases.json')
+
+
 class SafetyRulesTests(unittest.TestCase):
     def test_one_branch_at_a_time(self):
         self.assertEqual(u.next_branch("v3.21", ["v3.23", "v3.24"]), "v3.21")
