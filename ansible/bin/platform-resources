@@ -43,8 +43,8 @@ def parse_args():
     )
     parser.add_argument(
         "--magicdns-suffix",
-        default=os.environ.get("KLOKAST_MAGICDNS_SUFFIX", "example.ts.net"),
-        help="Tailscale MagicDNS suffix for generated inventories.",
+        default=None,
+        help="Tailscale MagicDNS suffix for generated inventories. Default: ansible/bin/magicdns-suffix.",
     )
     parser.add_argument(
         "--approved-commit",
@@ -210,6 +210,21 @@ def registry_source_input(args):
     return value
 
 
+def magicdns_suffix(args):
+    """Return the explicit suffix, else the one that ansible/bin/magicdns-suffix finds."""
+    if args.magicdns_suffix is None:
+        import command_failure
+        try:
+            result = subprocess.run([str(REPO_ROOT / "ansible" / "bin" / "magicdns-suffix")],
+                                    capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError) as error:
+            model.die("MagicDNS suffix discovery failed (" + command_failure.detail(error) + ")")
+        if result.returncode:
+            model.die("MagicDNS suffix discovery failed (" + command_failure.detail(result) + ")")
+        args.magicdns_suffix = result.stdout.strip()
+    return args.magicdns_suffix
+
+
 def main():
     args = parse_args()
     assert_command_scope(args)
@@ -245,7 +260,7 @@ def main():
     if args.command == "inventory":
         if not args.inventory_output:
             model.die("--inventory-output is required for the inventory command")
-        runtime.render_app_vm_inventory(compiled, Path(args.inventory_output), args.magicdns_suffix)
+        runtime.render_app_vm_inventory(compiled, Path(args.inventory_output), magicdns_suffix(args))
         return
     if args.command == "grant":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
@@ -259,7 +274,7 @@ def main():
             runtime.run_shared_guests(
                 "apply",
                 compiled,
-                args.magicdns_suffix,
+                magicdns_suffix(args),
                 args.approved_commit,
                 requested_boxes=args.box,
                 requested_roles=args.shared_guest_role,
@@ -270,7 +285,7 @@ def main():
         runtime.run_shared_guests(
             "verify",
             compiled,
-            args.magicdns_suffix,
+            magicdns_suffix(args),
             requested_boxes=args.box,
             requested_roles=args.shared_guest_role,
             repo_root=REPO_ROOT,
@@ -281,14 +296,14 @@ def main():
         box = compiler.selected_box_access_box(compiled, args.box)
         runtime.require_box_owner(box)
         runtime.run_box_access(
-            "apply", compiled, box, args.magicdns_suffix,
+            "apply", compiled, box, magicdns_suffix(args),
             args.approved_commit, check_mode=args.check,
             repo_root=REPO_ROOT,
         )
         return
     if args.command == "verify-box-access":
         box = compiler.selected_box_access_box(compiled, args.box)
-        runtime.run_box_access("verify", compiled, box, args.magicdns_suffix, repo_root=REPO_ROOT)
+        runtime.run_box_access("verify", compiled, box, magicdns_suffix(args), repo_root=REPO_ROOT)
         return
     if args.command == "apply":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
@@ -298,22 +313,22 @@ def main():
                 runtime.run_shared_guests(
                     "apply",
                     compiled,
-                    args.magicdns_suffix,
+                    magicdns_suffix(args),
                     args.approved_commit,
                     repo_root=REPO_ROOT,
                 )
             runtime.run_ansible(
                 "apply",
                 compiled,
-                args.magicdns_suffix,
+                magicdns_suffix(args),
                 args.approved_commit,
                 scope_apps=args.app,
                 repo_root=REPO_ROOT,
             )
         return
     if not args.app:
-        runtime.run_shared_guests("verify", compiled, args.magicdns_suffix, repo_root=REPO_ROOT)
-    runtime.run_ansible("verify", compiled, args.magicdns_suffix, scope_apps=args.app, repo_root=REPO_ROOT)
+        runtime.run_shared_guests("verify", compiled, magicdns_suffix(args), repo_root=REPO_ROOT)
+    runtime.run_ansible("verify", compiled, magicdns_suffix(args), scope_apps=args.app, repo_root=REPO_ROOT)
 
 
 if __name__ == "__main__":
