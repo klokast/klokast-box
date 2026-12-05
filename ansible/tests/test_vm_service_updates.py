@@ -595,6 +595,26 @@ class NativePreparation(unittest.TestCase):
             self.assertEqual(self.m.abandon(self.root,{'stage':'abandoned'}),{'stage':'abandoned'})
             invoke.assert_not_called()
 
+    def test_an_armed_attempt_over_a_fenced_generation_is_abandoned_with_the_old_side_fenced(self):
+        from types import SimpleNamespace
+        state={'stage':'prepared','role':'air','operation_id':'a'*24,'fenced_source':True}
+        def transaction(fenced,running):
+            return SimpleNamespace(journal={'stage':'failed' if fenced else 'recovered'},fenced=lambda:fenced,
+                                   guest=lambda sides:{'domid':3} if running else None)
+        with patch.object(self.m.Path,'exists',return_value=True), \
+             patch.object(self.m,'read',return_value={'stage':'armed'}),patch.object(self.m,'write'), \
+             patch.object(self.m.t,'invoke'):
+            with patch.object(self.m.t,'Transaction',return_value=transaction('old',False)):
+                self.assertEqual(self.m.abandon(self.root,dict(state))['stage'],'abandoned')
+            for value in (transaction('old',True),transaction(None,True),transaction('new',False)):
+                with patch.object(self.m.t,'Transaction',return_value=value), \
+                        self.assertRaisesRegex(RuntimeError,'did not stay fenced and stopped'):
+                    self.m.abandon(self.root,dict(state))
+        with patch.object(self.m.Path,'exists',return_value=True), \
+             patch.object(self.m,'read',return_value={'stage':'failed'}),patch.object(self.m.t,'invoke') as invoke:
+            self.assertEqual(self.m.abandon(self.root,dict(state,stage='abandoned'))['stage'],'abandoned')
+            invoke.assert_not_called()
+
     def test_lv_name_reuse_cannot_override_recorded_uuid(self):
         from types import SimpleNamespace
         with patch.object(self.m.t.Native,'lv',return_value={'uuid':'foreign','bytes':8192}):

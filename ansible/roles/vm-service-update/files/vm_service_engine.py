@@ -336,7 +336,9 @@ def record_history(work, state):
 
 def abandon(work, state):
     journal = read(work/'journal.json') if (work/'journal.json').exists() else None
-    if state['stage'] == 'abandoned' and (journal or {}).get('stage') in (None,'recovered'):
+    # Recovery keeps a fenced old generation fenced: its journal ends in failed, not recovered.
+    ended = ('failed',) if state.get('fenced_source') else (None,'recovered')
+    if state['stage'] == 'abandoned' and (journal or {}).get('stage') in ended:
         return state
     if journal:
         if journal['stage'] not in ('armed','stopping','stopped','recovered'):
@@ -345,7 +347,10 @@ def abandon(work, state):
             raise RuntimeError('the isolated copy is still running; resume it before abandoning the unbooted attempt')
         t.invoke(state['operation_id'],'recover')
         tx = t.Transaction(work)
-        if tx.journal['stage'] != 'recovered' or tx.guest(('old',)) is None:
+        if state.get('fenced_source'):
+            if tx.fenced() != 'old' or tx.guest(('old',)) is not None:
+                raise RuntimeError('the fenced old generation did not stay fenced and stopped after recovery')
+        elif tx.journal['stage'] != 'recovered' or tx.guest(('old',)) is None:
             raise RuntimeError('old service generation has not recovered')
     else:
         native = t.Native()
