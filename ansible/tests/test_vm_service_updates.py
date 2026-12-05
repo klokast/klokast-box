@@ -33,6 +33,29 @@ class InfrastructureAuthority(unittest.TestCase):
         self.assertEqual(result['state'],'deferred')
         self.assertEqual(result['retry'],'ansible/bin/platform-update update --box boxa --role air --retire-older')
 
+    def test_an_accepted_runner_replacement_deletes_the_images_of_the_older_roots(self):
+        deleted={'kept_image':'e'*24,'removed_images':['d'*24],'unknown_unchanged':[],'log':'/l'}
+        with patch.object(updates,'delete_unused_images',return_value=deleted) as images:
+            self.assertEqual(updates.superseded_images('boxa','air'),dict(deleted,state='complete'))
+        images.assert_called_once_with('boxa','air','superseded')
+        with patch.object(updates,'delete_unused_images',side_effect=RuntimeError('build lock is held')), \
+                patch.object(updates,'step',return_value={'accepted':{'image':'e'*24}}), \
+                patch('sys.stderr') as stderr:
+            result=updates.superseded_images('boxa','air')
+        self.assertEqual(result['state'],'deferred'); self.assertEqual(result['error'],'build lock is held')
+        self.assertEqual(result['retry'],'ansible/bin/platform-update cleanup --box boxa --profile air-alpine-v1 --keep-image '+'e'*24)
+        self.assertIn('build lock is held',''.join(c.args[0] for c in stderr.write.call_args_list))
+
+    def test_only_a_complete_runner_retirement_deletes_images(self):
+        for role, retirement, expected in (('air', 'complete', True), ('air', 'deferred', False), ('ops', 'complete', False)):
+            with self.subTest(role=role, retirement=retirement), \
+                    patch.object(updates,'retire_older',return_value={'state':retirement}), \
+                    patch.object(updates,'superseded_images',return_value={'state':'complete'}) as images:
+                result={}
+                updates.after_replacement('boxa',role,result)
+                self.assertEqual(result['retirement'],{'state':retirement})
+                self.assertEqual(images.called,expected); self.assertEqual('images' in result,expected)
+
     def test_the_guardian_replaces_ops_and_the_owner_replaces_the_other_vms(self):
         import authority_fixture
         instance=authority_fixture.instance(('boxa','boxb'),airunners=['boxa-air','boxb-air'])
@@ -202,11 +225,11 @@ class ServiceDecisions(unittest.TestCase):
         # A failed operation is fenced again: dom0 selects the last accepted root and deletes what remains.
         for stage in ('booted','starting','tested','failed'):
             self.step.reset_mock();self.step.side_effect=[observed(stage),{'retirement':{'removed_disks':['/dev/vg0/failed']}}]
-            with patch.object(updates,'delete_failed_images',return_value=deleted) as images:
+            with patch.object(updates,'delete_unused_images',return_value=deleted) as images:
                 result=updates.execute('boxa','air',resume='a'*24,fence=True)
             self.assertEqual((result['state'],result['removed_disks'],result['images']),('failed',['/dev/vg0/failed'],deleted))
             self.assertEqual([call.args[2] for call in self.step.call_args_list],['status','fence'])
-            images.assert_called_once_with('boxa','air')
+            images.assert_called_once_with('boxa','air','failed')
         for value,message in ((observed('stopped'),'only a booted candidate'),(observed('booted','b'*24),'current operation')):
             self.step.side_effect=[value]
             with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):
@@ -220,23 +243,23 @@ class ServiceDecisions(unittest.TestCase):
         self.step.return_value={'accepted':{'image':'e'*24}}
         done={'status':'complete','retired_candidates':['d'*24],'unknown_unchanged':[],'log':'/cleanup.log'}
         with patch.object(platform_update_images,'cleanup_images',return_value=done) as cleanup:
-            self.assertEqual(updates.delete_failed_images('boxa','air')['removed_images'],['d'*24])
+            self.assertEqual(updates.delete_unused_images('boxa','air','failed')['removed_images'],['d'*24])
         cleanup.assert_called_once_with('boxa','air-alpine-v1','e'*24)
         refused={'status':'deferred','complete':False,'log':'/cleanup.log','error':'dom0 refused the plan'}
         with patch.object(platform_update_images,'cleanup_images',return_value=refused):
             with self.assertRaisesRegex(RuntimeError,'images failed: dom0 refused the plan; log: /cleanup.log'):
-                updates.delete_failed_images('boxa','air')
+                updates.delete_unused_images('boxa','air','failed')
         self.step.return_value={'accepted':None}
-        with self.assertRaisesRegex(RuntimeError,'no image was deleted'):updates.delete_failed_images('boxa','air')
+        with self.assertRaisesRegex(RuntimeError,'no image was deleted'):updates.delete_unused_images('boxa','air','failed')
 
     def test_a_fenced_attempt_deletes_its_image_and_keeps_the_native_error(self):
         self.step.return_value={'assignment':{'operation_id':'a'*24,'stage':'failed'}}
-        with patch.object(updates,'delete_failed_images',return_value={'kept_image':'e'*24,'removed_images':['d'*24]}):
+        with patch.object(updates,'delete_unused_images',return_value={'kept_image':'e'*24,'removed_images':['d'*24]}):
             self.assertEqual(updates.failed_images('boxa','air','a'*24),'; deleted images: '+'d'*24+'; kept image '+'e'*24)
-        with patch.object(updates,'delete_failed_images',side_effect=RuntimeError('build lock is held')):
+        with patch.object(updates,'delete_unused_images',side_effect=RuntimeError('build lock is held')):
             self.assertIn('also failed: build lock is held; delete it with:',updates.failed_images('boxa','air','a'*24))
         # Another operation, an unfenced attempt or another role deletes nothing.
-        with patch.object(updates,'delete_failed_images') as images:
+        with patch.object(updates,'delete_unused_images') as images:
             self.assertEqual(updates.failed_images('boxa','air','b'*24),'')
             self.step.return_value={'assignment':{'operation_id':'a'*24,'stage':'recovered'}}
             self.assertEqual(updates.failed_images('boxa','air','a'*24),'')

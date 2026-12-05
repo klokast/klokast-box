@@ -821,9 +821,13 @@ are unchanged, for repair. Add `--image IMAGE_ID` to rebuild from an
 already qualified local image without fetching release metadata. The selected
 image must still pass receipt and current recipe checks. Replacements keep the same data disk and
 filesystem UUID and allocate only a new OS root. An accepted replacement then
-runs the checked retirement, which keeps only the current accepted root. A
-failed retirement does not fail the update; the result has
-`retirement.state: deferred` and the `--retire-older` command to repeat. It
+runs the checked retirement, which keeps only the current accepted root. For
+the runner (`air`), the controller then deletes the images that only the
+retired roots used and keeps the image of the accepted root. A failed
+retirement or image deletion does not fail the update; the result has
+`retirement.state: deferred` or `images.state: deferred`, the native error,
+and the narrower command to repeat (`--retire-older` or
+`platform-update cleanup`). It
 never deletes the persistent data disk. An old
 OS root is not a snapshot of data; recovery after candidate boot does not select
 the previous root automatically. Interrupted replacement and reboot verification
