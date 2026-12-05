@@ -706,8 +706,6 @@ class _Checker:
                         self.add(path + '.bridge-ports.' + bridge, 'bridge.port-duplicate',
                                  'physical interface is already assigned to ' + ports[port])
                     ports[port] = bridge
-            if 'bak' in bridges and 'backend' in bridges:
-                self.add(path + '.bridge-ports', 'bridge.alias', 'use only one name for the backend bridge')
             for index, reservation in enumerate(substrate.get('dhcp-reservations') or []):
                 device(box, reservation, path + '.dhcp-reservations[' + str(index) + ']')
         for app_id in sorted(apps):

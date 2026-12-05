@@ -619,6 +619,16 @@ def load_topology(*, repo_root):
     }
 
 
+def dom0_bridge_keys(topology):
+    """Return the bridge keys that dom0 gives physical ports.
+
+    "lan" names br-lan, which carries the household, admin and ap-uplink
+    realms. Each workload zone has its own bridge. The WAN uplink and the ops
+    control link take no ports from this field.
+    """
+    return set(topology["zones"]) | {"lan"}
+
+
 def resolve_zone(value, field, topology):
     if not isinstance(value, str) or not value:
         die(f"{field} must be a Platform zone")
@@ -906,8 +916,7 @@ def registry_box_configs(registry, topology):
     if not isinstance(boxes, dict):
         die("boxes must be a mapping")
 
-    # "lan" names br-lan, the bridge that the household, admin and ap-uplink realms share.
-    valid_bridge_keys = set(topology["zones"]) | set(topology["aliases"]) | set(topology["realms"]) | {"lan"}
+    valid_bridge_keys = dom0_bridge_keys(topology)
     normalized = {}
     for box, config in boxes.items():
         validate_box(box, f"boxes.{box}")
@@ -931,14 +940,13 @@ def registry_box_configs(registry, topology):
                     f"boxes.{box}.dom0_bridge_ports.{bridge_key} must be one of: "
                     f"{', '.join(sorted(valid_bridge_keys))}"
                 )
-            canonical = topology["aliases"].get(bridge_key, bridge_key)
             if not isinstance(ports, list) or not ports:
                 die(f"boxes.{box}.dom0_bridge_ports.{bridge_key} must be a non-empty list")
-            normalized_ports.setdefault(canonical, [])
+            normalized_ports.setdefault(bridge_key, [])
             for index, port in enumerate(ports):
                 validate_iface(port, f"boxes.{box}.dom0_bridge_ports.{bridge_key}[{index}]")
-                if port not in normalized_ports[canonical]:
-                    normalized_ports[canonical].append(port)
+                if port not in normalized_ports[bridge_key]:
+                    normalized_ports[bridge_key].append(port)
         dhcp_reservations = config.get("dhcp_reservations") or []
         if not isinstance(dhcp_reservations, list):
             die(f"boxes.{box}.dhcp_reservations must be a list")

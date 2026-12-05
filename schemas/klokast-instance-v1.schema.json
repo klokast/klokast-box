@@ -142,19 +142,15 @@
       "additionalProperties": false,
       "properties": {
         "bridge-ports": {
+          "description": "Physical dom0 interfaces for each bridge that takes ports: lan (br-lan, which carries the household, admin and ap-uplink realms) and the bak, dmz, iot and usr zone bridges. The WAN uplink and the ops control link take no ports from this field.",
           "type": "object",
           "propertyNames": {
             "enum": [
               "bak",
-              "backend",
               "dmz",
               "iot",
-              "usr",
-              "wan",
               "lan",
-              "household",
-              "admin",
-              "ap-uplink"
+              "usr"
             ]
           },
           "additionalProperties": {

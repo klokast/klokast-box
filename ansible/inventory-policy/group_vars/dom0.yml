@@ -226,4 +226,4 @@ dom0_bridges:
     address: "{{ platform_control_zones.ops.dom0_ipv4_address }}"
     prefix: "{{ platform_control_zones.ops.router_ipv4_prefix }}"
     netmask: "{{ platform_control_zones.ops.router_ipv4_netmask }}"
-    ports: "{{ dom0_bridge_physical_ports.ops | default([]) }}"
+    ports: []
