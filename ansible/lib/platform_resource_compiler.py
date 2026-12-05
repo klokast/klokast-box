@@ -752,8 +752,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "manifest_paths": {},
     }
     compiled_apps = {}
-    redirected = platform_vpn_egress.redirected_boxes(
-        box_configs, (registry_input or {}).get("installed_routing_profiles", {}))
+    redirected = sorted(vpn_egress_redirect(box_configs, registry_input, topology))
     air_guests, air_rules = compile_airunners(registry, topology,
                                            installed_bootstrap=(registry_input or {}).get("installed_air_bootstrap", {}),
                                            redirected=set(redirected))
@@ -826,9 +825,19 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "app_resource_claims": app_resource_ledger["claims"],
         "app_resource_effective_files": app_resource_ledger["effective_files"],
         "app_resource_cleanup_scopes": plan["cleanup_scopes"],
-        # Router policy routing input; see doc/vpn-egress.md#router-redirection.
-        "vpn_egress_redirect": {box: platform_vpn_egress.router_redirect(topology) for box in redirected},
+        "vpn_egress_redirect": vpn_egress_redirect(box_configs, registry_input, topology),
     }
+
+
+def vpn_egress_redirect(box_configs, registry_input, topology):
+    """Router policy routing input of each redirected box, for every compile path.
+
+    The router candidate and the router health check must render the same
+    templates; see doc/vpn-egress.md#router-redirection.
+    """
+    installed = (registry_input or {}).get("installed_routing_profiles", {})
+    return {box: platform_vpn_egress.router_redirect(topology)
+            for box in platform_vpn_egress.redirected_boxes(box_configs, installed)}
 
 
 def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
@@ -865,6 +874,7 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         "app_resource_claims": [],
         "app_resource_effective_files": [],
         "app_resource_cleanup_scopes": [],
+        "vpn_egress_redirect": vpn_egress_redirect(box_configs, registry_input, topology),
         "platform_map": {
             "app_vms": [],
             "shared_guests": platform_map_shared_guests,

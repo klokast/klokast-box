@@ -39,7 +39,7 @@
 - name: Require complete compiled router intent for this box
   ansible.builtin.assert:
     that:
-      - router_verification_compiled_vars.keys() | list | sort == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
+      - (router_verification_compiled_vars.keys() | list | sort | difference(['router_vpn_egress_redirect'])) == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
       - router_verification_compiled_vars.platform_resources_box_access.keys() | list == [node_name]
       - router_verification_compiled_vars.router_managed_dhcp_hosts is sequence
       - router_verification_compiled_vars.router_managed_dhcp_hosts | rejectattr('node', 'equalto', node_name) | list | length == 0
@@ -51,9 +51,16 @@
     router_managed_dhcp_hosts: "{{ router_verification_compiled_vars.router_managed_dhcp_hosts }}"
   no_log: true
 
+# Present only on a box whose router sends VM traffic to its gateway.
+- name: Select the approved router redirection intent
+  ansible.builtin.set_fact:
+    router_vpn_egress_redirect: "{{ router_verification_compiled_vars.router_vpn_egress_redirect }}"
+  when: "'router_vpn_egress_redirect' in router_verification_compiled_vars"
+
 - name: Refuse an extra-vars override of compiled router intent
   ansible.builtin.assert:
     that:
       - platform_resources_box_access == router_verification_compiled_vars.platform_resources_box_access
       - router_managed_dhcp_hosts == router_verification_compiled_vars.router_managed_dhcp_hosts
+      - (router_vpn_egress_redirect | default(none)) == router_verification_compiled_vars.get('router_vpn_egress_redirect')
     fail_msg: Router verification variables differ from current compiled Instance intent.

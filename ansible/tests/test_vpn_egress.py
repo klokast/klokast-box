@@ -238,6 +238,24 @@ class VPNEgressTests(ResourceTestCase):
         self.assertTrue(any('ip saddr 192.168.200.41' in line and 'oifname "eth0"' in line and 'tcp dport 80 ' in line for line in lines))
         self.assertEqual(self.router_lines(before, 'boxb'), self.router_lines(after, 'boxb'))
 
+    def test_the_router_health_check_and_candidate_render_the_same_redirect(self):
+        registry = self.registry([])
+        for installed in ({}, {'boxa': PROFILE}):
+            view = {'registry': registry, 'registry_path': '/instance', 'registry_sha256': '0' * 64,
+                    'installed_routing_profiles': installed, 'installed_air_bootstrap': {}}
+            full = compiler.compile_registry('/instance', [], registry_input=view, repo_root=REPO_ROOT)
+            box_only = compiler.compile_box_registry_plan('/instance', registry_input=view, repo_root=REPO_ROOT)
+            with self.subTest(installed=list(installed)), patch.object(compiler, 'router_managed_dhcp_hosts', return_value=[]):
+                self.assertEqual(compiler.box_access_router_vars(box_only, 'boxa'), compiler.box_access_router_vars(full, 'boxa'))
+                self.assertEqual('router_vpn_egress_redirect' in compiler.box_access_router_vars(box_only, 'boxa'), bool(installed))
+        tasks = yaml.safe_load((REPO_ROOT / 'ansible/roles/router-verification-inputs/tasks/main.yml').read_text())
+        select = next(t for t in tasks if t['name'] == 'Select the approved router redirection intent')
+        self.assertEqual(select['ansible.builtin.set_fact'],
+                         {'router_vpn_egress_redirect': '{{ router_verification_compiled_vars.router_vpn_egress_redirect }}'})
+        refuse = next(t for t in tasks if t['name'] == 'Refuse an extra-vars override of compiled router intent')
+        self.assertIn("(router_vpn_egress_redirect | default(none)) == router_verification_compiled_vars.get('router_vpn_egress_redirect')",
+                      refuse['ansible.builtin.assert']['that'])
+
     def test_only_public_tcp_grants_of_a_redirected_box_change_path(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         def rule(**values):
