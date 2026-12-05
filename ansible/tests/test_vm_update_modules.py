@@ -93,7 +93,6 @@ class ModuleContracts(unittest.TestCase):
                 'from pathlib import Path\n'
                 'def recover(record, **kw):\n'
                 '    return Path(__file__).resolve().parents[3], {"service_configuration": {}}\n')
-            (public/'ansible/lib/ops_vpn_proxy.py').write_text('ENABLED = False\nDIRECT_RETRY = True\n')
             (public/'ansible/lib/vm_service_updates.py').write_text(
                 'from pathlib import Path\nimport sys\nROOT = Path("/unused")\n'
                 'def authority(box, role): return "running"\n'
@@ -103,20 +102,13 @@ class ModuleContracts(unittest.TestCase):
                 '    log = Path(__file__).resolve().parents[3] / "execution.log"\n'
                 '    assert "live progress" in log.read_text() and "live diagnostic" in log.read_text()\n'
                 '    assert log.stat().st_mode & 0o777 == 0o600\n'
-                '    import ops_vpn_proxy\n'
-                '    return {"module": str(Path(__file__).resolve()),\n'
-                '            "proxy": [ops_vpn_proxy.ENABLED, ops_vpn_proxy.DIRECT_RETRY]}\n')
+                '    return {"module": str(Path(__file__).resolve())}\n')
             poison = work/'poison'; poison.mkdir()
             (poison/'vm_service_updates.py').write_text('raise RuntimeError("current checkout imported")\n')
             with patch.dict(os.environ, {'PYTHONPATH': str(poison)}):
                 result = updates.finish_frozen('boxa', 'vpn-egress', work,
                     {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*64)
             self.assertEqual(result['module'], str(public/'ansible/lib/vm_service_updates.py'))
-            # A declared controller downloads through its gateway also in the worker; see doc/vpn-egress.md.
-            self.assertEqual(result['proxy'], [True, True])
-            result = updates.finish_frozen('boxa', 'air', work,
-                {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*64)
-            self.assertEqual(result['proxy'], [True, False])
 
     def test_command_help_and_retired_contracts(self):
         for command, selectors in (('platform-update', ['update', '--help']),

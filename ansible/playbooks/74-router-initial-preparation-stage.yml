@@ -110,7 +110,7 @@
              router_candidate_preparation, router_candidate_disk, router_generations,
              router_native, router_records, router_transaction, router_finalize,
              router_personalize, router_overlay_ipv6, router_initial_contact, router_updates, router_tailscale,
-             router_state, platform_updates, platform_update_metadata, alpine_mirrors, ops_vpn_proxy,
+             router_state, platform_updates, platform_update_metadata, alpine_mirrors,
              xen_build_runtime]
 
     - name: Stage the shared bounded input assembler

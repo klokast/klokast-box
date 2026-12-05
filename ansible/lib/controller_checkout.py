@@ -14,7 +14,6 @@ import socket
 import subprocess
 import sys
 
-import ops_vpn_proxy
 import platform_resource_runtime as runtime
 import platform_source
 
@@ -58,13 +57,8 @@ def require_checkout(repo=REPO):
 def update(repo=REPO):
     host = require_checkout(repo)
     previous = git('rev-parse', 'HEAD', repo=repo)
-    path = []
-    def fetch():
-        path.append('vpn-egress' if ops_vpn_proxy.ACTIVE_PORT is not None else 'direct')
-        log('fetch main from GitHub on ' + host + ' (' + path[-1] + ')')
-        git(*FETCH, repo=repo, timeout=120)
-    ops_vpn_proxy.ENABLED = True
-    ops_vpn_proxy.public_download(fetch, 'public checkout fetch')
+    log('fetch main from GitHub on ' + host)
+    git(*FETCH, repo=repo, timeout=120)
     # The fetch changed only the remote-tracking ref. This step is local. A
     # running operation holds the installation lock and runs code from here.
     try:
@@ -80,4 +74,4 @@ def update(repo=REPO):
         raise RuntimeError('checkout is not clean after the update')
     log(host + ' checkout ' + ('unchanged at ' + commit[:8] if commit == previous else
         previous[:8] + ' -> ' + commit[:8]))
-    return {'controller': host, 'previous': previous, 'commit': commit, 'path': path[-1]}
+    return {'controller': host, 'previous': previous, 'commit': commit}

@@ -160,10 +160,9 @@ the failed controller. Then run `platform-check-remote --box BOX --target dom0`
 for fresh host inspection. Existing target-side checks still stop operations
 that conflict with pending host transactions.
 
-The public repository check tries the existing temporary `with-proxy`
-transport first when the controller is a declared optional VPN client, then
-direct GitHub access. This adds no persistent proxy setting. Instance
-Git access continues to use that controller's own SSH credential.
+The public repository check uses the path that the router of the box selects;
+see [controller public downloads](vpn-egress.md#controller-public-downloads).
+Instance Git access continues to use that controller's own SSH credential.
 
 The runner `air-update` command asks `<box>-ops` of its own box. It needs no
 contact file.

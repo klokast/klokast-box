@@ -55,9 +55,9 @@ class Health(unittest.TestCase):
             checks=health.report('k001',STATUS,{},repo=Path('.'))['checks']
         traffic.assert_not_called();self.assertEqual(checks[-1]['state'],'skipped')
         with patch.object(health,'ansible_results',return_value=provider()), \
-                patch.object(health,'traffic_checks',return_value=[health.check('Proxy traffic: Google','ok','HTTP 204')]):
+                patch.object(health,'traffic_checks',return_value=[health.check('Gateway traffic: Google','ok','HTTP 204')]):
             checks=health.report('k001',dict(STATUS,replacement_needed_for_profile=True),{},repo=Path('.'))['checks']
-        self.assertEqual(self.states(checks)['Routing profile'],'warning');self.assertEqual(checks[-1]['name'],'Proxy traffic: Google')
+        self.assertEqual(self.states(checks)['Routing profile'],'warning');self.assertEqual(checks[-1]['name'],'Gateway traffic: Google')
 
     def test_results_of_both_playbooks_are_read(self):
         def document(name,result,stats=None):

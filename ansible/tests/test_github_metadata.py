@@ -76,6 +76,7 @@ class BrokerTests(unittest.TestCase):
             with self.assertRaisesRegex(self.b.source.SourceError, 'no cached release') as error:
                 self.b.request('codex-stable', self.token, self.cache())
         self.assertNotIn(self.token, str(error.exception))
+        self.assertIn('(<urlopen error [redacted]>)', str(error.exception))
 
     def test_primary_limit_survives_restarts_and_suppresses_early_requests(self):
         response = Response(403, {'message': 'API rate limit exceeded'},
@@ -145,7 +146,7 @@ class BrokerTests(unittest.TestCase):
         with patch.object(self.b, 'authority'), patch.object(self.b.sys, 'stdin', io.StringIO(json.dumps({'token': self.token}))), \
                 patch.object(self.b, 'request') as request, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.b.main(['configure']), 0)
-        request.assert_called_once_with('codex-stable', self.token, {}, None)
+        request.assert_called_once_with('codex-stable', self.token, {})
         self.assertEqual(json.loads(self.b.CREDENTIAL.read_text()), {'token': self.token})
         self.assertEqual(stat.S_IMODE(self.b.CREDENTIAL.stat().st_mode), 0o600)
 
@@ -183,26 +184,25 @@ class BrokerTests(unittest.TestCase):
             self.assertEqual(self.b.main(['fetch']), 1)
         self.assertIn('install-github-metadata-token', output.getvalue()); transport.assert_not_called()
 
-    def test_proxy_and_direct_openers_ignore_ambient_proxy_configuration(self):
+    def test_the_opener_ignores_ambient_proxy_configuration(self):
         with patch.object(self.b.urllib.request, 'ProxyHandler') as proxy, patch.object(self.b.urllib.request, 'build_opener'):
-            self.b.transport(None); proxy.assert_called_with({})
-            self.b.transport(12345); proxy.assert_called_with({'https':'http://127.0.0.1:12345'})
+            self.b.transport(); proxy.assert_called_with({})
 
     def test_tls_trust_and_key_logging_do_not_follow_caller_environment(self):
         import ssl
         with patch.dict(os.environ, {'SSL_CERT_FILE':'/untrusted.pem', 'SSLKEYLOGFILE':str(self.root/'keys')}), \
                 patch.object(self.b.urllib.request, 'HTTPSHandler') as handler, \
                 patch.object(self.b.urllib.request, 'build_opener'):
-            self.b.transport(None)
+            self.b.transport()
         context = handler.call_args.kwargs['context']
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
         self.assertIsNone(context.keylog_filename)
         self.assertFalse((self.root/'keys').exists())
 
-    def test_source_and_proxy_arguments_are_bounded_before_provider_access(self):
+    def test_source_and_removed_proxy_arguments_are_refused_before_provider_access(self):
         with patch.object(self.b, 'authority') as authority, contextlib.redirect_stderr(io.StringIO()):
-            for argv in (['fetch', '--source', 'https://evil.invalid'], ['fetch', '--proxy-port', '65536']):
+            for argv in (['fetch', '--source', 'https://evil.invalid'], ['fetch', '--proxy-port', '12345']):
                 with self.assertRaises(SystemExit): self.b.main(argv)
             authority.assert_not_called()
 
@@ -214,16 +214,15 @@ class BrokerTests(unittest.TestCase):
 
 
 class ClientTests(unittest.TestCase):
-    def test_no_token_is_passed_or_read_and_loopback_transport_is_explicit(self):
+    def test_no_token_or_proxy_is_passed(self):
         with patch.dict(os.environ, {'https_proxy': 'http://127.0.0.1:12345'}, clear=True), \
                 patch.object(client.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='{"draft":false}', stderr='')) as run:
             self.assertEqual(client.fetch('codex-stable'), {'draft': False})
-        self.assertEqual(run.call_args.args[0][-2:], ['--proxy-port', '12345'])
+        self.assertEqual(run.call_args.args[0], ['/usr/bin/doas', '-n', client.BROKER, 'fetch', '--source', 'codex-stable'])
         self.assertNotIn('input', run.call_args.kwargs)
 
-    def test_foreign_proxy_and_unknown_source_do_not_invoke_broker(self):
-        with patch.object(client.subprocess, 'run') as run, patch.dict(os.environ, {'https_proxy':'http://evil.invalid'}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, 'loopback'): client.fetch('codex-stable')
+    def test_unknown_source_does_not_invoke_broker(self):
+        with patch.object(client.subprocess, 'run') as run:
             with self.assertRaisesRegex(RuntimeError, 'unsupported'): client.fetch('other')
         run.assert_not_called()
 
@@ -240,11 +239,12 @@ class ClientTests(unittest.TestCase):
             {'name':codex_artifact.ASSET, 'size':len(content), 'digest':'sha256:'+hashlib.sha256(content).hexdigest(),
              'browser_download_url':'https://github.com/openai/codex/releases/download/rust-v1.2.3/'+codex_artifact.ASSET}]}
         with tempfile.TemporaryDirectory() as d, patch.object(client, 'fetch', return_value=release) as metadata, \
-                patch.object(codex_artifact.ops_vpn_proxy, 'urlopen', return_value=io.BytesIO(content)) as download:
+                patch.object(codex_artifact.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.return_value = io.BytesIO(content)
             self.assertEqual(codex_artifact.resolve(d)['version'], '1.2.3')
         metadata.assert_called_once_with('codex-stable')
-        self.assertEqual(download.call_args.args, (release['assets'][0]['browser_download_url'],))
-        self.assertEqual(download.call_args.kwargs, {'timeout':30})
+        self.assertEqual(opener.return_value.open.call_args.args, (release['assets'][0]['browser_download_url'],))
+        self.assertEqual(opener.return_value.open.call_args.kwargs, {'timeout':30})
 
     def test_installer_uses_stdin_and_accepts_standby_without_active_dispatch(self):
         installer = load(ROOT / 'klokast-dev/bin/install-github-metadata-token', 'metadata_installer_test')

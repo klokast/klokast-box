@@ -84,10 +84,12 @@ The service process in this fixture only checks file access and identity; it
 does not contain subscription credentials or test proxy traffic. The separate
 native Mihomo tests and live gateway checks cover proxy behavior.
 
-`verify --exercise` briefly stops the proxy to test failure without fallback,
-checks that client DNS fails and public resolver bypass is blocked,
-restores it in an Ansible `always` block, reboots only the gateway, then repeats
-the public and private-destination probes. It holds the installation lock.
+`verify --exercise` runs on the owner of the box. It briefly stops the proxy
+and checks from the controller, which the router sends through the gateway,
+that public HTTPS fails and that no resolver, public resolvers included,
+resolves a fresh public name. It restores the proxy in an Ansible `always`
+block, reboots only the gateway, then repeats the public and
+private-destination probes. It holds the installation lock.
 
 `configure` converges an installed gateway, its network rules, and client
 settings from the protected source record and qualified artifacts. It uses the same controller
@@ -280,8 +282,8 @@ holds it.
 
 Mihomo owns relay tests and relay selection. Use these native mechanisms rather
 than adding a second relay scheduler, failure counter or exit-selection loop.
-Platform code states only intent: Mihomo configuration, client routing, client
-retries, the [relay check](#relay-check) and the
+Platform code states only intent: Mihomo configuration, client routing, the
+[relay check](#relay-check) and the
 [manual relay selection](#manual-relay-selection). Change relay behavior by
 configuring, replacing or improving Mihomo, not by logic on top of it. A
 Platform check sends one request at a time, never a burst of concurrent probes;
@@ -341,9 +343,9 @@ Instance, the OpenRC service, the subscription age and relay count, the tested
 relays that were alive at their last test, and the selected relay. A list older
 than the renewal age plus two days (two missed nightly checks), no tested relay
 alive, and a selected relay that was dead at its last test are warnings. On the same-box controller it then sends one request at a
-time through the explicit proxy to the GitHub API `/rate_limit` endpoint and to
-Google `generate_204`. Another controller skips this traffic check. It does not
-test client redirection of the runner.
+time to the GitHub API `/rate_limit` endpoint and to Google `generate_204`.
+The router sends these requests through the gateway, as it does for every VM
+of the box. Another controller skips this traffic check.
 
 ## Router redirection
 
@@ -441,60 +443,24 @@ affect its maintenance path.
 
 ## Controller public downloads
 
-A controller that routes through the router of a box with an installed
-gateway uses [router redirection](#router-redirection) like the other VMs. The
-explicit path below serves a controller that still has its own uplink.
+The controller of a box routes through the router of the box like the other
+VMs. On a box with an installed gateway, [router
+redirection](#router-redirection) therefore sends every public download of the
+controller through the gateway: public source Git fetches, Alpine indexes and
+packages, official release metadata, the Go and `community.general` archives,
+the signed upstream Tailscale archive, and the Codex and Claude Code artifacts.
+The download commands set no proxy and ignore ambient proxy variables. On a box
+without a gateway, the router routes them direct.
 
-For a controller, membership in `vpn-egress.clients` selects the gateway for
-its public downloads: public source Git checks and fetches, Alpine indexes and
-packages, official release metadata, the signed upstream Tailscale archive, and
-the Codex and Claude Code artifacts. Release metadata includes the Go and
-`community.general` releases that a guardian freezes for a controller
-replacement. `tailscale-distsign` registers the proxy
-variables for the archive transport of Tailscale's `distsign` package: without
-that registration, the archive bypasses the gateway.
-The `platform-update`, `vm-image-update`, `ops-controller-nightly` and
-`controller-checkout-update` commands use the gateway only, because direct
-access can be blocked where a gateway is declared. Before a download starts,
-the transport checks that the gateway proxy accepts the forwarded connection.
-After a failed gateway attempt, the gateway runs the [relay check](#relay-check),
-then the controller retries through the gateway, for a maximum of three attempts,
-as a person selects another server after a failure. When the check finds no
-working relay or cannot run, the controller waits 15 seconds, so that a native
-relay test round can finish. After the third failure, the command stops with
-the gateway name and the `status` command to run.
+A download makes one attempt. A failure stops the command with the native error
+of the failed command, for example the `curl` or `git` error. There is no
+second attempt and no direct path. Check the gateway with
+`ansible/bin/platform-vpn-egress health --box BOX`.
 
-The Go and `community.general` archives of a controller follow the same
-rule, also on a new controller during its replacement, before its guard and
-Instance checkout exist. There, the inventory of the operation declares the
-client. `ansible/bin/public-tool-download` runs as `smith`, downloads through
-the same-box gateway, and retries a failed gateway attempt once with direct
-access, because a controller replacement must not depend on the gateway. The
-task repeats this a maximum of four times. The archive must agree with the
-frozen SHA-256 before `root` installs it.
-
-Gateway repair and replacement do not depend on the gateway.
-`platform-vpn-egress`, and `platform-update` for the `vpn-egress` role or the
-`vpn-egress-alpine-v1` image, retry a failed gateway attempt once with direct
-access, without a second gateway attempt. When the controller cannot read its own declaration, it uses direct
-access. An undeclared controller uses direct access only.
-
-Each attempt uses a temporary loopback-only SSH forward through the existing
-same-box gateway maintenance path. It runs as the invoking `smith` on the
-controller of the box, and adds no listener on the gateway's Tailnet interface. Ops
-receives no global proxy or VPN DNS setting. Run one other download through the
-same transport explicitly:
-
-```sh
-# Run as smith on the declared same-box controller.
-ansible/bin/platform-vpn-egress with-proxy --box BOX -- curl -fL https://example.com/artifact
-```
-
-The command verifies local controller placement and validated Instance client
-membership, opens the forward, and supplies proxy variables to that command
-only. The command and tunnel end together on completion, failure, or
-interruption. There is no privilege change or direct retry.
-This uses [Tailscale SSH's existing OpenSSH client support](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/ssh.go).
+Gateway repair and replacement do not download; see [recovery without
+downloads](#recovery-without-downloads). `deploy` and `configure` download the
+Mihomo archive, the subscription and the selected domain list while the
+gateway works.
 
 ## Routing profile lifecycle
 

@@ -1,15 +1,17 @@
 ---
+# The controller runs this play on its own box. Its router sends the public TCP
+# and DNS of every VM of the box, the controller included, to the gateway; see
+# doc/vpn-egress.md#router-redirection. Tailscale stays direct, so the
+# controller reaches the stopped gateway to restore it.
 - name: Exercise gateway failure and boot recovery
   hosts: vpn_egress
   gather_facts: false
   tasks:
-    - name: Select clients whose managed DNS depends on the gateway
-      ansible.builtin.set_fact:
-        vpn_egress_outage_clients: '{{ platform_vpn_egress_clients | reject("equalto", infrastructure_box ~ "-ops") | list }}'
-    - name: Require a workload client for this DNS outage exercise
-      ansible.builtin.assert:
-        that: [vpn_egress_outage_clients | length > 0]
-        fail_msg: This exercise requires a workload VPN client. Ops uses independent DNS; test its explicit with-proxy command separately.
+    - name: Require the controller of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-local-image-box {{ infrastructure_box }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
 
     - name: Test failure without direct fallback
       block:
@@ -17,54 +19,49 @@
           ansible.builtin.service:
             name: vpn-egress
             state: stopped
-        - name: Require the client request to fail while the proxy is stopped
+        - name: Require public HTTPS from the controller to fail while the proxy is stopped
           ansible.builtin.command:
-            argv: [curl, --fail, --silent, --connect-timeout, '3', --max-time, '5', --proxy, 'http://{{ platform_vpn_egress.ipv4_address }}:7890', --noproxy, '', https://github.com]
-          delegate_to: '{{ vpn_egress_outage_clients[0] }}'
+            argv: [curl, --fail, --silent, --show-error, --noproxy, '*', --connect-timeout, '3', --max-time, '5', https://github.com]
+          delegate_to: localhost
+          become: false
           changed_when: false
           register: vpn_egress_outage
           failed_when: vpn_egress_outage.rc == 0
-        - name: Require DNS outage and refuse direct public resolver bypass
+        - name: Require every resolver to fail a fresh public name while the proxy is stopped
           ansible.builtin.command:
             argv:
               - python3
               - -c
               - |
-                import ipaddress, pathlib, secrets, socket, struct, sys
-                query = struct.pack('!6H', 19191, 0x100, 1, 0, 0, 0) + b'\x0ccontrolplane\x09tailscale\x03com\0' + struct.pack('!2H', 1, 1)
-                for address in (sys.argv[1], '223.5.5.5', '119.29.29.29', '1.1.1.1', '8.8.8.8'):
+                import ipaddress, pathlib, secrets, socket, struct
+                # A fresh name cannot come from a cache. A reply must be a
+                # failure: the router answers VM DNS and has no other upstream.
+                name = 'dns-check-' + secrets.token_hex(12) + '.example.com'
+                wire = b''.join(bytes([len(label)]) + label.encode() for label in name.split('.')) + b'\0'
+                query = struct.pack('!6H', 19192, 0x100, 1, 0, 0, 0) + wire + struct.pack('!2H', 1, 1)
+                system = [line.split()[1] for line in pathlib.Path('/etc/resolv.conf').read_text().splitlines()
+                          if line.startswith('nameserver ')]
+                assert system, 'System DNS has no declared resolver'
+                for address in system + ['223.5.5.5', '119.29.29.29', '1.1.1.1', '8.8.8.8']:
+                    family = socket.AF_INET6 if ipaddress.ip_address(address).version == 6 else socket.AF_INET
                     for transport in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
-                        with socket.socket(socket.AF_INET, transport) as sock:
+                        with socket.socket(family, transport) as sock:
                             sock.settimeout(3)
                             try:
                                 sock.connect((address, 53))
-                                if transport == socket.SOCK_DGRAM: sock.send(query)
-                                else: sock.sendall(struct.pack('!H', len(query)) + query)
-                                data = sock.recv(4096)
+                                if transport == socket.SOCK_DGRAM: sock.send(query); data = sock.recv(4096)
+                                else: sock.sendall(struct.pack('!H', len(query)) + query); data = sock.recv(4096)[2:]
                             except (OSError, TimeoutError):
                                 continue
-                            assert not data, 'DNS unexpectedly answered during the gateway outage: ' + address
-                # A fresh public name also tests the OS/Tailscale resolver path,
-                # including a possible fallback that an explicit gateway probe misses.
-                name = ('dns-check-' + secrets.token_hex(12) + '.example.com')
-                wire = b''.join(bytes([len(label)]) + label.encode() for label in name.split('.')) + b'\0'
-                query = struct.pack('!6H', 19192, 0x100, 1, 0, 0, 0) + wire + struct.pack('!2H', 1, 1)
-                resolvers = [line.split()[1] for line in pathlib.Path('/etc/resolv.conf').read_text().splitlines() if line.startswith('nameserver ')]
-                assert resolvers, 'System DNS has no declared resolver'
-                for address in resolvers:
-                    family = socket.AF_INET6 if ipaddress.ip_address(address).version == 6 else socket.AF_INET
-                    with socket.socket(family, socket.SOCK_DGRAM) as sock:
-                        sock.settimeout(3)
-                        try:
-                            sock.connect((address, 53)); sock.send(query); data = sock.recv(4096)
-                        except OSError:
+                        if not data:
                             continue
-                    header = struct.unpack('!6H', data[:12])
-                    assert header[0] == 19192 and header[1] & 0x8000, 'Invalid system DNS reply'
-                    assert header[1] & 15 in (2, 5), 'System DNS resolved a fresh public name while the gateway was stopped'
-                print('Gateway DNS outage and direct DNS bypass checks passed')
-              - '{{ vpn_egress_dns_address }}'
-          delegate_to: '{{ vpn_egress_outage_clients[0] }}'
+                        header = struct.unpack('!6H', data[:12])
+                        assert header[0] == 19192 and header[1] & 0x8000, 'Invalid DNS reply from ' + address
+                        assert header[1] & 15 in (2, 5), ('DNS from ' + address + ' resolved a fresh public name '
+                                                          'while the gateway was stopped (rcode %d)' % (header[1] & 15))
+                print('Gateway DNS outage and resolver bypass checks passed')
+          delegate_to: localhost
+          become: false
           changed_when: false
       always:
         - name: Restore the proxy after the outage test

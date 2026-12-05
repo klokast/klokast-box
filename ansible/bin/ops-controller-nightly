@@ -29,7 +29,6 @@ import infrastructure_images
 import log_retention as log_retention_policy
 import ops_replacement as replacement
 import ops_replacement_inputs as inputs
-import ops_vpn_proxy
 import platform_events as events
 import platform_resource_runtime as runtime
 import platform_source
@@ -784,7 +783,6 @@ def main(argv=None):
     if args.status:
         print(json.dumps(status(kind, args.box), sort_keys=True))
         return 0
-    ops_vpn_proxy.ENABLED = True  # A declared controller downloads through its same-box VPN.
     if args.dry_run_plan:
         # A plan is a diagnostic: it prints here and never replaces the run record.
         try:

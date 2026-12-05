@@ -62,9 +62,7 @@ It also fails while a VM update or provisioning operation holds the
 installation lock, because that operation runs code from the checkout.
 
 A controller checkout older than this command does not contain it. Update
-such a checkout once with `git pull --ff-only`. If its direct path to GitHub
-times out, use
-`ansible/bin/platform-vpn-egress with-proxy --box boxa -- git pull --ff-only`.
+such a checkout once with `git pull --ff-only`.
 
 
 ## Controller authority

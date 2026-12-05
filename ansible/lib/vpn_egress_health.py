@@ -1,8 +1,9 @@
 """Read-only health checks of a shared VM VPN gateway, for `platform-vpn-egress health`.
 
 The checks reuse the existing status playbooks. They request no relay test. The
-traffic check sends one request at a time through the explicit proxy, as the
-controller downloads do; see doc/vpn-egress.md#health-report.
+traffic check sends one request at a time from the same-box controller, which
+the router sends through the gateway, as the controller downloads go; see
+doc/vpn-egress.md#health-report.
 """
 import json
 import os
@@ -15,7 +16,6 @@ import urllib.error
 import urllib.request
 
 from health_checks import check, parse_time
-import ops_vpn_proxy
 
 # The relay check renews a list at the age that the gateway reports. Two missed
 # nightly checks after that age are a warning; see doc/vpn-egress.md#relay-check.
@@ -95,30 +95,25 @@ def profile_check(status):
 
 
 def traffic_checks(box):
-    """Send one request at a time through the explicit proxy from the same-box controller."""
+    """Send one request at a time from the same-box controller; its router sends it through the gateway."""
     if socket.gethostname().split('.')[0] != box + '-ops':
-        return [check('Proxy traffic', 'skipped', 'only the ' + box + '-ops controller can open the proxy tunnel')]
-    try:
-        with ops_vpn_proxy.tunnel(box) as (port, _process):
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler(
-                {'http': 'http://127.0.0.1:%d' % port, 'https': 'http://127.0.0.1:%d' % port}))
-            found = []
-            for name, url, expected in TRAFFIC:
-                start = time.monotonic()
-                try:
-                    with opener.open(urllib.request.Request(url, headers={'User-Agent': 'klokast-status'}),
-                                     timeout=TRAFFIC_TIMEOUT) as response:
-                        code = response.status
-                except urllib.error.HTTPError as error: code = error.code
-                except (OSError, ValueError) as error:
-                    found.append(check('Proxy traffic: ' + name, 'failed', 'no answer: ' + type(error).__name__)); continue
-                found.append(check('Proxy traffic: ' + name, 'ok' if code == expected else 'failed',
-                                   'HTTP %d in %.1f s' % (code, time.monotonic() - start)))
-            return found
-    except ops_vpn_proxy.NotDeclared:
-        return [check('Proxy traffic', 'skipped', box + '-ops is not a declared client')]
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        return [check('Proxy traffic', 'failed', str(error)[:300])]
+        return [check('Gateway traffic', 'skipped', 'only ' + box + '-ops sends its traffic through ' + box + '-vpn-egress')]
+    # Ambient proxy settings are ignored; the router of the box selects the path.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    found = []
+    for name, url, expected in TRAFFIC:
+        start = time.monotonic()
+        try:
+            with opener.open(urllib.request.Request(url, headers={'User-Agent': 'klokast-status'}),
+                             timeout=TRAFFIC_TIMEOUT) as response:
+                code = response.status
+        except urllib.error.HTTPError as error: code = error.code
+        except (OSError, ValueError) as error:
+            found.append(check('Gateway traffic: ' + name, 'failed', 'no answer: ' + (str(error) or type(error).__name__)[:300]))
+            continue
+        found.append(check('Gateway traffic: ' + name, 'ok' if code == expected else 'failed',
+                           'HTTP %d in %.1f s' % (code, time.monotonic() - start)))
+    return found
 
 
 def report(box, status, variables, *, repo):
@@ -130,6 +125,6 @@ def report(box, status, variables, *, repo):
     except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         return {'checks': found + [check('Gateway status', 'failed', str(error)[:300])]}
     if any(item['state'] == 'failed' for item in found):
-        found.append(check('Proxy traffic', 'skipped', 'the gateway service is not ready'))
+        found.append(check('Gateway traffic', 'skipped', 'the gateway service is not ready'))
     else: found += traffic_checks(box)
     return {'checks': found}

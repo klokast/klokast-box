@@ -18,12 +18,8 @@ def run(argv, *, timeout=180):
 
 
 def upstream(repo, *argv):
-    """Read upstream main; public source tries the declared VPN first, Instance Git stays direct."""
-    action = lambda: run(['git', '-C', repo, *argv])
-    if Path(repo) == INSTANCE:
-        return action()
-    import ops_vpn_proxy
-    return ops_vpn_proxy.public_download(action, 'public source check')
+    """Read upstream main."""
+    return run(['git', '-C', repo, *argv])
 
 
 def revision(repo, approved=False):
@@ -71,10 +67,7 @@ def update_checkout(repo):
         raise RuntimeError('controller source must be on main; preserve the current checkout: ' + str(repo))
     print('Checking controller source against upstream main: ' + str(repo), file=sys.stderr, flush=True)
     try:
-        import ops_vpn_proxy
-        ops_vpn_proxy.public_download(lambda: run(['git', '-C', repo, 'fetch', '--quiet', 'origin',
-                                                   'refs/heads/main:refs/remotes/origin/main'], timeout=60),
-                                      'controller source fetch')
+        run(['git', '-C', repo, 'fetch', '--quiet', 'origin', 'refs/heads/main:refs/remotes/origin/main'], timeout=60)
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError('cannot fetch controller source; check network and Git access: ' + str(repo)) from error
     latest = run(['git', '-C', repo, 'rev-parse', 'refs/remotes/origin/main'])

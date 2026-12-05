@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import controller_checkout as checkout
-import ops_vpn_proxy
 
 
 def run(*argv, cwd):
@@ -40,23 +39,20 @@ class ControllerCheckout(unittest.TestCase):
         self.guard.stop()
         self.identity.stop()
         self.temp.cleanup()
-        ops_vpn_proxy.ENABLED = False
 
     def head(self, path):
         return subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'], text=True).strip()
 
-    def test_fetch_is_a_public_download_and_the_checkout_fast_forwards(self):
-        with patch.object(ops_vpn_proxy, 'public_download', side_effect=lambda action, description: action()) as download:
-            value = checkout.update(self.repo)
-        self.assertEqual(download.call_args.args[1], 'public checkout fetch')
-        self.assertEqual((value['commit'], value['path'], value['controller']), (self.head(self.upstream), 'direct', 'boxa-ops'))
+    def test_the_checkout_fetches_once_and_fast_forwards(self):
+        value = checkout.update(self.repo)
+        self.assertEqual((value['commit'], value['controller']), (self.head(self.upstream), 'boxa-ops'))
 
     def test_local_changes_or_divergence_leave_the_checkout_unchanged(self):
         (self.repo / 'local').write_text('edit')
         before = self.head(self.repo)
-        with patch.object(ops_vpn_proxy, 'public_download') as download, self.assertRaisesRegex(RuntimeError, 'local changes'):
+        with patch.object(checkout, 'git', wraps=checkout.git) as git, self.assertRaisesRegex(RuntimeError, 'local changes'):
             checkout.update(self.repo)
-        download.assert_not_called()
+        self.assertFalse(any('fetch' in call.args for call in git.call_args_list))
         (self.repo / 'local').unlink()
         run('git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'mine', cwd=self.repo)
         before = self.head(self.repo)
@@ -75,10 +71,10 @@ class ControllerCheckout(unittest.TestCase):
         before = self.head(self.repo)
         with patch.object(checkout.platform_source, 'require_controller',
                           side_effect=FileNotFoundError(2, 'No such file', '/usr/local/sbin/klokast-controller-guard')), \
-                patch.object(ops_vpn_proxy, 'public_download') as download, \
+                patch.object(checkout, 'git', wraps=checkout.git) as git, \
                 self.assertRaisesRegex(RuntimeError, 'boxa-ops is not a configured controller.*resume it on the guardian'):
             checkout.update(self.repo)
-        download.assert_not_called()
+        self.assertFalse(any('fetch' in call.args for call in git.call_args_list))
         self.assertEqual(self.head(self.repo), before)
 
     def test_a_running_operation_keeps_the_checkout(self):
@@ -88,7 +84,6 @@ class ControllerCheckout(unittest.TestCase):
             raise SystemExit(1)
             yield
         with patch.object(checkout.runtime, 'vm_update_installation_lock', side_effect=held), \
-                patch.object(ops_vpn_proxy, 'public_download', side_effect=lambda action, description: action()), \
                 self.assertRaisesRegex(RuntimeError, 'operation runs on boxa-ops and uses this checkout'):
             checkout.update(self.repo)
         self.assertEqual(self.head(self.repo), before)

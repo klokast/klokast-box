@@ -17,8 +17,7 @@ def require_current(box,selected,claude=None,installed=None):
     """
     import codex_artifact
     import github_metadata
-    import ops_vpn_proxy
-    release=ops_vpn_proxy.public_download(lambda:github_metadata.fetch('codex-stable'),'Codex release check')
+    release=github_metadata.fetch('codex-stable')
     latest=codex_artifact.selection(release)['version']
     if version(selected)<version(latest):raise RuntimeError('a newer Codex release is available; prepare a fresh AIR image')
     if claude is not None:

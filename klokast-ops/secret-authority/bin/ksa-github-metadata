@@ -84,13 +84,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def transport(proxy_port):
-    proxies = {} if proxy_port is None else {'https': 'http://127.0.0.1:' + str(proxy_port)}
+def transport():
+    # Ambient proxy settings are ignored; the router of the box selects the path.
     # Use the installed system trust store. Caller certificate and TLS key-log
     # environment variables must not change a credential-backed connection.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_verify_locations('/etc/ssl/certs/ca-certificates.crt')
-    return urllib.request.build_opener(urllib.request.ProxyHandler(proxies),
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                       urllib.request.HTTPSHandler(context=context), NoRedirect())
 
 
@@ -115,7 +115,7 @@ def blocked(until):
     raise source.SourceError('GitHub metadata is rate limited; retry after ' + stamp)
 
 
-def request(name, credential, cache, proxy_port=None):
+def request(name, credential, cache):
     now = int(time.time())
     identity = hashlib.sha256(credential.encode()).hexdigest()
     if cache.get('credential') != identity:
@@ -129,7 +129,7 @@ def request(name, credential, cache, proxy_port=None):
         headers['If-None-Match'] = cache['etag']
     try:
         try:
-            response = transport(proxy_port).open(urllib.request.Request(SOURCES[name], headers=headers), timeout=30)
+            response = transport().open(urllib.request.Request(SOURCES[name], headers=headers), timeout=30)
         except urllib.error.HTTPError as error:
             response = error
         with response:
@@ -172,11 +172,13 @@ def request(name, credential, cache, proxy_port=None):
             if response.headers.get('X-RateLimit-Remaining') == '0':
                 saved['retry_at'] = retry_time(response.headers, now, 0)
             atomic(STATE / (name + '.json'), saved)
-            audit('fetched', source=name, status=status, via_proxy=proxy_port is not None)
+            audit('fetched', source=name, status=status)
             return metadata
-    except (OSError, urllib.error.URLError):
+    except (OSError, urllib.error.URLError) as error:
+        # Keep the native error; replace only the credential value.
         audit('unavailable', source=name)
-        raise source.SourceError('GitHub metadata connection failed; no cached release was used') from None
+        reason = (str(error) or type(error).__name__).replace(credential, '[redacted]')
+        raise source.SourceError('GitHub metadata connection failed (' + reason + '); no cached release was used') from None
 
 
 def authority():
@@ -197,10 +199,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('configure', 'status', 'fetch'))
     parser.add_argument('--source', choices=tuple(SOURCES), default='codex-stable')
-    parser.add_argument('--proxy-port', type=int)
     args = parser.parse_args(argv)
-    if args.proxy_port is not None and (args.action == 'status' or not 1 <= args.proxy_port <= 65535):
-        parser.error('--proxy-port must select a loopback HTTP CONNECT proxy for a fetch or token check')
     try:
         authority()
         descriptor = os.open(STATE / 'operation.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -216,7 +215,7 @@ def main(argv=None):
                 credential = token(value)
                 # A failed check preserves the previous credential. Scope is
                 # selected by the human in GitHub; this proves API usability.
-                request(args.source, credential, {}, args.proxy_port)
+                request(args.source, credential, {})
                 atomic(CREDENTIAL, value)
                 audit('configured')
                 result = {'configured': True}
@@ -226,7 +225,7 @@ def main(argv=None):
                 credential = token(secure_read(CREDENTIAL, 2048))
                 path = STATE / (args.source + '.json')
                 cache = secure_read(path, MAX_BYTES * 2) if path.exists() else {}
-                result = request(args.source, credential, cache, args.proxy_port)
+                result = request(args.source, credential, cache)
         print(json.dumps(result, sort_keys=True, ensure_ascii=False))
         return 0
     except Exception as error:

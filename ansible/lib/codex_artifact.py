@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 import re
 import github_metadata
-import ops_vpn_proxy
+import urllib.request
 
 from platform_updates import UpdateError
 
@@ -53,7 +53,9 @@ def resolve(directory):
     record = selection(github_metadata.fetch('codex-stable'))
     path = Path(directory) / record['file']
     try:
-        with ops_vpn_proxy.urlopen(record['url'], timeout=30) as source, path.open('xb') as output:
+        # Ambient proxy settings are ignored; the router of the box selects the path.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(record['url'], timeout=30) as source, path.open('xb') as output:
             total = 0
             while chunk := source.read(1024 * 1024):
                 total += len(chunk)

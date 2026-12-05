@@ -12,7 +12,6 @@ import subprocess
 from urllib.parse import urlsplit
 
 import command_failure
-import ops_vpn_proxy
 
 GALAXY='https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/community/general/'
 RESOLVED=None
@@ -64,5 +63,5 @@ def fetch():
 def resolve():
     global RESOLVED
     if RESOLVED is None:
-        RESOLVED=ops_vpn_proxy.public_download(fetch,'controller tool metadata download')
+        RESOLVED=fetch()
     return copy.deepcopy(RESOLVED)

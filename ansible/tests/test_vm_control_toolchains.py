@@ -22,25 +22,21 @@ class ControllerToolchains(unittest.TestCase):
         toolchains.RESOLVED = None
         self.addCleanup(setattr, toolchains, 'RESOLVED', None)
 
-    def test_metadata_goes_through_the_declared_gateway_once_per_process(self):
-        with patch.object(toolchains.ops_vpn_proxy, 'public_download',
-                          side_effect=lambda action, description: action()) as gateway, \
-                patch.object(toolchains, 'metadata', side_effect=RESPONSES.__getitem__) as read:
+    def test_metadata_is_read_once_per_process(self):
+        with patch.object(toolchains, 'metadata', side_effect=RESPONSES.__getitem__) as read:
             first = toolchains.resolve()
             first['go']['version'] = 'changed by a caller'
             second = toolchains.resolve()
-        gateway.assert_called_once()
         self.assertEqual(read.call_count, 3)
         self.assertEqual(second['go']['version'], 'go1.27.4')
         self.assertEqual(second['collection']['artifact']['sha256'], 'b' * 64)
 
     def test_a_failed_resolution_is_not_kept(self):
         failures = [RuntimeError('gateway failed')]
-        def download(action, description):
+        def metadata(url):
             if failures: raise failures.pop()
-            return action()
-        with patch.object(toolchains.ops_vpn_proxy, 'public_download', side_effect=download), \
-                patch.object(toolchains, 'metadata', side_effect=RESPONSES.__getitem__):
+            return RESPONSES[url]
+        with patch.object(toolchains, 'metadata', side_effect=metadata):
             with self.assertRaisesRegex(RuntimeError, 'gateway failed'):
                 toolchains.resolve()
             self.assertEqual(toolchains.resolve()['go']['version'], 'go1.27.4')

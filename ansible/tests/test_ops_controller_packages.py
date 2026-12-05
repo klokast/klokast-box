@@ -220,18 +220,19 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertIn('ops_controller_check_distsign.download_sources | default({}) == platform_download_sources',
                       check['ansible.builtin.assert']['that'])
 
-    def test_public_tool_download_uses_the_declared_gateway_as_smith_and_root_installs_after_the_hash(self):
+    def test_public_tool_download_runs_once_as_smith_and_root_installs_after_the_hash(self):
         source = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/public-tool-download.yml").read_text())
         block = next(t for t in source if "block" in t)
         names = [t.get("name") for t in block["block"]]
         fetch = next(t for t in block["block"] if t.get("name") == "Download the public HTTPS artifact")
-        self.assertEqual((fetch["retries"], fetch["delay"], fetch["until"]), (3, 15, "ops_public_tool_fetch.rc == 0"))
-        # The network transfer runs unprivileged; the declaration comes from the operation inventory.
+        # One attempt: a failure keeps the native curl error and stops the run.
+        self.assertFalse({"retries", "delay", "until", "ignore_errors"} & set(fetch))
+        # The network transfer runs unprivileged; the router of the box selects the path.
         self.assertEqual(fetch["become_user"], "smith")
         self.assertNotIn("environment", fetch)
         argv = fetch["ansible.builtin.command"]["argv"]
-        self.assertIn("ansible/bin/public-tool-download", argv)
-        self.assertIn("['--gateway-box', node_name] if inventory_hostname in (platform_vpn_egress_clients | default([]))", argv)
+        self.assertEqual((argv[0], argv[-1]), ("curl", "{{ ops_public_tool_url }}"))
+        self.assertIn("--show-error", argv)
         self.assertLess(names.index("Download the public HTTPS artifact"),
                         names.index("Copy the download into the root-owned temporary file"))
         self.assertLess(names.index("Copy the download into the root-owned temporary file"),

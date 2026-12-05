@@ -27,23 +27,14 @@
         path: '{{ ops_public_tool_path | dirname }}'
         prefix: .public-tool-
       register: ops_public_tool_temporary
-    # smith runs the network transfer. A declared VPN client uses its same-box
-    # gateway first, then one direct attempt; see doc/vpn-egress.md. The
-    # inventory of the operation declares the client, so a new controller
-    # without its guard can use the gateway. Each attempt rewrites the file.
+    # smith runs the network transfer. The router of the box selects the path;
+    # see doc/vpn-egress.md#router-redirection.
     - name: Download the public HTTPS artifact
       ansible.builtin.command:
-        argv: >-
-          {{
-            ['python3', '/home/smith/src/klokast/klokast-box/ansible/bin/public-tool-download']
-            + (['--gateway-box', node_name] if inventory_hostname in (platform_vpn_egress_clients | default([])) else [])
-            + ['--output', ops_public_tool_staging.path ~ '/artifact', ops_public_tool_url]
-          }}
+        argv: [curl, --fail, --silent, --show-error, --location, --proto, '=https', --proto-redir, '=https',
+               --connect-timeout, '10', --max-time, '180', --output, '{{ ops_public_tool_staging.path }}/artifact',
+               '{{ ops_public_tool_url }}']
       become_user: smith
-      register: ops_public_tool_fetch
-      retries: 3
-      delay: 15
-      until: ops_public_tool_fetch.rc == 0
       changed_when: true
     - name: Copy the download into the root-owned temporary file
       ansible.builtin.copy:

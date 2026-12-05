@@ -64,9 +64,8 @@ The attacker in scope is a compromised downloader or dependency. It must not
 obtain the token or choose arbitrary authenticated requests. The token is used
 only for verified HTTPS to the fixed GitHub API endpoint. Redirects are refused.
 Public artifact downloads have no Authorization header and retain checksum
-verification. The optional proxy-port argument selects only a loopback HTTP
-CONNECT transport opened by the existing `with-proxy` action; it grants no VPN
-control. HTTPS certificate verification protects the token from that proxy.
+verification. The broker ignores proxy settings; the router of the box selects
+the path.
 Development `smith` remains privileged; this is not a boundary against
 controller root or privileged debugger access.
 
