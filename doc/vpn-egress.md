@@ -9,12 +9,11 @@ household LAN VPN.
 
 Mihomo runs as the unprivileged `vpn-egress` account. Its proxy listener
 (TCP 7890) and DNS listener bind the DMZ address; its management API binds
-loopback. The guest firewall redirects declared clients' TCP/UDP port 53 to
-DNS port 1053, so the service needs no new process capability. Declared
-clients other than the controller also reach Mihomo through
-[client redirection](#client-redirection): their public web traffic goes
-through the gateway whatever the settings of the client program. Their
-local and Tailnet paths stay available. The gateway has no TUN device, subnet
+loopback. The guest firewall redirects TCP/UDP port 53 of the router and of
+declared clients to DNS port 1053, so the service needs no new process
+capability. Through [router redirection](#router-redirection), the public TCP
+and the DNS of all VMs of the box go through the gateway, whatever the
+settings of the client program. Their local and Tailnet paths stay available. The gateway has no TUN device, subnet
 advertisement, exit-node role or packet-forwarding role.
 
 Before the first deployment, converge the controller tools and run
@@ -231,7 +230,7 @@ current. Mihomo still tests and selects the relays.
   about 45 seconds, and a check with a renewal at most about 2 minutes. A failed
   check at a start does not stop the service.
 - Two cases stay without a fix until the next trigger: a failure that only
-  redirected client traffic sees, and a relay that passes the test but stops
+  redirected traffic sees, and a relay that passes the test but stops
   for some destinations.
 
 At a start, the check writes its JSON result to the service log. The exit
@@ -330,7 +329,7 @@ Workload client convergence supplies login shell variables, system GitHub HTTPS 
 settings, explicit Ansible download environments, and a root-owned setting for
 non-login `platform-update` downloads. Existing shells need a new login to
 load changed variables. Software that ignores proxy settings uses
-[client redirection](#client-redirection). Both paths reach the same Mihomo
+[router redirection](#router-redirection). Both paths reach the same Mihomo
 rules.
 
 ### Health report
@@ -346,44 +345,65 @@ time through the explicit proxy to the GitHub API `/rate_limit` endpoint and to
 Google `generate_204`. Another controller skips this traffic check. It does not
 test client redirection of the runner.
 
-## Client redirection
+## Router redirection
 
-Every declared client other than `<box>-ops` is a redirected client. The
-router sends its TCP 80 and 443 traffic to public destinations to the gateway,
-and Mihomo selects the VPN or the direct path with the same rules as for the
-explicit proxy. Client programs need no proxy setting for this traffic.
+On a box with an installed gateway, the router sends each public TCP
+connection that it permits from a VM to the gateway. Mihomo then selects the
+VPN or the direct path with the same rules as for the explicit proxy. This
+applies to each VM zone and to the controller link, not to a client list. VM
+programs need no proxy setting.
 
-- The router renders source policy rules in `/etc/network/interfaces` on its
-  DMZ interface: priorities from 12000 send each source to routing table 111,
-  whose default route is the gateway address. Lower priorities keep private
-  and Tailnet destinations in the main table. Tailscale's own rules stay
-  first. The rules are part of the router image configuration, so a router
-  root replacement installs or removes them.
-- A router forward rule accepts this traffic from each client to the gateway
-  interface only for public destinations. A redirected runner has no direct
-  TCP 80/443 router grant, so a missing route fails closed.
-- The gateway firewall redirects these connections to the Mihomo redirect
-  listener on TCP 7892. Only declared client addresses can reach it. Mihomo
-  reads the original destination of each connection. The listener is TCP
-  only: a UDP transparent listener needs a process capability. The gateway
-  does not forward packets.
-- Mihomo's sniffer reads the TLS server name on port 443 and the HTTP host on
-  port 80, also for connections to an IP address. Rules use that name. Mihomo
-  connects to the original destination address; it does not resolve the name
-  again. A connection without a name uses the address rules.
-- Tailscale control and relay connections of a redirected client use the
-  direct path. Peer UDP, DNS, NTP and the other client protocols keep their
-  existing router grants.
-- Redirected traffic has no direct fallback. While the gateway is unavailable,
-  this web traffic of the client fails.
+- Start. The redirection starts when Instance declares the gateway and the
+  box dom0 records an installed gateway. Before the first deployment, the
+  router routes as on a box without a gateway.
+- Routing. The router renders policy rules in `/etc/network/interfaces` on its
+  DMZ interface. Priority 12000 keeps the traffic of the gateway in the main
+  table. Priorities from 12001 keep private and Tailnet destinations in the
+  main table. Priorities from 12100 send the TCP of each zone network to
+  routing table 111, whose default route is the gateway. Tailscale's own rules
+  stay first. The router sends no ICMP redirects in the gateway zone, so a VM
+  in that zone cannot learn a path that bypasses the router.
+- Grants. The router still decides what can leave. A public TCP grant of a VM
+  allows its ports only toward the gateway interface and only to public
+  destinations, never on the direct WAN path. Thus a missing route fails
+  closed. UDP grants (NTP, Tailscale) and ICMP keep the direct path. A grant to
+  a private address, for example a LAN device, keeps the direct path.
+- DNS. The router answers all VM DNS on port 53, also queries to other
+  addresses, and forwards them to the gateway. The router's own lookups keep
+  the bootstrap resolvers.
+- Gateway. The router sends this traffic with its own DMZ address as the
+  source. The gateway firewall redirects TCP from that address to the Mihomo
+  redirect listener on TCP 7892, and DNS to the gateway DNS. A VM that sends
+  traffic directly to the gateway does not get this service. Mihomo reads the
+  original destination of each connection. The listener is TCP only: a UDP
+  transparent listener needs a process capability. The gateway does not
+  forward packets. Gateway logs show the router address, not the VM address.
+- Names. Mihomo's sniffer reads the TLS server name on port 443 and the HTTP
+  host on port 80, also for connections to an IP address. Rules use that name.
+  Mihomo connects to the original destination address; it does not resolve
+  the name again. A connection on another port, or without a name, uses the
+  address rules.
+- Tailscale control and relay connections use the direct path.
+- There is no direct fallback. While the gateway is unavailable, the public TCP
+  and the DNS of the VMs fail.
 
-`configure` installs the gateway listener, its firewall and the router forward
-rule. The policy rules need a router root replacement after a client
-declaration changes: run `kk update BOX-router` from the MacBook, or
-`ansible/bin/platform-update update --box BOX --role router` on the guardian
-of the box. The router verification checks the table and the rules. Until
-that replacement, a removed client's web traffic still goes to the gateway,
-which no longer accepts it, so it fails.
+The rules are part of the router image configuration, so only a router root
+replacement installs or removes them. The guardian builds a redirecting router
+only when the box dom0 shows an accepted gateway, and the gateway answers a
+DNS query and accepts a TCP connection from the DMZ address of the live
+router. Otherwise the build stops and names the cause. The order is:
+
+1. On the owner of the box, run `deploy` or `configure`, then `verify`. The
+   gateway then accepts the router.
+2. On the guardian of the box, run `ansible/bin/vm-image-update start --box BOX
+   --role router`, or `kk update BOX-router` from the MacBook.
+
+After a first deployment and until step 2, the application grants of the box
+already allow public TCP only toward the gateway, but the router still routes
+it directly. That traffic fails until the router replacement. The router
+verification checks the table, the rules and the ICMP redirect settings; the
+template comparison checks the grants, the DNS interception and the address
+translation.
 
 Remove a client from Instance and run `deploy` to revoke access and remove its
 managed settings. The guest input filter also ends its established connections. All online supported same-box VMs are reconciled. An offline
@@ -420,6 +440,10 @@ problems in the private operations journal. Stopping the gateway does not
 affect its maintenance path.
 
 ## Controller public downloads
+
+A controller that routes through the router of a box with an installed
+gateway uses [router redirection](#router-redirection) like the other VMs. The
+explicit path below serves a controller that still has its own uplink.
 
 For a controller, membership in `vpn-egress.clients` selects the gateway for
 its public downloads: public source Git checks and fetches, Alpine indexes and

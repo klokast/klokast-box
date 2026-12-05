@@ -105,6 +105,57 @@ class GuardianPath(unittest.TestCase):
 class ClearProbeErrors(unittest.TestCase):
     """A failed router health check names the command and keeps its native output."""
 
+    def run_gateway_check(self, flags, *, refuse=False):
+        import struct, types
+        sent = []
+        class UDP:
+            def __enter__(self): return self
+            def __exit__(self, *error): return False
+            def settimeout(self, value): pass
+            def sendto(self, data, address): sent.append((data, address))
+            def recv(self, size): return struct.pack('>HHHHHH', 0x6b6b, flags, 1, 1, 0, 0)
+        class Connection:
+            def close(self): sent.append('closed')
+        def connect(address, timeout):
+            if refuse: raise ConnectionRefusedError(111, 'Connection refused')
+            sent.append(address)
+            return Connection()
+        fake = types.SimpleNamespace(AF_INET=2, SOCK_DGRAM=2, socket=lambda *args: UDP(), create_connection=connect)
+        with patch.dict(sys.modules, socket=fake), patch.object(sys, 'argv', ['-', '192.168.200.41', '7892']):
+            exec(router.GATEWAY_CHECK, {})
+        return sent
+
+    def test_a_redirecting_router_needs_a_gateway_that_serves_the_live_router(self):
+        sent = self.run_gateway_check(0x8180)
+        self.assertEqual(sent[0][1], ('192.168.200.41', 53))
+        self.assertIn(b'\x04pkgs\x09tailscale\x03com\x00', sent[0][0])
+        self.assertEqual(sent[1:], [('192.168.200.41', 7892), 'closed'])
+        with self.assertRaisesRegex(SystemExit, 'answered pkgs.tailscale.com with DNS rcode 2 and 1 records'):
+            self.run_gateway_check(0x8182)
+        with self.assertRaisesRegex(SystemExit, r'192.168.200.41:7892 failed: \[Errno 111\] Connection refused'):
+            self.run_gateway_check(0x8180, refuse=True)
+
+    def test_the_router_build_refuses_a_gateway_that_is_not_ready(self):
+        import subprocess
+        import vpn_routing_runtime
+        redirect = {'gateway': '192.168.200.41'}
+        with patch.object(vpn_routing_runtime, 'remote', return_value={'state': 'booted'}), \
+                patch.object(router.subprocess, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'boxa-vpn-egress is in state booted on boxa-dom0'):
+                router.require_gateway('boxa', redirect)
+        run.assert_not_called()
+        failed = subprocess.CompletedProcess([], 1, '', 'DNS query for pkgs.tailscale.com to gateway 192.168.200.41:53 failed: timed out\n')
+        with patch.object(vpn_routing_runtime, 'remote', return_value={'state': 'ready'}), \
+                patch.object(router.subprocess, 'run', return_value=failed) as run:
+            with self.assertRaisesRegex(RuntimeError, r'boxa-router cannot use boxa-vpn-egress \(exit status 1: DNS query .* timed out\); '
+                                        'run platform-vpn-egress configure --box boxa'):
+                router.require_gateway('boxa', redirect)
+        self.assertEqual(run.call_args.args[0], ['tailscale', 'ssh', 'neo@boxa-router', 'python3', '-', '192.168.200.41', '7892'])
+        self.assertEqual(run.call_args.kwargs['input'], router.GATEWAY_CHECK)
+        with patch.object(vpn_routing_runtime, 'remote', return_value={'state': 'complete'}), \
+                patch.object(router.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')):
+            router.require_gateway('boxa', redirect)
+
     def test_the_router_probe_names_the_command_and_its_output(self):
         source = router.PROBE.split('def run(argv):', 1)[1].split('def sha(path):', 1)[0]
         namespace = {}

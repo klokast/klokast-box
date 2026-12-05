@@ -1,6 +1,7 @@
 """Platform-owned shared VM web egress. No credentials or execution authority."""
 import hashlib
 from urllib.parse import urlsplit
+import ipaddress
 import re
 from platform_resource_model import bootstrap_dns
 import routing_profile
@@ -9,8 +10,9 @@ import routing_profile
 RELAY_PORTS = [443, 16616, 16617, 16618, 16622, 16626, 16632, 16641, 16644, 16645, 16648]
 RELAY_UDP_PORTS = [1443]
 SUBSCRIPTION_PORTS = [443, 5000]
-# Client web ports that the router sends to the gateway for redirected clients,
-# and the Mihomo listener that receives them after the gateway nftables redirect.
+# Web ports that the gateway redirects from a declared client address. Only a
+# router from before the per-zone redirect sends them with the client source;
+# they go with the clients list. REDIRECT_PORT is the Mihomo redirect listener.
 REDIRECT_TCP_PORTS = [80, 443]
 REDIRECT_PORT = 7892
 RELAY_TEST_URL = 'https://www.gstatic.com/generate_204'
@@ -51,13 +53,50 @@ def clients(box, config, topology):
     return result
 
 
-def redirect_sources(box, config, topology):
-    """Client addresses whose public web traffic the router sends to the gateway.
+def redirected_boxes(configs, installed_profiles):
+    """Boxes whose router sends the public TCP and DNS of its VMs to the gateway.
 
-    Controllers are never redirected: they repair the gateway, so their
-    downloads use the explicit tunnel with its documented direct retry.
+    A box qualifies when it declares the gateway and its dom0 records an
+    installed gateway. Before the first deployment, the router routes as on a
+    box without a gateway. See doc/vpn-egress.md#router-redirection.
     """
-    return [c['address'] for c in clients(box, config, topology) if c['role'] != 'ops']
+    return sorted(box for box, config in configs.items()
+                  if 'vpn_egress' in config and box in (installed_profiles or {}))
+
+
+def router_redirect(topology):
+    """Router policy routing input: every VM zone, the controller link included.
+
+    The gateway's own traffic and private destinations use the main table, so
+    they stay direct. Each permitted public TCP connection of a VM uses the gateway.
+    """
+    allocation = topology['vpn_egress']
+    zones = list(topology['zones'].values()) + [topology['control_zones']['ops']]
+    return {'gateway': allocation['ipv4_address'],
+            'sources': [zone['cidr'] for zone in zones],
+            'interfaces': [zone['router_interface'] for zone in zones],
+            'bypass': list(PRIVATE4)}
+
+
+def private(destination):
+    network = ipaddress.ip_network(destination, strict=False)
+    return any(network.subnet_of(ipaddress.ip_network(value)) for value in PRIVATE4)
+
+
+def through_gateway(rule, topology):
+    """Make a public TCP grant of a redirected box allow only the gateway path.
+
+    The router routes this traffic to the gateway. A direct WAN grant would be
+    unused, and it would open a direct path if the route were missing.
+    """
+    allocation = topology['vpn_egress']
+    if (rule['out_interface'] != topology['realms']['wan']['router_interface'] or
+            (rule.get('protocol') or 'tcp') != 'tcp' or rule['source'] == allocation['ipv4_address'] or
+            (rule.get('destination') and private(rule['destination']))):
+        return
+    rule['out_interface'] = topology['zones'][allocation['zone']]['router_interface']
+    if not rule.get('destination'):
+        rule['destination_exclusions'] = list(PRIVATE4)
 
 
 def compile_network(registry, configs, topology, *, installed_profiles=None):
@@ -97,13 +136,9 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
                 add('dns', zone['router_interface'], wan, address, resolver, protocol, [53])
         add('tailscale', zone['router_interface'], wan, address, '', 'udp', [3478, 41641])
         for client in selected:
-            if client['role'] == 'ops':
-                continue  # Explicit downloads use the existing Tailnet SSH path.
-            # Router policy routing sends this traffic to the gateway. Only public
-            # destinations: the rule must not open DMZ services to the client.
-            add('client-redirect-' + client['role'], client['interface'], zone['router_interface'],
-                client['address'], '', 'tcp', REDIRECT_TCP_PORTS, destination_exclusions=list(PRIVATE4))
-            if client['interface'] != zone['router_interface']:
+            # Explicit proxy and DNS access of declared clients. VM DNS and public TCP use
+            # router redirection; see doc/vpn-egress.md#router-redirection.
+            if client['role'] != 'ops' and client['interface'] != zone['router_interface']:
                 add('client-' + client['role'], client['interface'], zone['router_interface'], client['address'], address, 'tcp', [allocation['port']])
                 for protocol in ('tcp', 'udp'):
                     add('client-dns-' + client['role'], client['interface'], zone['router_interface'], client['address'], address, protocol, [53])

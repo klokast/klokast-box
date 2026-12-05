@@ -190,8 +190,8 @@ Tailnet identity from the Tailscale API. As `neo` on the runner, it reads the
 use of `/` and `/srv/retained` (a warning at 85%) and sends one request at a
 time to the GitHub API `/rate_limit` endpoint and Google `generate_204`. These
 requests take the path of the agent tools: the
-[client redirection](vpn-egress.md#client-redirection) through the same-box
-gateway when the runner is a declared VPN client, else the direct router path.
+[router redirection](vpn-egress.md#router-redirection) through the same-box
+gateway when the box has an installed gateway, else the direct router path.
 
 ### Runner closure
 

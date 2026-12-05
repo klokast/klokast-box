@@ -101,6 +101,52 @@ def probe(box, *, repair=False, detail_code=''):
     return value
 
 
+# Asked from the live router: its DMZ address is the source that the gateway
+# must accept before a redirecting router replaces it.
+GATEWAY_CHECK = r'''
+import socket, struct, sys
+gateway, port, name = sys.argv[1], int(sys.argv[2]), 'pkgs.tailscale.com'
+query = (struct.pack('>HHHHHH', 0x6b6b, 0x0100, 1, 0, 0, 0) +
+         b''.join(bytes([len(part)]) + part.encode() for part in name.split('.')) + b'\0' + struct.pack('>HH', 1, 1))
+try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.settimeout(15)
+        udp.sendto(query, (gateway, 53))
+        answer = udp.recv(4096)
+except OSError as error:
+    sys.exit('DNS query for ' + name + ' to gateway ' + gateway + ':53 failed: ' + str(error))
+ident, flags, _, count = struct.unpack('>HHHH', answer[:8])
+if ident != 0x6b6b or flags & 0xF or not count:
+    sys.exit('gateway ' + gateway + ' answered ' + name + ' with DNS rcode ' + str(flags & 0xF) + ' and ' + str(count) + ' records')
+try:
+    socket.create_connection((gateway, port), 15).close()
+except OSError as error:
+    sys.exit('TCP connection to gateway redirect listener ' + gateway + ':' + str(port) + ' failed: ' + str(error))
+'''
+ACCEPTED_GATEWAY = ('ready', 'complete', 'adopted', 'recovered')
+
+
+def require_gateway(box, redirect):
+    """Refuse a redirecting router unless its gateway is accepted and serves this router.
+
+    See doc/vpn-egress.md#router-redirection.
+    """
+    import command_failure
+    import platform_vpn_egress
+    import vpn_routing_runtime
+    state = vpn_routing_runtime.remote(box)['state']
+    if state not in ACCEPTED_GATEWAY:
+        raise RuntimeError(box + '-vpn-egress is in state ' + state + ' on ' + box + '-dom0; a router that sends VM traffic '
+                           'to the gateway needs an accepted gateway; finish or recover the gateway operation first')
+    result = subprocess.run(['tailscale', 'ssh', 'neo@' + box + '-router', 'python3', '-', redirect['gateway'],
+                             str(platform_vpn_egress.REDIRECT_PORT)],
+                            input=GATEWAY_CHECK, text=True, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(box + '-router cannot use ' + box + '-vpn-egress (' + command_failure.detail(result) +
+                           '); run platform-vpn-egress configure --box ' + box + ' on the owner controller, then '
+                           'platform-vpn-egress verify --box ' + box)
+
+
 def render(box, manifest, *, repo=REPO):
     """Freeze the current compiler policy through the normal Ansible templates."""
     def compiled():
@@ -112,6 +158,8 @@ def render(box, manifest, *, repo=REPO):
     policy=compiled()
     includes=router_updates.rendered_includes(policy,box)
     values=resource_compiler.box_access_router_vars(policy,box)
+    if 'router_vpn_egress_redirect' in values:
+        require_gateway(box,values['router_vpn_egress_redirect'])
     work=Path('/var/lib/klokast/updates/discovery/router')/secrets.token_hex(12)
     work.mkdir(mode=0o700,parents=True)
     args=dict(values,router_candidate_box=box,router_candidate_result_dir=str(work),

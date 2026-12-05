@@ -135,7 +135,7 @@
   changed_when: false
   register: verify_router_lan_dnat
 
-- name: Verify the exact VPN egress client redirection routes
+- name: Verify the exact VPN egress router redirection routes
   ansible.builtin.command:
     argv:
       - python3
@@ -149,21 +149,23 @@
                 raise SystemExit('ip ' + ' '.join(args) + ' failed: ' + result.stderr.strip())
             return [' '.join(line.split()) for line in result.stdout.splitlines() if line.strip()]
         expected = []
-        for index, source in enumerate((redirect or {}).get('sources', [])):
-            first = base + index * 100
-            expected += [f'{first + n}: from {source} to {network} lookup main'
-                         for n, network in enumerate(redirect['bypass'])]
-            expected += [f'{first + 90 + n}: from {source} ipproto tcp dport {port} lookup {table}'
-                         for n, port in enumerate(redirect['ports'])]
+        if redirect:
+            expected.append(f"{base}: from {redirect['gateway']} lookup main")
+            expected += [f'{base + 1 + n}: from all to {network} lookup main' for n, network in enumerate(redirect['bypass'])]
+            expected += [f'{base + 100 + n}: from {source} ipproto tcp lookup {table}' for n, source in enumerate(redirect['sources'])]
         actual = [line for line in lines('rule', 'show') if base <= int(line.split(':')[0]) < base + 1000]
         if actual != expected:
-            raise SystemExit('Router VPN egress redirection rules differ from the compiled clients: '
+            raise SystemExit('Router VPN egress redirection rules differ from the compiled zones: '
                              + json.dumps({'expected': expected, 'actual': actual}))
         route = lines('route', 'show', 'table', table)
         wanted = [f"default via {redirect['gateway']} dev {device}"] if redirect else []
         if route != wanted:
             raise SystemExit('Router VPN egress redirection table differs: ' + json.dumps({'expected': wanted, 'actual': route}))
-        print('VPN egress redirection matches %d client(s)' % len((redirect or {}).get('sources', [])))
+        if redirect:
+            sent = {name: open(f'/proc/sys/net/ipv4/conf/{name}/send_redirects').read().strip() for name in ('all', device)}
+            if set(sent.values()) != {'0'}:
+                raise SystemExit('Router sends ICMP redirects in the gateway zone: ' + json.dumps(sent))
+        print('VPN egress redirection matches %d zone(s)' % len((redirect or {}).get('sources', [])))
       - '{{ (router_vpn_egress_redirect | default(none)) | to_json }}'
       - '{{ router_vpn_egress_redirect_table }}'
       - '{{ router_vpn_egress_redirect_priority_base }}'

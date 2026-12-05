@@ -131,7 +131,10 @@ same-box names: the declared controller, declared `air` VM, and shared `bak`,
 For `<box>-ops`, membership permits explicit downloads through the existing
 same-box SSH maintenance path. It does not select gateway DNS or a global proxy.
 Workload clients retain their managed proxy and DNS behavior. See the
-[controller network contract](architecture.md#box-ops).
+[controller network contract](architecture.md#box-ops). The list does not
+select the [router redirection](vpn-egress.md#router-redirection): once the
+gateway is installed, the router sends the public TCP and the DNS of all VMs
+of the box to it.
 
 The Platform maps this capability to its existing `vpn-egress` network
 capability. It owns the VM address, image, proxy port and relay transport

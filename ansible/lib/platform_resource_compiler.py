@@ -486,13 +486,11 @@ def _shared_guest_projection(box_configs):
 
 
 def compile_airunners(registry, topology, *, installed_bootstrap=None, redirected=frozenset()):
-    """Compile runner VMs and their router grants.
+    """Compile runner VMs and their router grants from the ordered Instance list.
 
-    A runner on a box in `redirected` sends its web traffic to the VPN gateway
-    through router policy routing. It has no direct web grant, so a missing
-    route fails closed instead of bypassing the gateway.
+    On a box in `redirected`, the router answers the runner's DNS, and the
+    compiler makes the web grant allow only the gateway path.
     """
-    """Platform-owned rules from the one ordered Instance placement list."""
     runners = registry.get('airunners', [])
     if not isinstance(runners, list) or any(not isinstance(v, str) for v in runners) or len(set(runners)) != len(runners):
         model.die('airunners must be a list of unique runtime names')
@@ -522,9 +520,8 @@ def compile_airunners(registry, topology, *, installed_bootstrap=None, redirecte
                           'protocol': protocol, 'ports': ports, 'exclusive': True,
                           'comment': 'platform-air-' + resource})
         wan = topology['realms']['wan']['router_interface']
-        if box not in redirected:
-            add('web', zone['router_interface'], wan, address, '', 'tcp', [80, 443])
-        for protocol in ('tcp', 'udp'):
+        add('web', zone['router_interface'], wan, address, '', 'tcp', [80, 443])
+        for protocol in ('tcp', 'udp') if box not in redirected else ():
             for resolver in ((installed_bootstrap or {}).get(box) or model.bootstrap_dns(registry['boxes'][box])):
                 add('dns', zone['router_interface'], wan, address, resolver, protocol, [53])
         add('tailscale', zone['router_interface'], wan, address, '', 'udp', [3478, 41641])
@@ -755,11 +752,11 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "manifest_paths": {},
     }
     compiled_apps = {}
+    redirected = platform_vpn_egress.redirected_boxes(
+        box_configs, (registry_input or {}).get("installed_routing_profiles", {}))
     air_guests, air_rules = compile_airunners(registry, topology,
                                            installed_bootstrap=(registry_input or {}).get("installed_air_bootstrap", {}),
-                                           redirected={box for box, config in box_configs.items() if "vpn_egress" in config
-                                                       and topology["air"]["ipv4_address"] in
-                                                       platform_vpn_egress.redirect_sources(box, config, topology)})
+                                           redirected=set(redirected))
     plan["router_rules"].extend(air_rules)
     plan["boxes"].update(guest['node'] for guest in air_guests)
     for app_name, entry in sorted(apps.items()):
@@ -789,6 +786,9 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     router_rules.extend(
         guests.compile_app_vm_tailscale_underlay_router_rules(app_vm_specs, topology)
     )
+    for rule in router_rules:
+        if rule["node"] in redirected:
+            platform_vpn_egress.through_gateway(rule, topology)
 
     app_resource_ledger = build_app_resource_ledger(router_rules, plan["vm_rules"])
     effective_box_configs = {
@@ -826,15 +826,8 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "app_resource_claims": app_resource_ledger["claims"],
         "app_resource_effective_files": app_resource_ledger["effective_files"],
         "app_resource_cleanup_scopes": plan["cleanup_scopes"],
-        # Router policy routing input; compile_network has validated the clients.
-        "vpn_egress_redirect": {
-            box: {"sources": sources, "ports": platform_vpn_egress.REDIRECT_TCP_PORTS,
-                  "gateway": topology["vpn_egress"]["ipv4_address"],
-                  "bypass": platform_vpn_egress.PRIVATE4}
-            for box, config in sorted(box_configs.items())
-            if "vpn_egress" in config
-            for sources in [platform_vpn_egress.redirect_sources(box, config, topology)] if sources
-        },
+        # Router policy routing input; see doc/vpn-egress.md#router-redirection.
+        "vpn_egress_redirect": {box: platform_vpn_egress.router_redirect(topology) for box in redirected},
     }
 
 
@@ -1142,8 +1135,8 @@ def box_access_router_vars(compiled, box):
             for item in router_managed_dhcp_hosts(compiled)
             if item.get("node") == selected
         ],
-        # Present only when used, so boxes without redirected clients keep
-        # their router configuration identity.
+        # Present only on a redirected box, so other boxes keep their router
+        # configuration identity.
         **({"router_vpn_egress_redirect": redirect}
            if (redirect := (compiled.get("vpn_egress_redirect") or {}).get(selected)) else {}),
     }

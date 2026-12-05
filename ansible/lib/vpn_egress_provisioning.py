@@ -217,11 +217,12 @@ def variables(box, config, topology, profile=None):
             'vpn_egress_bootstrap_dns': profile['bootstrap-dns'],
             'vpn_egress_expected_dns': vpn.dns_servers(profile),
             'vpn_egress_dns_address': allocation['ipv4_address'],
+            # The router forwards VM DNS and redirected public TCP from this address.
+            'vpn_egress_router_address': topology['zones'][allocation['zone']]['router_ipv4_address'],
             'vpn_egress_private4': vpn.PRIVATE4,
             'vpn_egress_redirect_ports': vpn.REDIRECT_TCP_PORTS,
             'vpn_egress_redirect_port': vpn.REDIRECT_PORT,
-            'vpn_egress_expected_redirect': ({'listeners': [vpn.redirect_listener(allocation['ipv4_address'])], 'sniffer': vpn.sniffer()}
-                                             if any(v['role'] != 'ops' for v in selected) else {}),
+            'vpn_egress_expected_redirect': {'listeners': [vpn.redirect_listener(allocation['ipv4_address'])], 'sniffer': vpn.sniffer()},
             'vpn_egress_expected_rules': vpn.routing_rules(profile),
             'vpn_egress_expected_rule_providers': vpn.rule_providers(profile),
             'vpn_egress_expected_relay_payload': vpn.relay_provider('https://fixture.invalid/subscription')['payload'],
@@ -304,7 +305,8 @@ def prepare_configuration(box, config, topology, profile):
         raise RuntimeError('private VPN inputs are invalid: ' + yaml_problem(error)) from None
     values = variables(box, config, topology, profile)
     values.update(vpn_egress_binary=str(binary), vpn_egress_config=vpn.render_config(
-        private['subscription_url'], topology['vpn_egress']['ipv4_address'], values['vpn_egress_client_addresses'],
+        private['subscription_url'], topology['vpn_egress']['ipv4_address'],
+        values['vpn_egress_client_addresses'] + [values['vpn_egress_router_address']],
         private['controller']['secret'], profile=profile, controller_tunnel=values['vpn_egress_ops_downloads']))
     seed = subscription_seed(private, binary)
     values.update(vpn_egress_subscription_seed=str(seed),

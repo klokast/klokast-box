@@ -36,19 +36,21 @@ iface {{ router_dmz_interface }} inet static
     address {{ router_dmz_ipv4_address }}
     netmask {{ router_dmz_ipv4_netmask }}
 {% if router_vpn_egress_redirect is defined %}
-{# Redirected VPN egress clients: public web traffic uses the gateway route. #}
+{# The public TCP of every VM zone uses the gateway; see doc/vpn-egress.md#router-redirection. #}
 {% set redirect = router_vpn_egress_redirect %}
+{% set base = router_vpn_egress_redirect_priority_base %}
+{# A VM in the gateway zone must not learn from an ICMP redirect to bypass the router. #}
+    post-up sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.{{ router_dmz_interface }}.send_redirects=0
     post-up ip -4 route replace table {{ router_vpn_egress_redirect_table }} default via {{ redirect.gateway }} dev {{ router_dmz_interface }}
-{% for source in redirect.sources %}
-{% set base = router_vpn_egress_redirect_priority_base + loop.index0 * 100 %}
+    post-up ip -4 rule add priority {{ base }} from {{ redirect.gateway }} lookup main
+    pre-down ip -4 rule del priority {{ base }}
 {% for network in redirect.bypass %}
-    post-up ip -4 rule add priority {{ base + loop.index0 }} from {{ source }} to {{ network }} lookup main
-    pre-down ip -4 rule del priority {{ base + loop.index0 }}
+    post-up ip -4 rule add priority {{ base + loop.index }} to {{ network }} lookup main
+    pre-down ip -4 rule del priority {{ base + loop.index }}
 {% endfor %}
-{% for port in redirect.ports %}
-    post-up ip -4 rule add priority {{ base + 90 + loop.index0 }} from {{ source }} ipproto tcp dport {{ port }} lookup {{ router_vpn_egress_redirect_table }}
-    pre-down ip -4 rule del priority {{ base + 90 + loop.index0 }}
-{% endfor %}
+{% for source in redirect.sources %}
+    post-up ip -4 rule add priority {{ base + 100 + loop.index0 }} from {{ source }} ipproto tcp lookup {{ router_vpn_egress_redirect_table }}
+    pre-down ip -4 rule del priority {{ base + 100 + loop.index0 }}
 {% endfor %}
 {% endif %}
 

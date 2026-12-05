@@ -48,8 +48,17 @@ table inet filter {
         {% else %}
         {% set rule_comment = rule.name ~ (rule.comment_suffix | default('-wan-web-egress')) %}
         {% endif %}
+        {% if router_vpn_egress_redirect is defined and rule.interface in router_vpn_egress_redirect.interfaces %}
+        {# The router answers VM DNS, and public TCP uses only the gateway path; see doc/vpn-egress.md#router-redirection. #}
+        iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_dmz_interface }}" ip daddr != { {{ router_vpn_egress_redirect.bypass | join(', ') }} } tcp dport { {{ rule.tcp_ports | reject('equalto', 53) | join(', ') }} } accept comment "{{ rule_comment }}-tcp"
+        {% set udp_ports = rule.udp_ports | reject('equalto', 53) | list %}
+        {% else %}
         iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_wan_interface }}" tcp dport { {% for port in rule.tcp_ports %}{{ port }}{% if not loop.last %}, {% endif %}{% endfor %} } accept comment "{{ rule_comment }}-tcp"
-        iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_wan_interface }}" udp dport { {% for port in rule.udp_ports %}{{ port }}{% if not loop.last %}, {% endif %}{% endfor %} } accept comment "{{ rule_comment }}-udp"
+        {% set udp_ports = rule.udp_ports %}
+        {% endif %}
+        {% if udp_ports %}
+        iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_wan_interface }}" udp dport { {{ udp_ports | join(', ') }} } accept comment "{{ rule_comment }}-udp"
+        {% endif %}
         iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_wan_interface }}" ip protocol icmp accept comment "{{ rule_comment }}-icmp"
         {% endfor %}
         {% for rule in router_tailscale_udp_egress_rules | default([]) %}
@@ -65,8 +74,20 @@ table inet filter {
 
 table ip nat {
     include "/etc/klokast/app-resources/lan-print-nat.nft"
+{% if router_vpn_egress_redirect is defined %}
+    {# The router answers all VM DNS and forwards it to the gateway. #}
+    chain vm_dns {
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } udp dport 53 redirect comment "vm-dns-udp-to-router"
+        iifname { {% for interface in router_vpn_egress_redirect.interfaces %}"{{ interface }}"{% if not loop.last %}, {% endif %}{% endfor %} } tcp dport 53 redirect comment "vm-dns-tcp-to-router"
+    }
+{% endif %}
     chain postrouting {
         type nat hook postrouting priority 100; policy accept;
         oifname "{{ router_wan_interface }}" masquerade
+{% if router_vpn_egress_redirect is defined %}
+        {# The gateway accepts redirected traffic only from the router, never from a VM that bypasses it. #}
+        oifname "{{ router_dmz_interface }}" ip daddr != { {{ router_vpn_egress_redirect.bypass | join(', ') }} } masquerade comment "vm-public-tcp-to-gateway"
+{% endif %}
     }
 }

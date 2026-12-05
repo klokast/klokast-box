@@ -8,9 +8,14 @@ interface={{ interface }}
 {% endfor %}
 bind-interfaces
 
+{% if router_vpn_egress_redirect is defined %}
+{# VM DNS uses the gateway; the router's own lookups keep the bootstrap resolvers. #}
+server={{ router_vpn_egress_redirect.gateway }}
+{% else %}
 {% for server in router_dns_upstreams %}
 server={{ server }}
 {% endfor %}
+{% endif %}
 
 {% for range in router_dhcp_ranges %}
 dhcp-range=set:{{ range.name }},{{ range.start }},{{ range.end }},24h
