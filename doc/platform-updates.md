@@ -95,7 +95,13 @@ provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
 ## Inspection
 
 - `ansible/bin/platform-update scan --json` collects VM facts and authenticated
-  upstream package metadata. `status --json` reads the last report.
+  upstream package metadata. `status --json` reads the last report. The
+  package indexes come from the selected mirror of the box. The branch
+  support dates (`alpinelinux.org/releases.json`) and the security fixes
+  (`secdb.alpinelinux.org`) exist only on the official sites; on a box with a
+  maintained domain list, the gateway sends them through the VPN. A failed
+  read of any of them is a `metadata.unknown` finding with the native error;
+  the report makes no support or security claim without them.
 - `ansible/bin/platform-update verify --json` checks recorded shared-VM
   assignments, packages, boot files, and services. An absent assignment is
   reported; the command does not adopt a VM.
@@ -821,9 +827,11 @@ are unchanged, for repair. Add `--image IMAGE_ID` to rebuild from an
 already qualified local image without fetching release metadata. The selected
 image must still pass receipt and current recipe checks. Replacements keep the same data disk and
 filesystem UUID and allocate only a new OS root. An accepted replacement then
-runs the checked retirement, which keeps only the current accepted root. For
-the runner (`air`), the controller then deletes the images that only the
-retired roots used and keeps the image of the accepted root. A failed
+runs the checked retirement, which keeps only the current accepted root. The
+controller that owns the box then deletes the images of that profile that no
+root uses and keeps the image of the accepted root, also when the guardian
+replaced the VM. Unused images fill the dom0 image storage, which is an
+availability risk. An image that a root of another role uses stays. A failed
 retirement or image deletion does not fail the update; the result has
 `retirement.state: deferred` or `images.state: deferred`, the native error,
 and the narrower command to repeat (`--retire-older` or

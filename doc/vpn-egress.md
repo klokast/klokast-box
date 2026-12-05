@@ -162,6 +162,13 @@ China blocks or poisons them on the direct path: `pkgs.tailscale.com` (signed
 Tailscale archives for image builds), `go.dev` (the Go release and archive)
 and `ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com`, the storage to
 which `galaxy.ansible.com` redirects `community.general` archive downloads.
+The official Alpine hosts `alpinelinux.org` (branch support dates),
+`secdb.alpinelinux.org` (security fixes), `mirrors.alpinelinux.org` (mirror
+catalog) and `dl-cdn.alpinelinux.org` (mirror freshness reference) also use
+the VPN: no mirror in China carries this data, and their direct path from
+China fails at times (2026-12-05: a k001 image build could not read
+`releases.json`). Alpine packages and indexes come from the selected mirror of
+the box, not from these hosts.
 `PLATFORM_DOWNLOAD_HOSTS` in `ansible/lib/platform_vpn_egress.py` is the
 list. Add a host only with evidence that its direct path fails.
 

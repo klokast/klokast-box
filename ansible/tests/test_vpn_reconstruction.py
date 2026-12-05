@@ -150,12 +150,18 @@ class RebuildAndSelection(unittest.TestCase):
         receipt={'files':{'inputs.json':{'profile_sha256':'qualified'},'release-evidence.json':{'kernel_release':'6.test','packages':{}}}}
         snapshot={'instance':{'boxes':{'boxa':{'routing-profile':FR}}},
                   'rendered':{'projection':{'registry':{'boxes':{'boxa':{}}},'registry_sha256':'registry'}}}
+        observed={'pending':[],'installed':{'image':'a'*24},'state':'complete','removed_disks':['/dev/vg0/old_root']}
+        def step(box,role,action,**kwargs):
+            # After the retirement, the status reports the accepted replacement.
+            if action=='retire': observed['assignment']={'stage':'complete'}
+            return observed
+        cleanup={'status':'complete','retired_candidates':['b'*24],'unknown_unchanged':[],'log':'/cleanup.log'}
         with tempfile.TemporaryDirectory() as temporary:
             catalog=Path(temporary);(catalog/'build.lock').touch()
             patches=[patch.object(updates,'authority',return_value='running'),
                 patch.object(updates.inputs,'revision',return_value='c'*40),
-                patch.object(updates,'step',return_value={'pending':[],'installed':{'image':'a'*24},'state':'complete','removed_disks':['/dev/vg0/old_root']}),
-                patch.object(updates.images,'local_action',side_effect=[{'state':'candidate-reused','operation_id':'a'*24},receipt]),
+                patch.object(updates,'step',side_effect=step),
+                patch.object(updates.images,'local_action',side_effect=[{'state':'candidate-reused','operation_id':'a'*24},receipt,cleanup]),
                 patch.object(updates.vm_local_images,'validate'),patch.object(updates.vm_local_images,'import_receipt'),
                 patch.object(updates.images,'qualify_profile',return_value={}),
                 patch.object(updates,'digest',return_value='qualified'),
@@ -179,8 +185,11 @@ class RebuildAndSelection(unittest.TestCase):
                 result=updates.execute('boxa','vpn-egress',rebuild=True)
             self.assertTrue(result['replaced'])
             self.assertEqual(result['retirement'],{'state':'complete','removed_disks':['/dev/vg0/old_root']})
-            self.assertEqual(mocks[2].call_args.args,('boxa','vpn-egress','retire'))
+            self.assertEqual([c.args for c in mocks[2].call_args_list[-2:]],[('boxa','vpn-egress','retire'),('boxa','vpn-egress','status')])
             self.assertEqual(mocks[3].call_args_list[0].args[3],'prepare')
+            # The image of the retired root is deleted on the owner; the accepted image stays.
+            mocks[3].assert_called_with('boxa','vpn-egress-alpine-v1','c'*40,'cleanup','a'*24)
+            self.assertEqual((result['images']['state'],result['images']['removed_images']),('complete',['b'*24]))
             mocks[8].assert_called_once_with('boxa','vpn-egress',repair=True)
             variables=mocks[15].call_args.args[1]
             self.assertIn('vpn_creation',variables['service_configuration'])

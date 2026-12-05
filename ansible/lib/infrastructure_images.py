@@ -213,5 +213,11 @@ fi
         if len(detail) > 1200:
             # Drop the cut first line: a partial line misnames the failed stage.
             detail = detail[-1200:].partition('\n')[2] or detail[-1200:]
-        raise RuntimeError('local image ' + action + ' failed: ' + detail)
+        # A deferred cleanup reports its error in its JSON result on stdout.
+        try:
+            reported = json.loads(result.stdout or '{}')
+            reported = reported.get('error') if isinstance(reported, dict) else None
+        except ValueError:
+            reported = None
+        raise RuntimeError('local image ' + action + ' failed: ' + (str(reported) + '; ' if reported else '') + detail)
     return json.loads(result.stdout)

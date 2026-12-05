@@ -133,6 +133,12 @@ PLATFORM_DOWNLOAD_HOSTS = (
     'go.dev',  # Go release metadata and the controller Go archive
     # community.general archives: galaxy.ansible.com redirects to this bucket.
     'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com',
+    # Official Alpine metadata that no mirror in China carries: branch support
+    # dates, security fixes, the mirror catalog and the freshness reference.
+    'alpinelinux.org',
+    'secdb.alpinelinux.org',
+    'mirrors.alpinelinux.org',
+    'dl-cdn.alpinelinux.org',
 )
 
 

@@ -232,11 +232,9 @@ def collect_branch(branch, cache_root, profile, now):
     # A new empty cache prevents a network failure from reusing an old index.
     # This root is not a guest filesystem and no package scripts are executed.
     try:
-        try:
-            output["releases"], output["inputs_sha256"]["releases"] = fetch_json(profile["release_metadata"])
-        except (UpdateError, OSError, ValueError):
-            output["releases"] = {}
-            output["release_metadata_unavailable"] = True
+        # A failed metadata read is an error with its native text, never an
+        # empty result: no support or security claim is made without it.
+        output["releases"], output["inputs_sha256"]["releases"] = fetch_json(profile["release_metadata"])
         for repository in profile["repositories"]:
             with tempfile.TemporaryDirectory(prefix="index-", dir=cache_root) as temporary:
                 root = Path(temporary)
@@ -273,14 +271,13 @@ def collect_branch(branch, cache_root, profile, now):
                     # No archive paths are extracted to the controller filesystem.
                     output["indexes"][repository] = parse_apk_database(stream.extractfile(members[0]).read().decode(), compare_versions)
                 output["inputs_sha256"][repository + ":index"] = hashlib.sha256(archive.read_bytes()).hexdigest()
-            try:
-                security, checksum = fetch_json(f"{profile['security_origin']}/{branch}/{repository}.json")
-                if security.get("distroversion") != branch or security.get("reponame") != repository or not isinstance(security.get("packages"), list) or profile["architecture"] not in security.get("archs", []):
-                    raise UpdateError("security metadata identifies a different branch, repository, or architecture")
-                output["security"][repository] = security
-                output["inputs_sha256"][repository + ":security"] = checksum
-            except (UpdateError, OSError, ValueError, TypeError):
-                output.setdefault("security_unavailable", []).append(repository)
+            security, checksum = fetch_json(f"{profile['security_origin']}/{branch}/{repository}.json")
+            if (not isinstance(security.get("archs"), list) or security.get("distroversion") != branch or
+                    security.get("reponame") != repository or not isinstance(security.get("packages"), list) or
+                    profile["architecture"] not in security["archs"]):
+                raise UpdateError("security metadata identifies a different branch, repository, or architecture")
+            output["security"][repository] = security
+            output["inputs_sha256"][repository + ":security"] = checksum
         output["signature_verified"] = True
     except (UpdateError, RuntimeError, OSError, ValueError, tarfile.TarError, UnicodeError) as error:
         output["error"] = str(error)

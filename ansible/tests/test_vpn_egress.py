@@ -459,6 +459,8 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(list(config['dns']['nameserver-policy'].items()),
                          [('subscription.example', ['1.1.1.1', '8.8.8.8']), ('pkgs.tailscale.com', vpn_dns),
                           ('go.dev', vpn_dns), ('ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com', vpn_dns),
+                          ('alpinelinux.org', vpn_dns), ('secdb.alpinelinux.org', vpn_dns),
+                          ('mirrors.alpinelinux.org', vpn_dns), ('dl-cdn.alpinelinux.org', vpn_dns),
                           ('rule-set:selected', vpn_dns)])
         self.assertNotIn('fallback', config['dns'])
         self.assertEqual(config['rules'][-1], 'MATCH,DIRECT')

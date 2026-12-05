@@ -1296,7 +1296,11 @@ for selection is a stale or malicious mirror that serves an old signed index
 and so holds back security updates without an error. A sampled mirror is
 selected only if the first 4 KiB of both indexes, which hold the Alpine
 signature, equal those on `dl-cdn.alpinelinux.org`. Two small range requests
-read that reference, so a slow CDN path does not prevent the check. If fewer
+read that reference, so a slow CDN path does not prevent the check. On a box
+with a maintained domain list, the gateway sends the catalog and reference
+requests through the VPN, because the official sites are not reliably
+reachable from every country; see `PLATFORM_DOWNLOAD_HOSTS` in
+[the gateway document](vpn-egress.md). If fewer
 than two current mirrors pass, the previous choice stays.
 
 The saved choice records the country that it was measured for. When Instance

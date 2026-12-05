@@ -3,6 +3,7 @@ import contextlib
 import copy
 import io
 import json
+import subprocess
 from pathlib import Path
 import sys
 import unittest
@@ -33,21 +34,22 @@ class InfrastructureAuthority(unittest.TestCase):
         self.assertEqual(result['state'],'deferred')
         self.assertEqual(result['retry'],'ansible/bin/platform-update update --box boxa --role air --retire-older')
 
-    def test_an_accepted_runner_replacement_deletes_the_images_of_the_older_roots(self):
+    def test_an_accepted_replacement_deletes_the_images_of_the_older_roots(self):
         deleted={'kept_image':'e'*24,'removed_images':['d'*24],'unknown_unchanged':[],'log':'/l'}
         with patch.object(updates,'delete_unused_images',return_value=deleted) as images:
-            self.assertEqual(updates.superseded_images('boxa','air'),dict(deleted,state='complete'))
-        images.assert_called_once_with('boxa','air','superseded')
+            self.assertEqual(updates.superseded_images('boxa','router'),dict(deleted,state='complete'))
+        images.assert_called_once_with('boxa','router','superseded')
         with patch.object(updates,'delete_unused_images',side_effect=RuntimeError('build lock is held')), \
-                patch.object(updates,'step',return_value={'accepted':{'image':'e'*24}}), \
+                patch.object(updates,'step',return_value={'assignment':{'stage':'complete'},'installed':{'image':'e'*24}}), \
                 patch('sys.stderr') as stderr:
-            result=updates.superseded_images('boxa','air')
+            result=updates.superseded_images('boxa','router')
         self.assertEqual(result['state'],'deferred'); self.assertEqual(result['error'],'build lock is held')
-        self.assertEqual(result['retry'],'ansible/bin/platform-update cleanup --box boxa --profile air-alpine-v1 --keep-image '+'e'*24)
-        self.assertIn('build lock is held',''.join(c.args[0] for c in stderr.write.call_args_list))
+        self.assertEqual(result['retry'],'ansible/bin/platform-update cleanup --box boxa --profile router-alpine-v3 --keep-image '+'e'*24)
+        self.assertIn('build lock is held; delete them on boxa-ops with:',''.join(c.args[0] for c in stderr.write.call_args_list))
 
-    def test_only_a_complete_runner_retirement_deletes_images(self):
-        for role, retirement, expected in (('air', 'complete', True), ('air', 'deferred', False), ('ops', 'complete', False)):
+    def test_only_a_complete_retirement_deletes_images(self):
+        for role, retirement, expected in (('air', 'complete', True), ('air', 'deferred', False), ('ops', 'complete', True),
+                                           ('router', 'deferred', False), ('bak', 'complete', True)):
             with self.subTest(role=role, retirement=retirement), \
                     patch.object(updates,'retire_older',return_value={'state':retirement}), \
                     patch.object(updates,'superseded_images',return_value={'state':'complete'}) as images:
@@ -238,19 +240,31 @@ class ServiceDecisions(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'runner candidate'):updates.execute('boxa','bak',resume='a'*24,fence=True)
         with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','air',fence=True)
 
-    def test_failed_images_are_deleted_and_the_image_of_the_last_accepted_root_is_kept(self):
-        import platform_update_images
-        self.step.return_value={'accepted':{'image':'e'*24}}
+    def test_unused_images_are_deleted_on_the_owner_and_the_image_of_the_accepted_root_is_kept(self):
         done={'status':'complete','retired_candidates':['d'*24],'unknown_unchanged':[],'log':'/cleanup.log'}
-        with patch.object(platform_update_images,'cleanup_images',return_value=done) as cleanup:
-            self.assertEqual(updates.delete_unused_images('boxa','air','failed')['removed_images'],['d'*24])
-        cleanup.assert_called_once_with('boxa','air-alpine-v1','e'*24)
+        # A failed runner selects its accepted root again; a complete assignment runs it.
+        for role, status in (('air', {'assignment':{'stage':'failed'},'accepted':{'image':'e'*24},'installed':{'image':'f'*24}}),
+                             ('router', {'assignment':{'stage':'complete'},'installed':{'image':'e'*24}}),
+                             ('dmz', {'assignment':{'stage':'complete'},'installed':{'image':'e'*24}})):
+            self.step.return_value=status
+            with self.subTest(role=role), patch.object(updates.inputs,'revision',return_value='c'*40), \
+                    patch.object(updates.images,'local_action',return_value=done) as cleanup:
+                self.assertEqual(updates.delete_unused_images('boxa',role,'superseded')['removed_images'],['d'*24])
+                cleanup.assert_called_once_with('boxa',updates.profile(role),'c'*40,'cleanup','e'*24)
         refused={'status':'deferred','complete':False,'log':'/cleanup.log','error':'dom0 refused the plan'}
-        with patch.object(platform_update_images,'cleanup_images',return_value=refused):
+        with patch.object(updates.inputs,'revision',return_value='c'*40), patch.object(updates.images,'local_action',return_value=refused):
             with self.assertRaisesRegex(RuntimeError,'images failed: dom0 refused the plan; log: /cleanup.log'):
                 updates.delete_unused_images('boxa','air','failed')
-        self.step.return_value={'accepted':None}
-        with self.assertRaisesRegex(RuntimeError,'no image was deleted'):updates.delete_unused_images('boxa','air','failed')
+        for status in ({'assignment':{'stage':'failed'},'accepted':None}, {'assignment':{'stage':'booted'},'installed':{'image':'e'*24}}, {}):
+            self.step.return_value=status
+            with self.assertRaisesRegex(RuntimeError,'no image was deleted'):updates.delete_unused_images('boxa','air','failed')
+
+    def test_a_deferred_remote_cleanup_keeps_its_reported_error(self):
+        failed=subprocess.CompletedProcess([], 1, '{"error":"dom0 refused the plan","status":"deferred"}', 'progress line\n')
+        with patch.object(updates.images.subprocess,'run',return_value=failed), \
+                patch.object(updates.images.socket,'gethostname',return_value='boxb-ops'), patch('sys.stderr'):
+            with self.assertRaisesRegex(RuntimeError,'local image cleanup failed: dom0 refused the plan; progress line'):
+                updates.images.local_action('boxa','air-alpine-v1','c'*40,'cleanup','e'*24)
 
     def test_a_fenced_attempt_deletes_its_image_and_keeps_the_native_error(self):
         self.step.return_value={'assignment':{'operation_id':'a'*24,'stage':'failed'}}

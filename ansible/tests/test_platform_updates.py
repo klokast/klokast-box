@@ -3,6 +3,8 @@ import copy
 import datetime as dt
 import importlib.util
 from importlib.machinery import SourceFileLoader
+import io
+import tarfile
 import json
 from pathlib import Path
 import subprocess
@@ -643,6 +645,31 @@ class ControllerTests(unittest.TestCase):
             result = m.collect_branch("v3.23", temporary, profile, NOW)
             self.assertFalse(result["signature_verified"])
             self.assertIn("signature", result["error"])
+
+    def test_a_failed_release_or_security_read_is_an_error_with_its_native_text(self):
+        profile = json.loads((REPO / "ansible/update-profiles/shared-alpine-v1.json").read_text())
+        index = io.BytesIO()
+        with tarfile.open(fileobj=index, mode="w:gz") as stream:
+            content = b"P:musl\nV:1.2.5-r0\nA:x86_64\n\n"
+            member = tarfile.TarInfo("APKINDEX"); member.size = len(content); stream.addfile(member, io.BytesIO(content))
+        def apk(argv, **kwargs):
+            if "update" in argv:
+                cache = Path(argv[argv.index("--cache-dir") + 1]); (cache / "APKINDEX.0.tar.gz").write_bytes(index.getvalue())
+            return ""
+        glob = m.Path.glob
+        failure = u.UpdateError("official metadata could not be read from https://secdb.alpinelinux.org/v3.23/main.json: "
+                                "URLError: <urlopen error timed out>")
+        for name, reads in (("releases", [failure]), ("security", [({"release_branches": []}, "a" * 64), failure])):
+            with self.subTest(read=name), tempfile.TemporaryDirectory() as temporary:
+                key = Path(temporary) / "example.pub"; key.write_bytes(b"public-key")
+                with patch.object(m.alpine_mirrors, "read", return_value={"primary": "https://mirrors.ustc.edu.cn/alpine"}), \
+                        patch.object(m, "fetch_json", side_effect=reads), patch.object(m, "invoke", side_effect=apk), \
+                        patch.object(m.Path, "glob", autospec=True,
+                                     side_effect=lambda path, pattern: [key] if pattern == "*.pub" else glob(path, pattern)):
+                    result = m.collect_branch("v3.23", temporary, profile, NOW)
+            self.assertFalse(result["signature_verified"])
+            self.assertIn("URLError: <urlopen error timed out>", result["error"])
+            self.assertNotIn("security_unavailable", result); self.assertNotIn("release_metadata_unavailable", result)
 
     def test_duplicate_json_fields_are_rejected(self):
         with self.assertRaises(u.UpdateError): json.loads('{"enabled":false,"enabled":true}', object_pairs_hook=u.unique_object)

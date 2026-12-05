@@ -60,22 +60,33 @@ def fence_candidate(box, role, operation):
                 images=delete_unused_images(box, role, 'failed'))
 
 
-def delete_unused_images(box, role, kind):
-    """Delete the images that no root of this runner uses; keep the image of the last accepted root.
+def accepted_image(observed):
+    """Name the image of the accepted root in a dom0 status, or None.
 
-    Dom0 deletes the failed candidate roots when it fences the runner, and the
-    older roots when it retires them after an accepted replacement. No root
-    then refers to their images. A failed deletion raises its native error.
+    A complete assignment runs that root; a failed one selects it again.
     """
-    import platform_update_images
-    accepted = step(box, role, 'status').get('accepted')
-    if not accepted or not accepted.get('image'):
+    stage = (observed.get('assignment') or {}).get('stage')
+    record = observed.get('accepted') if stage == 'failed' else observed.get('installed') if stage == 'complete' else None
+    return (record or {}).get('image')
+
+
+def delete_unused_images(box, role, kind):
+    """Delete the images of this profile that no root uses; keep the image of the accepted root.
+
+    Dom0 deletes the failed candidate roots when it fences a runner, and the
+    older roots when it retires them after an accepted replacement. No root
+    then refers to their images. The cleanup runs on the controller that owns
+    the box, also when the guardian replaced the VM. An image that a root of
+    another role uses stays. A failed deletion raises its native error.
+    """
+    keep = accepted_image(step(box, role, 'status'))
+    if not keep:
         raise RuntimeError(box+'-'+role+' has no accepted root record that names the image to keep; no image was deleted')
-    progress('deleting the images of the '+kind+' '+box+'-'+role+' roots; keeping '+accepted['image'])
-    outcome = platform_update_images.cleanup_images(box, profile(role), accepted['image'])
+    progress('deleting the images of the '+kind+' '+box+'-'+role+' roots; keeping '+keep)
+    outcome = images.local_action(box, profile(role), inputs.revision(REPO, True), 'cleanup', keep)
     if 'error' in outcome:
-        raise RuntimeError('the deletion of the '+kind+' '+box+'-'+role+' images failed: '+outcome['error']+'; log: '+outcome['log'])
-    return {'kept_image': accepted['image'], 'removed_images': outcome.get('retired_candidates', []),
+        raise RuntimeError('the deletion of the '+kind+' '+box+'-'+role+' images failed: '+outcome['error']+'; log: '+str(outcome.get('log')))
+    return {'kept_image': keep, 'removed_images': outcome.get('retired_candidates', []),
             'unknown_unchanged': outcome.get('unknown_unchanged', []), 'log': outcome.get('log')}
 
 
@@ -386,9 +397,9 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
 
 
 def after_replacement(box, role, result):
-    """Delete what an accepted replacement supersedes: the older roots and, for the runner, their images."""
+    """Delete what an accepted replacement supersedes: the older roots and their images."""
     result['retirement'] = retire_older(box, role)
-    if role == 'air' and result['retirement']['state'] == 'complete':
+    if result['retirement']['state'] == 'complete':
         result['images'] = superseded_images(box, role)
 
 
@@ -406,20 +417,21 @@ def failed_images(box, role, operation):
 
 
 def superseded_images(box, role):
-    """After an accepted runner replacement deleted the older roots, delete their images.
+    """After an accepted replacement deleted the older roots, delete their images.
 
-    Only the image of the accepted root stays. A failed deletion does not undo
-    the accepted replacement; it is reported with its native error.
+    Unused images fill the dom0 image storage and block later builds. Only the
+    image of the accepted root stays. A failed deletion does not undo the
+    accepted replacement; it is reported with its native error.
     """
     try:
         deleted = delete_unused_images(box, role, 'superseded')
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        accepted = 'IMAGE'
-        try: accepted = step(box, role, 'status')['accepted']['image']
+        keep = None
+        try: keep = accepted_image(step(box, role, 'status'))
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError): pass
-        command = 'ansible/bin/platform-update cleanup --box '+box+' --profile '+profile(role)+' --keep-image '+accepted
+        command = 'ansible/bin/platform-update cleanup --box '+box+' --profile '+profile(role)+' --keep-image '+(keep or 'IMAGE')
         print('VM update: the images of the older '+box+'-'+role+' roots were not deleted: '+str(error)+
-              '; delete them with: '+command, file=sys.stderr)
+              '; delete them on '+box+'-ops with: '+command, file=sys.stderr)
         return {'state': 'deferred', 'error': str(error), 'retry': command}
     return dict(deleted, state='complete')
 
