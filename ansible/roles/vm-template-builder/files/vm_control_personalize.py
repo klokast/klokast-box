@@ -10,9 +10,11 @@ import vm_infrastructure_storage as storage
 
 
 def validate(value):
-    if set(value) != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts',
-                      'infrastructure_creation', 'infrastructure_storage'}:
+    if set(value) - {'fenced_source'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts',
+                                          'infrastructure_creation', 'infrastructure_storage'}:
         raise RuntimeError('infrastructure finalizer inputs are incomplete')
+    if value.get('fenced_source', False) not in (False, True):
+        raise RuntimeError('invalid fenced source flag')
     if value['kind'] != 'klokast.vm-service-finalize.v1' or value['role'] not in ('ops', 'air'):
         raise RuntimeError('invalid infrastructure finalizer role')
     public = base.validate(value['infrastructure_creation'])
@@ -24,7 +26,12 @@ def validate(value):
             not re.fullmatch('[0-9a-f]{24}', data.get('operation', '')) or
             any(type(data.get(k)) is not bool for k in ('migrate', 'initialize'))):
         raise RuntimeError('infrastructure finalizer target or storage differs')
-    if not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
+    # After a fence, the source root is the stopped candidate: no probe read it, so
+    # there are no checksums. reconstruct still checks its numeric accounts.
+    if value.get('fenced_source'):
+        if value['source_files'] != {}:
+            raise RuntimeError('a fenced source root has no preflight file checksums')
+    elif not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
         raise RuntimeError('infrastructure finalizer requires source account evidence')
     if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in value['source_files'].values()):
         raise RuntimeError('invalid infrastructure source checksum')

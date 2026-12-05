@@ -166,4 +166,36 @@ class Finalization(unittest.TestCase):
         self.assertEqual(record['stage'],'finalized')
 
 
+class FencedRunnerSource(unittest.TestCase):
+    """After a fence, the source root is the stopped candidate that no probe read."""
+    def value(self, **change):
+        accounts={'agent':[1004,1004]}
+        return dict({'kind':'klokast.vm-service-finalize.v1','box':'boxa','role':'air','root_partition':'',
+                     'source_files':{'etc/passwd':'a'*64,'etc/group':'b'*64},'accounts':accounts,
+                     'infrastructure_creation':{'role':'air','box':'boxa'},
+                     'infrastructure_storage':{'role':'air','box':'boxa','accounts':accounts,'operation':'c'*24,
+                                               'migrate':False,'initialize':False}},**change)
+
+    def test_only_a_fenced_source_has_no_file_checksums(self):
+        import vm_control_personalize as personalize
+        with patch.object(personalize.base,'validate',side_effect=lambda v:v),patch.object(personalize.storage,'contract'):
+            personalize.validate(self.value())
+            personalize.validate(self.value(source_files={},fenced_source=True))
+            for change,message in (({'source_files':{}},'source account evidence'),
+                                   ({'fenced_source':True},'no preflight file checksums'),
+                                   ({'source_files':{},'fenced_source':'yes'},'fenced source flag')):
+                with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,message):
+                    personalize.validate(self.value(**change))
+
+    def test_the_failed_finalizer_error_reaches_the_controller(self):
+        record={'role':'air','operation_id':'a'*24,'stage':'prepared'}
+        result={'kind':'klokast.infrastructure-finalize.v1','success':False,'inputs_sha256':'b'*64,'operation_id':'a'*24,
+                'error':'service configuration changed after preflight: etc/group'}
+        with patch.object(engine.finalization,'read_slot',return_value=result):
+            with self.assertRaisesRegex(RuntimeError,'finalizer failed: service configuration changed after preflight: etc/group'):
+                engine.finalization.finalizer_result(Path('/nonexistent'),record,'b'*64)
+            with self.assertRaisesRegex(RuntimeError,'other inputs or another operation'):
+                engine.finalization.finalizer_result(Path('/nonexistent'),record,'c'*64)
+
+
 if __name__=='__main__':unittest.main()

@@ -979,7 +979,9 @@ resume never repeats a configuration step. The error message reports the
 fence. The runner then stays stopped. The next `kk update BOX-air`, or
 `platform-update update --box BOX --role air`, creates a new root from current
 inputs on the same retained data volume. It does not wait for an idle runner,
-because no agent can run on a stopped runner. A `kk update` job that restarts
+because no agent can run on a stopped runner. Its source root is the fenced
+candidate, which no probe read: the frozen inputs carry no file checksums for
+it, and the finalizer checks its hostname and numeric accounts. A `kk update` job that restarts
 on a fenced operation starts this new attempt itself. To fence a booted
 candidate of an operation that older code started, use:
 

@@ -270,7 +270,11 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             config={k:before[k] for k in ('root_partition','accounts','source_files')}
             if failed:
                 # A fenced root is an image root. Its closure belongs to the operation that closed the runner.
-                config.update(root_partition='',fenced_operation=failed['requested_configuration'].get('fenced_operation') or failed['operation_id'])
+                # No probe read the fenced root: the evidence above is of an older root, whose file
+                # checksums differ when the images differ. The finalizer reads the fenced root itself
+                # and checks its hostname and numeric accounts.
+                config.update(root_partition='',source_files={},
+                              fenced_operation=failed['requested_configuration'].get('fenced_operation') or failed['operation_id'])
             if role not in ('router','ops'):
                 selected = platform_source.snapshot()['instance']['boxes'][box].get('routing-profile')
                 if selected is None: raise RuntimeError('declare a routing-profile before starting a new replacement')

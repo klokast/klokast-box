@@ -52,9 +52,11 @@ def release_slots(work):
 
 def finalizer_result(work, state, digest):
     result = read_slot(work / 'result.slot')
-    if (result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not True or
-            result.get('inputs_sha256') != digest or result.get('operation_id') != state['operation_id']):
-        raise RuntimeError('service finalizer failed; inspect its protected result and console log')
+    if result.get('inputs_sha256') != digest or result.get('operation_id') != state['operation_id']:
+        raise RuntimeError('service finalizer result belongs to other inputs or another operation')
+    if result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not True:
+        raise RuntimeError('service finalizer failed: ' + str(result.get('error') or 'it recorded no error')[:1000] +
+                           '; its console log is on the dom0')
     if state['role'] == 'router':
         request = t.read(work / 'request.json')
         if result.get('router_state') != request['router_state']:
@@ -100,6 +102,11 @@ def finalize(work, state):
             raise RuntimeError('retained service disk copy did not verify')
     value = {k: config[k] for k in ('box', 'role', 'root_partition', 'source_files', 'accounts')}
     value['kind'] = 'klokast.vm-service-finalize.v1'
+    if infrastructure and state.get('fenced_source'):
+        # The source root is a fenced candidate that no probe read; see vm_control_personalize.validate.
+        if config['source_files'] != {}:
+            raise RuntimeError('a fenced source root has no preflight file checksums; the frozen inputs have them')
+        value['fenced_source'] = True
     for key in ('bootstrap_dns', 'routing_profile', 'vpn_routing', 'vpn_creation'):
         if not router and not infrastructure and key in config: value[key] = config[key]
     if 'vpn_creation' in config:
