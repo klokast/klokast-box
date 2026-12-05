@@ -678,9 +678,11 @@ class HostBoundaryTests(unittest.TestCase):
                 (root / "result.slot").write_bytes(data)
                 self.assertEqual(self.host.completion_ready(root, request), ready)
 
-    def test_failed_boot_test_never_publishes_a_candidate_and_cleans_build_slots(self):
+    def test_failed_boot_test_never_publishes_a_candidate_and_cleans_build_slots_and_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            for name in self.host.INPUTS:
+                (root / name).write_bytes(b'staged input')
             request = {"operation_id": "a" * 24, "inputs_sha256": "b" * 64,
                        "capsule": {"sha256": "c" * 64, "bytes": 10240}, "box": "boxa"}
             slots = {name: 4096 for name in self.host.SLOTS}
@@ -696,6 +698,7 @@ class HostBoundaryTests(unittest.TestCase):
                     self.host.execute(root, request)
             self.assertFalse((root / "artifacts").exists())
             self.assertFalse(list(root.glob("*.slot")))
+            self.assertFalse([name for name in self.host.INPUTS if (root / name).exists()])
             self.assertEqual(json.loads((root / "lifecycle.json").read_text())["stage"], "cleaned")
 
     def test_lingering_test_guest_preserves_all_outer_build_artifacts(self):
@@ -704,6 +707,7 @@ class HostBoundaryTests(unittest.TestCase):
                 root = Path(temporary)
                 request = {'operation_id': 'a' * 24, 'inputs_sha256': 'b' * 64,
                            'capsule': {'sha256': 'c' * 64, 'bytes': 10240}, 'box': 'boxa'}
+                (root / 'capsule.tar').write_bytes(b'staged input')
                 running = []
                 def failed(*args):
                     running.append(True)
@@ -721,6 +725,7 @@ class HostBoundaryTests(unittest.TestCase):
                         self.host.execute(root, request)
                 self.assertTrue((root / 'kernel.slot').exists())
                 self.assertTrue((root / 'root.slot').exists())
+                self.assertTrue((root / 'capsule.tar').exists())
                 self.assertEqual(json.loads((root / 'lifecycle.json').read_text())['stage'], 'allocated')
 
 class LocalAPKReuseTests(unittest.TestCase):

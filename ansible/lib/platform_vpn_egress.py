@@ -258,7 +258,7 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
     profile = routing_profile.validate(profile)
     resolvers = profile['bootstrap-dns']
     servers = dns_servers(profile)
-    return {'mixed-port': 7890, 'allow-lan': True, 'bind-address': address,
+    return {'allow-lan': True, 'bind-address': address,
             'lan-allowed-ips': [value + '/32' for value in allowed_addresses] or ['192.0.2.1/32'],
             'mode': 'rule', 'ipv6': False, 'log-level': 'warning', 'find-process-mode': 'off',
             'external-controller': '127.0.0.1:19090', 'secret': secret,

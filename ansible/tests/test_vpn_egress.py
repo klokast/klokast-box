@@ -43,6 +43,8 @@ class VPNEgressTests(ResourceTestCase):
         rendered=vpn.render_config('https://subscription.example/token','192.168.200.41',
                                    [values['vpn_egress_router_address']],'x'*32,profile=PROFILE)
         self.assertEqual(rendered['lan-allowed-ips'],['192.168.200.1/32'])
+        # Mihomo opens no proxy port: its only listeners are DNS and the router redirection.
+        self.assertFalse({'port','socks-port','mixed-port','redir-port','tproxy-port'} & set(rendered))
         self.assertEqual(rendered['bind-address'],'192.168.200.41')
 
     def test_private_download_uses_stdin_and_replaces_the_url_in_errors(self):
@@ -420,7 +422,8 @@ class VPNEgressTests(ResourceTestCase):
             self.assertIn('ip saddr 192.168.200.1 ip daddr 192.168.200.41 ' + port, rendered)
         accepted = [line.strip() for line in rendered.splitlines() if line.strip().endswith(' accept') and 'saddr' in line]
         self.assertTrue(all('ip saddr 192.168.200.1 ' in line for line in accepted), accepted)
-        self.assertIn('tcp dport { 7890, 7892 } drop', rendered)
+        self.assertIn('tcp dport 7892 drop', rendered)
+        self.assertNotIn('7890', rendered)
         self.assertIn('chain forward {\n        type filter hook forward priority 0; policy drop;\n    }', rendered)
         # Mihomo accepts the redirected connections of the router.
         private = {'subscription_url': 'https://subscription.example/token', 'controller': {'secret': 'x' * 32}}

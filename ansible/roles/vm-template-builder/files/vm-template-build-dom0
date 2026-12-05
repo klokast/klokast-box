@@ -28,6 +28,9 @@ MIB = 1024 * 1024
 # The generic base contains packages only, with no application image store.
 # Production OS volumes must use their declared capacity during personalization.
 SLOTS = {"root": 4096 * MIB, "kernel": 32 * MIB, "initramfs": 128 * MIB, "result": MIB}
+# A build is never resumed, and a good build has copied its artifacts: no
+# later step reads these staged inputs.
+INPUTS = ("capsule.tar", "bootstrap-kernel", "bootstrap-initramfs", "app-test.tar")
 MEMORY = 4096
 TIMEOUT = 1500
 
@@ -356,6 +359,8 @@ def execute(work, request):
         config.unlink(missing_ok=True)
         for name_slot in SLOTS:
             (work / (name_slot + ".slot")).unlink(missing_ok=True)
+        for name_input in INPUTS:
+            (work / name_input).unlink(missing_ok=True)
         write(work / "lifecycle.json", {"domain": name, "uuid": identity, "stage": "cleaned"})
 
 
