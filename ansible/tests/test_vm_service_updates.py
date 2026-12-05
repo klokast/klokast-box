@@ -68,6 +68,36 @@ class InfrastructureAuthority(unittest.TestCase):
             source.require(engine,'boxa','ops',config,'old',disks,boot)
 
 
+class StepErrors(unittest.TestCase):
+    def run_step(self, error_text):
+        def playbook(argv, **kwargs):
+            variables = json.loads(Path(argv[argv.index('-e') + 1][1:]).read_text())
+            if error_text is not None:
+                Path(variables['service_result_path'] + '.error').write_text(error_text)
+            return type('Result', (), {'returncode': 2})()
+        with patch.object(service, 'authority', return_value='running'), \
+                patch.object(service.inputs, 'save', side_effect=lambda path, value: Path(path).write_text(json.dumps(value))), \
+                patch.object(service.subprocess, 'run', side_effect=playbook):
+            with self.assertRaises(RuntimeError) as caught:
+                service.step('boxa', 'air', 'advance', operation='a' * 24)
+        return str(caught.exception)
+
+    def test_a_failed_step_names_the_native_error(self):
+        message = self.run_step('vm-service-update: service finalizer failed: service configuration changed\x1b[0m')
+        self.assertIn('service step failed on boxa-dom0: advance: vm-service-update: service finalizer failed: '
+                      'service configuration changed?[0m', message)
+        self.assertIn('ansible-playbook exit status 2 before the step ran', self.run_step(None))
+
+    def test_the_playbook_publishes_the_native_error(self):
+        import yaml
+        play = yaml.safe_load((ROOT / 'ansible/playbooks/74-vm-service-update.yml').read_text())[0]
+        block = next(t for t in play['tasks'] if 'rescue' in t)
+        publish = block['rescue'][0]['ansible.builtin.copy']
+        self.assertEqual(publish['dest'], '{{ service_result_path }}.error')
+        self.assertIn('ansible_failed_result.stderr', publish['content'])
+        self.assertIn('ansible.builtin.fail', block['rescue'][1])
+
+
 class ServiceDecisions(unittest.TestCase):
     def setUp(self):
         self.before = {'identity':{'tailscale':'retained'},'accounts':{'neo':[1000,1000]},'workloads':{'containers':['kept']},

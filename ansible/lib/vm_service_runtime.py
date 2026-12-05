@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 
+import command_failure
 import ops_replacement_inputs as inputs
 import platform_source
 import vm_service_probe
@@ -73,7 +74,11 @@ def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=
                  str(repo/'ansible/playbooks/74-vm-service-update.yml'),'--limit',box+'-dom0',
                  '-e','@'+str(Path(temporary)/'variables.json')],cwd=repo,
                  env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible/ansible.cfg')),timeout=4200)
-        if result.returncode: raise RuntimeError('service step failed: '+action+'; inspect the private operation log')
+        if result.returncode:
+            error = Path(str(output) + '.error')
+            cause = (command_failure.redact(error.read_text().strip())[-command_failure.LIMIT:] if error.exists() else
+                     'ansible-playbook exit status '+str(result.returncode)+' before the step ran')
+            raise RuntimeError('service step failed on '+box+'-dom0: '+action+': '+cause+'; the private operation log has the full output')
         return json.loads(output.read_text())
 
 

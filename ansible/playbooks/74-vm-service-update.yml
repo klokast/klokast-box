@@ -175,6 +175,18 @@
             mode: '0600'
           delegate_to: localhost
           become: false
+      rescue:
+        # The controller error names the native cause; see AGENTS.md#clear-errors.
+        - name: Publish the native error of the failed step on the controller
+          ansible.builtin.copy:
+            content: "{{ ansible_failed_result.stderr | default('', true) or ansible_failed_result.msg | default('', true) or 'the task failed without error text' }}"
+            dest: '{{ service_result_path }}.error'
+            mode: '0600'
+          delegate_to: localhost
+          become: false
+        - name: Fail with the native error of the step
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.stderr | default('', true) or ansible_failed_result.msg | default('', true) }}"
       always:
         - name: Remove only the completed helper stage
           ansible.builtin.file:
