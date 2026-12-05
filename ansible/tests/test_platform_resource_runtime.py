@@ -595,12 +595,8 @@ all:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.configure_reconciler_root(reconciler, root / 'resources')
-            metadata = root / 'metadata'; metadata.mkdir()
-            for name in ('desired.json', 'last-applied.json'):
-                (metadata / name).write_text(json.dumps(desired))
             nft = root / 'nft'; nft.touch()
-            args = argparse.Namespace(scope_app=['platform'], node_name='boxa',
-                                      node_role='router', metadata_root=metadata, nft=nft)
+            args = argparse.Namespace(scope_app=['platform'], node_name='boxa', node_role='router', nft=nft)
             with redirect_stdout(io.StringIO()):
                 reconciler.apply_resources(desired, args)
             identity = next(item['rendered_rule_identity'] for item in
@@ -616,6 +612,35 @@ all:
                               subprocess.CompletedProcess([], 0, '', '')), redirect_stdout(io.StringIO()), \
                     self.assertRaises(SystemExit):
                 reconciler.verify_resources(desired, args)
+
+    def test_verification_needs_the_declared_state_not_an_apply_record(self):
+        # A replaced guest root has the declared snippets but no apply record.
+        reconciler = load_reconcile_module()
+        rule = {
+            'node': 'boxa', 'app': 'platform', 'resource': 'runner-web',
+            'in_interface': 'eth5', 'out_interface': 'eth0',
+            'source': '192.168.175.11', 'destination': '',
+            'protocol': 'tcp', 'ports': [443], 'comment': 'runner-web',
+        }
+        desired = self.desired_for_rules([rule])
+        identity = desired['app_resource_effective_files'][0]['rendered_rule_identity']
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.configure_reconciler_root(reconciler, root / 'resources')
+            nft = root / 'nft'; nft.touch()
+            args = argparse.Namespace(scope_app=[], node_name='boxa', node_role='router', nft=nft)
+            live = subprocess.CompletedProcess([], 0, identity, '')
+            with patch.object(reconciler.subprocess, 'run', return_value=live), \
+                    redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+                reconciler.verify_resources(desired, args)
+            self.assertIn('missing snippet', output.getvalue())
+            with redirect_stdout(io.StringIO()):
+                reconciler.apply_resources(desired, args)
+            with patch.object(reconciler.subprocess, 'run', return_value=live), \
+                    redirect_stdout(io.StringIO()) as output:
+                reconciler.verify_resources(desired, args)
+            self.assertEqual(json.loads(output.getvalue()), {'checked': 1, 'ok': True})
+            self.assertFalse(any(root.rglob('last-applied.json')))
 
     def test_box_access_runs_only_one_router_playbook(self):
         compiled = {

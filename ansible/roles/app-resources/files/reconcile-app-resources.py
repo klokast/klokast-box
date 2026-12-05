@@ -25,7 +25,6 @@ def parse_args():
     parser.add_argument("--node-role", required=True)
     parser.add_argument("--scope-app", action="append", default=[])
     parser.add_argument("--nft", default="/usr/sbin/nft")
-    parser.add_argument("--metadata-root", default="/etc/klokast/platform-resources")
     return parser.parse_args()
 
 
@@ -188,21 +187,11 @@ def read_text(path):
         return ""
 
 
-def verify_metadata(desired, args):
-    metadata_root = Path(args.metadata_root)
-    desired_on_host = load_json(metadata_root / "desired.json")
-    if desired_on_host.get("registry_sha256") != desired.get("registry_sha256"):
-        raise SystemExit("target desired ledger registry_sha256 does not match compiler output")
-    if desired_on_host.get("compiler_version") != desired.get("compiler_version"):
-        raise SystemExit("target desired ledger compiler_version does not match compiler output")
-    last_applied = load_json(metadata_root / "last-applied.json")
-    if last_applied.get("registry_sha256") != desired.get("registry_sha256"):
-        raise SystemExit("target last-applied registry_sha256 does not match compiler output")
-
-
 def verify_resources(desired, args):
+    # Verification compares the snippets and live rules with the compiler output.
+    # The apply record under /etc/klokast/platform-resources is not evidence: a
+    # replaced guest root has the declared state but no record.
     ensure_dirs()
-    verify_metadata(desired, args)
     scope = set(args.scope_app)
     host_files = host_effective_files(desired, args.node_name, args.node_role)
     desired_files = desired_by_path(host_files)
