@@ -205,6 +205,16 @@ Human confirmation of every upstream update does not materially improve security
 
 Protection should instead come from authenticated release channels, isolation, least privilege, small TCBs, backups, rollback, and recovery procedures.
 
+## Future quantum computers
+
+An attacker can record encrypted traffic now and decrypt it later with a quantum computer.
+This attack applies to key exchange.
+It does not apply to signatures: a forged signature is useful only at the time of use.
+
+The [cryptography policy](cryptography.md) therefore uses a hybrid post-quantum key exchange now.
+It replaces signatures when the upstream tools support ML-DSA.
+Each usage permits one algorithm, so an attacker cannot force a downgrade.
+
 ## Accepted residual risks
 
 The model does not claim to survive compromise of every integrity-TCB component.
@@ -214,7 +224,8 @@ In particular:
 - compromise of `dom0` may compromise its guests;
 - compromise of privileged Platform executors may bypass Platform policy;
 - a malicious update from a trusted software supplier may compromise the scope in which that software runs;
-- compromise of the human authorization mechanism may authorize malicious changes.
+- compromise of the human authorization mechanism may authorize malicious changes;
+- until Tailscale releases a post-quantum key exchange, an attacker that records Tailnet traffic may decrypt it later with a quantum computer, unless the traffic has its own [hybrid layer](cryptography.md#algorithms).
 
 These risks are mitigated primarily by reducing the integrity-TCB, isolating roles, controlling code and capability admission, and maintaining recovery paths.
 

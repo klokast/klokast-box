@@ -70,6 +70,9 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you write Ansible or Terraform playbooks & roles: read `ansible/ansible.md`.
 
+- Before you change TLS, SSH, keys, signatures, hashes, ciphers, or password
+  hashes: read `doc/cryptography.md`. It permits one algorithm for each usage.
+
 - Before you write code, read `doc/git.md`.
 
 - Before you edit shell wrappers, shell templates, OpenRC helpers, or scripts under `ansible/bin` or `apps/*/bin`: read `doc/shell.md`.

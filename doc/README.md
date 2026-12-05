@@ -27,6 +27,7 @@ Read these documents in order:
 - [Platform deployment](platform-deploy.md): provisioning and controller recovery.
 - [VM images and replacement](platform-updates.md): image preparation, inspection, VM creation, the replacement contract, and boot recovery.
 - [Dom0 updates](dom0-updates.md): diskless host bundle preparation, activation, reboot tests, and console recovery.
+- [Cryptography](cryptography.md): the one approved algorithm for each usage, exceptions, enforcement, and the migration plan.
 - [Controller](controller.md): controller image work, credentials, switching, replacement, and request interfaces.
 - [AI runner](airunner.md): runner image, enrollment, Git credentials, workspace, and retained home.
 - [VPN egress](vpn-egress.md): the shared VM VPN gateway and its controller download transport.
