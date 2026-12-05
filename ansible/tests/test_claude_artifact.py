@@ -306,7 +306,7 @@ class Workspace(unittest.TestCase):
 
     def tmux(self, command, cwd='/home/agent'):
         listing = '\t'.join(['main', '1', 'Claude', 'abcd,120x40,0,0,2', '1', '0', '%2', command,
-                             cwd, '✳ Work', '1', '120', '40'])
+                             cwd, '✳ Work', '1', '120', '40', '0', '0', '120', '40'])
         def run(*args, check=True):
             if args[0] == 'list-panes':
                 return Mock(returncode=0, stdout=listing + '\n', stderr='')

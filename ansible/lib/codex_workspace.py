@@ -112,13 +112,14 @@ def match_discussion(title,cwd,threads):
 def inventory(operation,session=None,frozen=()):
     """The tmux sessions, windows and panes, and the discussion that each agent pane resumes."""
     result=tmux('list-panes','-a','-F',
-        '#{session_name}\t#{window_index}\t#{window_name}\t#{window_layout}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_title}\t#{pane_active}\t#{window_width}\t#{window_height}',check=False)
+        '#{session_name}\t#{window_index}\t#{window_name}\t#{window_layout}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_title}\t#{pane_active}\t#{window_width}\t#{window_height}'
+        '\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}',check=False)
     sessions={};selected=[]
     if result.returncode and any(t in result.stderr for t in ('no server running','error connecting to','failed to connect')):
         result.stdout=''
     elif result.returncode:raise RuntimeError('cannot inspect tmux workspace')
     fields=[line.split('\t') for line in result.stdout.splitlines()]
-    if any(len(row)!=13 for row in fields):raise RuntimeError('unsupported tmux workspace fields')
+    if any(len(row)!=17 for row in fields):raise RuntimeError('unsupported tmux workspace fields')
     needs_rpc=any(row[7]=='codex' for row in fields)
     claude=[];unused=[]
     if any(row[7]=='claude' for row in fields):
@@ -128,8 +129,9 @@ def inventory(operation,session=None,frozen=()):
         threads=loaded(rpc) if rpc else []
         for line in result.stdout.splitlines():
             fields=line.split('\t')
-            if len(fields)!=13:raise RuntimeError('unsupported tmux workspace fields')
-            name,index,wname,layout,active,pindex,pid,command,cwd,title,pactive,width,height=fields
+            if len(fields)!=17:raise RuntimeError('unsupported tmux workspace fields')
+            name,index,wname,layout,active,pindex,pid,command,cwd,title,pactive,width,height=fields[:13]
+            cell=[int(v) for v in fields[13:]]
             if session and name!=session:continue
             if pid in frozen:command='codex'
             if any(c in name for c in ':\n\r\t') or len(name)>80:raise RuntimeError('unsupported tmux session name')
@@ -144,7 +146,7 @@ def inventory(operation,session=None,frozen=()):
             current=sessions.setdefault(name,{'name':name,'windows':{}})
             window=current['windows'].setdefault(index,{'index':int(index),'name':wname,'layout':layout,
                 'active':active=='1','width':int(width),'height':int(height),'panes':[]})
-            pane={'index':int(pindex),'source_pane':pid,'cwd':cwd,'discussion':sid,'active':pactive=='1'}
+            pane={'index':int(pindex),'source_pane':pid,'cwd':cwd,'discussion':sid,'active':pactive=='1','cell':cell}
             if command=='claude':
                 client,sid=claude_discussion(pid,rows,clients)
                 if sid:
@@ -216,14 +218,68 @@ def claude_live():
     return {c['session'] for c in claude_clients(processes(os.geteuid())).values() if c['session']}
 
 
+LAYOUT_CELL=re.compile(r'(\d+)x(\d+),(\d+),(\d+)')
+LAYOUT_PANE=re.compile(r',\d+(?![\dx])')
+
+
+def layout_cells(text):
+    """The [left, top, width, height] of each pane of a tmux 3.7 layout string, in pane order.
+
+    A checkpoint that an older root saved has only this string: it has no pane
+    geometry. tmux 3.8 reports layouts in a new format but accepts this one.
+    """
+    body=text.split(',',1)[1] if ',' in text else ''
+    cells=[]
+    def cell(i):
+        found=LAYOUT_CELL.match(body,i)
+        if not found:raise RuntimeError('unsupported tmux layout in the workspace checkpoint: '+text[:200])
+        width,height,left,top=map(int,found.groups());i=found.end()
+        if body[i:i+1] in ('{','['):
+            close='}' if body[i]=='{' else ']';i+=1
+            while True:
+                i=cell(i)
+                if body[i:i+1]==',':i+=1;continue
+                if body[i:i+1]==close:return i+1
+                raise RuntimeError('unsupported tmux layout in the workspace checkpoint: '+text[:200])
+        pane=LAYOUT_PANE.match(body,i)
+        if not pane:raise RuntimeError('unsupported tmux layout in the workspace checkpoint: '+text[:200])
+        cells.append([left,top,width,height]);return pane.end()
+    if cell(0)!=len(body):raise RuntimeError('unsupported tmux layout in the workspace checkpoint: '+text[:200])
+    return cells
+
+
 def workspace_shape(value):
-    """Visible structure, independent of each tmux server's pane IDs."""
-    def layout(text):
-        return re.sub(r'(\d+x\d+,\d+,\d+),\d+',r'\1',text.split(',',1)[1])
+    """Visible structure, independent of each tmux server's pane IDs and layout format.
+
+    The geometry of each pane, not the layout string, is compared: tmux 3.8
+    reports a layout that tmux 3.7 saved in a different format.
+    """
+    def cells(window):
+        if all('cell' in p for p in window['panes']):return [p['cell'] for p in window['panes']]
+        found=layout_cells(window['layout'])
+        if len(found)!=len(window['panes']):
+            raise RuntimeError('the tmux layout of window '+str(window['index'])+' has '+str(len(found))+
+                               ' panes; the checkpoint has '+str(len(window['panes'])))
+        return found
     return [{'name':s['name'],'windows':[
-        {k:w[k] for k in ('index','name','active')} | {'layout':layout(w['layout']),'panes':[
-            {k:p[k] for k in ('index','cwd','discussion','active')} | {'claude':p.get('claude')} for p in w['panes']]}
+        {k:w[k] for k in ('index','name','active','width','height')} | {'panes':[
+            {k:p[k] for k in ('index','cwd','discussion','active')} | {'claude':p.get('claude'),'cell':c}
+            for p,c in zip(w['panes'],cells(w))]}
         for w in s['windows']]} for s in value['sessions']]
+
+
+def shape_difference(expected,observed):
+    """The first difference between two workspace shapes, for the error message."""
+    if [s['name'] for s in expected]!=[s['name'] for s in observed]:
+        return 'sessions: expected '+json.dumps([s['name'] for s in expected])+', observed '+json.dumps([s['name'] for s in observed])
+    for want,have in zip(expected,observed):
+        if len(want['windows'])!=len(have['windows']):
+            return 'session '+want['name']+': expected '+str(len(want['windows']))+' windows, observed '+str(len(have['windows']))
+        for a,b in zip(want['windows'],have['windows']):
+            if a!=b:
+                return ('session '+want['name']+' window '+str(a['index'])+': expected '+json.dumps(a)[:600]+
+                        ', observed '+json.dumps(b)[:600])
+    return 'none'
 
 
 @contextlib.contextmanager
@@ -381,8 +437,9 @@ def verify_restored(saved):
             observed={'sessions':[]}
             for session in expected['sessions']:
                 observed['sessions']+=inventory(saved['operation'],session['name'])['sessions']
-            if workspace_shape(observed)!=workspace_shape(expected):
-                raise RuntimeError('restored tmux windows, layout or discussions differ')
+            want,have=workspace_shape(expected),workspace_shape(observed)
+            if want!=have:
+                raise RuntimeError('restored tmux windows, layout or discussions differ: '+shape_difference(want,have))
             return
         except RuntimeError:
             if time.monotonic()>=deadline:raise

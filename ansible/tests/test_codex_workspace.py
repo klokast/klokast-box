@@ -135,4 +135,46 @@ class Restore(unittest.TestCase):
                     self.assertFalse(any(c.args[0] in ('kill-session','new-session') for c in calls.call_args_list))
 
 
+
+class WorkspaceShape(unittest.TestCase):
+    # tmux 3.7c output for one window with three panes; see layout_cells.
+    OLD = '21be,200x50,0,0{100x50,0,0,0,99x50,101,0[99x25,101,0,1,99x24,101,26,2]}'
+    CELLS = [[0, 0, 100, 50], [101, 0, 99, 25], [101, 26, 99, 24]]
+
+    def window(self, layout, cells=None):
+        panes = [{'index': i, 'cwd': '/home/agent', 'discussion': None, 'active': i == 0} for i in range(3)]
+        if cells:
+            for pane, cell in zip(panes, cells): pane['cell'] = cell
+        return {'sessions': [{'name': 'main', 'windows': [{'index': 0, 'name': 'bash', 'active': True,
+                'width': 200, 'height': 50, 'layout': layout, 'panes': panes}]}]}
+
+    def test_the_old_layout_gives_the_pane_geometry(self):
+        self.assertEqual(workspace.layout_cells(self.OLD), self.CELLS)
+        self.assertEqual(workspace.layout_cells('aca0,200x50,0,0,3'), [[0, 0, 200, 50]])
+        for bad in ('', 'x', '21be,200x50,0,0{100x50,0,0,0', '21be,200x50,0,0,3,9'):
+            with self.subTest(layout=bad), self.assertRaisesRegex(RuntimeError, 'unsupported tmux layout'):
+                workspace.layout_cells(bad)
+
+    def test_a_tmux_37_checkpoint_matches_a_tmux_38_restore(self):
+        # A tmux 3.8 server reports the same panes in its new layout format.
+        saved = self.window(self.OLD)
+        restored = self.window('{"new":"format"}', self.CELLS)
+        self.assertEqual(workspace.workspace_shape(saved), workspace.workspace_shape(restored))
+        moved = self.window('{"new":"format"}', [[0, 0, 100, 50], [101, 0, 99, 30], [101, 31, 99, 19]])
+        want, have = workspace.workspace_shape(saved), workspace.workspace_shape(moved)
+        self.assertNotEqual(want, have)
+        self.assertIn('session main window 0: expected', workspace.shape_difference(want, have))
+
+    def test_the_error_names_the_difference(self):
+        saved = dict(self.window(self.OLD), operation='a' * 24, discussions=[])
+        moved = self.window('x', [[0, 0, 200, 50]] * 3)
+        with patch.object(workspace, 'live_writers', return_value=set()), \
+                patch.object(workspace, 'tmux', return_value=Mock(returncode=0)), \
+                patch.object(workspace, 'inventory', return_value=moved), \
+                patch.object(workspace.time, 'monotonic', side_effect=[0, 100]):
+            with self.assertRaisesRegex(RuntimeError, 'differ: session main window 0: expected .*observed'):
+                workspace.verify_restored({'operation': 'a' * 24, 'discussions': [], 'sessions': [{'name': 'main'}],
+                                           'workspace': saved})
+
+
 if __name__=='__main__':unittest.main()
