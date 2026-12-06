@@ -278,6 +278,26 @@ class GatewayService(unittest.TestCase):
         self.assertEqual(self.service['mihomo_sha256'], hashlib.sha256(b'\x7fELF pinned fixture').hexdigest())
         self.assertTrue(guest.validate_service(self.value))
 
+    def test_the_frozen_verification_keeps_the_dns_policy_order(self):
+        # On 2026-12-06 the frozen inputs sorted the expected policy keys, and the
+        # verification refused a gateway whose configuration had the rendered order.
+        import yaml
+        topology = {'vpn_egress': {'zone': 'dmz', 'ipv4_address': '192.168.200.41'},
+                    'zones': {'dmz': {'router_ipv4_address': '192.168.200.1'}}}
+        for selected in (FR, dict(FR, **{'domain-list-url': 'https://lists.example.org/fr.yaml'})):
+            expected = json.loads(json.dumps(vpn.variables('boxa', {}, topology, selected), sort_keys=True))['vpn_egress_expected_dns']
+            config = self.public.render_config(URL, '192.168.200.41', ['192.168.200.1'], SECRET, profile=selected)
+            written = yaml.safe_load(yaml.safe_dump(config, sort_keys=False))
+            self.assertEqual([[k, v] for k, v in written['dns']['nameserver-policy'].items()],
+                             [['subscription.example.org', selected['bootstrap-dns']]] + expected['nameserver-policy'])
+            # Creation configures from frozen values: the role gets the rendered order back.
+            frozen = json.loads(json.dumps({'vpn_egress_config': config,
+                'vpn_egress_expected_dns': vpn.variables('boxa', {}, topology, selected)['vpn_egress_expected_dns']}, sort_keys=True))
+            restored = vpn.ordered(frozen)['vpn_egress_config']['dns']['nameserver-policy']
+            self.assertEqual(list(restored.items()), list(config['dns']['nameserver-policy'].items()))
+        playbook = (ROOT / 'ansible/playbooks/69-vpn-egress-verify.yml').read_text()
+        self.assertIn("+ expected_dns['nameserver-policy'], 'Subscription bootstrap", playbook)
+
     def test_the_root_has_each_file_that_the_health_probe_requires(self):
         # On 2026-12-06 a booted gateway lacked the DNS filter that only the removed
         # configure step wrote, and its probe failed. Account files come from the image.

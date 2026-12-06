@@ -223,9 +223,13 @@ def subscription_seed(private, binary, *, offline=False):
 def variables(box, config, topology, profile=None):
     profile = routing_profile.validate(profile or config["routing_profile"])
     allocation = topology['vpn_egress']
+    servers = vpn.dns_servers(profile)
     return {'infrastructure_box': box,
             'vpn_egress_bootstrap_dns': profile['bootstrap-dns'],
-            'vpn_egress_expected_dns': vpn.dns_servers(profile),
+            # Mihomo reads nameserver-policy in order. The frozen operation inputs
+            # sort the keys of a mapping, so the order travels as a list of pairs.
+            'vpn_egress_expected_dns': {'nameserver': servers['nameserver'],
+                                        'nameserver-policy': [[k, v] for k, v in servers['nameserver-policy'].items()]},
             'vpn_egress_dns_address': allocation['ipv4_address'],
             # The router forwards VM DNS and redirected public TCP from this address.
             'vpn_egress_router_address': topology['zones'][allocation['zone']]['router_ipv4_address'],
@@ -345,8 +349,24 @@ def replacement_service(values, *, repo):
                       'usr/local/bin/vpn-egress-relays': (role / 'files/vpn-egress-relays').read_text()}}
 
 
+def ordered(values):
+    """Return the values with the rendered order of the DNS policy.
+
+    Frozen operation inputs sort the keys of a mapping, but Mihomo reads
+    nameserver-policy in order: the subscription host first, then the pairs
+    of vpn_egress_expected_dns.
+    """
+    config = values['vpn_egress_config']
+    policy = config['dns']['nameserver-policy']
+    host = urlsplit(config['proxy-providers']['relays']['url']).hostname
+    order = {host: policy[host], **{key: policy[key] for key, _ in values['vpn_egress_expected_dns']['nameserver-policy']}}
+    if order != policy:
+        raise RuntimeError('the gateway DNS policy differs from the Platform split')
+    return dict(values, vpn_egress_config=dict(config, dns=dict(config['dns'], **{'nameserver-policy': order})))
+
+
 def configure(box, values, *, repo, inventory=None):
-    return ansible('69-vpn-egress-runtime.yml', box+'-vpn-egress', values, repo=repo, inventory=inventory)
+    return ansible('69-vpn-egress-runtime.yml', box+'-vpn-egress', ordered(values), repo=repo, inventory=inventory)
 
 
 def freeze_creation(box, image, values, view, public, *, repo):
