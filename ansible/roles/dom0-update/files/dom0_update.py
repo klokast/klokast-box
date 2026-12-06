@@ -15,6 +15,10 @@ import tarfile
 import time
 
 BASE = Path('/mnt/dom0_data/klokast-dom0-updates')
+BUILDS = Path('/mnt/dom0_data/klokast-dom0-builds')
+# The dom0 builder shares this lock with VM image preparation.
+BUILD_LOCK = Path('/mnt/dom0_data/klokast-vm-templates/build.lock')
+BUILD_FILES = ('bundle.tar', 'capsule.tar', 'bootstrap-kernel', 'bootstrap-initramfs')
 POLICY = Path('/etc/klokast/dom0-update.json')
 ID = re.compile('[0-9a-f]{24}')
 GUEST = re.compile('[a-z][a-z0-9-]{0,30}')
@@ -659,10 +663,53 @@ def record_history(current):
     return module.record(current['box'] + '-dom0', current['operation'], lambda: history_entry(module, current))
 
 
+def previous_image(current):
+    """The image that the accepted image replaces. Its bundle stays for a rollback."""
+    path = BASE / 'accepted.json'
+    if not path.exists():
+        return None
+    accepted = read(path)
+    if accepted['operation'] == current['operation'] or accepted['image'] == current['image']:
+        return accepted.get('previous_image')
+    return accepted['image']
+
+
+def remove_unused_builds(keep):
+    """Delete the bundles and inputs of the builds that are not in keep.
+
+    Their compact evidence stays. The build lock shows that no build runs; a
+    build that has not released its resources keeps its files and is reported."""
+    removed, unknown = [], []
+    with BUILD_LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        attached = {'/' + item.read_text().strip().removesuffix(' (deleted)').lstrip('/')
+                    for item in Path('/sys/block').glob('loop*/loop/backing_file')}
+        for work in sorted(BUILDS.iterdir()):
+            if work.name in keep:
+                continue
+            try:
+                if not ID.fullmatch(work.name) or work.is_symlink() or not work.is_dir():
+                    raise RuntimeError('unknown entry in dom0 build storage')
+                lifecycle = work / 'lifecycle.json'
+                if lifecycle.exists() and read(lifecycle).get('stage') != 'cleaned':
+                    raise RuntimeError('the build has not released its resources')
+                paths = [work / name for name in BUILD_FILES if (work / name).exists() or (work / name).is_symlink()]
+                if any(path.is_symlink() or not path.is_file() or str(path) in attached for path in paths):
+                    raise RuntimeError('a build file is not a regular unused file')
+                for path in paths:
+                    path.unlink()
+                    removed.append(work.name + '/' + path.name)
+            except (OSError, ValueError, RuntimeError) as error:
+                unknown.append(work.name + ': ' + str(error))
+        os.sync()
+    return {'kept': sorted(keep), 'removed': removed, 'unknown': unknown}
+
+
 def accept(current):
     current = verify(current)
     if current['state'] == 'fallback':
         raise RuntimeError('dom0 started the accepted generation; the trial boot did not complete')
+    current['previous_image'] = previous_image(current)
     if current.get('trial'):
         mount = media(writable=True)
         before = (BASE / 'operations' / current['operation'] / 'before-grub.cfg').read_text()
@@ -675,6 +722,15 @@ def accept(current):
     save(BASE / 'accepted.json', current)
     save(BASE / 'operations' / current['operation'] / 'record.json', current)
     (BASE / 'pending.json').unlink(); os.sync()
+    # The acceptance is complete. A failed deletion is a warning with its cause.
+    try:
+        cleanup = remove_unused_builds({current['image'], current['previous_image']} - {None})
+        problem = '; '.join(cleanup['unknown'])
+    except (OSError, ValueError, RuntimeError) as error:
+        cleanup, problem = None, str(error)
+    if problem:
+        problem = 'unused dom0 bundles on ' + current['box'] + '-dom0 kept: ' + problem
+    current = dict(current, bundle_cleanup=cleanup, **({'bundle_warning': problem} if problem else {}))
     return dict(current, history_warning=warning) if warning else current
 
 

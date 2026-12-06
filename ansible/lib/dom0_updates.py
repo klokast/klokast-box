@@ -392,6 +392,7 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         accepted = step(box, operation, 'accept', directory)
         # The history is evidence; a failed write does not undo the accepted update.
         if accepted.get('history_warning'): warnings.append(accepted['history_warning'])
+        if accepted.get('bundle_warning'): warnings.append(accepted['bundle_warning'])
         if has_air:
             progress('restoring the ' + box + '-air workspace')
             air_maintenance.release(box, operation)

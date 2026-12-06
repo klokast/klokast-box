@@ -552,6 +552,65 @@ class Dom0Updates(unittest.TestCase):
                 self.assertIn('was not written', value['history_warning'])
                 self.assertNotIn('history_warning', self.native.read(base / 'accepted.json'))
 
+    def builds(self, root):
+        builds = root / 'builds'
+        def build(name, files, stage='cleaned'):
+            work = builds / name; work.mkdir(parents=True)
+            for item in files: (work / item).write_bytes(b'large ' + item.encode())
+            (work / 'build-result.json').write_text('{}')
+            if stage: self.native.save(work / 'lifecycle.json', {'stage': stage})
+            return work
+        return builds, build
+
+    def test_acceptance_keeps_the_bundles_of_the_accepted_and_the_replaced_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); base = root / 'base'
+            builds, build = self.builds(root)
+            for name in ('a' * 24, 'b' * 24, 'c' * 24): build(name, ['bundle.tar'])
+            failed = build('d' * 24, ['capsule.tar', 'bootstrap-kernel', 'bootstrap-initramfs'], stage=None)
+            running = build('e' * 24, ['bundle.tar', 'capsule.tar'], stage='allocated')
+            with patch.object(self.native, 'BASE', base), patch.object(self.native, 'BUILDS', builds), \
+                    patch.object(self.native, 'BUILD_LOCK', root / 'build.lock'), \
+                    patch.object(self.native, 'verify', side_effect=dict), \
+                    patch.object(self.native, 'record_history', return_value=None):
+                self.native.save(base / 'accepted.json', {'operation': 'a' * 24, 'image': 'a' * 24, 'box': 'boxa'})
+                current = {'operation': 'b' * 24, 'image': 'b' * 24, 'box': 'boxa', 'state': 'boot-verified'}
+                self.native.save(base / 'pending.json', current)
+                value = self.native.accept(dict(current))
+                self.assertEqual(value['previous_image'], 'a' * 24)
+                self.assertEqual(value['bundle_cleanup']['kept'], ['a' * 24, 'b' * 24])
+                self.assertEqual(sorted(value['bundle_cleanup']['removed']),
+                                 ['c' * 24 + '/bundle.tar'] + [d + '/' + n for d in ['d' * 24] for n in
+                                  ('bootstrap-initramfs', 'bootstrap-kernel', 'capsule.tar')])
+                self.assertIn('e' * 24 + ': the build has not released its resources', value['bundle_warning'])
+                self.assertTrue((running / 'bundle.tar').exists())
+                self.assertEqual(sorted(p.name for p in failed.iterdir()), ['build-result.json'])
+                self.assertTrue((builds / ('c' * 24) / 'build-result.json').exists())
+                # A repeated acceptance and a later reboot test keep the same rollback bundle.
+                for repeat in (dict(current), dict(current, operation='f' * 24, reboot_test=True)):
+                    self.native.save(base / 'pending.json', repeat)
+                    self.assertEqual(self.native.accept(repeat)['previous_image'], 'a' * 24)
+                    self.assertTrue((builds / ('a' * 24) / 'bundle.tar').exists())
+
+    def test_a_held_build_lock_keeps_the_bundles_and_the_acceptance_with_a_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); base = root / 'base'
+            builds, build = self.builds(root)
+            old = build('c' * 24, ['bundle.tar'])
+            import fcntl
+            with (root / 'build.lock').open('a') as lock, patch.object(self.native, 'BASE', base), \
+                    patch.object(self.native, 'BUILDS', builds), patch.object(self.native, 'BUILD_LOCK', root / 'build.lock'), \
+                    patch.object(self.native, 'verify', side_effect=dict), \
+                    patch.object(self.native, 'record_history', return_value=None):
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                current = {'operation': 'b' * 24, 'image': 'b' * 24, 'box': 'boxa', 'state': 'boot-verified'}
+                self.native.save(base / 'pending.json', current)
+                value = self.native.accept(dict(current))
+            self.assertEqual(value['state'], 'accepted')
+            self.assertIn('unused dom0 bundles on boxa-dom0 kept: ', value['bundle_warning'])
+            self.assertTrue((old / 'bundle.tar').exists())
+            self.assertEqual(self.native.read(base / 'accepted.json')['image'], 'b' * 24)
+
     def test_controller_records_the_rollback_after_a_fallback_boot(self):
         operation = 'c' * 24
         pending = {'operation': operation, 'state': 'rebooting', 'trial': True}

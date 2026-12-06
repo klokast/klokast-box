@@ -23,9 +23,15 @@ profile does not include the complete firmware collection.
 Results are under `discovery/dom0-builds/ID`. Failed public inputs remain under
 `/var/cache/klokast/updates/dom0-build-ID`, and the opaque bundle remains under
 `/mnt/dom0_data/klokast-dom0-builds/ID/bundle.tar` on the same box. Failed
-builds retain diagnostics. Successful preparation removes its input staging,
-keeps the shared package cache and compact build evidence, and verifies reuse
+builds retain diagnostics. The dom0 builder deletes its staged inputs when it
+has released its build resources, also after a failure. Preparation keeps the
+shared package cache and compact build evidence, and verifies reuse
 of a saved bundle when the package versions and construction recipe match.
+Each acceptance keeps the bundle of the accepted image and of the image that it
+replaces, for a rollback. It deletes the bundles and the staged inputs of all
+other builds; their compact evidence stays. A build that has not released its
+resources keeps its files. A file that stays, or a build lock that a build
+holds, gives a warning in the job result; the acceptance stays complete.
 Preparation reports `hardware_qualified: false`.
 Preparation does not change EFI boot files, commit an overlay, enroll an
 identity, reboot, or enable a dom0 schedule.
