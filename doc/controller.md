@@ -192,7 +192,11 @@ record keeps the start, the end and the result, with the error of a failed
 update. The run saves its record when each machine update starts and ends, so
 the record of a running or a stopped run shows the machine that it was
 updating. A run waits up to 2 hours for another run of
-this controller. Each run kind and box keeps the last 10 run logs. No run performs in-place convergence, credential
+this controller. A run records the public and Instance commits at its start, as
+an operation does ([frozen inputs](#frozen-inputs-and-recovery-repair)), and
+each of its machine updates uses them. A later upstream push does not stop the
+run. A checkout that moves during the run stops its next machine update,
+because the run executes from that checkout. Each run kind and box keeps the last 10 run logs. No run performs in-place convergence, credential
 installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
 that box and reports its resume command.

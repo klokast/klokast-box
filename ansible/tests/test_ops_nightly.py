@@ -36,6 +36,7 @@ class NightlyFixture(unittest.TestCase):
             (self.m, 'guardian_work', {'return_value': None}),
             (self.m.platform_source, 'snapshot', {'side_effect': lambda: self.view}),
             (self.m.inputs, 'revision', {'return_value': 'e' * 40}),
+            (self.m.inputs, 'record_run', {}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
             (self.m.replacement, 'records', {'return_value': self.observed}),
@@ -222,6 +223,18 @@ class OwnerTests(NightlyFixture):
         self.assertEqual(code, 1)
         self.assertRegex(saved['error'], 'owner run refused: box boxb belongs to boxb-ops')
         self.mock_service_runs.assert_not_called()
+
+    def test_each_run_records_its_source_commits_before_its_updates(self):
+        # A push during the run must not stop its later machine updates; see doc/controller.md#nightly-coordinator.
+        order = []
+        self.mock_record_run.side_effect = lambda *repos: order.append(('record', *repos))
+        self.mock_service_runs.side_effect = lambda *a, **k: order.append('services') or [{'state': 'complete'}]
+        self.mock_service_run.side_effect = lambda box, role, *a: order.append(role) or {'state': 'complete'}
+        for argv, steps in ((('--services',), ['services']), (('--guardian',), ['router', 'ops'])):
+            with self.subTest(argv=argv):
+                order.clear()
+                code, _ = self.scheduled(*argv)
+                self.assertEqual((code, order), (0, [('record', self.m.REPO, self.m.inputs.INSTANCE), *steps]))
 
     def test_the_owner_run_makes_no_change_while_its_guardian_works_on_the_box(self):
         # A guardian that replaced the ops VM holds the locks of the old ops VM only; it can still update the dom0.

@@ -144,6 +144,26 @@ class InputsTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'no longer on upstream main'):
             inputs.freeze(self.repos['public'], {'ops_replace_configuration': dropped, 'ops_replace_image': 'a' * 24})
 
+    def test_a_run_keeps_its_recorded_commit_after_a_later_push_but_not_after_a_checkout_move(self):
+        p = patch.dict(inputs.RUN, clear=True); p.start(); self.addCleanup(p.stop)
+        public, origin = self.repos['public'], self.base / 'origin'
+        subprocess.run(['git', 'clone', '-q', str(public), str(origin)], check=True)
+        for key, value in (('user.email', 'test@example.invalid'), ('user.name', 'Test')):
+            inputs.run(['git', '-C', origin, 'config', key, value])
+        inputs.run(['git', '-C', public, 'remote', 'set-url', 'origin', origin])
+        inputs.record_run(public)
+        commit = inputs.revision(public)
+        (origin / 'input').write_text('pushed during the run')
+        inputs.run(['git', '-C', origin, 'commit', '-qam', 'later'])
+        self.assertEqual(inputs.revision(public, True), commit)
+        # Without the record, the same checkout is not at upstream main.
+        with patch.dict(inputs.RUN, clear=True), self.assertRaisesRegex(RuntimeError, 'not at approved upstream main'):
+            inputs.revision(public, True)
+        inputs.run(['git', '-C', public, 'pull', '-q', '--ff-only', 'origin', 'main'])
+        with self.assertRaisesRegex(RuntimeError, 'source changed during this run: .* is at [0-9a-f]{12}, '
+                                    'and the run started at ' + commit[:12]):
+            inputs.revision(public, True)
+
     def test_public_and_instance_source_checks_read_upstream_main(self):
         inputs.revision(self.repos['instance'], True)
         commit = inputs.revision(self.repos['public'], True)

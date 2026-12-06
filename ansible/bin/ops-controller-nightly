@@ -437,6 +437,8 @@ def terminated(signum, frame):
 
 
 def execute(args, dry_run, result=None, updates=None):
+    # The run uses the public and Instance commits of its start; a later push does not stop it.
+    inputs.record_run(REPO, inputs.INSTANCE)
     # The caller's record receives each part when it completes, also before a later failure.
     result = {} if result is None else result
     result.update(guardian_run(args.box, args.dom0, dry_run, updates, args.plan) if args.guardian else

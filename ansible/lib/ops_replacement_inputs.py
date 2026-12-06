@@ -22,11 +22,35 @@ def upstream(repo, *argv):
     return run(['git', '-C', repo, *argv])
 
 
+# The commits that a run of several operations in this process recorded at its start; see record_run.
+RUN = {}
+
+
+def record_run(*repos):
+    """Record the upstream main commit of each of REPOS for a run of several operations.
+
+    A nightly run updates one machine after the other for hours. Each approved revision()
+    of this process then returns the recorded commit while the checkout still holds it and
+    upstream main still contains it, so a later push does not stop the run. See
+    doc/controller.md#frozen-inputs-and-recovery-repair.
+    """
+    for repo in repos:
+        RUN.pop(os.path.realpath(repo), None)
+        RUN[os.path.realpath(repo)] = revision(repo, True)
+
+
 def revision(repo, approved=False):
     if run(['git', '-C', repo, 'status', '--porcelain']):
         raise RuntimeError('replacement inputs have uncommitted changes: ' + str(repo))
     commit = run(['git', '-C', repo, 'rev-parse', 'HEAD'])
-    if approved:
+    recorded = RUN.get(os.path.realpath(repo)) if approved else None
+    if recorded:
+        # The run executes from this checkout: it must not move under the run.
+        if commit != recorded:
+            raise RuntimeError('source changed during this run: ' + str(repo) + ' is at ' + commit[:12] +
+                               ', and the run started at ' + recorded[:12])
+        published(repo, commit)
+    elif approved:
         remote = upstream(repo, 'ls-remote', 'origin', 'refs/heads/main').split()
         if not remote or remote[0] != commit:
             raise RuntimeError('source is not at approved upstream main: ' + str(repo))
