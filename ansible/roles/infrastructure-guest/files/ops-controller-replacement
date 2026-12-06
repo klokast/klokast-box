@@ -273,9 +273,6 @@ def replace(box, image_id=None, config_path=None, receipt=None, operation=None, 
         raise RuntimeError('finish the retained controller data setup before replacement')
     if old.get('box') != box or old.get('role') != 'ops' or old.get('stage') != 'ready':
         raise RuntimeError('target has no accepted controller assignment; adopt the exact legacy disk first')
-    retirement = BASE / 'retirement'
-    if any(not (p.parent / 'complete.json').exists() for p in retirement.glob('*/plan.json')):
-        raise RuntimeError('retirement is incomplete; run --retire-older before replacement')
     if pending.exists():
         state = read(pending)
         if state.get('box') != box or (operation and state['operation_id'] != operation):
@@ -460,7 +457,7 @@ def record_convergence(box, configuration):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True)
-    parser.add_argument('--action', choices=('adopt', 'replace', 'resume', 'rollback', 'accept', 'retire', 'converged', 'reboot-start', 'reboot-complete', 'data-attach', 'data-ready'), required=True)
+    parser.add_argument('--action', choices=('adopt', 'replace', 'resume', 'rollback', 'accept', 'converged', 'reboot-start', 'reboot-complete', 'data-attach', 'data-ready'), required=True)
     parser.add_argument('--one-step', action='store_true')
     parser.add_argument('--inputs-sha256')
     parser.add_argument('--dry-run-plan', action='store_true')
@@ -498,10 +495,6 @@ def main():
             return
         if args.action == 'converged':
             print(json.dumps(record_convergence(args.box, args.config)))
-            return
-        if args.action == 'retire':
-            import ops_retirement, sys
-            print(json.dumps(ops_retirement.retire(sys.modules[__name__], args.box, args.dry_run_plan), sort_keys=True))
             return
         result = (adopt(args.box, args.expected_lv_uuid, args.expected_config_sha256) if args.action == 'adopt' else
                   replace(args.box, args.image, args.config, args.receipt, args.operation, args.action, args.inputs_sha256, args.one_step))

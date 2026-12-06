@@ -41,11 +41,8 @@ def selection(box, image):
     return receipt
 
 
-def authority(box, *, retirement=False):
-    """Require the guardian of BOX, which replaces BOX-ops; see doc/architecture.md#controller.
-
-    Retirement of old controller generations needs the same guardian authority.
-    """
+def authority(box):
+    """Require the guardian of BOX, which replaces BOX-ops; see doc/architecture.md#controller."""
     import platform_source
     if pwd.getpwuid(os.geteuid()).pw_name != 'smith':
         raise RuntimeError('replace a controller as smith')
@@ -71,7 +68,7 @@ def execute(args, *, lock_held=False):
     import platform_resource_runtime as runtime
     import platform_resource_model as model
     with (contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock()):
-        guardian = authority(args.box, retirement=args.action == 'retire')
+        guardian = authority(args.box)
         if records(args.box).get('common'):
             raise RuntimeError('common lifecycle owns this controller; use platform-update update --box '+args.box+' --role ops')
         variables = {'ops_replace_box': args.box, 'ops_replace_guardian_box': guardian,
@@ -133,7 +130,7 @@ print(json.dumps({'accounts':{n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] 
             authority(args.box)
         with tempfile.TemporaryDirectory(prefix='ops-replacement-') as temporary:
             path = Path(temporary) / 'vars.json'; path.write_text(json.dumps(variables)); path.chmod(0o600)
-            playbooks = ['65-ops-retire.yml'] if args.action == 'retire' else ['65-ops-replace.yml']
+            playbooks = ['65-ops-replace.yml']
             for playbook in playbooks:
                 result = subprocess.run(['ansible-playbook', '-vv', '-i', str(inventory),
                                          str(execution_repo / 'ansible/playbooks' / playbook),
@@ -189,7 +186,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True)
     actions = parser.add_mutually_exclusive_group(required=True)
-    actions.add_argument('--retire-older', action='store_true')
     actions.add_argument('--replace-existing', action='store_true')
     actions.add_argument('--resume')
     actions.add_argument('--rollback')
@@ -217,8 +213,8 @@ def main(argv=None):
             parser.error('adoption requires --expected-lv-uuid and --expected-config-sha256 from reviewed live inspection')
     elif args.expected_lv_uuid or args.expected_config_sha256:
         parser.error('exact legacy identity inputs are only valid for adoption')
-    args.action = 'retire' if args.retire_older else 'qualify' if args.qualify_replacement else ('replace' if args.replace_existing else ('resume' if args.resume else ('rollback' if args.rollback else 'adopt')))
-    if args.dry_run_plan and not args.retire_older:
+    args.action = 'qualify' if args.qualify_replacement else ('replace' if args.replace_existing else ('resume' if args.resume else ('rollback' if args.rollback else 'adopt')))
+    if args.dry_run_plan:
         print(json.dumps({'action': args.action, 'box': args.box, 'image': args.image,
                           'next_image': args.next_image,
                           'verify_reboot': args.verify_reboot,
@@ -234,8 +230,8 @@ def main(argv=None):
             import platform_source
             platform_source.require_local_image(args.box)
         else:
-            authority(args.box, retirement=args.retire_older)
-        if args.controller_job or args.retire_older:
+            authority(args.box)
+        if args.controller_job:
             if args.qualify_replacement: execute_qualification(args)
             else: execute(args)
         else:
