@@ -970,7 +970,10 @@ inspect its deletion plan. Repeat cleanup to resume an interrupted deletion.
 Cleanup of each role also removes checked abandoned candidate roots after
 source recovery and acceptance of the current generation. It keeps their
 audit records and never selects a data volume. A data volume that an
-abandoned candidate allocated stays; examine and remove it separately.
+abandoned candidate allocated stays; examine and remove it separately. The
+exception is a `vpn-egress` candidate: its new data volume holds only a copy of
+the controller record and caches, so cleanup removes it with the candidate
+root.
 
 A replacement names each volume that it creates
 `vmupd_ROLE_OPERATION_root` or `vmupd_ROLE_OPERATION_data`. A retained data

@@ -326,6 +326,74 @@ class Retirement(unittest.TestCase):
         self.assertTrue((work/'new.cfg').exists())
         self.assertTrue(retirement.released(self.m,work,record))
 
+    def returned_first_migration(self):
+        # A gateway candidate with a new data LV that the controller returned.
+        operation='d'*24;work=self.base/'operations'/operation;work.mkdir()
+        root='/dev/vg0/vmupd_vpn-egress_'+operation+'_root';data='/dev/vg0/vmupd_vpn-egress_'+operation+'_data'
+        identity={'uuid':'d-lv','bytes':4096};stored={'uuid':'d-data','bytes':64*1024**2}
+        self.volumes[root]={'identity':identity,'tag':'klokast.vm-update.'+operation+'.root'}
+        self.volumes[data]={'identity':stored,'tag':'klokast.vm-update.'+operation+'.data'}
+        current=self.records[2][1]
+        record={'kind':'klokast.vm-service-update.v1','box':'boxa','role':'vpn-egress','operation_id':operation,'image':operation,
+                'old_uuid':current['new_uuid'],'old_disks':current['new_disks'],'new_uuid':'d-uuid','new_disks':{root:identity,data:stored},
+                'stage':'abandoned','reboot_verification':{'status':'required'}}
+        for name in ('kernel','initramfs','new.cfg'):(work/name).write_text('d'+name)
+        sha=self.m.checksum
+        request=dict(record,retained_disks={data:stored},new_config_sha256=sha(work/'new.cfg'),
+                     new_artifacts={str(work/name):{'sha256':sha(work/name)} for name in ('kernel','initramfs')})
+        self.t.store(work/'service.json',record);self.t.store(work/'request.json',request)
+        self.t.store(work/'journal.json',{'stage':'recovered','returned_from':'tested'})
+        return work,record,root,data,stored
+
+    def test_a_returned_first_migration_releases_its_new_data_lv(self):
+        work,record,root,data,_=self.returned_first_migration()
+        result=retirement.retire(self.m,'boxa')
+        self.assertIn(root,result['removed_disks']);self.assertIn(data,result['removed_disks'])
+        self.assertEqual(list(self.volumes),list(self.records[2][1]['new_disks']))
+        self.assertFalse(result['unknown_unchanged'])
+        self.assertTrue(retirement.released(self.m,work,record))
+        self.assertFalse(retirement.retire(self.m,'boxa')['removed_disks'])
+
+    def test_a_data_lv_kept_by_an_earlier_retirement_is_released(self):
+        work,record,root,data,stored=self.returned_first_migration()
+        retirement.retire(self.m,'boxa')
+        # The proof of the retirement before this rule: the root only.
+        proof=self.m.read(work/'retired.json')
+        for key in ('data_lv','data_identity','data_tag'):proof.pop(key)
+        self.t.store(work/'retired.json',proof)
+        self.volumes[data]={'identity':stored,'tag':'klokast.vm-update.'+record['operation_id']+'.data'}
+        self.assertTrue(retirement.released(self.m,work,record))
+        result=retirement.retire(self.m,'boxa')
+        self.assertEqual(result['removed_disks'],[root,data])
+        self.assertNotIn(data,self.volumes)
+        self.assertEqual(self.m.read(work/'retired.json')['data_lv'],data)
+        self.assertTrue(retirement.released(self.m,work,record))
+        self.assertTrue((work/'new.cfg').exists())
+
+    def test_a_returned_candidate_keeps_the_data_lv_that_it_shares(self):
+        work,record,root,data,stored=self.returned_first_migration()
+        request=self.m.read(work/'request.json')
+        request['old_disks']=dict(request['old_disks'],**{data:stored})
+        self.t.store(work/'request.json',request)
+        result=retirement.retire(self.m,'boxa')
+        self.assertIn(root,result['removed_disks']);self.assertNotIn(data,result['removed_disks'])
+        self.assertIn(data,self.volumes)
+
+    def test_only_a_gateway_candidate_releases_its_new_data_lv(self):
+        work,record,root,data,_=self.returned_first_migration()
+        request=self.m.read(work/'request.json')
+        self.assertEqual(retirement.candidate_data(self.m,record,request,set())['data_lv'],data)
+        for role in ('bak','dmz','iot','router','ops','air'):
+            with self.subTest(role=role):
+                self.assertEqual(retirement.candidate_data(self.m,dict(record,role=role),dict(request,role=role),set()),{})
+
+    def test_another_tag_keeps_the_candidate_data_lv(self):
+        work,record,root,data,_=self.returned_first_migration()
+        self.volumes[data]['tag']='retained'
+        proposal=retirement.retire(self.m,'boxa',True)
+        self.assertNotIn(root,[v['root_lv'] for v in proposal['items']])
+        self.assertIn(str(work),[v['resource'] for v in proposal['unknown_unchanged']])
+
     def test_changed_retained_candidate_configuration_blocks_release(self):
         work,record,_,_,_=self.abandoned_infrastructure()
         retirement.retire(self.m,'boxa',role='ops')

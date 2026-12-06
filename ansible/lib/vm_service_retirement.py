@@ -41,13 +41,19 @@ def released(m, work, record):
             not m.t.HEX.fullmatch(proof.get('plan_sha256', ''))):
         raise RuntimeError('service retirement proof differs from its audit records')
     root = proof.get('root_lv')
-    expected = [generation_root(record)] if request and record.get('role') in RETAINED else (list(record.get('new_disks', {})) if request else [record.get('root_lv','/dev/vg0/lv_'+record['role'])])
+    # A generation with a data LV (a retained role, or a gateway since its data LV) retires its root.
+    expected = [generation_root(record)] if request and (record.get('role') in RETAINED or 'retained_disks' in request) else (list(record.get('new_disks', {})) if request else [record.get('root_lv','/dev/vg0/lv_'+record['role'])])
     if request and root not in record.get('new_disks',{}):
         raise RuntimeError('retirement root is not owned by its service record')
     if expected != [root] or not proof.get('lv_uuid'):
         raise RuntimeError('retirement proof selects an unexpected service root')
     if Path(root).exists() or Path(root).is_symlink():
         raise RuntimeError('retired service LV name is present again; preserve image references')
+    if 'data_lv' in proof:
+        if not request or not never_accepted(m, work, record) or [proof['data_lv']] != created_data(request):
+            raise RuntimeError('retirement proof selects an unexpected data LV')
+        if Path(proof['data_lv']).exists() or Path(proof['data_lv']).is_symlink():
+            raise RuntimeError('retired service LV name is present again; preserve image references')
     for name in proof['files']:
         if name not in ('kernel', 'initramfs', 'new.cfg', 'vpn-egress.cfg', 'bak.cfg', 'dmz.cfg', 'iot.cfg', 'router.cfg', 'ops.cfg', 'air.cfg'):
             raise RuntimeError('retirement proof names an unexpected boot file')
@@ -74,8 +80,46 @@ def never_accepted(m, work, record):
     return (record.get('stage') == 'abandoned' and journal.get('stage') == 'recovered') or journal.get('stage') == 'failed'
 
 
-def resource(m, work, record, request=None, *, boot_sha256=None, unused=False):
-    if released(m, work, record): return None
+def created_data(request):
+    """Return the data LV that a first migration created, or no LV.
+
+    A later generation keeps the data LV of its predecessor; a first migration
+    allocates a new one. Only an unused candidate releases that new LV.
+    """
+    return [path for path in request.get('retained_disks', {}) if path not in request['old_disks']]
+
+
+def candidate_data(m, record, request, accepted_disks):
+    """Return the checked fields of the data LV that an unused gateway candidate created.
+
+    A gateway data LV holds only a copy of the controller record and caches;
+    see doc/platform-updates.md. An accepted generation keeps a data LV that it shares.
+    """
+    if record.get('role') != 'vpn-egress': return {}
+    for data in created_data(request):
+        if data in accepted_disks: continue
+        if record['new_disks'].get(data) != request['retained_disks'][data]:
+            raise RuntimeError('candidate data LV differs from its service record')
+        tag = 'klokast.vm-update.'+record['operation_id']+'.data'
+        found = m.owned(data, tag=tag)
+        if found != request['retained_disks'][data]:
+            raise RuntimeError('retirement LV UUID or size differs')
+        return {'data_lv':data, 'data_identity':found, 'data_tag':tag}
+    return {}
+
+
+def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, accepted_disks=()):
+    if released(m, work, record):
+        # On 2026-12-06 the retirement of two returned first migrations of
+        # k001-vpn-egress released their roots and kept their new data LVs.
+        proof = m.read(work/'retired.json')
+        if not (request and unused) or 'data_lv' in proof: return None
+        if not any(Path(path).exists() for path in created_data(request)): return None
+        data = candidate_data(m, record, request, accepted_disks)
+        if not data: return None
+        item = dict({k:v for k,v in proof.items() if k not in ('kind','plan_sha256')}, **data)
+        ops_retirement.no_references(adapter(m), dict(item, root_lv=data['data_lv']))
+        return item
     if request:
         journal = m.read(work/'journal.json')
         finished = never_accepted(m, work, record) if unused else (
@@ -110,6 +154,10 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False):
     state = {'root_lv':root,'lv_uuid':identity['uuid'],'lv_tag':tag,'work':str(work)}
     if not tag:state['legacy_config_sha256']=record['legacy_config_sha256']
     ops_retirement.no_references(adapter(m), state)
+    if request and unused:
+        state.update(candidate_data(m, record, request, accepted_disks))
+        if 'data_lv' in state:
+            ops_retirement.no_references(adapter(m), dict(state, root_lv=state['data_lv']))
     files = {}
     for name in names:
         path = work/name; m.t.secure(path, limit=256*m.MIB)
@@ -160,6 +208,7 @@ def plan(m, box, role='vpn-egress'):
             selected = previous[1]
         else: break
     items=[]; unknown=[]; bindings={}
+    accepted_disks={path for _,record in chain for side in ('old_disks','new_disks') for path in record[side]}
     for work, record in chain:
         bindings[str(work/'service.json')] = record
     # Recovery never selects an older root after acceptance. Keep the current one only.
@@ -167,7 +216,7 @@ def plan(m, box, role='vpn-egress'):
     for work, record in chain[kept:]:
         try:
             # A root that an older failed operation selected keeps its staged configuration.
-            item=resource(m,work,record,m.read(work/'request.json'),unused=never_accepted(m,work,record))
+            item=resource(m,work,record,m.read(work/'request.json'),unused=never_accepted(m,work,record),accepted_disks=accepted_disks)
             if item:
                 items.append(item)
                 for name in ('request.json','journal.json'):
@@ -180,7 +229,7 @@ def plan(m, box, role='vpn-egress'):
     for guest_uuid, (work, record) in records.items():
         if guest_uuid in seen or not never_accepted(m, work, record): continue
         try:
-            item=resource(m,work,record,m.read(work/'request.json'),unused=True)
+            item=resource(m,work,record,m.read(work/'request.json'),unused=True,accepted_disks=accepted_disks)
             if item:
                 items.append(item)
                 bindings[str(work/'service.json')]=record
@@ -214,8 +263,8 @@ def plan(m, box, role='vpn-egress'):
                 if generations>64:raise RuntimeError('controller history exceeds the retirement bound')
                 checksum=record.get('boot_sha256') if record else None
         else:unknown.append({'resource':str(original),'reason':'original assignment is not the recorded predecessor'})
-    known={path for _,record in chain for side in ('old_disks','new_disks') for path in record[side]}
-    known.update(item['root_lv'] for item in items)
+    known=set(accepted_disks)
+    known.update(path for item in items for path in (item['root_lv'],item.get('data_lv')) if path)
     volumes=json.loads(m.run(['lvs','--reportformat','json','-o','lv_path,lv_uuid','vg0']).stdout)
     for report in volumes['report']:
         for row in report['lv']:
@@ -246,13 +295,20 @@ def apply(m, proposal):
                 if m.checksum(path)!=expected['sha256'] or path.stat().st_size!=expected['bytes']:
                     raise RuntimeError('planned service boot file changed during deletion')
         if exists:m.run(['lvremove','--yes',str(root)])
+        if 'data_lv' in item:
+            data=Path(item['data_lv'])
+            ops_retirement.no_references(adapter(m), dict(item, root_lv=item['data_lv']))
+            if data.exists() or data.is_symlink():
+                m.owned(str(data),item['data_identity'],item['data_tag'])
+                m.run(['lvremove','--yes',str(data)])
         for name in item['files']:
             (work/name).unlink(missing_ok=True);m.t.syncdir(work)
     ops_retirement.persist(adapter(m))
     for item in proposal['items']:
         work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'),plan_sha256=proposal['plan_sha256']))
     return {'state':'complete','complete':True,'plan_sha256':proposal['plan_sha256'],
-            'removed_disks':[v['root_lv'] for v in proposal['items']],'unknown_unchanged':proposal['unknown_unchanged']}
+            'removed_disks':[path for v in proposal['items'] for path in (v['root_lv'],v.get('data_lv')) if path],
+            'unknown_unchanged':proposal['unknown_unchanged']}
 
 
 def retire(m, box, dry_run=False, *, role='vpn-egress'):
