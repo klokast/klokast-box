@@ -1,0 +1,53 @@
+---
+# The persisted boot archive now holds the common recovery without the legacy
+# router chain, and the common engine does not read these stores.
+- name: Inspect a pending dom0 update before removing legacy router data
+  ansible.builtin.stat:
+    path: /mnt/dom0_data/klokast-dom0-updates/pending.json
+    follow: false
+  register: router_legacy_dom0_pending
+
+- name: Refuse to remove legacy router data during a dom0 update
+  ansible.builtin.assert:
+    that:
+      - not router_legacy_dom0_pending.stat.exists
+    fail_msg: >-
+      {{ inventory_hostname }} has a pending dom0 update. Its abort restores the
+      recovery files that it saved at preparation. Complete or recover the dom0
+      update, then install this recovery again.
+
+- name: Refuse to remove legacy router data that the boot, a guest, a device or a mount uses
+  ansible.builtin.command:
+    argv:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        guests=$(xl list -l)
+        loops=$(losetup -a)
+        found=
+        if grep -n klokast-router-update-recovery /etc/conf.d/xendomains >&2; then
+          echo "/etc/conf.d/xendomains still needs the legacy router recovery" >&2; found=1
+        fi
+        for store in "$@"; do
+          path=/mnt/dom0_data/$store
+          if [ ! -e "$path" ] && [ ! -L "$path" ]; then continue; fi
+          if [ -L "$path" ] || [ ! -d "$path" ]; then echo "$path is not a directory" >&2; found=1; continue; fi
+          if grep -rlF "$path" /etc/xen >&2; then echo "a Xen configuration names $path" >&2; found=1; fi
+          if printf '%s\n' "$guests" | grep -F "$path" >&2; then echo "a Xen guest uses $path" >&2; found=1; fi
+          if printf '%s\n' "$loops" | grep -F "$path/" >&2; then echo "a loop device uses $path" >&2; found=1; fi
+          if awk -v p="$path" '$2 == p || index($2, p "/") == 1' /proc/mounts | grep . >&2; then
+            echo "a file system is mounted at or below $path" >&2; found=1
+          fi
+        done
+        [ -z "$found" ]
+      - sh
+      - '{{ item }}'
+  loop: '{{ router_legacy_stores }}'
+  changed_when: false
+
+- name: Remove the retired legacy router stores
+  ansible.builtin.file:
+    path: '/mnt/dom0_data/{{ item }}'
+    state: absent
+  loop: '{{ router_legacy_stores }}'

@@ -33,12 +33,6 @@
       check_mode: false
       when: platform_box_access_operation == 'verify'
 
-    - name: Verify the accepted router packages and configuration
-      ansible.builtin.import_role:
-        name: router-accepted-manifest-verification
-      check_mode: false
-      when: router_boot_assignment_present | bool
-
     - name: Verify the accepted router services
       ansible.builtin.import_role:
         name: router-accepted-health-verification
@@ -53,10 +47,7 @@
 
     - name: Select the verified router hostname for the controller probe
       ansible.builtin.set_fact:
-        platform_box_access_router_hostname: >-
-          {{ ((router_accepted_map.stdout | from_json).result.current.tailnet_hostname
-              | default(node_name ~ '-router', true))
-             if router_boot_assignment_present | bool else node_name ~ '-router' }}
+        platform_box_access_router_hostname: "{{ node_name ~ '-router' }}"
 
     - name: Check controller reachability to the selected router
       ansible.builtin.command:

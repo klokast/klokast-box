@@ -7,7 +7,6 @@ import re
 import secrets
 import subprocess
 import tempfile
-import uuid
 
 import ops_replacement_inputs as inputs
 import platform_resource_compiler as resource_compiler
@@ -184,13 +183,11 @@ def render(box, manifest, *, repo=REPO):
 def configuration(box, before, observed, manifest):
     config, values = render(box,manifest)
     stored=before.get('persistent_storage')
-    if bool(stored)!=bool(observed.get('assignment')):
-        raise RuntimeError('router storage and protected boot assignment disagree')
-    contract=({k:v for k,v in stored.items() if k!='mounted'} if stored else
-        {'kind':'klokast.router-retained-state.v1','box':box,'filesystem_uuid':str(uuid.uuid4()),'accounts':before['router_accounts']})
-    source=None if stored else observed.get('router_source')
-    if not stored and not source: raise RuntimeError('router migration lacks a verified legacy source')
-    return {'router_state':contract,'router_source':source,'router_configuration':config},values
+    if not stored or not observed.get('assignment'):
+        raise RuntimeError('router replacement requires its common assignment and data disk; '
+                           'the legacy router migration is retired')
+    contract={k:v for k,v in stored.items() if k!='mounted'}
+    return {'router_state':contract,'router_source':None,'router_configuration':config},values
 
 
 def verify(before, after, state, *, unfinished=True):

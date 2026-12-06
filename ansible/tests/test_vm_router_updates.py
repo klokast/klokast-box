@@ -45,17 +45,15 @@ class RouterUpdates(unittest.TestCase):
             self.assertEqual(vm_service_probe.probe('boxa','router'),self.after)
             probe.assert_called_once_with('boxa',repair=False)
 
-    def test_migration_freezes_source_but_reattachment_keeps_the_exact_contract(self):
+    def test_reattachment_keeps_the_exact_contract_and_legacy_migration_is_refused(self):
         source=dict(assignment_sha256='a'*64,generation_sha256='b'*64,topology_sha256='c'*64)
         with patch.object(router,'render',return_value=(self.recipe,{'policy':'frozen'})):
-            config,values=router.configuration('boxa',self.before,dict(router_source=source),{})
-            self.assertEqual(config['router_source'],source)
-            self.assertEqual(config['router_state']['accounts'],self.contract['accounts'])
             config,_=router.configuration('boxa',self.after,dict(assignment={'stage':'complete'}),{})
             self.assertEqual(config['router_state'],self.contract)
             self.assertIsNone(config['router_source'])
-            with self.assertRaisesRegex(RuntimeError,'disagree'):router.configuration('boxa',self.after,{}, {})
-            with self.assertRaisesRegex(RuntimeError,'legacy source'):router.configuration('boxa',self.before,{}, {})
+            for before,observed in ((self.after,{}),(self.before,{}),(self.before,dict(router_source=source))):
+                with self.assertRaisesRegex(RuntimeError,'legacy router migration is retired'):
+                    router.configuration('boxa',before,observed,{})
 
     def test_router_acceptance_preserves_absence_and_checks_native_image(self):
         checks=vm_service_probe.verify(self.before,self.after,self.state)
@@ -89,12 +87,12 @@ class GuardianPath(unittest.TestCase):
         guarded = [role for role in platform_source.GUARDED_ROLES if role != 'dom0']
         expected = "guardians if service_role in " + repr(guarded) + " else"
         self.assertEqual(playbook.count(expected), 2)
-        self.assertIn("name: router-update-recovery\n      vars:\n        router_controller_authority: guardian", playbook)
+        self.assertNotIn("router-update-recovery", playbook)
 
     def test_shared_router_roles_select_the_authority_of_their_caller(self):
         expected = ("\"{{ '--require-guardian' if router_controller_authority | default('owner') == 'guardian' "
                     "else '--require-box' }}\"")
-        for name in ('router/tasks/candidate-render.yml', 'router-update-recovery/tasks/main.yml'):
+        for name in ('router/tasks/candidate-render.yml',):
             with self.subTest(name=name):
                 self.assertIn(expected, (self.ROOT/'ansible/roles'/name).read_text())
         source = (self.ROOT/'ansible/lib/vm_router_updates.py').read_text()

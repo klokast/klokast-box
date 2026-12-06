@@ -70,7 +70,7 @@ class Finalization(unittest.TestCase):
         self.assertEqual(record['stage'],'finalized')
 
     def test_first_prepare_allocates_small_data_but_later_prepare_reuses_it(self):
-        for migration in (True,False):
+        for migration in (False,):  # the legacy migration is retired
             with self.subTest(migration=migration):
                 base=self.root/str(migration);(base/'operations').mkdir(parents=True);(base/'active').mkdir()
                 xen=base/'xen';(xen/'auto').mkdir(parents=True)
@@ -95,8 +95,6 @@ class Finalization(unittest.TestCase):
                 with patch.object(engine.t,'BASE',base),patch.object(engine.t,'XEN',xen),patch.object(engine.t,'Native',return_value=native), \
                      patch.object(engine.t,'secure',side_effect=lambda path,*a,**kw:path),patch.object(engine,'IMAGES',base/'images'), \
                      patch.object(engine,'pending',return_value=[]),patch.object(engine,'image',return_value=receipt_value), \
-                     patch.object(engine,'legacy_source',return_value=public['router_source']), \
-                     patch.object(engine.t,'router_source'), \
                      patch.object(engine,'owned',side_effect=owned),patch.object(engine,'domain',return_value=current), \
                      patch.object(engine,'require_memory'),patch.object(engine,'run',side_effect=run) as commands, \
                      patch.object(engine,'checksum',return_value='f'*64), \

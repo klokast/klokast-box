@@ -19,8 +19,7 @@ advertisement, exit-node role or packet-forwarding role.
 Before the first deployment, converge the controller tools and run
 `doas /usr/local/sbin/platform-maintenance network` to install the gateway tag
 ownership through the normal Tailnet policy workflow. Gateway deployment
-reconciles its compiled rules through the existing resource includes. It does
-not run the legacy router baseline convergence on an accepted router.
+reconciles its compiled rules through the existing resource includes.
 
 Instance `vpn-egress.subscription-ref` selects the private controller record
 that supplies the pinned Mihomo archive, subscription URL and API secret. The

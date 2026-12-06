@@ -130,20 +130,17 @@ disposable. Packages, service definitions, account configuration, network
 configuration, and firewall rules come from the qualified image and frozen
 Platform and Instance inputs. They do not come from the old root.
 
-The first common OS replacement migrates the fixed state list from the exact
-accepted legacy root after shutdown. There is no separate in-place migration
-command. A networkless Xen guest reads the old filesystem read-only, initializes
-only the newly allocated blank data LV, and verifies copied bytes, modes and
-numeric owners. Dom0 does not mount guest filesystems. Later replacements
-attach the same data LV and never seed it from an older root. Unknown disks,
-missing state, changed identities, and unsupported identity storage stop the
+Each OS replacement attaches the same data LV and never seeds it from an
+older root. Dom0 does not mount guest filesystems. Unknown disks, missing
+state, changed identities, and unsupported identity storage stop the
 operation. The guest verifies the expected filesystem and bind mounts before
 networking, DHCP, DNS or Tailscale can start. A missing mount must not create
 replacement identity files on the OS root.
 
-The routers of all boxes have completed this migration. The baseline
-reconciliation of an unassigned legacy router is removed: a router without an
-accepted common assignment cannot be replaced.
+The routers of all boxes have completed the one-time migration from their
+legacy root. That migration and the baseline reconciliation of an unassigned
+legacy router are removed: a router without an accepted common assignment
+cannot be replaced.
 
 Recovery has one durable boundary: the common transaction records `starting`
 and selects the candidate boot definition **before** it asks Xen to start the
@@ -151,22 +148,16 @@ candidate. Before this boundary, recovery can restart the recorded old root.
 After this boundary, including a lost Xen response or failed health check,
 recovery preserves the candidate and the latest retained state. Resume or
 repair that selection. Do not automatically restore an old root or copy old
-state over the data disk. An abandoned migration before this boundary needs
-a new operation and a fresh stopped-source copy; it cannot reuse a stale seed.
+state over the data disk.
 
 The [guardian of the box](#authority) owns router replacement through Platform authority.
-The common transaction pointer becomes the router boot owner when the first
-replacement is armed, under both common and legacy transaction locks. Legacy
-recovery delegates to that owner, including after pre-start recovery. Legacy
-topology recovery stops writing the boot definition. Historical generation
-records retain their original meaning and remain available for inspection;
-legacy mutation and identity retirement are closed after handoff. A conflicting
-or damaged pointer fences router autostart. An unconverted router continues to
-use its existing boot recovery.
+The common transaction pointer is the router boot owner, and the common VM
+recovery is its only boot recovery. A conflicting or damaged pointer fences
+router autostart. A box without a router assignment has no router autostart to
+fence.
 
 Keep the current and previous common OS roots. Root retirement never selects
-the retained data LV, deletes the logical Tailscale device, or removes historical
-legacy records and disks. These are separate recovery resources. The threat
+the retained data LV or deletes the logical Tailscale device. These are separate recovery resources. The threat
 boundary remains the isolated filesystem guest: a compromised old router can
 supply hostile filesystem data, but it cannot make dom0 execute guest code or
 copy arbitrary old files into the new OS. No new enrollment authority or

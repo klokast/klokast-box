@@ -97,8 +97,11 @@ and guest replacement require it.
 - `vm-update-recovery`: require `/mnt/dom0_data`, install
   `vm-update-transaction` with `vm_update_engine.py` and `vm_update_native.py`,
   install the oneshot `klokast-vm-update-recovery`, make `xendomains` need it,
-  and enable it. Persist these files with `lbu`, then verify that the archive
-  contains the boot chain and does not contain `/mnt/dom0_data`.
+  and enable it. Remove the retired legacy router boot chain. Persist these
+  files with `lbu`, then verify that the archive contains the common boot chain
+  and contains neither the legacy chain nor `/mnt/dom0_data`. Then remove the
+  legacy router stores; see
+  [provisioning and boot recovery](../../doc/platform-updates.md#provisioning-and-boot-recovery).
 - The helper requires a running Xen dom0. Thus this phase runs after the Xen
   reboot of phase 24, not in phase 23. The oneshot starts at the next dom0 boot.
 - Dom0 updates and service VM steps replace these files when their

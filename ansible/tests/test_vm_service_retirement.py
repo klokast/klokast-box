@@ -126,8 +126,6 @@ class Retirement(unittest.TestCase):
         data = '/dev/vg0/vmupd_'+'a'*24+'_data'
         identity = {'uuid':'router-data','bytes':1024**3}
         self.volumes[data] = {'identity':identity,'tag':'klokast.vm-update.'+'a'*24+'.data'}
-        legacy = self.base.parent/'klokast-router-updates';legacy.mkdir()
-        (legacy/'accepted.json').write_text('historical router assignment and identity')
         for index,(work,record) in enumerate(self.records):
             record['role']='router';record['new_disks'][data]=identity
             if index:record['old_disks'][data]=identity
@@ -137,7 +135,6 @@ class Retirement(unittest.TestCase):
         result=retirement.retire(self.m,'boxa',role='router')
         self.assertEqual(result['removed_disks'],['/dev/vg0/vmupd_'+c*24+'_root' for c in 'ba'])
         self.assertEqual(set(self.volumes),{data,'/dev/vg0/vmupd_'+'c'*24+'_root'})
-        self.assertEqual((legacy/'accepted.json').read_text(),'historical router assignment and identity')
         self.assertTrue(retirement.released(self.m,*self.records[0]))
         self.assertTrue(all((work/'service.json').exists() for work,_ in self.records))
 

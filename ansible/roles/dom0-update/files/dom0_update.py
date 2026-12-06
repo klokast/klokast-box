@@ -24,7 +24,7 @@ ID = re.compile('[0-9a-f]{24}')
 GUEST = re.compile('[a-z][a-z0-9-]{0,30}')
 # These services restore the VM boot assignments before xendomains starts
 # the guests of /etc/xen/auto. No guest may start before them.
-RECOVERY_SERVICES = ('klokast-vm-update-recovery', 'klokast-router-update-recovery')
+RECOVERY_SERVICES = ('klokast-vm-update-recovery',)
 # The VM recovery files that the selection installs, by staging prefix. They
 # come from one revision as a set: the engine calls the native module, and
 # boot recovery fences each guest when they differ.
@@ -365,9 +365,6 @@ def prepare(args):
     for path in Path('/mnt/dom0_data/klokast-vm-updates').rglob('journal.json'):
         if read(path).get('stage') not in ('accepted', 'complete', 'adopted', 'recovered', 'failed'):
             raise RuntimeError('unfinished VM update prevents a host reboot')
-    for path in ('klokast-router-updates/pending.json', 'klokast-router-updates/cold-test.json'):
-        if (Path('/mnt/dom0_data') / path).exists():
-            raise RuntimeError('unfinished router operation prevents a host reboot')
     overlay = mount / (args.box + '-dom0.apkovl.tar.gz')
     if not overlay.is_file():
         raise RuntimeError('managed root apkovl is absent')
@@ -410,7 +407,6 @@ def prepare(args):
     # copy2 keeps the mode: vm-update-transaction must stay executable after an abort.
     for prefix, name in VM_RECOVERY_FILES.items():
         shutil.copy2('/usr/local/sbin/' + name, recovery / ('before-vm-' + prefix + '.py'))
-    shutil.copyfile('/usr/local/sbin/router-update-transaction', recovery / 'before-router-helper.py')
     if POLICY.exists():
         shutil.copyfile(POLICY, recovery / 'before-policy.json')
     current = {'operation': args.operation, 'image': args.image, 'box': args.box, 'state': 'prepared',
@@ -447,7 +443,6 @@ def select(current):
     save(POLICY, policy)
     for prefix, name in VM_RECOVERY_FILES.items():
         shutil.copyfile(BASE / (prefix + '-' + current['operation'] + '.py'), '/usr/local/sbin/' + name)
-    shutil.copyfile(BASE / ('router-' + current['operation'] + '.py'), '/usr/local/sbin/router-update-transaction')
     install_tailscale(generation, current['bundle'])
     Path('/etc/apk/world').write_text('\n'.join(current['bundle']['world']) + '\n')
     run(['lbu', 'commit', '-d'])
@@ -574,11 +569,7 @@ def commit_boot_outputs(current):
         name = parts[1]
         tailscale = (re.fullmatch(r'var/lib/tailscale/profile-data(?:/.*)?', name) or
                      any(name == path or name.startswith(path + '/') for path in TAILSCALE_REGENERATED))
-        if name == 'usr/local/sbin/router-update-transaction':
-            frozen = BASE / ('router-' + current['operation'] + '.py')
-            if not frozen.exists() or sha(frozen) != sha(Path('/' + name)):
-                raise RuntimeError('router recovery correction differs from the approved source')
-        elif name not in allowed and not tailscale:
+        if name not in allowed and not tailscale:
             raise RuntimeError('unrelated post-boot lbu change requires inspection: ' + name)
     # Exclude only regenerable logs and caches, preserving other data that
     # current or future Tailscale versions place in the profile directory.
@@ -791,7 +782,6 @@ def abort(current):
 
     for prefix, name in VM_RECOVERY_FILES.items():
         restore(recovery / ('before-vm-' + prefix + '.py'), Path('/usr/local/sbin') / name)
-    restore(recovery / 'before-router-helper.py', Path('/usr/local/sbin/router-update-transaction'))
     cache = Path('/etc/apk/cache')
     cache.unlink(); cache.symlink_to(current['cache_before'])
     if (recovery / 'before-policy.json').exists():
@@ -860,16 +850,15 @@ def reboot(current):
 
 
 def hold_locks(stack):
-    """Take the dom0, VM and router transaction locks, or name the lock that another operation holds."""
-    for name in ('klokast-vm-updates/transaction.lock', 'klokast-router-updates/transaction.lock',
-                 'klokast-vm-templates/build.lock'):
+    """Take the dom0, VM and image build locks, or name the lock that another operation holds."""
+    for name in ('klokast-vm-updates/transaction.lock', 'klokast-vm-templates/build.lock'):
         path = BASE.parent / name
         lock = stack.enter_context(open(path, 'a'))
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             # Before the reboot, the reboot worker holds the locks while it stops the guests.
-            raise RuntimeError('another dom0, VM or router operation holds ' + str(path)) from None
+            raise RuntimeError('another dom0, VM or image build operation holds ' + str(path)) from None
 
 
 def main():

@@ -87,13 +87,11 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue(stray.exists())
         self.assertEqual([r['path'] for r in result['unregistered']], [str(stray)])
 
-    def test_router_templates_on_dom0_are_audited_and_test_runs_expire(self):
-        template = self.file('/mnt/dom0_data/klokast-router-templates/a/build.log')
+    def test_dom0_test_runs_and_old_xen_logs_expire(self):
         test = self.file('/mnt/dom0_data/klokast-vm-recovery-tests/a/state/operations/b/run.log')
         for n in range(retention.RUNS): self.file('/mnt/dom0_data/klokast-vm-recovery-tests/n%d/run.log' % n, NEW)
         xen = self.file('/var/log/xen/qemu-dm-old.log')
         self.clean('boxa-dom0')
-        self.assertTrue(template.exists())
         self.assertFalse(test.exists() or xen.exists())
 
     def test_air_tool_logs_and_old_handoff_exports_expire(self):

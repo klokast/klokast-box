@@ -44,22 +44,3 @@ class BootCheckTests(unittest.TestCase):
         with patch.object(check.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'dirty')):
             with self.assertRaises(RuntimeError):
                 check.run(['fsck.fat', '-n', '/dev/example'])
-
-class RouterPersistenceTests(unittest.TestCase):
-    def test_failed_commit_restores_readonly_media(self):
-        import sys
-        sys.path.insert(0, str(Path(__file__).parents[1] / 'lib'))
-        import router_native
-        calls = []
-        def read(path):
-            return 'LBU_BACKUPDIR=/media/efi\n' if str(path).endswith('lbu.conf') else '/dev/boot /media/efi vfat ro 0 0\n'
-        def invoke(argv, *args, **kwargs):
-            calls.append(argv)
-            if argv[0] == 'lbu':
-                raise router_native.TransactionError('failed commit')
-        with patch.object(router_native.Path, 'read_text', read), patch.object(router_native, '_command', side_effect=invoke):
-            with self.assertRaises(router_native.TransactionError):
-                router_native.command(['/usr/sbin/lbu', 'commit', '-d'], 100)
-        self.assertEqual(calls, [['mount', '-o', 'remount,rw', '/dev/boot', '/media/efi'],
-                                 ['lbu', 'commit', '-d'],
-                                 ['mount', '-o', 'remount,ro', '/dev/boot', '/media/efi']])

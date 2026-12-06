@@ -29,46 +29,13 @@ def router_contract(value, box):
     return value
 
 
-def router_legacy_base():
-    return BASE.parent / 'klokast-router-updates'
+def require_router_assignment(request):
+    """A router replacement reattaches the data disk of its accepted common assignment."""
+    if request['router_source'] is not None:
+        raise Refused('the migration of a legacy router is retired; replace only a router with a common assignment')
+    if not (BASE / 'active/router.json').exists():
+        raise Refused('router data attachment requires a prior common assignment')
 
-
-def router_source(request):
-    """Bind the first common operation to the exact immutable legacy assignment."""
-    source = request['router_source']
-    base = router_legacy_base()
-    for name in ('pending.json', 'cold-test.json'):
-        if (base / name).exists() or (base / name).is_symlink():
-            raise Refused('finish the legacy router operation before common replacement')
-    if source is None:
-        return
-    readiness = json.loads(command(['/usr/local/sbin/router-update-transaction', 'common-contract', '--box', request['box']]))
-    if readiness != {'kind': 'klokast.router-common-contract.v1', 'engine_commit': request['engine_commit']}:
-        raise Refused('install the matching legacy handoff guard before common router replacement')
-    accepted = read(base / 'accepted.json')
-    generation = read(base / 'records' / (source['generation_sha256'] + '.json'))
-    for value, expected in ((accepted, source['assignment_sha256']), (generation, source['generation_sha256'])):
-        if (value.get('record_sha256') != expected or
-                digest({k: v for k, v in value.items() if k != 'record_sha256'}) != expected or
-                value.get('box') != request['box'] or value.get('role') != 'router'):
-            raise Refused('router migration source differs from protected legacy evidence')
-    if (accepted.get('current_sha256') != source['generation_sha256'] or
-            generation.get('xen', {}).get('uuid') != request['old_uuid'] or
-            generation.get('accounts') != request['router_state']['accounts'] or
-            request['old_disks'] != {generation['disk']['path']: {
-                k: generation['disk'][k] for k in ('uuid', 'bytes')}} or
-            request['old_artifacts'] != {v['path']: {k: v[k] for k in ('sha256', 'bytes')}
-                                         for v in generation['boot'].values()}):
-        raise Refused('router migration does not select the accepted legacy root')
-    initial = base / 'installation.json'
-    if initial.exists() and read(initial).get('stage') != 'verified':
-        raise Refused('finish router first installation before migrating its state')
-    topology = read(BASE.parent / 'klokast-infrastructure/ops/router-network.json')
-    if (topology.get('stage') != 'accepted' or topology.get('box') != request['box'] or
-            source.get('topology_sha256') != digest(topology) or
-            topology.get('accepted_after') != accepted or
-            topology.get('boot_after', {}).get('vif') != generation['xen']['vif']):
-        raise Refused('router replacement requires the exact accepted controller network topology')
 
 def control_link(box):
     """Return the Xen NIC of the router of BOX on br-ops, with its fixed MAC address."""
@@ -478,18 +445,12 @@ class Transaction:
                 network_interfaces(self.request['role'], self.request['box'], self.configs['old'].get('vif'))):
             raise Refused(self.request['role'] + ' candidate NICs differ from the Platform network topology')
         if self.request['role'] == 'router':
-            router_source(self.request)
-            if self.request['router_source'] is None and not (BASE / 'active/router.json').exists():
-                raise Refused('router data attachment requires a prior common assignment')
+            require_router_assignment(self.request)
         pointer = BASE / 'active' / (self.request['role'] + '.json')
         previous_assignment, fenced = self._previous_assignment()
         active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
         if hashlib.sha256(active).hexdigest() != self.request['old_config_sha256']:
             raise Refused('live Xen definition changed before arm')
-        if self.request['role'] == 'router' and self.request['router_source'] is not None:
-            generation = read(router_legacy_base() / 'records' / (self.request['router_source']['generation_sha256'] + '.json'))
-            if self.configs['old'].get('vif') != generation['xen']['vif']:
-                raise Refused('router migration must preserve the accepted network topology')
         guest = self.guest()
         if fenced:
             # The fenced generation stays stopped. Recovery of this attempt
@@ -973,11 +934,7 @@ def router_owner(native=None):
     """Read the common boot selection, including an unaccepted started candidate."""
     with current_assignment('router', native) as tx:
         if tx is None:
-            return {'owner': 'legacy-router', 'managed': False}
-        for name in ('pending.json', 'cold-test.json'):
-            path = router_legacy_base() / name
-            if path.exists() or path.is_symlink():
-                raise Refused('router has conflicting legacy and common operations')
+            return {'owner': 'none', 'managed': False}
         stage = tx.journal['stage']
         side = 'new' if stage in POST_BOOT else 'old' if stage == 'recovered' else None
         ready = False
@@ -1240,7 +1197,7 @@ def invoke(operation, action):
     work = secure(BASE / 'operations' / operation, True)
     # Read immutable request limits before waiting, then revalidate under lock.
     limit = Transaction(work).recovery_seconds if action in {'recover', 'boot-recover', 'return'} else 180
-    with budget(limit), operation_lock(work), router_operation_lock(work):
+    with budget(limit), operation_lock(work):
         tx = Transaction(work)
         if socket.gethostname().split('.')[0] != tx.request['box'] + '-dom0':
             raise Refused('operation belongs to another box')
@@ -1265,15 +1222,3 @@ def invoke(operation, action):
             with budget(seconds):
                 tx.step(action)
         return tx.journal
-
-
-@contextmanager
-def router_operation_lock(work):
-    """Order: common lock, then legacy router lock; no legacy writer can race arm."""
-    request = read(work / 'request.json')
-    if request.get('role') != 'router':
-        yield
-        return
-    base = secure(router_legacy_base(), True)
-    with operation_lock(base, directory=base):
-        yield

@@ -316,8 +316,9 @@ infrastructure profiles use the same isolated image builder; templates contain
 no deployment identity, secrets, or application data.
 
 The first router installer and the standalone router state-copy,
-compatibility, candidate-preparation, and cold test workflows are retired. Their old artifacts remain retained data; removing
-the commands does not authorize deletion of their disks, backups, or identities.
+compatibility, candidate-preparation, and cold test workflows are retired. The
+common recovery removes their data; see
+[provisioning and boot recovery](#provisioning-and-boot-recovery).
 
 ### Router lifecycle integration
 
@@ -334,10 +335,9 @@ reboot each root, and verify startup refusal with missing or substituted data.
 Release evidence requires every native test. `platform-update update --box BOX
 --role router` uses the same frozen-input workflow as shared and VPN guests. The
 [guardian of the box](architecture.md#authority) runs it.
-The first replacement requires a protected accepted legacy assignment and its
-exact accepted controller topology record. Missing baseline evidence blocks
-replacement before allocation. Later replacements reattach the recorded data
-disk and never reseed it from an old root. `--resume`, `--rebuild`, and
+A replacement requires the accepted common assignment of the router and
+reattaches its recorded data disk; it never seeds the data from an old root.
+The migration from a legacy router is retired. `--resume`, `--rebuild`, and
 `--retire-older` use the common transaction and retirement paths.
 
 There is no in-place state migration command. The qualified image must
@@ -347,40 +347,25 @@ and must retain the source numeric service accounts or refuse finalization.
 The finalizer accepts frozen router configuration and the storage contract;
 it does not restore old account tables or configuration trees.
 
-The common service playbook installs matching common and legacy recovery code
-on dom0 before preparation. The legacy `common-contract` read checks the installed
-engine; the first common arm requires the same source revision. Router recovery installation
-also updates an existing controller network recovery helper to respect the
-common owner. Finish pending legacy replacement, cold-test, first-install, and
-controller network operations before handoff. The
-[controller network](architecture.md#controller-network) rule sets the router NICs.
-
-The native operation records the exact legacy accepted-assignment and generation
-hashes for the first migration. The finalizer writes its result only after the
-state copy and mount configuration pass. Dom0 binds that result to the common
-request before it permits candidate start. An interrupted finalizer must release
-its disk attachments before recovery can start either normal router. Never
-bypass the exclusive-attachment check to restore service.
-
-After handoff, use the common assignment and `vm-update-transaction router-owner`
-read for current recovery state. Legacy accepted-source and accepted-manifest
-reads describe historical evidence. Their old Tailscale generation records
-cannot authorize removal of the shared logical device. A pre-start recovery
-does not transfer boot ownership back to the legacy engine.
+The [controller network](architecture.md#controller-network) rule sets the
+router NICs. The finalizer writes its result only after the mount configuration
+passes. Dom0 binds that result to the common request before it permits
+candidate start. An interrupted finalizer must release its disk attachments
+before recovery can start either router root. Never bypass the
+exclusive-attachment check to restore service. `vm-update-transaction
+router-owner` reads the current recovery state.
 
 The activation gate requires a disposable native Xen test on the target box,
-run from its controller. Test first migration and a later root replacement,
-then reboot through the actual OpenRC mount and recovery chain. Interrupt
-shutdown, each state-copy stage, handoff, and the candidate start response.
-Verify stable Tailscale and SSH identity, latest DHCP state, no duplicate data
-attachment, refusal with missing or wrong data, blocked legacy recovery and
-retirement, and retention of only the current common root. Mocked tests do not qualify
-Alpine services, Xen attachment behaviour, or router traffic. Live acceptance
-also requires forwarding, isolation, DHCP/DNS, WAN, management, and reboot
-checks. A router image cannot be selected without its native qualification.
-Converge nightly selection on an installed box only after its first supervised
-migration and reboot pass. The coordinator checks the router after other selected
-services and uses the same upstream image comparison and persistent volume.
+run from its controller. Test a root replacement, then reboot through the
+actual OpenRC mount and recovery chain. Interrupt shutdown and the candidate
+start response. Verify stable Tailscale and SSH identity, latest DHCP state, no
+duplicate data attachment, refusal with missing or wrong data, and retention of
+only the current common root. Mocked tests do not qualify Alpine services, Xen
+attachment behaviour, or router traffic. Live acceptance also requires
+forwarding, isolation, DHCP/DNS, WAN, management, and reboot checks. A router
+image cannot be selected without its native qualification. The coordinator
+checks the router after other selected services and uses the same upstream
+image comparison and persistent volume.
 
 The guest payload `ansible/roles/vm-template-builder/files/vm_router_state_fixture.py`
 provides the disposable ext4 and bind-mount part of this qualification. Run it
@@ -413,11 +398,18 @@ files that the boot wrote. Thus a normal boot commits nothing, and `lbu status`
 in the dom0 update verification and the dom0 health check shows each change
 that the boot made.
 
-The retained native dispatcher, its installed module set, and the boot hooks
-still read historical records. Their names and storage paths retain the old
-`router-updates` spelling for compatibility. This does not provide a controller
-workflow to start new replacements or cold tests. Pruning native recovery and
-changing commit-based engine identities are separate work.
+The common VM recovery (`klokast-vm-update-recovery`) is the only boot owner of
+the router. The legacy router recovery chain is retired. Each installation of
+the common recovery (playbook 28 by the guardian, or a service update that
+changes the recovery files) removes the legacy boot hook
+`klokast-router-update-recovery`, its dispatcher and engines, and their `lbu`
+entries. It refuses while a legacy router operation is recorded or while a
+legacy router has no common assignment. After the persisted boot archive shows
+the common chain without the legacy chain, it removes the legacy stores
+`klokast-router-templates`, `-copy-tests`, `-compatibility`,
+`-candidate-tests`, `-native-tests` and `-updates` under `/mnt/dom0_data`. It
+refuses while a dom0 update is pending, and while a boot file, a Xen guest, a
+loop device or a mount uses a store.
 
 `74-platform-update-discovery.yml` prepares private inspection directories.
 Controller convergence runs the same setup tasks. Controller installation

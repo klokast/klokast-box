@@ -716,10 +716,10 @@ class DeclaredGuests(unittest.TestCase):
     def test_no_guest_starts_before_the_recovery_services_and_the_autostart(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self.openrc(root, started=['klokast-vm-update-recovery'])
+            self.openrc(root)
             result, calls = self.start(root, ['bak'], [])
-            self.assertEqual(result, {'state': 'waiting', 'reason': 'klokast-router-update-recovery has not started'})
-            self.openrc(root, started=['klokast-router-update-recovery'], starting=['xendomains'])
+            self.assertEqual(result, {'state': 'waiting', 'reason': 'klokast-vm-update-recovery has not started'})
+            self.openrc(root, started=['klokast-vm-update-recovery'], starting=['xendomains'])
             result, calls = self.start(root, ['bak'], [])
             self.assertEqual(result['reason'], 'xendomains has not finished the boot autostart')
             self.assertEqual(calls, [])
@@ -764,7 +764,7 @@ class DeclaredGuests(unittest.TestCase):
         pending = next(t for t in tasks if t['name'] == 'Inspect the pending host transaction')
         self.assertEqual(pending['ansible.builtin.stat']['path'], '/mnt/dom0_data/klokast-dom0-updates/pending.json')
         copies = [t for t in tasks if 'ansible.builtin.copy' in t and 'src' in t['ansible.builtin.copy']]
-        self.assertEqual(len(copies), 4)
+        self.assertEqual(len(copies), 3)
         # Only the helper of a pending reboot test of the same operation is staged again.
         self.assertEqual(copies[0]['ansible.builtin.copy']['force'],
                          '{{ not dom0_update_pending.stat.exists or dom0_update_pending_reboot_test }}')
@@ -807,17 +807,17 @@ class DeclaredGuests(unittest.TestCase):
         import fcntl
         with tempfile.TemporaryDirectory() as directory:
             data = Path(directory)
-            for name in ('klokast-vm-updates', 'klokast-router-updates', 'klokast-vm-templates'):
+            for name in ('klokast-vm-updates', 'klokast-vm-templates'):
                 (data / name).mkdir()
             with patch.object(self.native, 'BASE', data / 'klokast-dom0-updates'), \
                     open(data / 'klokast-vm-updates/transaction.lock', 'a') as worker:
                 # The reboot worker holds this lock while it stops the guests.
                 fcntl.flock(worker, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 with contextlib.ExitStack() as stack, self.assertRaisesRegex(
-                        RuntimeError, '^another dom0, VM or router operation holds .*/klokast-vm-updates/transaction.lock$'):
+                        RuntimeError, '^another dom0, VM or image build operation holds .*/klokast-vm-updates/transaction.lock$'):
                     self.native.hold_locks(stack)
                 self.assertTrue(dom0_updates.booting(UpdateError(
-                    'failed with exit status 2: another dom0, VM or router operation holds ' + worker.name)))
+                    'failed with exit status 2: another dom0, VM or image build operation holds ' + worker.name)))
                 fcntl.flock(worker, fcntl.LOCK_UN)
                 with contextlib.ExitStack() as stack:
                     self.native.hold_locks(stack)

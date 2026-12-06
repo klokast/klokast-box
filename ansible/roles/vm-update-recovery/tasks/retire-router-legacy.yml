@@ -1,0 +1,71 @@
+---
+# The common recovery is the only router boot owner. These tasks remove the
+# retired legacy router boot chain before the persistence step of this role.
+# See doc/platform-updates.md#provisioning-and-boot-recovery.
+- name: Inspect the records of a legacy router operation
+  ansible.builtin.stat:
+    path: '/mnt/dom0_data/klokast-router-updates/{{ item }}'
+    follow: false
+  loop: [pending.json, cold-test.json, installation.json, accepted.json]
+  register: router_legacy_records
+
+- name: Read the router boot owner
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/vm-update-transaction, router-owner]
+  changed_when: false
+  register: router_legacy_owner
+
+- name: Refuse to retire a legacy router chain that still owns a router
+  ansible.builtin.assert:
+    that:
+      - not router_legacy_records.results[0].stat.exists
+      - not router_legacy_records.results[1].stat.exists
+      - not router_legacy_records.results[2].stat.exists
+      - not router_legacy_records.results[3].stat.exists or
+        (router_legacy_owner.stdout | from_json).managed is sameas true
+    fail_msg: >-
+      {{ inventory_hostname }} has a legacy router operation or a legacy
+      router without a common assignment (records:
+      {{ router_legacy_records.results | selectattr('stat.exists') | map(attribute='item') | list }};
+      owner: {{ router_legacy_owner.stdout }}). The legacy router system is
+      removed. Inspect /mnt/dom0_data/klokast-router-updates on this dom0.
+
+- name: Remove the legacy router recovery from the boot runlevel
+  ansible.builtin.file:
+    path: /etc/runlevels/default/klokast-router-update-recovery
+    state: absent
+
+- name: Remove the legacy router recovery from the Xen autostart prerequisites
+  ansible.builtin.blockinfile:
+    path: /etc/conf.d/xendomains
+    marker: '# {mark} KLOKAST ROUTER UPDATE RECOVERY'
+    state: absent
+
+- name: Inspect the legacy router recovery service
+  ansible.builtin.stat:
+    path: /etc/init.d/klokast-router-update-recovery
+    follow: false
+  register: router_legacy_service
+
+# zap marks the oneshot stopped without its stop step. A stop would also stop
+# xendomains, which needs the oneshot until OpenRC reads the new dependencies.
+- name: Mark the legacy router recovery stopped without stopping its dependents
+  ansible.builtin.command:
+    argv: [/sbin/rc-service, klokast-router-update-recovery, zap]
+  when: router_legacy_service.stat.exists
+
+- name: Remove the legacy router boot chain from diskless persistence
+  ansible.builtin.lineinfile:
+    path: /etc/apk/protected_paths.d/lbu.list
+    line: '+{{ item }}'
+    state: absent
+  loop: &router_legacy_chain
+    - usr/local/sbin/router-update-transaction
+    - usr/local/lib/klokast/router-updates
+    - etc/init.d/klokast-router-update-recovery
+
+- name: Remove the legacy router boot chain
+  ansible.builtin.file:
+    path: '/{{ item }}'
+    state: absent
+  loop: *router_legacy_chain

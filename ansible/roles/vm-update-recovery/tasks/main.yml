@@ -86,6 +86,9 @@
   ansible.builtin.command: /usr/sbin/lbu include /etc/init.d/klokast-vm-update-recovery
   changed_when: false
 
+- name: Retire the legacy router boot chain
+  ansible.builtin.include_tasks: retire-router-legacy.yml
+
 - name: Persist recovery configuration without including persistent data
   ansible.builtin.command:
     argv: [/usr/bin/python3, -c, 'import sys; sys.path.insert(0, "/usr/local/sbin"); from vm_update_native import Native; Native().persist()']
@@ -109,11 +112,27 @@
       $0 == "etc/conf.d/xendomains" {config=1}
       $0 == "etc/runlevels/default/klokast-vm-update-recovery" {runlevel=1}
       /^mnt\/dom0_data(\/|$)/ {data=1}
+      /^(usr\/local\/sbin\/router-update-transaction|usr\/local\/lib\/klokast\/router-updates|etc\/init\.d\/klokast-router-update-recovery|etc\/runlevels\/default\/klokast-router-update-recovery)(\/|$)/ {legacy=$0}
       END {
         if (!helper || !engine || !native || !service || !config || !runlevel || data) {
           print "Incomplete dom0 recovery boot archive or included persistent data" > "/dev/stderr"
           exit 1
         }
+        if (legacy != "") {
+          print "The dom0 recovery boot archive still holds the legacy router chain: " legacy > "/dev/stderr"
+          exit 1
+        }
       }
     '
   changed_when: false
+
+- name: Remove the retired legacy router data
+  ansible.builtin.include_tasks: retire-router-legacy-data.yml
+  vars:
+    router_legacy_stores:
+      - klokast-router-templates
+      - klokast-router-copy-tests
+      - klokast-router-compatibility
+      - klokast-router-candidate-tests
+      - klokast-router-native-tests
+      - klokast-router-updates

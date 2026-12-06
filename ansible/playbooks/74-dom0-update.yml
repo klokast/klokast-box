@@ -70,15 +70,6 @@
         - {prefix: engine, src: vm_update_engine.py}
         - {prefix: native, src: vm_update_native.py}
       when: dom0_update_action in ['prepare', 'status']
-    - name: Stage the router boot delegation for persistence during selection
-      ansible.builtin.copy:
-        src: ../roles/router-update-recovery/files/router-update-transaction
-        dest: '/mnt/dom0_data/klokast-dom0-updates/router-{{ dom0_update_operation }}.py'
-        owner: root
-        group: root
-        mode: '0600'
-        force: '{{ not dom0_update_pending.stat.exists }}'
-      when: dom0_update_action in ['prepare', 'status']
     - name: Stage the update history writer for the acceptance
       ansible.builtin.copy:
         src: ../lib/update_history.py

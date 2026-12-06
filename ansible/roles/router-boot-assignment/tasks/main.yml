@@ -1,8 +1,8 @@
 ---
-# This guard does not infer an assignment from a disk name or guest marker.
-# Legacy entry points must stop before their first mutation when a router
-# transaction or accepted assignment exists. Top-level provisioning may use
-# the read-only accepted-assignment verifier and skip its legacy play.
+# The common VM transaction is the only router boot owner. This guard reads its
+# protected selection; it does not infer an assignment from a disk name or a
+# guest marker. Callers that change guests stop when the router has an
+# accepted assignment. Verification callers check that assignment.
 - name: Validate the router assignment selector
   ansible.builtin.assert:
     that:
@@ -15,110 +15,42 @@
   become_method: doas
   changed_when: false
 
-- name: Inspect the router record directory without following links
-  ansible.builtin.stat:
-    path: /mnt/dom0_data/klokast-router-updates
-    follow: false
-  delegate_to: "{{ node_name }}-dom0"
-  become: true
-  become_method: doas
-  register: router_boot_assignment_directory
-
-- name: Refuse an unsafe router record directory
-  ansible.builtin.assert:
-    that:
-      - router_boot_assignment_directory.stat.isdir | default(false)
-      - not (router_boot_assignment_directory.stat.islnk | default(false))
-      - router_boot_assignment_directory.stat.uid == 0
-      - router_boot_assignment_directory.stat.mode == '0700'
-  when: router_boot_assignment_directory.stat.exists
-
-- name: Inspect protected router assignment, pending, and first-install paths
-  ansible.builtin.stat:
-    path: "/mnt/dom0_data/klokast-router-updates/{{ item }}.json"
-    follow: false
-  loop: [accepted, pending, installation]
-  delegate_to: "{{ node_name }}-dom0"
-  become: true
-  become_method: doas
-  register: router_boot_assignment_records
-
-- name: Record protected router assignment state
-  ansible.builtin.set_fact:
-    router_boot_assignment_present: "{{ router_boot_assignment_records.results[0].stat.exists | default(false) | bool }}"
-    router_boot_pending_present: "{{ router_boot_assignment_records.results[1].stat.exists | default(false) | bool }}"
-    router_boot_initial_installation_present: "{{ router_boot_assignment_records.results[2].stat.exists | default(false) | bool }}"
-
-- name: Require a protected first-install record path when present
-  ansible.builtin.assert:
-    that:
-      - router_boot_assignment_records.results[2].stat.isreg | default(false)
-      - not (router_boot_assignment_records.results[2].stat.islnk | default(false))
-      - router_boot_assignment_records.results[2].stat.uid == 0
-      - router_boot_assignment_records.results[2].stat.mode == '0600'
-      - router_boot_assignment_records.results[2].stat.nlink == 1
-    fail_msg: Router first-install record has unsafe ownership, type, or mode.
-  when: router_boot_initial_installation_present
-
-- name: Refuse provisioning during a pending router replacement
-  ansible.builtin.assert:
-    that:
-      - not router_boot_pending_present
-    fail_msg: >-
-      {{ node_name }}-router has a pending replacement.
-      Reconcile the recorded operation before running provisioning.
-
-- name: Refuse legacy provisioning during a recorded first installation
-  ansible.builtin.assert:
-    that:
-      - not router_boot_initial_installation_present or router_boot_assignment_present
-    fail_msg: >-
-      {{ node_name }}-router has a recorded first installation without an
-      accepted generation. Resume that exact installation through the approved
-      native installer. Legacy provisioning cannot create or start another router.
-
-- name: Refuse legacy changes to an accepted router generation
-  ansible.builtin.assert:
-    that:
-      - not router_boot_assignment_present
-    fail_msg: >-
-      {{ node_name }}-router has a protected assignment.
-      This legacy workflow cannot change its disk, boot artifacts, packages,
-      service configuration, or enrolled identity. Reconcile the recorded router
-      operation through the approved router release workflow before retrying.
-  when: not (router_boot_assignment_allow_verify | default(false) | bool)
-
-- name: Verify the running accepted router before skipping legacy provisioning
+- name: Read the protected router boot owner
   ansible.builtin.command:
-    argv: [/usr/local/sbin/router-update-transaction, verify-boot-assignment, --box, "{{ node_name }}"]
+    argv: [/usr/local/sbin/vm-update-transaction, router-owner]
   delegate_to: "{{ node_name }}-dom0"
   become: true
   become_method: doas
   changed_when: false
-  register: router_boot_assignment_verification
-  when:
-    - router_boot_assignment_allow_verify | default(false) | bool
-    - router_boot_assignment_present
+  register: router_boot_assignment_owner
 
-- name: Select the protected router owner
+- name: Record protected router assignment state
   ansible.builtin.set_fact:
-    router_boot_assignment_common: "{{ (router_boot_assignment_verification.stdout | from_json).owner | default('') == 'common-vm' }}"
-  when:
-    - router_boot_assignment_allow_verify | default(false) | bool
-    - router_boot_assignment_present
+    router_boot_assignment_present: "{{ (router_boot_assignment_owner.stdout | from_json).managed is sameas true }}"
+
+- name: Refuse changes to an accepted router outside its update workflow
+  ansible.builtin.assert:
+    that:
+      - not router_boot_assignment_present
+    fail_msg: >-
+      {{ node_name }}-router has a protected assignment
+      ({{ router_boot_assignment_owner.stdout }}). This workflow cannot change
+      its disk, boot artifacts, packages, service configuration, or enrolled
+      identity. Use the common router update workflow.
+  when: not (router_boot_assignment_allow_verify | default(false) | bool)
 
 - name: Require a complete common router boot assignment
   ansible.builtin.assert:
     that:
-      - (router_boot_assignment_verification.stdout | from_json).managed is sameas true
-      - (router_boot_assignment_verification.stdout | from_json).boot_ready is sameas true
-      - (router_boot_assignment_verification.stdout | from_json).stage == 'complete'
-      - (router_boot_assignment_verification.stdout | from_json).selection == 'new'
-      - (router_boot_assignment_verification.stdout | from_json).operation_id is match('^[0-9a-f]{24}$')
+      - (router_boot_assignment_owner.stdout | from_json).owner == 'common-vm'
+      - (router_boot_assignment_owner.stdout | from_json).boot_ready is sameas true
+      - (router_boot_assignment_owner.stdout | from_json).stage == 'complete'
+      - (router_boot_assignment_owner.stdout | from_json).selection == 'new'
+      - (router_boot_assignment_owner.stdout | from_json).operation_id is match('^[0-9a-f]{24}$')
+    fail_msg: '{{ node_name }}-router boot assignment is not complete: {{ router_boot_assignment_owner.stdout }}'
   when:
     - router_boot_assignment_allow_verify | default(false) | bool
     - router_boot_assignment_present
-    - router_boot_assignment_common | default(false) | bool
 
 - name: Verify the common router live assignment
   ansible.builtin.command:
@@ -131,7 +63,6 @@
   when:
     - router_boot_assignment_allow_verify | default(false) | bool
     - router_boot_assignment_present
-    - router_boot_assignment_common | default(false) | bool
 
 - name: Require the common router to be running without assignment drift
   ansible.builtin.assert:
@@ -142,19 +73,8 @@
       - (router_common_assignment.stdout | from_json).autostart is sameas true
       - not (router_common_assignment.stdout | from_json).configuration_drift
       - not (router_common_assignment.stdout | from_json).autostart_drift
-      - (router_common_assignment.stdout | from_json).operation_id == (router_boot_assignment_verification.stdout | from_json).operation_id
+      - (router_common_assignment.stdout | from_json).operation_id == (router_boot_assignment_owner.stdout | from_json).operation_id
+    fail_msg: '{{ node_name }}-router live assignment differs: {{ router_common_assignment.stdout }}'
   when:
     - router_boot_assignment_allow_verify | default(false) | bool
     - router_boot_assignment_present
-    - router_boot_assignment_common | default(false) | bool
-
-- name: Require exact accepted router verification
-  ansible.builtin.assert:
-    that:
-      - (router_boot_assignment_verification.stdout | from_json).result == 'accepted-assignment-verified'
-      - (router_boot_assignment_verification.stdout | from_json).box == node_name
-      - (router_boot_assignment_verification.stdout | from_json).action == 'verify-boot-assignment'
-  when:
-    - router_boot_assignment_allow_verify | default(false) | bool
-    - router_boot_assignment_present
-    - not (router_boot_assignment_common | default(false) | bool)

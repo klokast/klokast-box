@@ -15,7 +15,6 @@
       ansible.builtin.assert:
         that:
           - router_boot_assignment_present | bool
-          - not router_boot_pending_present | bool
         fail_msg: >-
           The router has no verified accepted assignment. Dependent guests
           require an accepted router; this playbook cannot install one.
@@ -25,13 +24,6 @@
   gather_facts: false
   any_errors_fatal: true
   tasks:
-    - name: Check the accepted packages, kernel, and configuration
-      ansible.builtin.import_role:
-        name: router-accepted-manifest-verification
-      # The common VM transaction verifies its current assignment above.
-      # Its running router must not be compared with the retired legacy manifest.
-      when: not (hostvars[node_name ~ '-dom0'].router_boot_assignment_common | default(false) | bool)
-
     - name: Check the live accepted router services
       ansible.builtin.import_role:
         name: router-accepted-health-verification

@@ -77,8 +77,7 @@ def status(box, role, *, lock_held=False):
     if not t.BASE.exists():
         return dict(assignment=None,pending=pending(box),installed=creation.get('service') if creation else None,
                     creation=creation,present=domain(role) is not None,
-                    **({'router_source':legacy_source(box)} if role=='router' else
-                       {'infrastructure_source':vm_infrastructure_source.source(sys.modules[__name__],box,role)} if role in roles.INFRASTRUCTURE else {}))
+                    **({'infrastructure_source':vm_infrastructure_source.source(sys.modules[__name__],box,role)} if role in roles.INFRASTRUCTURE else {}))
     with t.current_assignment(role, lock_held=lock_held) as tx:
         assignment = t.assignment_report(tx) if tx else None
     installed = None
@@ -97,8 +96,6 @@ def status(box, role, *, lock_held=False):
         result['accepted'] = next((v for v in records if v.get('new_uuid') == assignment['vm_uuid']), None)
     if role in roles.INFRASTRUCTURE and not assignment:
         result['infrastructure_source'] = vm_infrastructure_source.source(sys.modules[__name__], box, role)
-    if role == 'router' and not assignment:
-        result['router_source'] = legacy_source(box)
     return result
 
 
@@ -109,28 +106,6 @@ def fenced_generation(role, *, lock_held=True):
         if not tx or not tx.fenced(): return None
         holder, side = tx.published()
         return holder.request[side + '_uuid']
-
-
-def legacy_source(box):
-    """Read only protected migration evidence; absence never authorizes adoption."""
-    base = t.router_legacy_base()
-    if any((base / name).exists() for name in ('pending.json','cold-test.json')):
-        raise RuntimeError('finish the legacy router operation before common replacement')
-    if not (base/'accepted.json').exists():
-        raise RuntimeError('router has no protected accepted assignment; supervised baseline verification is required')
-    accepted = read(base/'accepted.json')
-    generation = read(base/'records'/(accepted['current_sha256']+'.json'))
-    topology = read(t.BASE.parent/'klokast-infrastructure/ops/router-network.json')
-    for record in (accepted,generation):
-        if (record.get('box') != box or record.get('role') != 'router' or
-                record.get('record_sha256') != t.digest({k:v for k,v in record.items() if k!='record_sha256'})):
-            raise RuntimeError('router legacy assignment integrity differs')
-    if (topology.get('stage') != 'accepted' or topology.get('box') != box or
-            topology.get('accepted_after') != accepted or
-            topology.get('boot_after',{}).get('vif') != generation['xen']['vif']):
-        raise RuntimeError('router migration requires its latest accepted controller topology')
-    return {'assignment_sha256':accepted['record_sha256'],'generation_sha256':generation['record_sha256'],
-            'topology_sha256':t.digest(topology)}
 
 
 def allocate(path, size, tag, recorded):
@@ -200,17 +175,10 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
             vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, hashlib.sha256(old_content).hexdigest())
         if router:
             t.router_contract(config.get('router_state'), box)
-            if len(disks) == 1 and config.get('router_source') != legacy_source(box):
-                raise RuntimeError('router source changed before allocation')
-            if (len(disks) == 1) != (config.get('router_source') is not None):
-                raise RuntimeError('router first replacement requires its legacy source; later roots reuse data')
-            if len(disks) == 2 and old_disks[disks[1]]['bytes'] != 1024*MIB:
+            if len(disks) != 2 or config.get('router_source') is not None:
+                raise RuntimeError('router replacement requires its common root and data disk; the legacy router migration is retired')
+            if old_disks[disks[1]]['bytes'] != 1024*MIB:
                 raise RuntimeError('router retained disk must be exactly 1 GiB')
-            if len(disks) == 1:
-                t.router_source(dict(box=box,router_source=config['router_source'],
-                    router_state=config['router_state'],engine_commit=config['engine_commit'],
-                    old_uuid=old_uuid,old_disks=old_disks,
-                    old_artifacts={old[k]:native.artifact(old[k]) for k in ('kernel','ramdisk')}))
         root_bytes = 8 * 1024 * MIB if clean else 4 * 1024 * MIB if router else old_disks[disks[0]]['bytes']
         if clean and not config.get('discard_root_data') and not config['before'].get('persistent_storage'):
             raise RuntimeError('first shared guest transition requires explicit --discard-root-data')

@@ -35,8 +35,6 @@ class RetirementTests(unittest.TestCase):
 
     def test_installed_readers_reject_new_transactions_before_host_access(self):
         for path, commands in {
-            'ansible/roles/router-update-recovery/files/router-update-transaction':
-                ('run', 'stage-cutover', 'accept', 'adopt-baseline'),
             'ansible/roles/vm-update-recovery/files/vm-update-transaction':
                 ('arm', 'start', 'accept', 'adopt-source'),
         }.items():
@@ -49,6 +47,7 @@ class RetirementTests(unittest.TestCase):
 
     def test_first_router_installer_is_removed(self):
         self.assertFalse((ROOT / 'ansible/bin/provision-router').exists())
+        self.assertFalse((ROOT / 'ansible/roles/router-update-recovery').exists())
         self.assertFalse((ROOT / 'ansible/bin/platform-router-update').exists())
         self.assertNotIn('provision-router', (ROOT / 'ansible/bin/provision-box').read_text())
 

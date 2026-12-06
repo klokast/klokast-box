@@ -130,7 +130,7 @@ def main():
         raise RuntimeError('run boot maintenance on the selected dom0 as root')
     os.umask(0o077)
     with contextlib.ExitStack() as stack:
-        for name in ('klokast-vm-updates/transaction.lock', 'klokast-router-updates/transaction.lock', 'klokast-vm-templates/build.lock'):
+        for name in ('klokast-vm-updates/transaction.lock', 'klokast-vm-templates/build.lock'):
             lock = stack.enter_context(open(Path('/mnt/dom0_data') / name, 'a'))
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         maintain()
