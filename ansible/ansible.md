@@ -48,7 +48,7 @@ ansible
 ├── overview-playbooks                # For each playbook: purpose, roles it calls, tasks in these roles
 │   ├── playbooks-1x-bootstrap.md     # Bootstrap the Platform, taking as input the host running Debian Live, and turn it into an Alpine Linux host that runs diskless (from RAM), uses the SSD for persistence across reboots, and is reachable via Tailscale
 │   ├── playbooks-2x-dom0.md          # Install the Xen hypervisor and setup the `dom0` domain and the bridges
-│   ├── playbooks-3x-router.md        # Add the router VM, including routing tables, `nftables`, `dnsmasq`, and `dhcpd`.
+│   ├── playbooks-3x-router.md        # Verify the accepted router VM.
 │   ├── playbooks-4x-podman.md        # Add the shared Podman container engine VMs to the box: `bak`, `dmz`, and `iot`.
 │   ├── playbooks-6x-ops.md           # Add the optional in-Platform `<box>-ops` controller VM.
 │   ├── playbooks-7x-platform-map.md  # Collect Platform map facts and run read-only Platform checks.

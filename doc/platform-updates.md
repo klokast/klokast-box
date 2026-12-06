@@ -315,9 +315,8 @@ Retain that LV for its remaining callers. All new
 infrastructure profiles use the same isolated image builder; templates contain
 no deployment identity, secrets, or application data.
 
-Router provisioning qualifies its template in a networkless Xen guest.
-Standalone router state-copy, compatibility, candidate-preparation, and cold
-test workflows are retired. Their old artifacts remain retained data; removing
+The first router installer and the standalone router state-copy,
+compatibility, candidate-preparation, and cold test workflows are retired. Their old artifacts remain retained data; removing
 the commands does not authorize deletion of their disks, backups, or identities.
 
 ### Router lifecycle integration
@@ -340,25 +339,6 @@ exact accepted controller topology record. Missing baseline evidence blocks
 replacement before allocation. Later replacements reattach the recorded data
 disk and never reseed it from an old root. `--resume`, `--rebuild`, and
 `--retire-older` use the common transaction and retirement paths.
-
-For an unassigned legacy router whose independent-controller migration is
-already accepted, run the explicit baseline playbook on the owner of the box
-as `smith`:
-
-```sh
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i localhost, \
-  ansible/playbooks/74-router-baseline.yml -e router_baseline_box=BOX
-```
-
-It verifies native state, current core configuration and compiler rules before
-publishing the baseline and topology binding under the existing locks. It
-preserves the original topology in `klokast-router-updates/baseline.json` on dom0.
-The existing recovery chain preserves the observed Xen UUID during partial
-publication. Repeat the same playbook after interruption; changed source or
-conflicting records stop it. An existing unrelated assignment, unfinished
-operation, unsupported state or policy drift requires reconciliation first.
-Baseline reconciliation cannot allocate storage or enroll another identity.
-After it completes, use the common router update command above.
 
 There is no in-place state migration command. The qualified image must
 contain the common service finalizer, `vm_router_state.py`, and the existing
@@ -416,14 +396,9 @@ with discovery. Neither command deletes data or treats unknown storage as empty.
 
 ## Provisioning and boot recovery
 
-First router installation runs through `provision-box` phases 30 and 31.
-It calls `provision-router phase --box BOX --phase prepare|accept` under the
-parent installation lock. Use `provision-router status --box BOX` to read the
-protected first-install and boot assignment state. Resume installation through
-`provision-box`; individual installation steps are internal.
-The checked-in first-install defaults select the newest published stable Alpine
-branch with no release delay and require selection evidence no older than 30 hours.
-These are checked-in first-install defaults, not Instance update policy.
+The repository has no first router installer. The common router update
+replaces only a router that has an accepted common assignment. The first router
+and the first controller of a new box are one separate task.
 
 Dom0 record readers and boot recovery preserve accepted assignments and pending
 operations. Keep required records, previous disks, backups, and recovery hooks.
@@ -443,13 +418,6 @@ still read historical records. Their names and storage paths retain the old
 `router-updates` spelling for compatibility. This does not provide a controller
 workflow to start new replacements or cold tests. Pruning native recovery and
 changing commit-based engine identities are separate work.
-
-Before deploying the provisioning extraction, inspect the platform owner's
-journal and each target's protected records through controller automation.
-Do not deploy while a replacement, cold test, or incomplete first installation
-needs the old tooling. Complete it with the previous revision first. Qualify
-the extracted installer on a designated disposable target before a real first
-installation. Unit tests do not qualify a live install.
 
 `74-platform-update-discovery.yml` prepares private inspection directories.
 Controller convergence runs the same setup tasks. Controller installation

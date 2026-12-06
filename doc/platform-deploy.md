@@ -57,10 +57,10 @@ Run `ansible/bin/provision-box --box BOX` on the owner of the box. It owns
 phase selection, inventory generation, operator gates, Ansible execution,
 logs, and temporary-file cleanup.
 
-Router phases 30 and 31 call `provision-router` to prepare and accept the
-first router. Resume through this runner, not through individual enrollment
-or boot commands. See [router provisioning and recovery](platform-updates.md#provisioning-and-boot-recovery)
-for retained records and the deployment gate for the extracted installer.
+`provision-box` does not install a router. Phases 40-69 require the accepted
+router and the controller of the box. The first router and the first controller
+of a new box are one separate task; see
+[provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).
 
 Phase 28 installs the
 [shared VM boot recovery](../ansible/overview-playbooks/playbooks-2x-dom0.md#28-dom0-vm-boot-recoveryyml)

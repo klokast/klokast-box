@@ -24,8 +24,6 @@ class RetirementTests(unittest.TestCase):
     def test_controller_update_commands_are_removed(self):
         for tool, commands in {
             'platform-update': ('daily', 'replace', 'adopt', 'resume', 'policy'),
-            'provision-router': ('scheduled', 'daily-prepare', 'daily-cutover',
-                'prepare-replacement', 'run-replacement-cutover', 'adopt-legacy'),
             'platform-maintenance': ('policy', 'release', 'adopt'),
         }.items():
             for command in commands:
@@ -49,16 +47,10 @@ class RetirementTests(unittest.TestCase):
                         module.main([command])
                     self.assertEqual(caught.exception.code, 2)
 
-    def test_first_install_version_source_has_no_update_authority(self):
-        router = load('ansible/bin/provision-router')
-        with patch.object(router.transport, 'command', side_effect=AssertionError('unexpected controller operation')):
-            source = router.first_install_defaults()
-        self.assertFalse(source['enabled'])
-        self.assertFalse(source['replacement_ready'])
-        self.assertFalse(source['policy']['enabled'])
-        self.assertEqual(source['policy']['branch-delay-days'], 0)
-        self.assertTrue(callable(router.provision_initial_phase))
-        self.assertFalse((ROOT / "ansible/bin/platform-router-update").exists())
+    def test_first_router_installer_is_removed(self):
+        self.assertFalse((ROOT / 'ansible/bin/provision-router').exists())
+        self.assertFalse((ROOT / 'ansible/bin/platform-router-update').exists())
+        self.assertNotIn('provision-router', (ROOT / 'ansible/bin/provision-box').read_text())
 
 
 if __name__ == '__main__':

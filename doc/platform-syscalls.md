@@ -45,7 +45,6 @@ controller guard exposes `--require-local-image-box BOX` for this limited
 operation; see [controller authority](architecture.md#controller).
 
 `platform-update` provides explicit shared-VM inspection and isolated tests.
-`provision-router` provides first router installation through `provision-box`.
 See
 [VM images and replacement](platform-updates.md). `platform-maintenance` provides
 network reconciliation and the bounded IPv6 source reader.

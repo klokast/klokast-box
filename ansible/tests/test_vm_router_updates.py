@@ -99,7 +99,6 @@ class GuardianPath(unittest.TestCase):
                 self.assertIn(expected, (self.ROOT/'ansible/roles'/name).read_text())
         source = (self.ROOT/'ansible/lib/vm_router_updates.py').read_text()
         self.assertIn("router_controller_authority='guardian'", source)
-        self.assertNotIn('router_controller_authority', (self.ROOT/'ansible/bin/provision-router').read_text())
 
 
 class ClearProbeErrors(unittest.TestCase):

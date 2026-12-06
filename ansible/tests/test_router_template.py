@@ -1,24 +1,15 @@
 """Router template isolation, package pinning, and failed-qualification gates."""
-import copy
 import importlib.machinery
 import importlib.util
-import json
 import os
 from pathlib import Path
-import struct
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
-import router_template_inputs
-import router_updates
-import xen_build_runtime
-from platform_updates import UpdateError
-from router_release_fixtures import inputs, PROFILE, ENGINE
+from router_release_fixtures import inputs
 
 
 def module(name):
@@ -123,160 +114,6 @@ class GenericTests(unittest.TestCase):
         (self.root / 'escape').symlink_to('/tmp')
         with self.assertRaisesRegex(RuntimeError, 'parent is unsafe'):
             self.guest.put(self.root, 'escape/router-template-unsafe', 'test')
-
-
-class TransportTests(unittest.TestCase):
-    def setUp(self):
-        self.host = module('router-template-dom0')
-
-    def value(self):
-        return {'kind': 'klokast.router-template-request.v1', 'box': 'boxa', 'role': 'router',
-                'operation_id': 'a' * 24, 'inputs_sha256': inputs()['inputs_sha256'],
-                'capsule': {'sha256': 'b' * 64, 'bytes': 10240},
-                'bootstrap': {n: {'sha256': 'c' * 64, 'bytes': 10} for n in ('kernel', 'initramfs')}}
-
-    def test_dom0_writes_only_the_fixed_mbr_to_a_new_scratch_disk(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            disk = Path(temporary) / 'scratch.img'
-            with disk.open('wb') as stream:
-                stream.truncate(2 * 1024 * 1024 * 1024)
-            self.host.partition_blank_disk(disk)
-            with disk.open('rb') as stream:
-                mbr = stream.read(512)
-            self.assertEqual(mbr[510:512], b'\x55\xaa')
-            rows = [struct.unpack('<B3sB3sII', mbr[446 + index * 16:462 + index * 16])
-                    for index in range(3)]
-            self.assertEqual([(row[0], row[2], row[4], row[5]) for row in rows], [
-                (0x80, 0x83, 2048, 524288),
-                (0, 0x83, 526336, 2048),
-                (0, 0x83, 528384, 4194304 - 528384),
-            ])
-            self.assertEqual(mbr[:446], bytes(446))
-
-    def test_dom0_partition_writer_refuses_nonblank_or_small_disk(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            disk = Path(temporary) / 'scratch.img'
-            disk.write_bytes(b'not blank')
-            with self.assertRaisesRegex(RuntimeError, 'new, bounded blank'):
-                self.host.partition_blank_disk(disk)
-            with disk.open('wb') as stream:
-                stream.truncate(2 * 1024 * 1024)
-            with self.assertRaisesRegex(RuntimeError, 'new, bounded blank'):
-                self.host.partition_blank_disk(disk)
-
-    def test_template_playbook_does_not_converge_dom0_apk_policy(self):
-        playbook = (REPO / 'ansible/roles/router-alpine-rootfs/tasks/template.yml').read_text()
-        self.assertNotIn('dom0-apk-policy', playbook)
-        self.assertNotIn('maintenance-lock', playbook)
-        self.assertNotIn('maintenance-unlock', playbook)
-
-    def test_build_and_both_boots_have_no_production_vif_or_disk(self):
-        for mode in ('build', 'test', 'openrc', 'personalize'):
-            with self.subTest(mode=mode):
-                text = self.host.configuration(Path('/operation'), self.value(), 'router-' + mode,
-                    '11111111-1111-4111-8111-111111111111', ['phy:/dev/loop1,xvda,r'], mode)
-                self.assertIn('vif = []', text)
-                self.assertNotIn('/dev/vg', text)
-                self.assertNotIn('/etc/xen/auto', text)
-                self.assertNotIn('qdisk', text)
-                if mode == 'openrc':
-                    self.assertIn('init=/sbin/init', text)
-                elif mode == 'test':
-                    self.assertIn('init=/usr/local/libexec/router-template-test', text)
-
-    def test_wrong_role_box_operation_and_changed_bytes_refuse(self):
-        for field, replacement in (('role', 'dmz'), ('box', 'boxb'), ('operation_id', 'd' * 24),
-                                   ('kind', 'klokast.vm-template-build-request.v1'), ('inputs_sha256', '../bad')):
-            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
-                work = Path(temporary)
-                value = self.value(); value[field] = replacement
-                (work / 'request.json').write_text(json.dumps(value))
-                with patch.object(self.host, 'safe_file'), self.assertRaises(RuntimeError):
-                    self.host.request(work, 'boxa', 'a' * 24)
-        with tempfile.TemporaryDirectory() as temporary:
-            work = Path(temporary)
-            (work / 'request.json').write_text(json.dumps(self.value()))
-            (work / 'capsule.tar').write_bytes(b'changed')
-            with patch.object(self.host, 'safe_file'), self.assertRaisesRegex(RuntimeError, 'bytes differ'):
-                self.host.request(work, 'boxa', 'a' * 24)
-
-    def test_partial_failed_or_wrong_kernel_evidence_is_not_success(self):
-        expected = dict.fromkeys(('identity_absent', 'exact_packages', 'upstream_tailscale'), True)
-        good = {'kind': 'klokast.router-template-build.v1', 'success': True,
-                'operation_id': 'a' * 24, 'inputs_sha256': self.value()['inputs_sha256'],
-                'kernel_release': '6.18.1-virt', 'tests': expected}
-        with tempfile.TemporaryDirectory() as temporary:
-            work = Path(temporary)
-            for field, replacement in (('success', False), ('tests', {'identity_absent': True}),
-                                       ('operation_id', 'b' * 24), ('inputs_sha256', 'f' * 64),
-                                       ('kernel_release', '../kernel')):
-                (work / 'result.slot').write_text(json.dumps({**good, field: replacement}))
-                with self.subTest(field=field), self.assertRaises(RuntimeError):
-                    self.host.result(work, self.value(), good['kind'], expected)
-
-    def test_failed_build_never_creates_candidate_receipt(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            work = Path(temporary)
-            with patch.object(self.host, 'SLOTS', {name: 4096 for name in self.host.SLOTS}), \
-                    patch.object(self.host, 'domain', return_value=None), \
-                    patch.object(self.host, 'run', return_value=SimpleNamespace(stdout='free_memory : 8192\n')), \
-                    patch.object(self.host, 'partition_blank_disk'), \
-                    patch.object(self.host.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
-                    patch.object(self.host, 'attach_loop', return_value='/dev/loop1'), \
-                    patch.object(self.host, 'detach_loop') as detach, \
-                    patch.object(self.host, 'boot_guest', side_effect=RuntimeError('test failure')):
-                with self.assertRaisesRegex(RuntimeError, 'test failure'):
-                    self.host.execute(work, self.value())
-                self.assertEqual(detach.call_count, 5)
-            self.assertFalse((work / 'candidate.json').exists())
-            self.assertTrue((work / 'os.slot').exists())
-            self.assertEqual(json.loads((work / 'lifecycle.json').read_text())['stage'], 'detached')
-
-    def test_guest_that_cannot_stop_keeps_every_attachment(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            work = Path(temporary)
-            running = []
-            def fail(*a, **kw):
-                running.append(True)
-                raise RuntimeError('uncertain guest stop')
-            with patch.object(self.host, 'SLOTS', {name: 4096 for name in self.host.SLOTS}), \
-                    patch.object(self.host, 'domain', side_effect=lambda name: {} if running else None), \
-                    patch.object(self.host, 'run', return_value=SimpleNamespace(stdout='free_memory : 8192\n')), \
-                    patch.object(self.host, 'partition_blank_disk'), \
-                    patch.object(self.host.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
-                    patch.object(self.host, 'attach_loop', return_value='/dev/loop1'), \
-                    patch.object(self.host, 'detach_loop') as detach, \
-                    patch.object(self.host, 'boot_guest', side_effect=fail):
-                with self.assertRaisesRegex(RuntimeError, 'retain all operation disks'):
-                    self.host.execute(work, self.value())
-                detach.assert_not_called()
-            self.assertFalse((work / 'candidate.json').exists())
-            self.assertTrue((work / 'os.slot').exists())
-
-    def test_release_requires_every_native_generic_test_and_exact_operation(self):
-        candidate = {'kind': 'klokast.router-template-candidate.v1', 'box': 'boxa', 'role': 'router',
-                     'operation_id': 'a' * 24, 'inputs_sha256': inputs()['inputs_sha256'],
-                     'kernel_release': '6.18.1-virt', 'replacement_authorized': False,
-                     'generic_tests': dict.fromkeys(('identity_absent', 'exact_packages', 'upstream_tailscale', 'kernel_modules', 'openrc'), True),
-                     'personalization_test': {'success': True, 'operation_id': 'a' * 24,
-                         'inputs_sha256': inputs()['inputs_sha256'], 'kernel_release': '6.18.1-virt',
-                         'tests': dict.fromkeys(('personalization', 'exact_packages', 'identity_absent',
-                                                'service_syntax', 'native_services'), True),
-                         'finalization': {'kind': 'klokast.router-finalization.v1',
-                         'packages': {p['name']: p['version'] for p in inputs()['packages'] if p['name'] != 'openssh'},
-                         'tests': dict.fromkeys(('frozen_packages', 'no_openssh_server', 'locked_root', 'pinned_world'), True)}},
-                     'artifacts': {n: {'sha256': 'd' * 64, 'bytes': 4096} for n in ('os', 'kernel', 'initramfs')}}
-        receipt = router_template_inputs.release(candidate, inputs(), PROFILE, ENGINE, 'boxa', 'a' * 24,
-                                                approved_engine=ENGINE)
-        router_updates.validate_release(receipt, PROFILE, ENGINE)
-        with self.assertRaisesRegex(UpdateError, 'controller-approved'):
-            router_template_inputs.release(candidate, inputs(), PROFILE, ENGINE, 'boxa', 'a' * 24,
-                                           approved_engine='f' * 40)
-        for field, value in (('box', 'boxb'), ('role', 'dmz'), ('operation_id', 'e' * 24),
-                             ('replacement_authorized', True), ('generic_tests', {}), ('personalization_test', {})):
-            with self.subTest(field=field), self.assertRaises(UpdateError):
-                router_template_inputs.release({**candidate, field: value}, inputs(), PROFILE, ENGINE,
-                                               'boxa', 'a' * 24, approved_engine=ENGINE)
 
 
 if __name__ == '__main__':

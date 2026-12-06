@@ -141,17 +141,9 @@ operation. The guest verifies the expected filesystem and bind mounts before
 networking, DHCP, DNS or Tailscale can start. A missing mount must not create
 replacement identity files on the OS root.
 
-An unassigned legacy router needs explicit baseline reconciliation through the
-box owner's Ansible workflow before replacement. Existing controller
-authority and installation, topology and router locks govern this action.
-Verify current Instance policy, native state, numeric ownership, the exclusive
-running root, boot artifacts and the independent controller uplink. Record the
-observed generation and bind it to the accepted six-interface topology. Preserve
-the original topology in the protected baseline record; do not rewrite historical
-evidence or infer ownership from an LV name. Persist the observed Xen UUID for
-boot recovery. Interrupted publication permits only the absent or exact recorded
-assignment and the recorded source root. Conflicting records fence boot. This
-action does not allocate a disk, copy state, enroll a device or restart the router.
+The routers of all boxes have completed this migration. The baseline
+reconciliation of an unassigned legacy router is removed: a router without an
+accepted common assignment cannot be replaced.
 
 Recovery has one durable boundary: the common transaction records `starting`
 and selects the candidate boot definition **before** it asks Xen to start the
@@ -1703,5 +1695,5 @@ Verify the device ID and UUID through Tailscale SSH before enabling autostart.
 No underlay SSH listener, bootstrap public key or router flow for port 22 is
 used. A compromised workload must not select another role or obtain controller
 credentials; Xen, the fixed role checks in the guest and on dom0, and the
-existing broker enforce this boundary. The first router installation keeps its
-[own workflow](platform-updates.md#provisioning-and-boot-recovery).
+existing broker enforce this boundary. The repository has no first router
+installer; see [provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).

@@ -1,5 +1,5 @@
 ---
-# provision-box runs provision-router phase --phase accept before these checks.
+# Verify the accepted router of the box. This playbook never installs a router.
 - name: Require the protected accepted router before provisioning dependent guests
   hosts: vm_dom0
   gather_facts: false
@@ -17,8 +17,8 @@
           - router_boot_assignment_present | bool
           - not router_boot_pending_present | bool
         fail_msg: >-
-          The router has no verified accepted assignment. Resume its recorded
-          first installation before provisioning dependent guests.
+          The router has no verified accepted assignment. Dependent guests
+          require an accepted router; this playbook cannot install one.
 
 - name: Verify accepted router services and release without package changes
   hosts: router

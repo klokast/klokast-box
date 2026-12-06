@@ -1,3 +1,0 @@
----
-- name: Build isolated router template evidence
-  ansible.builtin.include_tasks: template.yml

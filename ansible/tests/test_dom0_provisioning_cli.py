@@ -186,7 +186,7 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         full = self.run_cli("provision-box", ["--dry-run-plan"])
         self.assert_ok(full)
         self.assertEqual(self.phases(full), [
-            *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 28, 30, 31,
+            *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 28,
             40, 41, 42, 43, 68, 69,
         ])
 
