@@ -303,6 +303,7 @@ def prepare_configuration(box, config, topology, profile, *, offline=False):
     values.update(vpn_egress_binary=str(binary), vpn_egress_config=vpn.render_config(
         private['subscription_url'], topology['vpn_egress']['ipv4_address'],
         [values['vpn_egress_router_address']], private['controller']['secret'], profile=profile))
+    values['vpn_egress_record'] = vpn.record_bytes(private['subscription_url'], private['controller']['secret']).decode()
     seed = subscription_seed(private, binary, offline=offline)
     values.update(vpn_egress_subscription_seed=str(seed),
                   vpn_egress_subscription_mtime=datetime.fromtimestamp(seed.stat().st_mtime, timezone.utc).strftime('%Y%m%d%H%M.%S'))
@@ -311,6 +312,29 @@ def prepare_configuration(box, config, topology, profile, *, offline=False):
         values['vpn_egress_domain_list'] = str(selected)
         values['vpn_egress_domain_path'] = next(iter(routing_profile.providers(profile).values()))['path'].removeprefix('./')
     return values
+
+
+def replacement_service(values, *, repo):
+    """The public inputs that make a new gateway root complete before its first boot.
+
+    The record values stay out: the finalizer reads them on the data LV of the
+    gateway and proves the result with the checksum of the full configuration.
+    See doc/vpn-egress.md#gateway-replacement.
+    """
+    import jinja2
+    role = Path(repo) / 'ansible/roles/vpn-egress-runtime'
+    # The settings of the Ansible template module.
+    environment = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
+    context = dict(values, platform_vpn_egress={'ipv4_address': values['vpn_egress_dns_address']},
+                   vpn_egress_user={'uid': values['vpn_egress_uid']})
+    render = lambda name: environment.from_string((role / 'templates' / name).read_text()).render(**context)
+    config = values['vpn_egress_config']
+    return {'config': json.dumps(vpn.public_config(config), ensure_ascii=False),
+            'config_sha256': vpn.config_digest(config),
+            'mihomo_sha256': hashlib.sha256(Path(values['vpn_egress_binary']).read_bytes()).hexdigest(),
+            'files': {'etc/init.d/vpn-egress': render('mihomo.openrc.j2'),
+                      'etc/nftables.nft': render('nftables.nft.j2'),
+                      'usr/local/bin/vpn-egress-relays': (role / 'files/vpn-egress-relays').read_text()}}
 
 
 def configure(box, values, *, repo, inventory=None):

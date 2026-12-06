@@ -1,5 +1,7 @@
 """Platform-owned shared VM web egress. No credentials or execution authority."""
+import copy
 import hashlib
+import json
 from urllib.parse import urlsplit
 import ipaddress
 import re
@@ -17,6 +19,9 @@ PRIVATE4 = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
             '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16',
             '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4']
 PRIVATE6 = ['::/128', '::1/128', '::ffff:0:0/96', 'fc00::/7', 'fe80::/10', 'ff00::/8']
+# The retained data LV of the gateway holds this record; see
+# doc/vpn-egress.md#clean-reconstruction-and-retention.
+RECORD_KIND = 'klokast.vpn-egress-record.v1'
 
 
 def valid_subscription_ref(value):
@@ -276,3 +281,42 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
             'proxy-providers': {'relays': provider},
             'proxy-groups': [relay_group()],
             'rule-providers': rule_providers(profile), 'rules': routing_rules(profile)}
+
+
+def record_bytes(subscription_url, secret):
+    """The private record of a gateway: the only private values of its configuration.
+
+    The gateway keeps it on its retained data LV. A replacement reads it there,
+    so the record does not pass through dom0 or the frozen operation inputs.
+    """
+    relay_provider(subscription_url)
+    if not isinstance(secret, str) or len(secret) < 24:
+        raise ValueError('controller secret is too short')
+    value = {'kind': RECORD_KIND, 'secret': secret, 'subscription_url': subscription_url}
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def config_digest(config):
+    """The checksum that the networkless finalizer compares (vm_vpn_reconstruct.config_digest)."""
+    return hashlib.sha256(json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def public_config(config):
+    """Replace the record values of a rendered configuration with fixed placeholders.
+
+    The placeholders keep the key order: Mihomo reads nameserver-policy in
+    order, and the subscription host must match first. The networkless
+    finalizer puts the record values back with the same rules as
+    vm_vpn_reconstruct.assemble_config.
+    """
+    value = copy.deepcopy(config)
+    provider = value['proxy-providers']['relays']
+    host = urlsplit(provider['url']).hostname
+    policy = value['dns']['nameserver-policy']
+    if next(iter(policy), None) != host or policy[host] != value['dns']['default-nameserver']:
+        raise ValueError('the subscription host must be the first DNS policy entry, with the bootstrap resolvers')
+    value['secret'] = None
+    provider['url'] = None
+    provider['path'] = None
+    value['dns']['nameserver-policy'] = {('' if key == host else key): servers for key, servers in policy.items()}
+    return value

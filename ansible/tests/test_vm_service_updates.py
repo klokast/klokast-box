@@ -280,6 +280,42 @@ class ServiceDecisions(unittest.TestCase):
             self.assertEqual(updates.failed_images('boxa','ops','a'*24),'')
         images.assert_not_called()
 
+    def test_a_gateway_update_sends_no_step_while_the_old_gateway_is_stopped(self):
+        config={'vpn_service':{},'before':{}}
+        variables={'service_configuration':config,'service_receipt':{},'vpn_network':{'view':True}}
+        journal={'stage':'armed','deadline':0,'recovery_seconds':0}
+        for window_end,closing in (('recovered','abandon'),('booted','return')):
+            actions=[];statuses=iter([RuntimeError('UNREACHABLE: no Tailnet path'),
+                                      {'assignment':{'operation_id':'a'*24,'stage':'stopped'}},
+                                      {'assignment':{'operation_id':'a'*24,'stage':window_end},
+                                       'operation':{'window_error':'the offline window failed at stage stopped: native text'}},
+                                      {'assignment':{'operation_id':'a'*24,'stage':window_end}}])
+            def step(box,role,action,**kwargs):
+                actions.append(action)
+                if action=='status':
+                    value=next(statuses)
+                    if isinstance(value,Exception):raise value
+                    return value
+                if action=='prepare':return {}
+                if action=='advance' and actions.count('advance')==1:return {'journal':journal}
+                if action=='advance':return {'journal':{'stage':'booted'},'reboot_verification':{'status':'complete'}}
+                return {'journal':journal}
+            self.step.side_effect=step
+            with self.subTest(window_end=window_end), \
+                 patch.object(execution,'reconcile_vpn_network') as network, \
+                 patch.object(execution.vpn_egress_provisioning,'require_network_authority'), \
+                 patch.object(execution.service,'wait_probe',side_effect=RuntimeError('probe failed')), \
+                 patch.object(execution.time,'sleep'), patch.object(execution,'progress'):
+                with self.assertRaisesRegex(RuntimeError,'runs its previous root again, and the operation is closed') as caught:
+                    execution.finish('boxa','vpn-egress',Path('/frozen'),variables,{},'a'*24,'b'*24,'c'*64)
+            network.assert_called_once()
+            # The network converges before the stop; nothing configures the guest after boot.
+            expected=['prepare','advance','window','status','status','status']
+            if window_end=='booted':expected+=['advance','status']
+            else:expected+=['status']
+            self.assertEqual(actions,expected+[closing])
+            self.assertIn('native text' if window_end=='recovered' else 'probe failed',str(caught.exception))
+
     def test_return_selects_only_a_booted_current_candidate_of_a_network_role(self):
         operation={'operation_id':'a'*24,'box':'boxa','role':'vpn-egress'}
         def observed(stage,current='a'*24,pending=True):
@@ -526,6 +562,9 @@ class FinalizerInputs(unittest.TestCase):
         self.value['role']='vpn-egress'
         with self.assertRaises(RuntimeError):self.m.validate(self.value)
         self.value['accounts']['vpn-egress']=[101,101]
+        # A gateway root is always reconstructed clean; no finalizer copies the old gateway files.
+        with self.assertRaisesRegex(RuntimeError,'requires clean reconstruction'):self.m.validate(self.value)
+        self.value.update(vpn_creation={},vpn_machine_id_sha256=None,source_files={'etc/passwd':'a'*64,'etc/group':'a'*64})
         self.m.validate(self.value)
 
     def test_vpn_retains_its_named_primary_group_and_rejects_conflicts(self):
@@ -631,6 +670,50 @@ class NativePreparation(unittest.TestCase):
              patch.object(d.engine,'read',side_effect=lambda p:json.loads(p.read_text())), \
              patch.object(d.t,'invoke') as invoke,patch.object(sys,'argv',argv):
             with self.assertRaisesRegex(RuntimeError,'recovered before boot; close it with --abandon-unbooted'):d.main()
+            invoke.assert_not_called()
+
+    def test_the_gateway_window_stops_finalizes_and_starts_in_one_call(self):
+        import io, shutil
+        shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files/vm-service-update',self.root/'vm_service_dispatch.py')
+        d=load('native_service_window',self.root/'vm_service_dispatch.py')
+        work=self.root/'base/operations'/('b'*24);work.mkdir(parents=True)
+        argv=['vm-service-update','--box','boxa','--role','vpn-egress','--action','window','--operation','b'*24]
+        for failure in (None, RuntimeError('finalizer failed: native text')):
+            (work/'service.json').write_text(json.dumps({'box':'boxa','role':'vpn-egress','operation_id':'b'*24,'stage':'prepared'}))
+            (work/'journal.json').write_text(json.dumps({'stage':'armed','deadline':9e9}))
+            calls=[]
+            def invoke(operation,action):
+                calls.append(action)
+                (work/'journal.json').write_text(json.dumps({'stage':{'stop':'stopped','start':'booted','recover':'recovered'}[action],'deadline':9e9}))
+            def finalize(work_,state):
+                calls.append('finalize')
+                if failure: raise failure
+            with self.subTest(failure=failure), patch.object(d.t,'BASE',self.root/'base'), \
+                 patch.object(d.engine,'IMAGES',self.root/'images/candidates'), \
+                 patch.object(d.t,'require_dom0'),patch.object(d.socket,'gethostname',return_value='boxa-dom0'), \
+                 patch.object(d.t,'budget',side_effect=lambda s:contextlib.nullcontext()), \
+                 patch.object(d.t,'operation_lock',side_effect=lambda w:contextlib.nullcontext()), \
+                 patch.object(d.t,'invoke',side_effect=invoke),patch.object(d.engine,'finalize',side_effect=finalize), \
+                 patch.object(d.t,'read',side_effect=lambda p:json.loads(p.read_text())), \
+                 patch.object(d.engine,'release_slots',side_effect=lambda w:calls.append('release')), \
+                 patch.object(d.engine,'read',side_effect=lambda p:json.loads(p.read_text())), \
+                 patch.object(d.engine,'write',side_effect=lambda p,v:p.write_text(json.dumps(v))), \
+                 patch.object(sys,'argv',argv),patch('sys.stdout',new_callable=io.StringIO):
+                (self.root/'images').mkdir(exist_ok=True)
+                if failure is None:
+                    d.main()
+                    self.assertEqual(calls,['stop','finalize','release','start'])
+                else:
+                    with self.assertRaisesRegex(RuntimeError,'failed at stage stopped: finalizer failed: native text'):d.main()
+                    # The old gateway starts again at once; the controller reads the error later.
+                    self.assertEqual(calls,['stop','finalize','recover'])
+                    self.assertIn('native text',json.loads((work/'service.json').read_text())['window_error'])
+        (work/'journal.json').write_text(json.dumps({'stage':'stopped','deadline':9e9}))
+        with patch.object(d.t,'BASE',self.root/'base'),patch.object(d.engine,'IMAGES',self.root/'images/candidates'), \
+             patch.object(d.t,'require_dom0'),patch.object(d.socket,'gethostname',return_value='boxa-dom0'), \
+             patch.object(d.engine,'read',side_effect=lambda p:json.loads(p.read_text())), \
+             patch.object(d.t,'invoke') as invoke,patch.object(sys,'argv',argv):
+            with self.assertRaisesRegex(RuntimeError,'requires an armed VPN gateway operation'):d.main()
             invoke.assert_not_called()
 
     def test_xen_capacity_uses_padded_native_field_names(self):

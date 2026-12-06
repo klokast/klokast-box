@@ -5,6 +5,7 @@
       - inventory_hostname == infrastructure_box ~ '-vpn-egress'
       - vpn_egress_config is mapping
       - vpn_egress_binary is defined
+      - vpn_egress_record is string
 
 - name: Configure independent gateway bootstrap DNS
   ansible.builtin.include_role:
@@ -152,6 +153,25 @@
     validate: /usr/local/bin/mihomo -t -f %s -d /var/lib/vpn-egress
   no_log: true
   notify: Restart VPN egress
+
+# A replacement reads the record on the data LV, not on dom0; see
+# doc/vpn-egress.md#clean-reconstruction-and-retention. A gateway before its
+# first replacement with a data LV has no such mount.
+- name: Find the retained data LV of the gateway
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "import os; print(os.path.ismount('/srv/retained'))"]
+  register: vpn_egress_data
+  changed_when: false
+
+- name: Write the gateway record on its data LV
+  ansible.builtin.copy:
+    content: '{{ vpn_egress_record }}'
+    dest: /srv/retained/vpn-egress-record.json
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+  when: vpn_egress_data.stdout == 'True'
 
 # The service start, the controller retry and the nightly run use it; see doc/vpn-egress.md#relay-check.
 - name: Install the relay check

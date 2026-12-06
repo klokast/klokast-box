@@ -15,10 +15,44 @@ import vm_service_retirement
 import vm_dmz_creation
 
 
+def boot(work, state, journal):
+    """Finalize the candidate root of a stopped operation and start it."""
+    if state['stage'] != 'finalized':
+        with t.budget(max(0, journal['deadline'] - time.time() - 60)), t.operation_lock(t.BASE):
+            engine.finalize(work, state)
+    engine.release_slots(work)
+    t.invoke(state['operation_id'], 'start')
+
+
+def window(work, state, journal):
+    """Stop the old gateway, finalize and start its candidate in one call.
+
+    The owner controller of the box reaches this dom0 through the gateway: it
+    cannot send a step while no gateway runs. A failure before boot returns to
+    the old gateway at once; dom0 returns a booted candidate that is not
+    accepted at the deadline. See doc/vpn-egress.md#gateway-replacement.
+    """
+    if state['role'] not in t.AUTOMATIC_RETURN or (journal or {}).get('stage') != 'armed':
+        raise RuntimeError('the offline window requires an armed VPN gateway operation')
+    try:
+        t.invoke(state['operation_id'], 'stop')
+        boot(work, engine.read(work / 'service.json'), t.read(work / 'journal.json'))
+    except Exception as error:
+        failure = 'the offline window failed at stage ' + t.read(work / 'journal.json')['stage'] + ': ' + str(error)
+        try:
+            t.invoke(state['operation_id'], 'recover')
+        except Exception as recovery:
+            failure += '; the immediate return to the old gateway also failed: ' + str(recovery) + \
+                       '; the dom0 watcher returns it at the deadline'
+        record = engine.read(work / 'service.json'); record['window_error'] = failure[-2000:]
+        engine.write(work / 'service.json', record)
+        raise RuntimeError(failure) from error
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True); parser.add_argument('--role', choices=sorted(t.ROLES), required=True)
-    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence', 'baseline'), required=True)
+    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence', 'baseline'), required=True)
     parser.add_argument('--inputs-sha256'); parser.add_argument('--operation'); parser.add_argument('--config'); parser.add_argument('--receipt')
     args = parser.parse_args(); os.umask(0o077); t.require_dom0()
     if socket.gethostname().split('.')[0] != args.box + '-dom0': raise RuntimeError('service update belongs to another box')
@@ -106,18 +140,15 @@ def main():
             elif args.action == 'advance':
                 if journal is None: t.invoke(args.operation, 'arm')
                 elif journal['stage'] == 'armed': t.invoke(args.operation, 'stop')
-                elif journal['stage'] == 'stopped':
-                    if state['stage'] != 'finalized':
-                        with t.budget(max(0, journal['deadline'] - time.time() - 60)), t.operation_lock(t.BASE):
-                            engine.finalize(work, state)
-                    engine.release_slots(work)
-                    t.invoke(args.operation, 'start')
+                elif journal['stage'] == 'stopped': boot(work, state, journal)
                 elif journal['stage'] in ('starting', 'booted'): t.invoke(args.operation, 'start')
                 elif journal['stage'] == 'tested': t.invoke(args.operation, 'accept')
                 elif journal['stage'] == 'accepted':
                     warning = engine.record_history(work, state)
                     t.invoke(args.operation, 'complete')
                 elif journal['stage'] not in ('booted', 'complete'): raise RuntimeError('service requires recovery inspection')
+            elif args.action == 'window':
+                window(work, state, journal)
             elif args.action == 'checks':
                 if state['reboot_verification']['status'] != 'complete': raise RuntimeError('service reboot verification is incomplete')
                 checks = engine.read(Path(args.config))

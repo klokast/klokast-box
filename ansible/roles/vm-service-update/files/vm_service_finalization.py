@@ -25,7 +25,7 @@ def volume(state, name):
 
 def disk_order(state):
     old, paths = t.configuration((t.BASE / 'operations' / state['operation_id'] / 'old.cfg').read_text(), state['role'], state['old_uuid'])
-    if state['role'] in ('router', 'ops', 'air') or state['role'] in ('bak','dmz','iot') and state['role']+'_creation' in state.get('requested_configuration',{}):
+    if state['role'] in ('router', 'ops', 'air', 'vpn-egress') or state['role'] in ('bak','dmz','iot') and state['role']+'_creation' in state.get('requested_configuration',{}):
         new = [state['root_lv'], state['data_lv']]
     else:
         new = [volume(state, name) for name in ('root', 'data')[:len(paths)]]
@@ -95,17 +95,21 @@ def finalize(work, state):
         raise RuntimeError('service state copy requires the exact stopped old generation')
     router = config['role'] == 'router'
     infrastructure = config['role'] in ('ops', 'air')
+    vpn = config['role'] == 'vpn-egress'
     clean = router or infrastructure or config['role'] in ('bak','dmz','iot') and config['role']+'_creation' in config
-    for source, target in ([] if clean else zip(old[1:], new[1:])):
+    for source, target in ([] if clean or vpn else zip(old[1:], new[1:])):
         run(['dd', 'if=' + source, 'of=' + target, 'bs=4M', 'conv=fsync'], timeout=1800)
         if checksum(Path(source), state['old_disks'][source]['bytes']) != checksum(Path(target), state['new_disks'][target]['bytes']):
             raise RuntimeError('retained service disk copy did not verify')
     value = {k: config[k] for k in ('box', 'role', 'root_partition', 'source_files', 'accounts')}
     value['kind'] = 'klokast.vm-service-finalize.v1'
-    for key in ('bootstrap_dns', 'routing_profile', 'vpn_routing', 'vpn_creation'):
+    for key in ('bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_service'):
         if not router and not infrastructure and key in config: value[key] = config[key]
     if 'vpn_creation' in config:
         value['vpn_machine_id_sha256']=config['before']['identity']['machine_id']
+    if vpn:
+        # The finalizer reads the gateway record on this data LV; dom0 never reads it.
+        value['vpn_storage'] = {'uuid': state['data_uuid'], 'initialize': state['initialize_data']}
     if router:
         value.update(router_state=config['router_state'], router_configuration=config['router_configuration'],
                      router_storage={'mode': 'migrate' if state['initialize_data'] else 'attach',
@@ -142,7 +146,7 @@ def finalize(work, state):
                'disk': ['phy:' + new[0] + ',xvda,w', 'phy:' + loops['config'] + ',xvdb,r',
                         'phy:' + loops['result'] + ',xvdc,w', 'phy:' + old[0] + ',xvdd,r'],
                'on_reboot': 'destroy', 'on_crash': 'destroy'}
-        if clean: cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
+        if clean or vpn: cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
         t.atomic(work / 'finalize.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in cfg.items()) + '\n').encode())
         state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha256':digest,'config_sha256':checksum(work/'finalize.cfg')}
         write(work / 'service.json',state)

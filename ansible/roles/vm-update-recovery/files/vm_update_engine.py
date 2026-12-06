@@ -106,6 +106,19 @@ def network_interfaces(role, box, old):
 # they carry the network that the next update needs. See doc/architecture.md,
 # "Complete before boot, accepted or fenced".
 RETURN_ROLES = {'router', 'vpn-egress', 'ops'}
+# The owner controller of a box reaches dom0 and the Tailnet through the VPN
+# gateway of the box. While a gateway candidate is not accepted, it cannot send
+# a return, so dom0 returns the candidate at its deadline, and at a dom0 boot.
+# See doc/vpn-egress.md#gateway-replacement.
+AUTOMATIC_RETURN = {'vpn-egress'}
+RETURNABLE = {'starting', 'booted', 'tested'}
+VPN_DATA_BYTES = 64 * 1024**2
+
+
+def preserves_generation(request, stage):
+    """Return True when recovery keeps the booted service generation of this stage."""
+    return (request['kind'] in SERVICE_KINDS and stage in POST_BOOT and
+            not (request['role'] in AUTOMATIC_RETURN and stage in RETURNABLE))
 
 
 def required_checks(request):
@@ -172,8 +185,8 @@ class Transaction:
                 raise Refused('router migration lacks its exact legacy source')
         if isinstance(r, dict) and r.get('kind') == RETAINED_KIND:
             fields.add('retained_disks')
-            if r.get('role') not in {'bak', 'dmz', 'iot', 'router', 'ops', 'air'}:
-                raise Refused('persistent service disks require a shared guest or router role')
+            if r.get('role') not in {'bak', 'dmz', 'iot', 'router', 'ops', 'air', 'vpn-egress'}:
+                raise Refused('persistent service disks require a role with retained data')
         self.replacement_seconds = r.get('replacement_seconds', 1800) if isinstance(r, dict) else 1800
         self.recovery_seconds = r.get('recovery_seconds', 1800) if isinstance(r, dict) else 1800
         if (not isinstance(r, dict) or set(r) != fields or r['kind'] not in
@@ -181,7 +194,7 @@ class Transaction:
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
                 r['role'] not in ROLES or type(r['autostart']) is not bool or
-                (r['role'] == 'vpn-egress' and r['kind'] != SERVICE_KIND) or
+                (r['role'] == 'vpn-egress' and r['kind'] not in (SERVICE_KIND, RETAINED_KIND)) or
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
@@ -246,6 +259,8 @@ class Transaction:
         if r['role'] == 'router' and ((len(old_paths) == 1) != (r['router_source'] is not None) or
                 next(iter(retained.values()))['bytes'] != 1024**3):
             raise Refused('router requires one 1 GiB data LV and an explicit first-migration source')
+        if r['role'] == 'vpn-egress' and next(iter(retained.values()))['bytes'] != VPN_DATA_BYTES:
+            raise Refused('VPN gateway requires one 64 MiB data LV')
 
     def _load_journal(self):
         """Load the journal and check that it belongs to this immutable request."""
@@ -579,8 +594,8 @@ class Transaction:
             raise Refused('transaction is not armed')
         if action in {'recover', 'boot-recover'}:
             return self.recover()
-        if (self.journal['stage'] in PRE_ACCEPT and self.clock() >= self.journal['deadline'] and
-                not (self.request['kind'] in SERVICE_KINDS and self.journal['stage'] in POST_BOOT)):
+        if (action != 'return' and self.journal['stage'] in PRE_ACCEPT and self.clock() >= self.journal['deadline'] and
+                not preserves_generation(self.request, self.journal['stage'])):
             raise Refused('replacement exceeded its recorded budget; local recovery is required')
         if controller_lost(self.journal, self.clock()):
             raise Refused('controller liveness expired; local recovery is required')
@@ -724,10 +739,15 @@ class Transaction:
         if stage == 'failed':
             self._fence()
             return 'failed'
-        if self.request['kind'] in SERVICE_KINDS and stage in POST_BOOT:
+        if preserves_generation(self.request, stage):
             self.guest(('new',))
             self.assignment('new')
             return 'preserve-service-generation'
+        if self.request['kind'] in SERVICE_KINDS and stage in RETURNABLE:
+            # Durable before the guest changes: boot recovery then finishes the return.
+            self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
+                        returned_from=stage)
+            stage = 'recovering'
         if stage in {'accepted', 'complete'}:
             # A crash can interrupt config publication after acceptance.
             # Old LVs can later be retired. The selected LVs must still have
@@ -1239,8 +1259,8 @@ def invoke(operation, action):
             seconds = 180
             if action in {'recover', 'boot-recover'} and tx.journal['stage'] in PRE_ACCEPT:
                 seconds = max(0, tx.journal.get('recovery_started_at', time.time()) + tx.recovery_seconds - time.time())
-            elif (tx.journal['stage'] in PRE_ACCEPT and
-                  not (tx.request['kind'] in SERVICE_KINDS and tx.journal['stage'] in POST_BOOT)):
+            elif (action != 'return' and tx.journal['stage'] in PRE_ACCEPT and
+                  not preserves_generation(tx.request, tx.journal['stage'])):
                 seconds = min(seconds, max(0, tx.journal['deadline'] - time.time()))
             with budget(seconds):
                 tx.step(action)

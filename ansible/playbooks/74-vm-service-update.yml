@@ -29,9 +29,10 @@
           - ansible_play_hosts_all | length == 1
           - inventory_hostname == service_box ~ '-dom0'
           - service_role in ['bak', 'dmz', 'iot', 'vpn-egress', 'router', 'ops', 'air']
-          - service_action in ['status', 'prepare', 'advance', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence', 'baseline']
+          - service_action in ['status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence', 'baseline']
           - service_action != 'fence' or service_role == 'air'
           - service_action != 'return' or service_role in ['router', 'vpn-egress', 'ops']
+          - service_action != 'window' or service_role == 'vpn-egress'
           - service_action != 'baseline' or service_role == 'router'
     - name: Recheck current execution authority independently of frozen inventory
       ansible.builtin.command:
@@ -165,12 +166,14 @@
               - --inputs-sha256
               - '{{ service_inputs_sha256 | default("") }}'
           async: 3900
-          poll: 5
+          # The window stops the VPN gateway, which carries the path of this
+          # controller to dom0: start it and do not wait. See doc/vpn-egress.md#gateway-replacement.
+          poll: "{{ 0 if service_action == 'window' else 5 }}"
           register: service_job
           changed_when: service_action != 'status'
         - name: Publish the collected result on the controller
           ansible.builtin.copy:
-            content: '{{ service_job.stdout }}'
+            content: "{{ {'job': service_job.ansible_job_id} | to_json if service_action == 'window' else service_job.stdout }}"
             dest: '{{ service_result_path }}'
             mode: '0600'
           delegate_to: localhost

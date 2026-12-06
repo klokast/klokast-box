@@ -82,7 +82,7 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False):
                         journal['stage'] == 'complete' and record['reboot_verification']['status'] == 'complete')
         if (not finished or
                 request['new_disks'] != record['new_disks'] or request['new_uuid'] != record['new_uuid'] or
-                len(record['new_disks']) not in ((1,2) if record.get('role') in ('bak','iot') else (2,) if record.get('role') in ('dmz','router','ops','air') else (1,))):
+                len(record['new_disks']) not in ((1,2) if record.get('role') in ('bak','iot','vpn-egress') else (2,) if record.get('role') in ('dmz','router','ops','air') else (1,))):
             raise RuntimeError('service generation has incomplete or conflicting ownership evidence')
         root = generation_root(record)
         if root in request.get('retained_disks', {}):

@@ -79,6 +79,8 @@ if role == 'vpn-egress':
             user.pw_dir != '/var/lib/vpn-egress' or user.pw_shell != '/sbin/nologin'):
         raise RuntimeError('VPN account group, home or shell differs; configure the gateway before replacement')
     value['service_group'] = service_group
+    binary = P('/usr/local/bin/mihomo')
+    value['mihomo_sha256'] = sha(str(binary)) if binary.is_file() and not binary.is_symlink() else None
     if not repair:
         import yaml
         cfg=yaml.safe_load(P('/etc/vpn-egress/config.yml').read_text())
@@ -108,7 +110,7 @@ if role in ('bak','dmz','iot'):
 # Unknown persistent mounts must never be silently omitted from a disk copy.
 for line in P('/proc/mounts').read_text().splitlines():
     parts=line.split()
-    allowed=('/', '/boot', '/srv/retained') + (('/home/neo/.local/share/containers',) if value.get('persistent_storage') else ())
+    allowed=('/', '/boot', '/srv/retained') + (('/home/neo/.local/share/containers',) if value.get('persistent_storage') else ()) + (('/var/lib/vpn-egress',) if role == 'vpn-egress' and retained else ())
     if parts[0].startswith('/dev/') and parts[1] not in allowed:
         raise RuntimeError('unsupported persistent service mount: ' + parts[1])
 print(json.dumps(value,sort_keys=True))
@@ -196,7 +198,8 @@ def verify(before, after, state, *, unfinished=True):
             expected_accounts['vpn-egress'] = [before['accounts']['vpn-egress'][0], group]
     expected_workloads = ({k:[] for k in ('running','containers','images','volumes')}
                           if shared and config.get('discard_root_data') else before['workloads'])
-    retained = state.get('data_uuid') if shared else before['retained_uuid']
+    # The dom0 record names the data LV of a shared guest and of a gateway with a data LV.
+    retained = state.get('data_uuid') if shared or 'data_uuid' in state else before['retained_uuid']
     if (identity(after) != identity(before) or after['accounts'] != expected_accounts or
             (unfinished and after['workloads'] != expected_workloads) or filesystem_uuid(after['retained_uuid']) != filesystem_uuid(retained) or
             after['xen_uuid'] != state['new_uuid']):

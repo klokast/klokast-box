@@ -62,6 +62,63 @@ def fence_failed(box, role, operation, options):
             'ansible/bin/platform-update update --box '+box+' --role '+role)
 
 
+# Stages of a gateway window that dom0 has not ended yet.
+WINDOW = ('armed', 'stopping', 'stopped', 'starting', 'recovering')
+
+
+def observe(box, role, operation, journal, done):
+    """Wait for a dom0 status of the operation whose stage done() accepts; return the status.
+
+    While no gateway serves, this controller has no Tailnet path to dom0. Dom0
+    ends a gateway window by its deadline: the candidate serves, or dom0
+    returns to the old gateway. See doc/vpn-egress.md#gateway-replacement.
+    """
+    limit = time.monotonic() + max(0, journal['deadline'] - time.time()) + journal['recovery_seconds'] + 300
+    while True:
+        try:
+            observed = service.step(box, role, 'status', operation=operation)
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+            if time.monotonic() >= limit:
+                raise RuntimeError(box+'-dom0 stayed unreachable after the deadline of the gateway window: '+str(error)) from error
+            time.sleep(15)
+            continue
+        assignment = observed.get('assignment') or {}
+        if assignment.get('operation_id') != operation:
+            raise RuntimeError('the active '+role+' operation of '+box+'-dom0 changed during the gateway window')
+        if done(assignment.get('stage')):
+            return observed
+        if time.monotonic() >= limit:
+            raise RuntimeError('the gateway window did not end by its deadline; it is at the stage '+str(assignment.get('stage')))
+        time.sleep(15)
+
+
+def await_window(box, role, operation, journal):
+    """Wait until the dom0 job of the window boots the candidate."""
+    observed = observe(box, role, operation, journal, lambda stage: stage not in WINDOW)
+    if observed['assignment']['stage'] != 'booted':
+        raise RuntimeError((observed.get('operation') or {}).get('window_error') or
+                           'the gateway window ended at the stage '+observed['assignment']['stage'])
+
+
+def close_gateway(box, role, operation, options, journal):
+    """Close a failed gateway operation on the previous root; return the note for the error.
+
+    Dom0 returns a candidate that does not serve at the deadline; this
+    controller then reaches dom0 again.
+    """
+    observed = observe(box, role, operation, journal, lambda stage: stage not in WINDOW)
+    stage = observed['assignment']['stage']
+    if stage in ('booted', 'tested'):
+        progress('returning '+box+'-'+role+' to its previous root')
+        service.step(box, role, 'return', **options)
+    elif stage == 'recovered':
+        service.step(box, role, 'abandon', **options)
+    else:
+        raise RuntimeError('the operation is at the stage '+stage+'; inspect it')
+    return ('; '+box+'-'+role+' runs its previous root again, and the operation is closed. '
+            'A new update creates a new root from current inputs: ansible/bin/platform-update update --box '+box+' --role '+role)
+
+
 ADVANCING = {'armed': 'stopping {}', 'fenced': 'stopping {}', 'stopped': 'booting the replacement {}',
              'checkpointed': 'booting the replacement {}', 'starting': 'booting the replacement {}'}
 
@@ -69,7 +126,7 @@ ADVANCING = {'armed': 'stopping {}', 'fenced': 'stopping {}', 'stopped': 'bootin
 def finish(box, role, work, variables, observed, operation, image, checksum, *, resume=None, abandon=False):
     config=variables['service_configuration'];name=box+'-'+role
     options={'repo':work/'public','inventory':work/'inventory/hosts.json','operation':operation,'checksum':checksum}
-    state=None
+    state=None;window=None;converged=False
     try:
         if abandon:
             state=service.step(box,role,'abandon',**options)
@@ -81,7 +138,24 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             raise RuntimeError('the candidate '+name+' booted before this resume')
         for _ in range(8):
             progress(ADVANCING.get(state.get('journal', {}).get('stage'), 'arming the replacement {}').format(name))
-            if role in ('vpn-egress','air') and state.get('journal', {}).get('stage', (observed.get('assignment') or {}).get('stage')) in ('stopped', 'starting', 'booted') and ('routing_profile' in config or 'vpn_network' in variables):
+            # The gateway carries the network path of this controller: converge the
+            # network of the box while the old gateway works.
+            gateway = role == 'vpn-egress' and 'vpn_service' in config
+            if gateway and not converged and state.get('journal', {}).get('stage') in (None, 'armed'):
+                service.authority(box, role)
+                vpn_egress_provisioning.require_network_authority(variables['vpn_network'])
+                reconcile_vpn_network(box, work, variables['vpn_network'])
+                converged=True
+            if gateway and state.get('journal', {}).get('stage') == 'armed':
+                progress('stopping '+name+' and booting its replacement in one dom0 job; '
+                         'the Tailnet path of '+box+' returns when a gateway serves')
+                service.step(box,role,'window',**options)
+                window=state['journal']
+                await_window(box, role, operation, window)
+                state=service.step(box,role,'advance',**options)
+                stage=state['journal']['stage']
+                break
+            if role == 'air' and state.get('journal', {}).get('stage', (observed.get('assignment') or {}).get('stage')) in ('stopped', 'starting', 'booted') and ('routing_profile' in config or 'vpn_network' in variables):
                 if 'vpn_network' in variables:
                     service.authority(box, role)
                     view = variables['vpn_network']
@@ -112,8 +186,6 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         released=release_runner(box,closure) if stage=='complete' and role=='air' else {}
         if stage=='complete': return {'state':'complete','box':box,'role':role,'image':image,'replaced':False,**history(state),**released}
         if stage!='booted': raise RuntimeError('service did not reach the recorded boot stage')
-        if role == 'vpn-egress' and 'vpn_runtime' in variables:
-            configure_vpn(box, work, variables['vpn_runtime'])
         if role in dmz_provisioning.ROLES and role+'_runtime' in variables:
             dmz_provisioning.configure(box,work,variables[role+'_runtime'])
         progress('configuring the replacement '+name)
@@ -173,21 +245,16 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         released=release_runner(box,closure) if role=='air' else {}
         return {'state':'complete','box':box,'role':role,'image':image,'operation_id':operation,'replaced':True,**history(state),**released}
     except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as error:
+        if window is not None:
+            try:
+                note = close_gateway(box, role, operation, options, window)
+            except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as failure:
+                note = '; closing the gateway operation also failed: '+str(failure)
+                raise RuntimeError(str(error)+note+'; resume with: ansible/bin/platform-update update --box '+box+' --role '+role+' --resume '+operation) from error
+            raise RuntimeError(str(error)+note) from error
         note = fence_failed(box, role, operation, options) if role == 'air' and not abandon and state is not None else None
         if note: raise RuntimeError(str(error)+note) from error
         if state is None and not resume:
             raise RuntimeError(str(error)+service.prepare_failure_hint(box,role,operation,image)) from error
         raise RuntimeError(str(error)+'; resume with: ansible/bin/platform-update update --box '+box+' --role '+role+' --resume '+operation) from error
 
-
-def configure_vpn(box, work, values):
-    deadline = time.monotonic()+300
-    while True:
-        service.authority(box, 'vpn-egress')
-        try:
-            vpn_egress_provisioning.configure(box, values, repo=work/'public', inventory=work/'inventory/hosts.json')
-            return
-        except (RuntimeError, subprocess.SubprocessError):
-            if time.monotonic() >= deadline:
-                raise RuntimeError('VPN configuration did not complete within five minutes; preserve the new generation')
-            time.sleep(5)

@@ -312,11 +312,6 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['bootstrap_dns'] = selected['bootstrap-dns']
             if role == 'vpn-egress':
                 config['routing_profile'] = selected
-                # The image finalizer installs VPN DNS for all names; configure
-                # then renders the split DNS of platform_vpn_egress.dns_servers.
-                config['vpn_routing'] = {'rule-providers': routing_profile.providers(selected),
-                    'rules': platform_vpn_egress.routing_rules(selected),
-                    'nameserver': [v+'#VPN' for v in selected['vpn-dns']]}
             if role=='air':
                 import air_image_update
                 frozen=receipt['files']['inputs.json']
@@ -369,7 +364,11 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 values.update(vpn_egress_uid=before['accounts']['vpn-egress'][0],
                               vpn_egress_gid=before['accounts']['vpn-egress'][1])
                 config['vpn_creation'] = vpn_egress_provisioning.creation_config(box, topology, selected)
-                config['vpn_configuration_sha256'] = digest(values['vpn_egress_config'])
+                config['vpn_service'] = vpn_egress_provisioning.replacement_service(values, repo=REPO)
+                # The finalizer copies Mihomo from the old root: refuse before any disk changes.
+                if before.get('mihomo_sha256') != config['vpn_service']['mihomo_sha256']:
+                    raise RuntimeError(box+'-vpn-egress runs another Mihomo build than the pinned one; no disks were allocated; '
+                                       'converge it first with: ansible/bin/platform-vpn-egress configure --box '+box)
                 current = snapshot['rendered']['projection']
                 view = dict(registry=current['registry'], registry_sha256=current['registry_sha256'],
                     registry_path=str(platform_source.INSTANCE/'klokast-instance.json'),

@@ -146,7 +146,8 @@ class OfflineReplacementInputs(unittest.TestCase):
 
 class RebuildAndSelection(unittest.TestCase):
     def test_same_image_rebuild_prepares_current_inputs_and_starts_clean_reconstruction(self):
-        before={'root_partition':'','accounts':{'neo':[1000,1000],'vpn-egress':[102,103]},'source_files':{},'workloads':{}}
+        before={'root_partition':'','accounts':{'neo':[1000,1000],'vpn-egress':[102,103]},'source_files':{},'workloads':{},
+                'mihomo_sha256':'f'*64}
         receipt={'files':{'inputs.json':{'profile_sha256':'qualified'},'release-evidence.json':{'kernel_release':'6.test','packages':{}}}}
         snapshot={'instance':{'boxes':{'boxa':{'routing-profile':FR}}},
                   'rendered':{'projection':{'registry':{'boxes':{'boxa':{}}},'registry_sha256':'registry'}}}
@@ -175,7 +176,8 @@ class RebuildAndSelection(unittest.TestCase):
                 patch.object(updates.inputs,'freeze',return_value=(catalog,'e'*64)),patch.object(updates.inputs,'save'),
                 patch.object(updates,'finish_frozen',return_value={'state':'complete','replaced':True}),
                 patch.object(updates.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext),
-                patch.object(updates.configuration_identity,'describe',return_value=('d'*64,{'role vm-dns':'e'*64}))]
+                patch.object(updates.configuration_identity,'describe',return_value=('d'*64,{'role vm-dns':'e'*64})),
+                patch.object(updates.vpn_egress_provisioning,'replacement_service',return_value={'mihomo_sha256':'f'*64})]
             with contextlib.ExitStack() as stack:
                 mocks=[stack.enter_context(p) for p in patches]
                 # The fixed discovery catalog is the existing controller-local lock path.
@@ -193,6 +195,7 @@ class RebuildAndSelection(unittest.TestCase):
             mocks[8].assert_called_once_with('boxa','vpn-egress',repair=True)
             variables=mocks[15].call_args.args[1]
             self.assertIn('vpn_creation',variables['service_configuration'])
+            self.assertEqual(variables['service_configuration']['vpn_service'],{'mihomo_sha256':'f'*64})
             # The next update compares this recorded identity with the declared one.
             self.assertEqual(variables['service_configuration']['configuration_sha256'],'d'*64)
             self.assertIn('vpn_runtime',variables);self.assertIn('vpn_network',variables)
@@ -215,3 +218,105 @@ class RebuildAndSelection(unittest.TestCase):
             nightly.service_runs(view,['boxa','boxb'],True,roles=['vpn-egress','vpn-egress'])
         execute.assert_called_once_with('boxa','vpn-egress',dry_run=True,lock_held=True)
 
+
+
+URL = 'https://subscription.example.org/api/v1/client/subscribe?token=fixture-subscription-token'
+SECRET = 'fixture-controller-secret-0123456789'
+
+
+class GatewayService(unittest.TestCase):
+    """The finalizer makes a complete gateway root; the record stays on the gateway data LV."""
+
+    def setUp(self):
+        import platform_vpn_egress as public
+        self.public = public
+        self.directory = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(__import__('shutil').rmtree, self.directory)
+        self.config = public.render_config(URL, '192.168.200.41', ['192.168.200.1'], SECRET, profile=FR)
+        binary = self.directory / 'mihomo'; binary.write_bytes(b'\x7fELF pinned fixture')
+        self.values = {'vpn_egress_config': self.config, 'vpn_egress_binary': str(binary),
+                       'vpn_egress_dns_address': '192.168.200.41', 'vpn_egress_router_address': '192.168.200.1',
+                       'vpn_egress_private4': public.PRIVATE4, 'vpn_egress_redirect_port': public.REDIRECT_PORT,
+                       'vpn_egress_uid': 102}
+        self.service = vpn.replacement_service(self.values, repo=ROOT)
+        self.record = json.loads(public.record_bytes(URL, SECRET))
+        self.old = self.directory / 'old'; self.new = self.directory / 'new'; self.new.mkdir()
+        files = {'etc/vpn-egress/config.yml': __import__('yaml').safe_dump(self.config, sort_keys=False),
+                 'usr/local/bin/mihomo': binary.read_text(errors='replace'),
+                 'var/lib/vpn-egress/proxies/' + hashlib.sha256(URL.encode()).hexdigest() + '.yaml': 'proxies: []\n',
+                 'var/lib/vpn-egress/rules/selected.yaml': 'payload: [example.org]\n',
+                 'var/lib/vpn-egress/cache.db': 'unrelated state\n'}
+        for name, content in files.items():
+            path = self.old / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text(content)
+        (self.old / 'usr/local/bin/mihomo').write_bytes(binary.read_bytes())
+        self.value = {'box': 'boxa', 'role': 'vpn-egress', 'accounts': {'neo': [1000, 1000], 'vpn-egress': [102, 103]},
+                      'source_files': {'etc/vpn-egress/config.yml': 'a' * 64},
+                      'vpn_service': self.service, 'vpn_storage': {'uuid': '0f4a7bd0-3d3c-4c5e-9a43-111111111111', 'initialize': True}}
+
+    def install(self):
+        commands = []
+        with patch.object(guest, 'attach_data', side_effect=lambda storage, data, device: data.mkdir(parents=True, exist_ok=True)), \
+                patch.object(guest.personalize, 'run', side_effect=lambda argv, **kwargs: commands.append(argv)), \
+                patch.object(guest.os, 'chown'):
+            guest.install_service(self.old, self.value, root=self.new)
+        return commands
+
+    def test_public_inputs_hold_no_record_value_and_rebuild_the_exact_configuration(self):
+        text = json.dumps(self.service)
+        for private in (SECRET, 'fixture-subscription-token', 'subscription.example.org'):
+            self.assertNotIn(private, text)
+        public = json.loads(self.service['config'])
+        assembled = guest.assemble_config(public, self.record)
+        self.assertEqual(assembled, self.config)
+        # Mihomo reads nameserver-policy in order: the subscription host matches first.
+        self.assertEqual(list(assembled['dns']['nameserver-policy']), list(self.config['dns']['nameserver-policy']))
+        self.assertEqual(guest.config_digest(assembled), self.service['config_sha256'])
+        other = dict(self.record, secret='another-controller-secret-0123456789')
+        self.assertNotEqual(guest.config_digest(guest.assemble_config(public, other)), self.service['config_sha256'])
+        firewall = self.service['files']['etc/nftables.nft']
+        self.assertIn('meta skuid 102 ', firewall); self.assertIn('ip saddr 192.168.200.1 ip daddr 192.168.200.41', firewall)
+        self.assertEqual(self.service['mihomo_sha256'], hashlib.sha256(b'\x7fELF pinned fixture').hexdigest())
+        self.assertTrue(guest.validate_service(self.value))
+
+    def test_first_migration_seeds_the_data_lv_and_installs_a_complete_root(self):
+        commands = self.install()
+        self.assertEqual(json.loads((self.new / 'srv/retained/vpn-egress-record.json').read_text()), self.record)
+        import yaml
+        self.assertEqual(yaml.safe_load((self.new / 'etc/vpn-egress/config.yml').read_text()), self.config)
+        state = self.new / 'srv/retained/vpn-egress'
+        self.assertEqual(sorted(str(p.relative_to(state)) for p in state.rglob('*') if p.is_file()),
+                         ['proxies/' + hashlib.sha256(URL.encode()).hexdigest() + '.yaml', 'rules/selected.yaml'])
+        self.assertEqual((self.new / 'usr/local/bin/mihomo').read_bytes(), b'\x7fELF pinned fixture')
+        for name, mode in guest.SERVICE_FILES.items():
+            self.assertEqual(((self.new / name).read_text(), (self.new / name).stat().st_mode & 0o777),
+                             (self.service['files'][name], mode))
+        self.assertIn('/srv/retained/vpn-egress /var/lib/vpn-egress none bind 0 0\n', (self.new / 'etc/fstab').read_text())
+        self.assertEqual(commands, [['umount', str(self.new / 'srv/retained')]])
+
+    def test_a_later_replacement_reads_the_record_on_the_data_lv(self):
+        # The state directory on the data LV belongs to the service account; here, the test user.
+        self.value['accounts']['vpn-egress'] = [os.getuid(), os.getgid()]
+        self.value['vpn_storage']['initialize'] = False
+        data = self.new / 'srv/retained'; (data / 'vpn-egress').mkdir(parents=True)
+        (data / 'vpn-egress-record.json').write_text(json.dumps(dict(self.record, secret='another-controller-secret-0123456789')))
+        with self.assertRaisesRegex(RuntimeError, 'record differs from the controller record'): self.install()
+        self.assertFalse((self.new / 'etc/vpn-egress/config.yml').exists())
+        (data / 'vpn-egress-record.json').write_text(json.dumps(self.record))
+        self.install()
+        self.assertTrue((self.new / 'etc/vpn-egress/config.yml').exists())
+
+    def test_another_mihomo_build_or_a_linked_cache_is_refused(self):
+        (self.old / 'usr/local/bin/mihomo').write_bytes(b'\x7fELF other build')
+        with self.assertRaisesRegex(RuntimeError, 'another Mihomo build'): self.install()
+        rules = self.old / 'var/lib/vpn-egress/rules'
+        __import__('shutil').rmtree(rules); rules.symlink_to(self.directory)
+        __import__('shutil').rmtree(self.new); self.new.mkdir()
+        with self.assertRaisesRegex(RuntimeError, 'not a directory'): self.install()
+
+    def test_a_first_migration_requires_the_checksum_of_the_old_configuration(self):
+        self.value['source_files'] = {}
+        with self.assertRaisesRegex(RuntimeError, 'checksum of the old gateway configuration'):
+            guest.validate_service(self.value)
+        self.value['vpn_service'] = dict(self.service, config=json.dumps(self.config))
+        with self.assertRaisesRegex(RuntimeError, 'inputs are invalid'):
+            guest.validate_service(self.value)

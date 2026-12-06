@@ -989,8 +989,6 @@ class PersistentDataTransactions(unittest.TestCase):
         self.request['retained_disks']={'/dev/vg0/new-os':self.request['new_disks']['/dev/vg0/new-os']}
         self.save()
         with self.assertRaisesRegex(t.Refused,'persistent data'):self.tx()
-        self.request['role']='vpn-egress';self.request['image_profile']='vpn-egress-alpine-v1';self.save()
-        with self.assertRaisesRegex(t.Refused,'shared guest or router role'):self.tx()
 
     def test_controller_and_runner_use_retained_recovery_after_start(self):
         for role in ('ops','air'):
@@ -1104,6 +1102,56 @@ class RunnerReturnTransactions(ReturnTransactions):
 
     test_a_dom0_reboot_during_the_return_finishes_it = None
     test_an_accepted_candidate_or_another_role_cannot_return = None
+
+
+class GatewayReturnTransactions(ReturnTransactions):
+    """The controller reaches dom0 through the gateway: dom0 returns an unaccepted candidate by itself."""
+    role = 'vpn-egress'
+
+    def setUp(self):
+        PersistentDataTransactions.setUp(self)
+        data = dict(self.request['old_disks']['/dev/vg0/old-data'], bytes=t.VPN_DATA_BYTES)
+        for key in ('old_disks', 'new_disks', 'retained_disks'):
+            self.request[key]['/dev/vg0/old-data'] = data
+        self.request.update(image_profile='vpn-egress-alpine-v1', replacement_seconds=1200)
+        self.save()
+
+    def test_the_deadline_returns_a_booted_candidate(self):
+        self.booted()
+        self.now += 1200
+        with self.assertRaisesRegex(t.Refused, 'exceeded its recorded budget'): self.tx().step('tested')
+        self.assertEqual(self.tx().recover(), 'recovered')
+        journal = self.tx().journal
+        self.assertEqual((journal['stage'], journal['returned_from']), ('recovered', 'booted'))
+        self.assertEqual(self.backend.running, 'old')
+
+    def test_a_dom0_boot_returns_a_starting_candidate(self):
+        tx = self.tx(); tx.arm(); tx.step('stop'); self.backend.crash = 'start'
+        with self.assertRaises(InterruptedError): tx.step('start')
+        self.backend.crash = None
+        self.assertEqual(self.tx().step('boot-recover'), 'recovered')
+        self.assertEqual((self.tx().journal['returned_from'], self.backend.running), ('starting', 'old'))
+
+    def test_an_accepted_candidate_stays(self):
+        tx = self.booted()
+        t.store(tx.work / 'checks.json', {'request_sha256': t.digest(tx.request), 'checks': {
+            k: True for k in t.required_checks(tx.request)}})
+        tx.step('tested'); tx.step('accept')
+        self.now += 7200
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
+        self.assertEqual(self.backend.running, 'new')
+
+    def test_only_a_64_mib_data_lv_is_accepted(self):
+        data = dict(self.request['old_disks']['/dev/vg0/old-data'], bytes=t.VPN_DATA_BYTES * 2)
+        for key in ('old_disks', 'new_disks', 'retained_disks'):
+            self.request[key]['/dev/vg0/old-data'] = data
+        self.save()
+        with self.assertRaisesRegex(t.Refused, '64 MiB data LV'): self.tx()
+
+    def test_other_service_roles_keep_their_booted_generation(self):
+        for role in t.ROLES - t.AUTOMATIC_RETURN:
+            self.assertTrue(t.preserves_generation({'kind': t.RETAINED_KIND, 'role': role}, 'booted'))
+        self.assertFalse(t.preserves_generation({'kind': t.RETAINED_KIND, 'role': 'vpn-egress'}, 'booted'))
 
 
 class FencedRunnerTransactions(unittest.TestCase):

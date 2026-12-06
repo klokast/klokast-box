@@ -53,13 +53,15 @@ def validate(value):
                 storage['mode'] not in ('migrate', 'attach') or not re.fullmatch('[0-9a-f]{24}', storage['seed_id'])):
             raise RuntimeError('router finalization target or migration mode differs')
         return value
-    if (not isinstance(value, dict) or set(value) - {'bootstrap_dns', 'routing_profile', 'vpn_routing', 'vpn_creation', 'vpn_machine_id_sha256', 'bak_creation', 'bak_storage', 'bak_machine_id_sha256', 'dmz_creation', 'dmz_storage', 'dmz_machine_id_sha256', 'iot_creation', 'iot_storage', 'iot_machine_id_sha256'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts'} or
+    if (not isinstance(value, dict) or set(value) - {'bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_machine_id_sha256', 'vpn_service', 'vpn_storage', 'bak_creation', 'bak_storage', 'bak_machine_id_sha256', 'dmz_creation', 'dmz_storage', 'dmz_machine_id_sha256', 'iot_creation', 'iot_storage', 'iot_machine_id_sha256'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts'} or
             value['kind'] != 'klokast.vm-service-finalize.v1' or
             value['role'] not in ('bak', 'dmz', 'iot', 'vpn-egress') or
             not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', value['box']) or value['root_partition'] not in ('', '3')):
         raise RuntimeError('unsupported service finalization request')
-    if 'vpn_creation' in value and value['role'] != 'vpn-egress':
-        raise RuntimeError('clean reconstruction is only supported for VPN')
+    if ('vpn_creation' in value) != (value['role'] == 'vpn-egress'):
+        raise RuntimeError('a VPN gateway requires clean reconstruction, and only a VPN gateway uses it')
+    if ('vpn_service' in value or 'vpn_storage' in value) and 'vpn_creation' not in value:
+        raise RuntimeError('VPN service installation requires clean reconstruction')
     for role in ('bak','dmz','iot'):
         if role+'_creation' in value:
             import vm_dmz_personalize
@@ -83,7 +85,7 @@ def validate(value):
         minimum = {'etc/passwd', 'etc/group'}
         if not isinstance(files, dict) or not minimum <= set(files) <= required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft', 'etc/vpn-egress/config.yml'}:
             raise RuntimeError('service source ownership inputs are incomplete')
-    if (not isinstance(files, dict) or (not clean and set(files) not in (required, required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft'}, required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft', 'etc/vpn-egress/config.yml'})) or
+    if (not isinstance(files, dict) or (not clean and set(files) not in (required, required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft'})) or
             any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in files.values())):
         raise RuntimeError('service configuration snapshot is incomplete')
     accounts = value['accounts']
@@ -95,11 +97,6 @@ def validate(value):
         dns = value['bootstrap_dns']
         if not isinstance(dns, list) or len(dns) != 2 or dns[0] == dns[1] or not all(isinstance(v, str) and ipaddress.IPv4Address(v).is_global for v in dns):
             raise RuntimeError('invalid replacement bootstrap DNS')
-    if 'vpn_routing' in value:
-        if value['role'] != 'vpn-egress' or set(value['vpn_routing']) != {'rules', 'rule-providers', 'nameserver'} or value['routing_profile']['bootstrap-dns'] != value['bootstrap_dns']:
-            raise RuntimeError('invalid frozen VPN routing input')
-        if not clean and 'etc/vpn-egress/config.yml' not in files:
-            raise RuntimeError('VPN configuration checksum is required before replacement')
     return value
 
 
@@ -186,33 +183,6 @@ def accounts(value):
     Path('/etc/doas.d/doas.conf').chmod(0o600)
 
 
-def apply_vpn_routing(value, root=Path('/')):
-    """Install frozen routing data; preserve copied relay and API credentials."""
-    import yaml
-    path = root / 'etc/vpn-egress/config.yml'
-    config = yaml.safe_load(path.read_text())
-    selected = value['vpn_routing']
-    # A same-URL legacy cache can seed the URL-specific cache, never a new URL.
-    previous = config.get('rule-providers', {})
-    for provider in selected['rule-providers'].values():
-        for old in previous.values():
-            if old.get('url') == provider['url'] and re.fullmatch(r'\./rules/[a-zA-Z0-9_-]+\.yaml', old.get('path', '')):
-                source = root / 'var/lib/vpn-egress' / old['path']
-                target = root / 'var/lib/vpn-egress' / provider['path']
-                if source.is_file() and not source.is_symlink() and not target.exists():
-                    import shutil
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, target)
-                    os.chown(target, source.stat().st_uid, source.stat().st_gid)
-    config['rules'] = selected['rules']
-    config['rule-providers'] = selected['rule-providers']
-    config['dns']['nameserver'] = selected['nameserver']
-    config['dns']['default-nameserver'] = value['bootstrap_dns']
-    config['dns']['proxy-server-nameserver'] = value['bootstrap_dns']
-    config['dns'].pop('fallback', None)
-    path.write_text(yaml.safe_dump(config, sort_keys=False))
-
-
 def finalize(value):
     profile = value['role']+'-alpine-v1' if value['role'] in ('ops','air') else 'router-alpine-v3' if value['role'] == 'router' else ('vpn-egress-alpine-v1' if value['role'] == 'vpn-egress' else 'shared-alpine-v1')
     if json.loads(Path('/etc/klokast-template.json').read_text())['profile'] != profile:
@@ -288,14 +258,9 @@ def finalize(value):
                 path.unlink()
         for service in ('networking', 'nftables', 'tailscale', 'cgroups'):
             run(['rc-update', 'add', service, 'default'])
-        if value['role'] == 'vpn-egress':
-            for name in ('etc/vpn-egress', 'usr/local/bin/mihomo', 'etc/init.d/vpn-egress'): copy(name)
-            if 'vpn_routing' in value: apply_vpn_routing(value)
-            run(['rc-update', 'add', 'vpn-egress', 'default'])
-        else:
-            copy('etc/init.d/klokast-podman-runroot-cleanup')
-            if Path('/etc/init.d/klokast-podman-runroot-cleanup').exists():
-                run(['rc-update', 'add', 'klokast-podman-runroot-cleanup', 'default'])
+        copy('etc/init.d/klokast-podman-runroot-cleanup')
+        if Path('/etc/init.d/klokast-podman-runroot-cleanup').exists():
+            run(['rc-update', 'add', 'klokast-podman-runroot-cleanup', 'default'])
         # Do not restore a legacy OpenSSH service or revive stopped app services.
         if 'bootstrap_dns' in value:
             dns = ''.join('nameserver '+server+'\n' for server in value['bootstrap_dns'])

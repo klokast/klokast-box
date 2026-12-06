@@ -104,32 +104,21 @@ class GatewayRules(unittest.TestCase):
         self.assertIn('DOMAIN-SUFFIX,tailscale.com,REJECT', direct)
 
 
-class FrozenFinalizer(unittest.TestCase):
-    def test_new_profile_changes_routing_but_keeps_credentials_and_separates_cache(self):
-        import yaml
-        from test_infrastructure_guest import load, ROOT
-        finalizer=load('routing_finalizer_test', ROOT/'ansible/roles/vm-template-builder/files/vm-service-finalize')
+    def test_redirected_tailscale_control_and_relays_stay_direct(self):
+        # The owner controller reaches the Tailnet through the gateway of its box; see
+        # doc/vpn-egress.md#router-redirection. Its control and DERP connections must not use a relay.
         import platform_vpn_egress as vpn
-        with tempfile.TemporaryDirectory() as directory:
-            root=Path(directory)
-            path=root/'etc/vpn-egress/config.yml'; path.parent.mkdir(parents=True)
-            original={'secret':'fixture-secret','proxy-providers':{'relays':{'payload':[{'password':'fixture-password'}]}},
-                      'rules':vpn.routing_rules(CN),'rule-providers':{'gfw':dict(profile.providers(CN)['selected'],path='./rules/gfw.yaml')},
-                      'dns':{'nameserver':CN['bootstrap-dns'],'proxy-server-nameserver':CN['bootstrap-dns'],
-                             'nameserver-policy':vpn.dns_servers(CN)['nameserver-policy']}}
-            path.write_text(yaml.safe_dump(original)); path.chmod(0o640)
-            cache=root/'var/lib/vpn-egress/rules/gfw.yaml'; cache.parent.mkdir(parents=True); cache.write_text('payload: [example.org]')
-            changed=dict(FR,**{'domain-list-url':'https://lists.example.org/fr.yaml'})
-            frozen={'bootstrap_dns':changed['bootstrap-dns'],'vpn_routing':{'rules':vpn.routing_rules(changed),
-                    'rule-providers':profile.providers(changed),'nameserver':[v+'#VPN' for v in changed['vpn-dns']]}}
-            finalizer.apply_vpn_routing(frozen,root)
-            actual=yaml.safe_load(path.read_text())
-            self.assertEqual(profile.from_config(actual),changed)
-            self.assertEqual(actual['secret'],original['secret'])
-            self.assertEqual(actual['proxy-providers'],original['proxy-providers'])
-            self.assertEqual(path.stat().st_mode & 0o777,0o640)
-            self.assertFalse((root/'var/lib/vpn-egress'/profile.providers(changed)['selected']['path']).exists())
-            self.assertTrue(cache.exists())
+        for profile in (CN, dict(CN, **{'domain-list-url': None})):
+            rules = vpn.routing_rules(profile)
+            direct = rules.index('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT')
+            self.assertEqual(rules[direct + 1], 'DOMAIN-SUFFIX,tailscale.com,REJECT')
+            self.assertFalse(any(rule.endswith(',VPN') and 'tailscale.com' in rule and rule != 'DOMAIN,pkgs.tailscale.com,VPN'
+                                 for rule in rules))
+            later = [r for r in rules[direct:] if r.startswith(('RULE-SET,', 'MATCH,'))]
+            self.assertEqual(later, rules[len(rules) - len(later):])
+        # Redirected connections carry only an address: the names come from TLS and HTTP.
+        self.assertEqual(vpn.sniffer()['sniff'], {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}})
+
 
 class RoutingAssignmentSelection(unittest.TestCase):
     def test_pending_resume_uses_frozen_profile_only_after_old_guest_stops(self):

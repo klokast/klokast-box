@@ -747,16 +747,18 @@ current accepted root after reboot verification.
 
 ### VPN gateway reconstruction
 
-VPN creation and replacement use the same image personalization and Ansible
-configuration code. VPN reconstruction preserves only Tailscale identity,
-machine ID, SSH host keys and required numeric account identities. Account
+VPN creation and replacement use the same image personalization code. VPN
+reconstruction preserves only Tailscale identity, machine ID, SSH host keys
+and required numeric account identities from the old root. Account
 definitions, networking, DNS, firewall, OpenRC service and VPN configuration
-come from Platform code, Instance and protected controller inputs. Packages
-come from the qualified image. Mihomo comes from the approved, checksum-verified
-artifact. Caches are reconstructed. Required private artifacts and the selected
-domain list must be validated and frozen before shutdown. A replacement does
-not download them; see
-[recovery without downloads](vpn-egress.md#recovery-without-downloads).
+come from Platform code, Instance and protected controller inputs. The
+networkless finalizer writes them before the first boot, with the record on
+the retained data LV of the gateway. Packages come from the qualified image.
+Mihomo is the pinned, checksum-verified executable of the old root. The caches
+stay on the data LV. Required private artifacts and the selected domain list
+must be validated and frozen before shutdown. A replacement does not download
+them; see [recovery without downloads](vpn-egress.md#recovery-without-downloads)
+and [gateway replacement](vpn-egress.md#gateway-replacement).
 
 An explicit VPN rebuild replaces the root even when the image is unchanged.
 It can repair package and managed configuration drift. Conflicting ownership,
@@ -780,8 +782,10 @@ Interrupted cleanup resumes its recorded plan. Retired image references are
 released, but audit evidence stays; accepted replay cannot restore references.
 An incomplete replacement blocks fresh work and reports its resume command.
 After the new guest starts, recovery preserves that generation and does not
-select an older disk automatically. Automatic recovery of an unreachable VM
-is outside this workflow. The [controller root retirement](controller.md#root-retirement)
+select an older disk automatically. The VPN gateway is the exception: dom0
+returns its unaccepted candidate at the deadline; see
+[gateway replacement](vpn-egress.md#gateway-replacement). Automatic recovery
+of an unreachable VM is outside this workflow. The [controller root retirement](controller.md#root-retirement)
 rules add the controller-specific cases.
 
 <a id="dmz-creation-and-reconstruction"></a>

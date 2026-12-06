@@ -20,6 +20,7 @@ import sys
 import vm_update_engine as t
 IMAGES = Path('/mnt/dom0_data/klokast-vm-templates/candidates')
 MIB = 1024**2
+VPN_DATA_BYTES = t.VPN_DATA_BYTES
 
 
 def read(path):
@@ -176,9 +177,12 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
             raise RuntimeError('service update supports a root and optional retained disk')
         if len(disks) == 2 and not old['disk'][1].endswith(',xvdb,w'):
             raise RuntimeError('service retained disk must be xvdb')
-        if role == 'vpn-egress' and 'vpn_creation' in config and len(disks) != 1:
-            raise RuntimeError('VPN reconstruction refuses unexpected persistent storage')
         old_disks = {path: owned(path) for path in disks}
+        vpn = role == 'vpn-egress'
+        if vpn and not {'vpn_creation', 'vpn_service'} <= set(config):
+            raise RuntimeError('a VPN gateway replacement requires its frozen reconstruction and service inputs')
+        if vpn and len(disks) == 2 and old_disks[disks[1]]['bytes'] != VPN_DATA_BYTES:
+            raise RuntimeError('VPN retained disk must be exactly 64 MiB')
         native = t.Native()
         if not fenced and {native.device(d['pdev_path']) for d in current['config']['disks']} != {native.device(d) for d in disks}:
             raise RuntimeError('live service disks differ from its installed configuration')
@@ -210,8 +214,8 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         root_bytes = 8 * 1024 * MIB if clean else 4 * 1024 * MIB if router else old_disks[disks[0]]['bytes']
         if clean and not config.get('discard_root_data') and not config['before'].get('persistent_storage'):
             raise RuntimeError('first shared guest transition requires explicit --discard-root-data')
-        if clean and (len(disks) == 2) != bool(config['before']['retained_uuid']):
-            raise RuntimeError('shared guest retained filesystem and Xen data attachment differ')
+        if (clean or vpn) and (len(disks) == 2) != bool(config['before']['retained_uuid']):
+            raise RuntimeError('service retained filesystem and Xen data attachment differ')
         if receipt['files']['candidate.json']['artifacts']['root']['bytes'] > root_bytes:
             raise RuntimeError('qualified service image exceeds the existing root capacity')
         if infrastructure and len(disks) == 2 and old_disks[disks[1]]['bytes'] < roles.DATA_GIB * 1024**3:
@@ -219,6 +223,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         needed = (root_bytes + (50 * 1024 * MIB if len(disks) == 1 else 0)) if clean else sum(v['bytes'] for v in old_disks.values())
         if infrastructure: needed = root_bytes + (roles.DATA_GIB * 1024**3 if len(disks) == 1 else 0)
         if router: needed = root_bytes + (1024*MIB if len(disks) == 1 else 0)
+        if vpn: needed = root_bytes + (VPN_DATA_BYTES if len(disks) == 1 else 0)
         free = float(run(['vgs', '--noheadings', '--units', 'b', '--nosuffix', '-o', 'vg_free', 'vg0']).stdout.strip())
         if free < needed:
             raise RuntimeError('insufficient LVM capacity for independent service disks: %.1f GiB necessary, %.1f GiB free in vg0'
@@ -235,7 +240,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
                  'old_uuid': old_uuid, 'new_uuid': str(uuid.uuid4()), 'old_disks': old_disks,
                  'new_disks': {}, 'stage': 'allocated', 'reboot_verification': {'status': 'required'},
                  **({'fenced_source': True} if fenced else {})}
-        if clean or router or infrastructure:
+        if clean or router or infrastructure or vpn:
             state.update(root_lv=volume(state,'root'),
                          data_lv=disks[1] if len(disks)==2 else volume(state,'data'),
                          data_uuid=config['router_state']['filesystem_uuid'] if router else config['before']['retained_uuid'] or str(uuid.uuid4()),
@@ -249,13 +254,14 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
     clean = config['role'] in ('bak','dmz','iot') and config['role']+'_creation' in config
     router = role == 'router'
     infrastructure = role in roles.INFRASTRUCTURE
-    data_bytes = 1024*MIB if router else 50*1024*MIB
+    vpn = role == 'vpn-egress'
+    data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else 50*1024*MIB
     targets = [(state['root_lv'], (4 if router else 8)*1024*MIB, 'root')] if clean or router else [
         (volume(state,name), state['old_disks'][path]['bytes'], name)
         for path,name in zip(disks, ('root','data'))]
-    if infrastructure:
+    if infrastructure or vpn:
         targets = [(state['root_lv'], state['old_disks'][disks[0]]['bytes'], 'root')]
-    if clean or router or infrastructure:
+    if clean or router or infrastructure or vpn:
         if state['initialize_data']:
             targets.append((state['data_lv'],data_bytes,'data'))
         else:
@@ -274,7 +280,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         artifact = receipt['files']['candidate.json']['artifacts']['root']
         if checksum(Path(root), artifact['bytes']) != artifact['sha256']:
             raise RuntimeError('cloned service root differs from the qualified image')
-        if (clean or router or infrastructure) and state['initialize_data']:
+        if (clean or router or infrastructure or vpn) and state['initialize_data']:
             run(['dd','if=/dev/zero','of='+state['data_lv'],'bs=1M','count='+str(data_bytes//MIB),'conv=fsync'],timeout=1800)
         for name in ('kernel', 'initramfs'):
             shutil.copyfile(IMAGES / state['image'] / name, work / name); (work / name).chmod(0o600)
@@ -294,11 +300,13 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
                    'old_disks': state['old_disks'], 'new_disks': state['new_disks'],
                    'release_sha256': receipt['files']['release-evidence.json']['release_sha256'],
                    'image_profile': receipt['files']['inputs.json']['profile'],
-                   'replacement_seconds': 3600, 'recovery_seconds': 300}
+                   # The box has no Tailnet path while its gateway is down: dom0 returns an
+                   # unaccepted gateway candidate at this deadline; see doc/vpn-egress.md.
+                   'replacement_seconds': 1200 if vpn else 3600, 'recovery_seconds': 300}
         for side, cfg in (('old', old), ('new', new)):
             request[side + '_config_sha256'] = checksum(work / (side + '.cfg'))
             request[side + '_artifacts'] = {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
-        if clean or router or infrastructure:
+        if clean or router or infrastructure or vpn:
             request.update(kind=t.RETAINED_KIND,retained_disks={state['data_lv']:state['new_disks'][state['data_lv']]})
         if router:
             request.update(router_state=config['router_state'], router_source=config['router_source'])

@@ -334,11 +334,15 @@ authority. [VPN egress](vpn-egress.md) describes its design and operations.
 - The router, dom0 and the gateway are never redirected. The guardian builds
   a redirecting router only when dom0 shows an accepted gateway that serves
   the live router.
-- A declared controller with its own uplink uses the gateway for its
-  [public downloads](vpn-egress.md#controller-public-downloads). DNS, Tailscale,
-  SSH, Instance Git and recovery access stay direct, so a gateway failure cannot
-  block the controller that repairs or replaces it. The download transport
-  grants no deployment or controller authority.
+- The controller of the box routes through the router like the other VMs, so
+  its [public downloads](vpn-egress.md#controller-public-downloads) and its
+  Tailscale control and DERP connections go to the gateway. Mihomo sends the
+  Tailscale connections direct, never through a relay. While no gateway
+  serves, the controller has no Tailnet path. A gateway update thus needs no
+  controller step from the stop of the old gateway until the new one serves,
+  and dom0 returns a candidate that does not serve; see
+  [gateway replacement](vpn-egress.md#gateway-replacement). The download
+  transport grants no deployment or controller authority.
 - Instance `boxes.<box>.routing-profile` selects the public domain list and DNS
   endpoints. Platform rules reject private, loopback, link-local and Tailnet
   destinations before they check the list.
@@ -445,12 +449,17 @@ the same retained data. Dom0 then closes the operation, the update stays
 failed, and the next update creates a new root from current inputs. The
 return accepts the risk of rule 2 for these roles: the previous root reads data
 that the candidate has used. Dom0 records the return before the guest changes,
-so a dom0 reboot finishes it. No timer and no check starts a return. Rule 1
-applies to these roles.
+so a dom0 reboot finishes it. No timer and no check starts a return of the
+router or the ops VM. The owner controller reaches dom0 through the VPN
+gateway, so it cannot send the return when the gateway candidate does not
+serve: dom0 returns an unaccepted gateway candidate at the transaction
+deadline and at a dom0 boot. See [gateway replacement](vpn-egress.md#gateway-replacement).
+Rule 1 applies to these roles.
 
 Migration status: only the runner follows the three rules. Its image owns the
 static runner files, and the controller renders the runner files that depend on
 Instance values for the finalizer; see [runner configuration](airunner.md#runner-configuration).
+The VPN gateway follows rule 1; see [gateway replacement](vpn-egress.md#gateway-replacement).
 The other roles still write files after boot. Only the runner has the `failed`
 state (rules 2 and 3).
 For the other roles, the [common VM replacement](platform-updates.md#common-vm-replacement)

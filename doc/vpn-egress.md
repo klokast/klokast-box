@@ -501,26 +501,42 @@ ansible/bin/platform-update update --box k001 --role vpn-egress --retire-older -
 ansible/bin/platform-update update --box k001 --role vpn-egress --retire-older
 ```
 
-Creation and replacement use the same public image personalizer and the
-`vpn-egress-runtime` Ansible role. Packages come from the qualified image.
-The replacement copies only Tailscale state, an existing machine ID and SSH
-host keys. Legacy images can have no machine ID. The operation records that
-absence and preserves it; it does not invent an old identity.
-It recreates accounts with the required numeric IDs. It does not copy old
-configuration, executables, home directories or VPN caches. The controller
-validates private artifacts and a nonempty selected domain list before
-shutdown, then freezes their bytes and rendered configuration in the protected
-operation snapshot. First creation binds that snapshot in its existing dom0
-allocation record; repeat `deploy` to resume from the recorded inputs. Resume checks these checksums and uses the frozen Python
-modules, inventory and Ansible roles. Current authority is checked separately.
+Creation and replacement use the same public image personalizer. Packages
+come from the qualified image. The replacement copies only Tailscale state, an
+existing machine ID and SSH host keys from the old root. Legacy images can
+have no machine ID. The operation records that absence and preserves it; it
+does not invent an old identity. It recreates accounts with the required
+numeric IDs. It does not copy home directories or other old state. First
+creation binds its frozen inputs in its existing dom0 allocation record;
+repeat `deploy` to resume from the recorded inputs. Resume checks the
+checksums of the frozen inputs and uses the frozen Python modules, inventory
+and Ansible roles. Current authority is checked separately.
+
+The gateway has a retained data LV of 64 MiB, `xvdb`, mounted on
+`/srv/retained`. It holds:
+
+- The gateway record, `/srv/retained/vpn-egress-record.json` (root, mode
+  0600): the subscription URL and the controller secret of Mihomo. These are
+  the only private values of the gateway configuration.
+- The Mihomo state directory, `/srv/retained/vpn-egress`, bind-mounted on
+  `/var/lib/vpn-egress`: the subscription and domain list caches.
+
+The size comes from the bounds of its content: the subscription copy and the
+domain list are at most 4 MiB each, and the finalizer accepts at most 16 MiB
+of old caches. The rest is room for temporary copies and the ext4 journal. `configure` writes the record when the gateway
+has its data LV. The first replacement of a gateway without a data LV creates
+it: the finalizer takes the record from the checksum-verified
+`/etc/vpn-egress/config.yml` of the old root, and the `proxies` and `rules`
+caches from its `/var/lib/vpn-egress`. Later replacements attach the same
+LV. Dom0 never reads the record.
 
 An update with an unchanged image and configuration identity performs health
 checks only. A rebuild prepares the current image, or uses the image that
 `--image` selects, then replaces the root even when the image and the
 configuration are unchanged. It cannot accompany resume or retirement. It can repair packages and managed
 configuration while maintenance access and numeric ownership remain valid.
-Unknown persistent storage stops it. A failed boot or configuration check
-leaves the new generation pending; use the reported resume command.
+Unknown persistent storage stops it. A failed replacement returns to the
+previous root; see [gateway replacement](#gateway-replacement).
 
 Retention follows the [service replacement contract](platform-updates.md#root-retirement-and-recovery).
 Cleanup preserves unproved resources and records the reason. An accepted
@@ -535,6 +551,51 @@ updates the gateways of its boxes. It waits for retirement, image preparation,
 replacement and reboot verification. It adds no relay test round; the
 nightly [relay check](#relay-check) is a separate step of the same run.
 
+### Gateway replacement
+
+The owner controller of the box replaces the gateway. Its own public TCP,
+which includes its Tailscale control and DERP connections, goes through the
+gateway (see [router redirection](#router-redirection)). Mihomo recognizes
+these connections by the sniffed `tailscale.com` names and sends them direct,
+never through a relay. Thus, while no gateway serves, the controller has no
+Tailnet path, also not to dom0. The replacement therefore puts no controller
+step between the stop of the old gateway and the service of the new one:
+
+1. While the old gateway works, the controller freezes all inputs, prepares
+   the disks on dom0, converges the network of the box, and arms the dom0
+   transaction.
+2. One dom0 job, the window, stops the old gateway, runs the networkless
+   finalizer, and starts the new root. The controller starts the job and does
+   not wait for it (`74-vm-service-update.yml` with `poll: 0`).
+3. The finalizer makes the new root complete before its first boot. It
+   writes the configuration from the frozen public configuration and the
+   record on the data LV, and it compares the checksum of the result with the
+   checksum that the controller froze. It writes the firewall, the OpenRC
+   service and the relay check that the controller rendered from the frozen
+   checkout. It copies the Mihomo executable from the old root, only when its
+   checksum is the pinned one. The frozen inputs and dom0 hold no record value.
+4. The new root serves at boot, and the Tailnet path of the controller
+   returns. The controller then runs only read-only checks, the reboot
+   check and `69-vpn-egress-verify.yml`, and accepts the root.
+
+A failure returns to the previous root:
+
+- A failure before boot: the window starts the old gateway again at once and
+  records the error for the controller.
+- A failed check after boot: the controller returns the candidate at once.
+- A candidate that does not serve: the controller cannot reach dom0. Dom0
+  returns the candidate when the transaction deadline, 20 minutes after arm,
+  passes. A dom0 boot returns an unaccepted candidate too.
+
+The return restores the Tailnet path. The controller then closes the
+operation and reports the error. The next update starts a new operation from
+current inputs. The return accepts that the previous root reads a data LV that
+the candidate used; the data LV holds only the record and caches.
+
+A record that differs from the controller record, or another Mihomo build on
+the old root, stops the update. Converge the running gateway first:
+`ansible/bin/platform-vpn-egress configure --box BOX`. The controller compares
+the Mihomo checksum before it allocates disks.
 
 ### Recovery without downloads
 
@@ -542,13 +603,14 @@ On a box with [router redirection](#router-redirection), the controller
 downloads through the gateway. A broken gateway must therefore be repairable
 without a download. A gateway replacement never downloads:
 
-- It uses the Mihomo archive in the controller cache.
-- It uses the last subscription copy and the last copy of the selected domain
+- It needs the Mihomo archive in the controller cache, for the pinned
+  checksum. The new root gets the executable from the old root.
+- It needs the last subscription copy and the last copy of the selected domain
   list that `deploy` or `configure` validated:
   `~/private/klokast/vpn-egress/subscription-validated.yaml` and
   `~/private/klokast/vpn-egress/domain-list-<SHA-256 of the URL>.yaml`. Only
-  `deploy` and `configure` download them. The gateway refreshes its own
-  subscription and list while it runs; these copies only start a new root.
+  `deploy` and `configure` download them. The new root uses the caches on the
+  data LV; the gateway refreshes its own subscription and list while it runs.
 - If a copy is absent or invalid, the replacement stops before shutdown and
   names the file.
 
@@ -561,5 +623,7 @@ ansible/bin/platform-update update --box BOX --role vpn-egress --dry-run-plan
 ansible/bin/platform-update update --box BOX --role vpn-egress --rebuild --image IMAGE
 ```
 
-A failed new root that booted returns to the previous root with
-`--resume ID --return-previous`, which also needs no download.
+A failed new root returns to the previous root without a download; see
+[gateway replacement](#gateway-replacement). An operation that stays open,
+for example after a controller crash, closes with `--resume ID
+--return-previous`.
