@@ -16,6 +16,14 @@ def generations(record):
     return rows
 
 
+def names_volume(content, disk):
+    """True when CONTENT names the volume DISK, not a longer name that starts with it.
+
+    /dev/vg0/lv_ops_data starts with /dev/vg0/lv_ops but names another volume.
+    """
+    return re.search(re.escape(disk) + r'(?![A-Za-z0-9+_.-])', content) is not None
+
+
 def no_references(m, state):
     """Check aliases as devices, plus boot paths and filesystem/loop references."""
     disk, work = Path(state['root_lv']), Path(state['work'])
@@ -32,7 +40,7 @@ def no_references(m, state):
     for path in m.XEN.glob('*.cfg'):
         m.safe_file(path, m.MIB)
         content = path.read_text()
-        if str(disk) in content or str(work) + '/' in content:
+        if names_volume(content, str(disk)) or str(work) + '/' in content:
             raise RuntimeError('installed Xen configuration references retirement resources')
     for path in Path('/sys/block').glob('loop*/loop/backing_file'):
         content = '/' + path.read_text().strip().lstrip('/')

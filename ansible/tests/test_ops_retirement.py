@@ -154,6 +154,17 @@ class ReferenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'live guest'):
                     retirement.no_references(self.m, self.state)
 
+    def test_an_installed_configuration_refuses_only_the_exact_volume(self):
+        # The current controller uses /dev/vg0/lv_ops_data; the old root is /dev/vg0/lv_ops.
+        disk, config = self.state['root_lv'], self.m.XEN / 'ops.cfg'
+        with patch.object(self.m, 'run', return_value=SimpleNamespace(stdout='[{"domid":0}]')):
+            config.write_text("disk = ['phy:/dev/vg0/vmupd_ops_root,xvda,w', 'phy:" + disk + "_data,xvdb,w']\n")
+            retirement.no_references(self.m, self.state)
+            for line in ("disk = ['phy:" + disk + ",xvda,w']\n", "disk = ['" + disk + "']\n", "root = " + disk + "\n"):
+                config.write_text(line)
+                with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, 'installed Xen configuration'):
+                    retirement.no_references(self.m, self.state)
+
     def test_loop_reference_refuses(self):
         backing = self.f.root / 'backing_file'; backing.write_text(self.state['work'] + '/kernel')
         original = Path.glob
