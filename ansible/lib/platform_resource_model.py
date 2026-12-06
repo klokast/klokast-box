@@ -44,22 +44,10 @@ BOX_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 ID_RE = re.compile(r"[a-z][a-z0-9-]{0,63}")
 
 
-USER_FIELD_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
-
-
-SLUG_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
-
-
-SYSTEM_USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
-
-
 IFACE_RE = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
 
 
 TAG_RE = re.compile(r"tag:[A-Za-z0-9][A-Za-z0-9_-]*")
-
-
-LOGIN_RE = re.compile(r"[^@\s]+@[^@\s]+")
 
 
 MAC_RE = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
@@ -68,53 +56,10 @@ MAC_RE = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 WORKLOAD_ROLES = ("backend", "dmz", "iot", "usr")
 
 
-DEBIAN_APP_VM_SECURITY_MIRROR = "http://security.debian.org/debian-security"
-
-
-DEBIAN_APP_VM_ARCHITECTURE = "amd64"
-
-
-DEBIAN_APP_VM_VARIANT = "minbase"
-
-
-DEBIAN_APP_VM_IMAGE_SIZE = "8G"
-
-
-DEBIAN_APP_VM_BUILD_PROFILE_VERSION = 2
-
-
-DEBIAN_APP_VM_BUILDER_ARTIFACT_PORT = 18082
-
-
 DOM0_XEN_CONFIG_DIR = "/etc/xen"
 
 
 DOM0_XEN_IMAGES_PATH = "/mnt/dom0_data/xen_images"
-
-
-DEBIAN_APP_VM_PACKAGES = (
-    "bash",
-    "ca-certificates",
-    "curl",
-    "dbus",
-    "dbus-user-session",
-    "gnupg",
-    "ifupdown",
-    "initramfs-tools",
-    "iproute2",
-    "iptables",
-    "linux-image-amd64",
-    "locales",
-    "netbase",
-    "nftables",
-    "openssh-client",
-    "openssh-server",
-    "procps",
-    "python3",
-    "sudo",
-    "systemd-sysv",
-    "udev",
-)
 
 
 RAW_NETWORK_FIELDS = {
@@ -218,17 +163,6 @@ COMPUTE_FIELDS_BY_TYPE = {
         "hostname_default",
         "management_tag_default",
     },
-    "per_user_app_vm": COMPUTE_COMMON_FIELDS
-    | {
-        "vm_name_prefix",
-        "tailnet_tag_prefix",
-        "guest_os",
-        "debian_release",
-        "container_runtime",
-        "memory_mb",
-        "vcpus",
-        "lv_size",
-    },
     "app_vm": COMPUTE_COMMON_FIELDS
     | {
         "hostname_suffix",
@@ -257,7 +191,7 @@ NETWORK_COMMON_FIELDS = {
 NETWORK_FIELDS_BY_TYPE = {
     "rg_lan_ipp": NETWORK_COMMON_FIELDS,
     "interzone_tcp": NETWORK_COMMON_FIELDS
-    | {"from_zone", "to_zone", "ports", "port", "ports_from_user"},
+    | {"from_zone", "to_zone", "ports", "port"},
     "realm_to_zone_tcp": NETWORK_COMMON_FIELDS
     | {"from_realm", "to_zone", "ports", "port"},
     "wan_egress": NETWORK_COMMON_FIELDS | {"from_zone", "tcp_ports", "udp_ports"},
@@ -418,11 +352,6 @@ def validate_app_id(value):
     validate_id(value, "application name")
 
 
-def validate_user_field(value, field):
-    if not isinstance(value, str) or not USER_FIELD_RE.fullmatch(value):
-        die(f"{field} must be snake_case and start with a letter")
-
-
 def validate_box(value, field):
     if not isinstance(value, str) or not BOX_RE.fullmatch(value):
         die(f"{field} must be a box name like boxa")
@@ -505,23 +434,6 @@ def validate_app_tailnet_tag(value, field):
     validate_tag(value, field)
     if value in RESERVED_APP_TAILNET_TAGS:
         die(f"{field} must not use reserved Platform control tag {value}")
-
-
-def validate_slug(value, field):
-    if not isinstance(value, str) or not SLUG_RE.fullmatch(value):
-        die(f"{field} must be a lowercase slug like alice")
-
-
-def validate_login(value, field):
-    if not isinstance(value, str) or not LOGIN_RE.fullmatch(value):
-        die(f"{field} must be an exact Tailscale login email")
-
-
-def validate_system_user(value, field):
-    if not isinstance(value, str) or not SYSTEM_USER_RE.fullmatch(value):
-        die(f"{field} must be a POSIX user name like alice")
-    if value in {"root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats", "nobody"}:
-        die(f"{field} must not be a reserved system account: {value}")
 
 
 def validate_ip_in_cidr(value, cidr, field):
@@ -857,7 +769,6 @@ def selected_boxes(app_name, manifest, entry):
     enabled = bool(entry.get("enabled"))
     placement = entry_placement(entry)
     placement_mode = manifest_placement_mode(manifest)
-    per_user_vm_app = bool(per_user_app_vm_resources(manifest))
     boxes = []
     placement_boxes = placement.get("boxes") or []
     if placement_boxes:
@@ -884,7 +795,7 @@ def selected_boxes(app_name, manifest, entry):
         else:
             required_fields = (
                 ("active_master",)
-                if per_user_vm_app or placement_mode == "single_box"
+                if placement_mode == "single_box"
                 else ("active_master", "passive_backup")
             )
             for field in required_fields:
@@ -1142,15 +1053,6 @@ def validate_compute_resource_shape(app_name, resource, topology):
                 resource.get("management_tag_default"),
                 f"{app_name}.{resource_id}.management_tag_default",
             )
-    if resource_type == "per_user_app_vm":
-        validate_id(
-            resource.get("vm_name_prefix", "usr"),
-            f"{app_name}.{resource_id}.vm_name_prefix",
-        )
-        validate_id(
-            resource.get("tailnet_tag_prefix", app_name),
-            f"{app_name}.{resource_id}.tailnet_tag_prefix",
-        )
     if resource_type == "app_vm":
         if not resource.get("zone"):
             die(f"{app_name}.{resource_id}.zone is required for app_vm")
@@ -1201,13 +1103,10 @@ def validate_network_resource_shape(app_name, resource, topology):
         )
         if from_zone == to_zone:
             die(f"{app_name}.{resource_id} interzone_tcp requires distinct zones")
-        if resource.get("ports_from_user"):
-            validate_user_field(resource.get("ports_from_user"), f"{app_name}.{resource_id}.ports_from_user")
-        else:
-            validate_ports(
-                resource.get("ports", [resource.get("port")]),
-                f"{app_name}.{resource_id}.ports",
-            )
+        validate_ports(
+            resource.get("ports", [resource.get("port")]),
+            f"{app_name}.{resource_id}.ports",
+        )
         return
 
     if resource_type == "realm_to_zone_tcp":
@@ -1404,7 +1303,7 @@ def validate_manifest_resources(app_name, manifest, topology):
 
     has_usr_vm = any(
         isinstance(resource, dict)
-        and resource.get("type") in ("per_user_app_vm", "app_vm")
+        and resource.get("type") == "app_vm"
         and resource.get("zone") == "usr"
         for resource in compute
     )
@@ -1521,15 +1420,6 @@ def render_tailnet_resource_value(value, box):
     return value.replace("{box}", box)
 
 
-def per_user_app_vm_resources(manifest):
-    compute = (manifest.get("resources") or {}).get("compute") or []
-    return [
-        resource
-        for resource in compute
-        if isinstance(resource, dict) and resource.get("type") == "per_user_app_vm"
-    ]
-
-
 def app_vm_resources(manifest):
     compute = (manifest.get("resources") or {}).get("compute") or []
     return [
@@ -1553,97 +1443,6 @@ def registry_managed_devices(entry):
     if not isinstance(devices, dict):
         die("app devices must be a mapping")
     return devices
-
-
-def user_fields_referenced_by_network(manifest, entry):
-    fields = set()
-    for resource in selected_network_resources(manifest, entry):
-        source_field = resource.get("ports_from_user")
-        if source_field:
-            validate_user_field(
-                source_field,
-                f"{manifest['app']}.{resource['id']}.ports_from_user",
-            )
-            fields.add(source_field)
-    return fields
-
-
-def selected_users(app_name, manifest, entry, topology):
-    if not bool(entry.get("enabled")):
-        return []
-    if not per_user_app_vm_resources(manifest):
-        return []
-
-    users = entry.get("users")
-    if not isinstance(users, list) or not users:
-        die(f"apps.{app_name}.users must be a non-empty list")
-
-    usr_zone = topology["zones"].get("usr")
-    if not usr_zone:
-        die("platform_zones.usr is required for per-user app VMs")
-    reserved_ips = {
-        str(ipaddress.ip_address(usr_zone["router_ipv4_address"])),
-        str(ipaddress.ip_address(usr_zone["vm_ipv4_address"])),
-        *usr_zone.get("reserved_ipv4_addresses", []),
-    }
-
-    normalized = []
-    seen_slugs = set()
-    seen_logins = set()
-    seen_system_users = set()
-    seen_ips = set()
-    seen_storage_ports = set()
-    required_fields = user_fields_referenced_by_network(manifest, entry)
-    for index, user in enumerate(users):
-        if not isinstance(user, dict):
-            die(f"apps.{app_name}.users[{index}] must be a mapping")
-        slug = user.get("slug")
-        login = user.get("tailscale_login")
-        system_user = user.get("system_user") or slug
-        vm_ip = user.get("vm_ipv4_address")
-        storage_port = user.get("storage_port")
-        validate_slug(slug, f"apps.{app_name}.users[{index}].slug")
-        validate_login(login, f"apps.{app_name}.users[{index}].tailscale_login")
-        validate_system_user(system_user, f"apps.{app_name}.users[{index}].system_user")
-        validate_ip_in_cidr(
-            vm_ip,
-            usr_zone["cidr"],
-            f"apps.{app_name}.users[{index}].vm_ipv4_address",
-        )
-        if "storage_port" in required_fields or storage_port is not None:
-            storage_ports = validate_ports(
-                [storage_port],
-                f"apps.{app_name}.users[{index}].storage_port",
-            )
-            storage_port = storage_ports[0]
-        if slug in seen_slugs:
-            die(f"apps.{app_name}.users duplicate slug: {slug}")
-        if login in seen_logins:
-            die(f"apps.{app_name}.users duplicate tailscale_login: {login}")
-        if system_user in seen_system_users:
-            die(f"apps.{app_name}.users duplicate system_user: {system_user}")
-        if vm_ip in reserved_ips:
-            die(f"apps.{app_name}.users[{index}].vm_ipv4_address is reserved: {vm_ip}")
-        if vm_ip in seen_ips:
-            die(f"apps.{app_name}.users duplicate vm_ipv4_address: {vm_ip}")
-        if storage_port is not None and storage_port in seen_storage_ports:
-            die(f"apps.{app_name}.users duplicate storage_port: {storage_port}")
-        seen_slugs.add(slug)
-        seen_logins.add(login)
-        seen_system_users.add(system_user)
-        seen_ips.add(vm_ip)
-        if storage_port is not None:
-            seen_storage_ports.add(storage_port)
-        normalized_user = {
-            "slug": slug,
-            "tailscale_login": login,
-            "system_user": system_user,
-            "vm_ipv4_address": vm_ip,
-        }
-        if storage_port is not None:
-            normalized_user["storage_port"] = storage_port
-        normalized.append(normalized_user)
-    return normalized
 
 
 def registry_app_vms(entry):

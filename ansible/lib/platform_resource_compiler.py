@@ -12,78 +12,6 @@ NON_PUBLIC_DESTINATIONS = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.
                            "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")
 
 
-def compile_tailnet_policy_resources(app_name, manifest, users, placement, selected_tailnet=None):
-    resources = []
-    per_user_resources = model.per_user_app_vm_resources(manifest)
-    tag_prefix = (
-        per_user_resources[0].get("tailnet_tag_prefix", app_name)
-        if per_user_resources
-        else app_name
-    )
-    vm_prefix = (
-        per_user_resources[0].get("vm_name_prefix", "usr")
-        if per_user_resources
-        else "usr"
-    )
-    active_master = placement.get("active_master", "")
-    tailnet_grants = []
-    for resource in (selected_tailnet if selected_tailnet is not None else ((manifest.get("resources") or {}).get("tailnet") or [])):
-        tailnet_grants.extend(resource.get("grants") or [])
-    exact_login_grants = [
-        grant for grant in tailnet_grants if grant.get("src") == "exact_user_login"
-    ]
-    if exact_login_grants:
-        tcp_ports = []
-        udp_ports = []
-        for grant in exact_login_grants:
-            tcp_ports.extend(grant.get("tcp_ports") or grant.get("ports") or [])
-            udp_ports.extend(grant.get("udp_ports") or [])
-        tcp_ports = model.validate_ports(tcp_ports, f"{app_name}.tailnet.tcp_ports")
-        udp_ports = model.validate_tailnet_port_selectors(
-            udp_ports,
-            f"{app_name}.tailnet.udp_ports",
-        ) if udp_ports else []
-    else:
-        tcp_ports = []
-        udp_ports = []
-    ip_selectors = [f"tcp:{port}" for port in tcp_ports] + [
-        f"udp:{port}" for port in udp_ports
-    ]
-    for user in users:
-        slug = user["slug"]
-        tag = f"tag:{tag_prefix}-{slug}"
-        hostname = f"{active_master}-{vm_prefix}-{slug}" if active_master else slug
-        ssh_users = [user["system_user"]]
-        resources.append(
-            {
-                "app": app_name,
-                "id": f"user-{slug}",
-                "hostname": hostname,
-                "tag": tag,
-                "tag_owner": "tag:ops",
-                "tag_owners": ["tag:ops"],
-                "grants": [
-                    {
-                        "src": user["tailscale_login"],
-                        "dst": tag,
-                        "ports": tcp_ports,
-                        "udp_ports": udp_ports,
-                        "ip": ip_selectors,
-                    }
-                ],
-                "ssh": [
-                    {
-                        "src": user["tailscale_login"],
-                        "dst": tag,
-                        "users": ssh_users,
-                        "action": "accept",
-                    }
-                ],
-            }
-        )
-    return resources
-
-
 def _router_rule(box, app_name, resource, in_interface, out_interface, source, destination,
                  protocol, ports, comment_suffix):
     return {
@@ -137,17 +65,17 @@ def _resource_ports(app_name, resource):
     )
 
 
-def _zone_sources(users, from_zone):
-    """Return per-user sources, or the shared source of the zone."""
-    return users or [{"slug": "", "vm_ipv4_address": from_zone["vm_ipv4_address"]}]
+def _zone_sources(sources, from_zone):
+    """Return the dedicated VM sources, or the shared source of the zone."""
+    return sources or [{"slug": "", "vm_ipv4_address": from_zone["vm_ipv4_address"]}]
 
 
-def _compile_interzone_tcp(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_interzone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     from_zone = _resource_zone(app_name, resource, "from_zone", topology)
     to_zone = _resource_zone(app_name, resource, "to_zone", topology)
-    for user in _zone_sources(users, from_zone):
+    ports = _resource_ports(app_name, resource)
+    for user in _zone_sources(sources, from_zone):
         suffix = f"{user['slug']}-" if user.get("slug") else ""
-        ports = guests.user_port_values(resource, user, f"{app_name}.{resource['id']}.ports")
         router_rules.append(_router_rule(
             box, app_name, resource, from_zone["router_interface"], to_zone["router_interface"],
             user["vm_ipv4_address"], to_zone["vm_ipv4_address"], "tcp", ports, f"{suffix}router"))
@@ -155,7 +83,7 @@ def _compile_interzone_tcp(app_name, box, resource, router_rules, vm_rules, topo
             box, app_name, resource, to_zone, user["vm_ipv4_address"], ports, f"{suffix}vm-input"))
 
 
-def _compile_realm_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_realm_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     _, from_realm = model.resolve_realm(
         resource.get("from_realm"),
         f"{app_name}.{resource['id']}.from_realm",
@@ -170,10 +98,10 @@ def _compile_realm_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, 
     vm_rules.append(_vm_rule(box, app_name, resource, to_zone, from_realm["cidr"], ports, "vm-input"))
 
 
-def _compile_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     from_zone = _resource_zone(app_name, resource, "from_zone", topology)
     wan_interface = topology["realms"]["wan"]["router_interface"]
-    sources = _zone_sources(users, from_zone)
+    sources = _zone_sources(sources, from_zone)
     for protocol, key in (("tcp", "tcp_ports"), ("udp", "udp_ports")):
         ports = resource.get(key, [])
         if not ports:
@@ -186,18 +114,18 @@ def _compile_wan_egress(app_name, box, resource, router_rules, vm_rules, topolog
                 model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), suffix))
 
 
-def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     from_zone = _resource_zone(app_name, resource, "from_zone", topology)
     device, to_zone = _resource_device(app_name, resource, devices, topology)
     ports = _resource_ports(app_name, resource)
-    for user in _zone_sources(users, from_zone):
+    for user in _zone_sources(sources, from_zone):
         suffix = f"{user['slug']}-" if user.get("slug") else ""
         router_rules.append(_router_rule(
             box, app_name, resource, from_zone["router_interface"], to_zone["router_interface"],
             user["vm_ipv4_address"], device["ipv4_address"], "tcp", ports, f"{suffix}router"))
 
 
-def _compile_device_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_device_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     device, from_zone = _resource_device(app_name, resource, devices, topology)
     to_zone = _resource_zone(app_name, resource, "to_zone", topology)
     ports = _resource_ports(app_name, resource)
@@ -207,7 +135,7 @@ def _compile_device_to_zone_tcp(app_name, box, resource, router_rules, vm_rules,
     vm_rules.append(_vm_rule(box, app_name, resource, to_zone, device["ipv4_address"], ports, "vm-input"))
 
 
-def _compile_device_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_device_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     device, from_zone = _resource_device(app_name, resource, devices, topology)
     wan_interface = topology["realms"]["wan"]["router_interface"]
     for protocol, key in (("tcp", "tcp_ports"), ("udp", "udp_ports")):
@@ -220,7 +148,7 @@ def _compile_device_wan_egress(app_name, box, resource, router_rules, vm_rules, 
             model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), protocol))
 
 
-def _compile_tailnet_tcp(app_name, box, resource, router_rules, vm_rules, topology, users, devices):
+def _compile_tailnet_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
     """Tailnet resources compile to Tailnet policy, not to router or VM rules."""
 
 
@@ -242,25 +170,25 @@ def compile_resource_for_box(
     router_rules,
     vm_rules,
     topology,
-    users=None,
+    sources=None,
     devices=None,
 ):
     resource_id = resource["id"]
     resource_type = resource.get("type")
     devices = devices or {}
 
-    # The usr zone has no shared host. Existing per-user/dedicated sources
-    # remain valid; destinations that imply the former shared IP do not.
+    # The usr zone has no shared host. Dedicated VM sources remain valid;
+    # destinations that imply the former shared IP do not.
     for field in ("from_zone", "to_zone"):
         if resource.get(field):
             zone_name, _ = model.resolve_zone(resource[field], f"{app_name}.{resource_id}.{field}", topology)
-            if zone_name == "usr" and (field == "to_zone" or not users):
+            if zone_name == "usr" and (field == "to_zone" or not sources):
                 model.die(f"{app_name}.{resource_id}.{field} cannot target the retired shared usr VM; declare a dedicated VM source")
 
     compiler = NETWORK_RESOURCE_COMPILERS.get(resource_type)
     if compiler is None:
         model.die(f"unsupported network resource type for {app_name}.{resource_id}: {resource_type}")
-    compiler(app_name, box, resource, router_rules, vm_rules, topology, users, devices)
+    compiler(app_name, box, resource, router_rules, vm_rules, topology, sources, devices)
 
 
 def nft_port_expr(ports):
@@ -542,7 +470,7 @@ def _app_manifest(app_name, app_enabled, repo_root, manifest_paths):
     return manifest
 
 
-def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_users, app_box_vms,
+def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_box_vms,
                          app_managed_devices, box_configs, topology, plan):
     """Compile the router and VM rules of one app on each of its boxes.
 
@@ -556,10 +484,7 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
             spec for spec in app_box_vms if spec["node"] == box
         ]
         plan["app_vm_specs"].extend(box_app_vm_specs)
-        plan["app_vm_specs"].extend(
-            guests.compile_app_vm_specs_for_box(app_name, box, entry, manifest, app_users, topology)
-        )
-        network_sources = app_users or guests.app_vm_sources_for_box(box_app_vm_specs, box)
+        network_sources = guests.app_vm_sources_for_box(box_app_vm_specs, box)
         network_resources = (
             model.selected_network_resources(manifest, entry, box_config) if app_enabled else []
         )
@@ -587,19 +512,15 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
                 plan["router_rules"],
                 plan["vm_rules"],
                 topology,
-                users=network_sources,
+                sources=network_sources,
                 devices=box_devices,
             )
     return app_network_resource_ids
 
 
 def _compile_app_tailnet(app_name, tailnet_candidates, app_boxes, box_configs, tailnet_resources):
-    """Compile the Tailnet resources of one app.
-
-    Return their IDs and the resources that the app's Tailnet policy uses.
-    """
+    """Compile the Tailnet resources of one app and return their IDs."""
     app_tailnet_resource_ids = []
-    tailnet_policy_selected = []
     for resource in tailnet_candidates:
         hostname_value = model.tailnet_resource_value(
             resource,
@@ -638,9 +559,7 @@ def _compile_app_tailnet(app_name, tailnet_candidates, app_boxes, box_configs, t
             )
             if resource["id"] not in app_tailnet_resource_ids:
                 app_tailnet_resource_ids.append(resource["id"])
-            if resource not in tailnet_policy_selected:
-                tailnet_policy_selected.append(resource)
-    return app_tailnet_resource_ids, tailnet_policy_selected
+    return app_tailnet_resource_ids
 
 
 def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
@@ -656,7 +575,6 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     model.validate_shared_guest_app_compatibility(
         app_name, manifest, entry, app_boxes, box_configs, topology
     )
-    app_users = model.selected_users(app_name, manifest, entry, topology)
     app_box_vms = (
         guests.selected_app_vms(app_name, manifest, entry, app_boxes, topology, box_configs)
         if app_enabled
@@ -684,20 +602,11 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
             )
 
     app_network_resource_ids = _compile_app_network(
-        app_name, manifest, entry, app_enabled, app_boxes, app_users, app_box_vms,
+        app_name, manifest, entry, app_enabled, app_boxes, app_box_vms,
         app_managed_devices, box_configs, topology, plan)
-    app_tailnet_resource_ids, tailnet_policy_selected = _compile_app_tailnet(
+    app_tailnet_resource_ids = _compile_app_tailnet(
         app_name, tailnet_candidates, app_boxes, box_configs, plan["tailnet_resources"])
     placement = model.entry_placement(entry)
-    plan["tailnet_policy_resources"].extend(
-        compile_tailnet_policy_resources(
-            app_name,
-            manifest,
-            app_users,
-            placement,
-            selected_tailnet=tailnet_policy_selected,
-        )
-    )
     return {
         "enabled": app_enabled,
         "runtime_state": model.app_runtime_state(app_name, entry, manifest) if app_enabled else "stopped",
@@ -708,7 +617,6 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
         "isolation": entry.get("isolation", manifest.get("default_isolation", "")),
         "resource_flags": entry.get("resources") or {},
         "controls": entry.get("controls") or entry.get("ephemeral") or {},
-        "users": app_users,
         "app_vms": sorted({spec["resource"] for spec in app_box_vms}),
         "managed_iot_devices": sorted({device["resource"] for device in app_managed_devices}),
         # The containers that the app runs in each zone of its boxes.
@@ -743,7 +651,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "router_rules": list(vpn_rules),
         "vm_rules": list(vpn_vm_rules),
         "tailnet_resources": [],
-        "tailnet_policy_resources": [],
         "app_vm_specs": [],
         "managed_devices": [],
         "lan_print_services": [],
@@ -781,10 +688,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     for rule in router_rules:
         if (rule.get("app"), rule.get("resource")) in PUBLIC_ONLY_EGRESS:
             rule["destination_exclusions"] = list(NON_PUBLIC_DESTINATIONS)
-    router_rules.extend(guests.compile_app_vm_bootstrap_router_rules(app_vm_specs, topology))
-    router_rules.extend(
-        guests.compile_app_vm_tailscale_underlay_router_rules(app_vm_specs, topology)
-    )
     for rule in router_rules:
         if rule["node"] in redirected:
             platform_vpn_egress.through_gateway(rule, topology)
@@ -807,7 +710,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "lan_print_services": lan_print_services,
         "lan_print_router_files": lan_print_router_files,
         "tailnet_resources": plan["tailnet_resources"],
-        "tailnet_policy_resources": plan["tailnet_policy_resources"],
         "app_vm_specs": app_vm_specs,
         "managed_iot_devices": sorted(
             managed_devices,
@@ -870,7 +772,6 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         "app_vm_specs": [],
         "managed_iot_devices": [],
         "tailnet_resources": [],
-        "tailnet_policy_resources": [],
         "app_resource_claims": [],
         "app_resource_effective_files": [],
         "app_resource_cleanup_scopes": [],
@@ -1074,23 +975,6 @@ def podman_resource_hosts(compiled, scope_apps=None):
         host
         for host in resource_hosts_for_scope(compiled, scope_apps)
         if is_podman_resource_host(host) and shared_guest_host_is_running(compiled, host)
-    ]
-
-
-def limit_for_app_vms(boxes, app_vm_specs):
-    hosts = [f"{box}-bak" for box in boxes]
-    hosts.extend(f"{box}-dom0" for box in boxes)
-    hosts.extend(spec["inventory_hostname"] for spec in app_vm_specs)
-    return ",".join(hosts)
-
-
-def app_vm_specs_for_scope(compiled, scope_apps=None):
-    scope = set(scope_apps or [])
-    if not scope:
-        return compiled["app_vm_specs"]
-    return [
-        spec for spec in compiled["app_vm_specs"]
-        if spec.get("app") in scope
     ]
 
 

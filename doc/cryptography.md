@@ -168,8 +168,7 @@ policy values `mlkem768x25519-sha256`, `ssh-ed25519` and
 2. Server policy: add the same values to each OpenSSH server configuration
    that the Platform writes. These are the router first contact
    (`first_contact_sshd_config` and `verify_effective_sshd_config` in
-   `ansible/lib/router_initial_contact.py`), `debian-vm-base`, `vm-base` and
-   `debian-app-vm-image-builder`.
+   `ansible/lib/router_initial_contact.py`) and `vm-base`.
 3. Host keys: create only Ed25519 host keys (`ssh-keygen -t ed25519`, not
    `ssh-keygen -A`). Remove RSA and ECDSA from the `/etc/ssh` key handling in
    identity, personalization, retention, audit, update and recovery code.

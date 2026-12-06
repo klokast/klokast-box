@@ -225,30 +225,6 @@
         }
       ]
     },
-    "inactive-user": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "slug",
-        "tailscale-login",
-        "vm-ipv4-address"
-      ],
-      "properties": {
-        "slug": {
-          "$ref": "#/$defs/id"
-        },
-        "system-user": {
-          "type": "string",
-          "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
-        },
-        "tailscale-login": {
-          "$ref": "#/$defs/login"
-        },
-        "vm-ipv4-address": {
-          "$ref": "#/$defs/ipv4-address"
-        }
-      }
-    },
     "inactive-app": {
       "type": "object",
       "additionalProperties": false,
@@ -304,12 +280,6 @@
                 }
               }
             }
-          }
-        },
-        "users": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/inactive-user"
           }
         },
         "ephemeral": {

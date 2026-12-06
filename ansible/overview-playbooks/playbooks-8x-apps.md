@@ -64,29 +64,15 @@ The Debian live ISO enrolls the host. The Alpine seed supplies the dom0 boot fil
 
 # Dedicated App VMs
 
-Some applications request dedicated Debian PVH app VMs through the
-`per_user_app_vm` resource type. An Alpine `app_vm` is deployable only as an
-appliance (`print-server`, `exit-node`) through its fixed image workflow. The compiler renders the VM inventory,
-firewall grants, and Tailnet tags from the app manifest plus the private
-deployment registry. App-specific automation then consumes the approved grant;
-it does not mutate dom0/router/firewall baselines directly.
+An application requests a dedicated VM through the `app_vm` resource type. An
+`app_vm` is deployable only as an appliance (`print-server`, `exit-node`)
+through its fixed image workflow. The compiler renders its firewall grants and
+Tailnet tags from the app manifest plus the private deployment registry.
+App-specific automation then consumes the approved grant; it does not mutate
+dom0/router/firewall baselines directly.
 
-`79-platform-app-vms.yml` handles the per-user Debian app VM lifecycle:
-
-- `debian-app-vm-image-builder` runs on `<box>-bak`, builds per-guest Debian
-  ext4 root images with host-local `debootstrap`, and serves artifacts
-  temporarily on the backend bridge.
-- `debian-app-vm-rootfs` runs on `<box>-dom0`, fetches the builder manifest and
-  artifacts over the local backend bridge, verifies SHA256 checksums, writes the
-  ext4 image to the target LV, resizes it, and copies kernel/initramfs to dom0
-  Xen image storage.
-- The backend artifact service and its temporary live nftables rule are stopped
-  before app VM Tailscale enrollment starts.
-
-This backend builder path is transitional. During the build, the selected
-`<box>-bak` is TCB-adjacent because it produces trusted app-VM images. The
-target placement is `<box>-ops` or a short-lived builder VM controlled by
-`<box>-ops`.
+The per-user Debian app VM type `per_user_app_vm` and its playbook
+`79-platform-app-vms.yml` are retired; the compiler refuses the type.
 
 # Future storage-aware application playbooks
 

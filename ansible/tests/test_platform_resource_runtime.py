@@ -232,8 +232,6 @@ class ResourceRuntimeTest(ResourceTestCase):
         self.assertEqual(len(playbook_calls), 2)
         self.assertIn("31-vm-router.yml", joined_calls)
         self.assertIn("80-platform-resources.yml", joined_calls)
-        self.assertNotIn("79-platform-app-vms.yml", joined_calls)
-        self.assertNotIn("app-vms.yml", joined_calls)
 
     def test_alpine_app_vms_outside_the_appliance_workflow_are_refused(self):
         # The Podman template clone that built these VMs is retired.

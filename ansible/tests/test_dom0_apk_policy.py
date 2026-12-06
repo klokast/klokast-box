@@ -30,10 +30,6 @@ GUARD_TEMPLATE = (
 )
 PHASE_20 = REPO_ROOT / "ansible" / "playbooks" / "20-dom0-base-bootstrap.yml"
 PHASE_22 = REPO_ROOT / "ansible" / "playbooks" / "22-dom0-base-verify.yml"
-DEBIAN_ROOTFS = (
-    REPO_ROOT / "ansible" / "roles" / "debian-app-vm-rootfs" / "tasks" / "main.yml"
-)
-APP_VM_DOM0 = REPO_ROOT / "ansible" / "playbooks" / "tasks" / "platform-app-vm-dom0.yml"
 HEALTH_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
 )
@@ -157,25 +153,12 @@ class Dom0ApkPolicyTest(unittest.TestCase):
         self.assertIn("Converge the exact steady-state dom0 package policy", text)
         self.assertLess(text.index("name: dom0-apk-policy"), text.rindex("name: dom0-tailscale"))
 
-    def test_debian_rootfs_tools_are_transient_and_include_gzip(self):
-        role = DEBIAN_ROOTFS.read_text(encoding="utf-8")
-        parent = APP_VM_DOM0.read_text(encoding="utf-8")
-
-        self.assertNotIn("community.general.apk", role)
-        self.assertIn("'gzip'", parent)
-        self.assertIn("tasks_from: maintenance-lock.yml", parent)
-        self.assertLess(
-            parent.index("tasks_from: maintenance-lock.yml"),
-            parent.index("Persist platform app VM state on the diskless dom0 host"),
-        )
-
     def test_persisting_build_playbooks_lock_before_lbu_commit(self):
         # Only playbooks that unlock the APK policy must restore it before persisting.
         unlocking = [
             path for path in sorted((REPO_ROOT / "ansible" / "playbooks").rglob("*.yml"))
             if "tasks_from: maintenance-unlock.yml" in path.read_text(encoding="utf-8")
         ]
-        self.assertIn("platform-app-vm-dom0.yml", [path.name for path in unlocking])
         for path in unlocking:
             with self.subTest(playbook=path.name):
                 text = path.read_text(encoding="utf-8")

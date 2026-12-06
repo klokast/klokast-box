@@ -26,11 +26,6 @@ class DebianRoleFetchRetriesTest(unittest.TestCase):
         self.assertEqual(task.get("retries"), 5)
         self.assertEqual(task.get("delay"), 5)
 
-    def test_docker_apt_key_fetch_retries_transient_network_failures(self):
-        tasks = self.load_tasks("debian-docker-host")
-        task = self.task_named(tasks, "Install Docker apt signing key")
-        self.assert_get_url_retries(task, "debian_docker_apt_signing_key")
-
     def test_tailscale_apt_signing_key_fetch_retries_transient_network_failures(self):
         tasks = self.load_tasks("debian-tailscale-client")
         self.assert_get_url_retries(

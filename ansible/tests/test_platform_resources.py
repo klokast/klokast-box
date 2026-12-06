@@ -27,9 +27,6 @@ class ResourceCompilerTest(ResourceTestCase):
         self.assertFalse(any(r.get('resource') == 'app-vm-bootstrap-ssh' for r in compiled['app_resource_claims']))
         self.assertEqual(compiled['app_vm_specs'][0]['advertised_tags'], ['tag:print'])
         self.assertEqual(compiled['app_vm_specs'][0]['user']['system_user'], '')
-        output = Path(path).parent / 'print-management.yml'
-        runtime.render_app_vm_inventory(compiled, output, 'example.ts.net')
-        self.assertEqual(yaml.safe_load(output.read_text())['all']['hosts'], {})
         self.assertEqual(set(compiled['lan_print_router_files']), {'boxa', 'boxb'})
         self.assertNotIn('etc/avahi/services/klokast-printer.service', compiled['lan_print_router_files']['boxb'])
         self.assertEqual(compiled['tailnet_resources'][0]['hostname'], 'boxa-print')
@@ -63,7 +60,7 @@ class ResourceCompilerTest(ResourceTestCase):
             compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], [], topology)
         rules = []
         compiler.compile_resource_for_box('user-shell', 'boxa', resource, rules, [], topology,
-                                         users=[{'slug': 'alice', 'vm_ipv4_address': '192.168.175.20'}])
+                                         sources=[{'slug': 'alice', 'vm_ipv4_address': '192.168.175.20'}])
         self.assertEqual(rules[0]['source'], '192.168.175.20')
 
     def test_usr_shared_destination_is_rejected(self):
@@ -519,69 +516,20 @@ class ResourceCompilerTest(ResourceTestCase):
             with redirect_stderr(io.StringIO()):
                 compiler.compile_registry(path, ["bootstrap-iso-debian"], repo_root=REPO_ROOT)
 
-    def test_per_user_app_vm_compiles_to_usr_zone(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "user-shell": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa"},
-                        "users": self.per_user_app_users()[:1],
-                    }
-                },
-            }
-        )
+    def test_retired_per_user_app_vm_type_is_refused(self):
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            model.validate_manifest_resources(
+                "user-shell", self.user_shell_manifest(compute_type="per_user_app_vm"),
+                model.load_topology(repo_root=REPO_ROOT))
+        self.assertIn("unsupported compute resource type for user-shell.runtime: per_user_app_vm", stderr.getvalue())
 
-        with patch.object(model, "app_manifest", return_value=self.per_user_app_manifest()):
-            compiled = compiler.compile_registry(path, ["user-shell"], repo_root=REPO_ROOT)
-
-        specs = compiled["app_vm_specs"]
-        self.assertEqual(len(specs), 1)
-        spec = specs[0]
-        self.assertEqual(spec["inventory_hostname"], "boxa-usr-alice")
-        self.assertEqual(spec["node_domain_role"], "usr")
-        self.assertEqual(spec["zone"], "usr")
-        self.assertEqual(spec["guest_spec"]["guest_name"], "usr-alice")
-        self.assertEqual(spec["guest_spec"]["config_path"], "/etc/xen/usr-alice.cfg")
-        self.assertEqual(spec["advertised_tags"], ["tag:vm", "tag:user-shell-alice"])
-        bootstrap = self.claims_for_comment(
-            compiled, "app-user-shell-app-vm-bootstrap-ssh-alice-usr-router"
-        )
-        self.assertEqual(bootstrap[0]["normalized"]["out_interface"], "eth5")
-        self.assertEqual(bootstrap[0]["normalized"]["destination"], "192.168.175.20")
-        egress = self.claims_for_comment(
-            compiled, "app-user-shell-web-egress-alice-tcp"
-        )
-        self.assertEqual(egress[0]["normalized"]["source"], "192.168.175.20")
-        policy = compiled["tailnet_policy_resources"][0]
-        self.assertEqual(policy["hostname"], "boxa-usr-alice")
-        self.assertEqual(policy["tag"], "tag:user-shell-alice")
-        self.assertEqual(policy["grants"][0]["ports"], [22])
-        self.assertEqual(policy["ssh"][0]["users"], ["alice"])
-
-    def test_legacy_per_user_zones_are_rejected(self):
+    def test_legacy_agent_zones_are_rejected(self):
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        model.validate_manifest_resources("user-shell", self.user_shell_manifest(), topology)
         for zone in ("agt", "agent"):
-            path = self.write_registry(
-                {
-                    "schema_version": 1,
-                    "apps": {
-                        "user-shell": {
-                            "enabled": True,
-                            "placement": {"active_master": "boxa"},
-                            "users": self.per_user_app_users()[:1],
-                        }
-                    },
-                }
-            )
-            with patch.object(
-                model,
-                "app_manifest",
-                return_value=self.per_user_app_manifest(zone=zone),
-            ):
-                with self.assertRaises(SystemExit):
-                    with redirect_stderr(io.StringIO()):
-                        compiler.compile_registry(path, ["user-shell"], repo_root=REPO_ROOT)
+            with self.subTest(zone=zone), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                model.validate_manifest_resources("user-shell", self.user_shell_manifest(zone=zone), topology)
 
     def test_registry_cannot_assign_app_vm_reserved_control_tailnet_tag(self):
         manifest = {

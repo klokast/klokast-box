@@ -751,20 +751,6 @@ class _Checker:
                         if box not in selected:
                             self.add(where, 'binding.placement', 'binding box is not selected by inactive placement')
                         check(box, bindings[resource][box], where)
-            identities = set()
-            for index, user in enumerate(app.get('users') or []):
-                where = path + '.users[' + str(index) + ']'
-                if not selected:
-                    self.add(where, 'binding.placement', 'inactive users require a placement target')
-                address(user.get('vm-ipv4-address', ''), where + '.vm-ipv4-address')
-                for identity in ('slug:' + user.get('slug', ''),
-                                 'user:' + (user.get('system-user') or user.get('slug', '')),
-                                 'login:' + user.get('tailscale-login', '')):
-                    if identity in identities:
-                        self.add(where, 'binding.duplicate', 'inactive user identity is duplicated')
-                    identities.add(identity)
-                for box in selected:
-                    unique(box, 'IPv4 address', user.get('vm-ipv4-address', ''), where + '.vm-ipv4-address')
             # Saved inactive evidence is not permission for a future launch; past times stay unchanged.
             expires = (app.get('ephemeral') or {}).get('expires-at')
             if expires and utc_time(expires) is None:
@@ -949,8 +935,6 @@ INACTIVE_FIELDS = {
     'runtime-state': ('runtime_state', None), 'ingress-mode': ('ingress_mode', None),
     'app-vms': ('app_vms', lambda v: _rename_bindings(v, 2, {'vm-ipv4-address': 'vm_ipv4_address'})),
     'devices': ('devices', lambda v: _rename_bindings(v, 2, {'ipv4-address': 'ipv4_address'})),
-    'users': ('users', lambda v: _rename_list(v, {'system-user': 'system_user', 'tailscale-login': 'tailscale_login',
-                                                  'vm-ipv4-address': 'vm_ipv4_address'})),
     'ephemeral': ('ephemeral', lambda v: _rename(v, {'privileged-approval': 'privileged_approval',
                                                      'cleanup-required': 'cleanup_required',
                                                      'expires-at': 'expires_at'})),

@@ -5,7 +5,6 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
-import re
 import shlex
 import stat
 import subprocess
@@ -102,127 +101,6 @@ def render_inventory(box, output_path, magicdns_suffix, box_configs=None, *, rep
         cwd=repo_root,
         check=True,
     )
-
-
-def render_app_vm_inventory(compiled, output_path, magicdns_suffix, app_vm_specs=None):
-    app_vm_specs = app_vm_specs if app_vm_specs is not None else compiled["app_vm_specs"]
-    hosts = {}
-    active_hosts = {}
-    passive_hosts = {}
-    running_hosts = {}
-    stopped_hosts = {}
-    os_hosts = {}
-    role_groups = {}
-    app_groups = {}
-    box_groups = {}
-    for spec in app_vm_specs:
-        if spec["app"] in model.APPLIANCE_APPS:
-            continue  # No guest management account, Python or SSH listener.
-        user = dict(spec.get("user") or {})
-        host_vars = {
-            "node_name": spec["node"],
-            "node_domain_role": spec["node_domain_role"],
-            "node_hostname": spec["node_hostname"],
-            "ansible_host": f"{spec['node_hostname']}.{magicdns_suffix}",
-            "ansible_user": "neo",
-            "ansible_become": True,
-            "ansible_python_interpreter": "/usr/bin/python3",
-            "platform_app_vm_guest_os": spec["guest_spec"]["guest_os"],
-            "platform_app_vm_container_runtime": spec["guest_spec"]["container_runtime"],
-            "platform_app_vm_runtime_state": spec.get("runtime_state", "running"),
-            "platform_app_vm_zone": spec["zone"],
-            "platform_app_vm_interface": spec["guest_spec"]["vm_interface"],
-            "vm_bootstrap_host": spec["vm_ipv4_address"],
-            "vm_bootstrap_proxyjump": "{{ 'neo@' ~ (hostvars[node_name ~ '-dom0'].ansible_host | default(node_name ~ '-dom0')) }}",
-            "vm_bootstrap_private_key_file": "{{ lookup('env', 'HOME') }}/.ssh/github-klokast-codex",
-            "vm_bootstrap_known_hosts_file": "{{ lookup('env', 'HOME') }}/.ssh/known_hosts_klokast_bootstrap",
-            "vm_bootstrap_network_interfaces": (
-                spec["guest_spec"].get("network_interfaces")
-                or spec["guest_spec"].get("debian_image", {}).get("network_interfaces", "")
-            ),
-            "vm_admin_user_name": "neo",
-            "vm_local_users": [
-                {
-                    "name": "neo",
-                    "shell": "/bin/ash",
-                    "groups": ["wheel"],
-                }
-            ],
-            "vm_base_packages": ["python3", "doas", "openssh"],
-            "vm_admin_authorized_key_file": "{{ lookup('env', 'HOME') }}/.ssh/github-klokast-codex.pub",
-            "tailscale_enable_ssh": True,
-            "alpine_repositories": [
-                "{{ alpine_mirror }}/v3.23/main",
-                "{{ alpine_mirror }}/v3.23/community",
-            ],
-            "vm_tailscale_authkey_wrapper": "/usr/local/sbin/ts-authkey-vm",
-            "vm_tailscale_authkey_advertise_tags": ",".join(spec["advertised_tags"]),
-            "vm_tailscale_authkey_expected_tag": "tag:vm",
-            "vm_tailscale_authkey_expected_tags": spec["advertised_tags"],
-        }
-        if spec["guest_spec"]["guest_os"] == "debian":
-            user.setdefault("tailscale_domain", f"{spec['tailnet_hostname']}.{magicdns_suffix}")
-            host_vars.update(
-                {
-                    "ansible_become_method": "sudo",
-                    "ansible_become_flags": "-n",
-                    "ansible_become_timeout": 30,
-                    "ansible_ssh_pipelining": False,
-                }
-            )
-        else:
-            host_vars.update(
-                {
-                    "ansible_become_method": "doas",
-                    "ansible_become_flags": "-n",
-                    "ansible_become_timeout": 30,
-                    "ansible_ssh_pipelining": True,
-                }
-            )
-        hosts[spec["inventory_hostname"]] = host_vars
-        os_hosts.setdefault(f"{spec['guest_spec']['guest_os']}_app_vms", {})[
-            spec["inventory_hostname"]
-        ] = {}
-        role_group = f"{spec['node_domain_role']}_app_vms"
-        role_groups.setdefault(role_group, {})[spec["inventory_hostname"]] = {}
-        app_group = f"{spec['app'].replace('-', '_')}_app_vms"
-        app_groups.setdefault(app_group, {})[spec["inventory_hostname"]] = {}
-        box_group_name = re.sub(r"[^A-Za-z0-9_]", "_", spec["node"])
-        box_groups.setdefault(box_group_name, {})[spec["inventory_hostname"]] = {}
-        if spec.get("runtime_state", "running") == "running":
-            running_hosts[spec["inventory_hostname"]] = {}
-            if spec["site_role"] == "active":
-                active_hosts[spec["inventory_hostname"]] = {}
-            else:
-                passive_hosts[spec["inventory_hostname"]] = {}
-        else:
-            stopped_hosts[spec["inventory_hostname"]] = {}
-    children = {
-        "app_vms": {"hosts": {host: {} for host in hosts}},
-        "active_app_vms": {"hosts": active_hosts},
-        "passive_app_vms": {"hosts": passive_hosts},
-        "running_app_vms": {"hosts": running_hosts},
-        "stopped_app_vms": {"hosts": stopped_hosts},
-    }
-    for group_name, group_hosts in os_hosts.items():
-        children[group_name] = {"hosts": group_hosts}
-    for group_name, group_hosts in role_groups.items():
-        children[group_name] = {"hosts": group_hosts}
-    for group_name, group_hosts in app_groups.items():
-        children[group_name] = {"hosts": group_hosts}
-    for box_group_name, box_hosts in box_groups.items():
-        app_group_name = f"{box_group_name}_app_vms"
-        children.setdefault(box_group_name, {}).setdefault("children", {})[app_group_name] = {}
-        children[app_group_name] = {"hosts": box_hosts}
-
-    payload = {
-        "all": {
-            "children": children,
-            "hosts": hosts,
-        }
-    }
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(yaml.safe_dump(payload, sort_keys=True), encoding="utf-8")
 
 
 def write_platform_resources_vars(vars_path, vars_payload, desired_json):
@@ -619,8 +497,6 @@ def run_podman_resource_hosts(
 def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_apps=None, *, repo_root):
     scope_apps = sorted(set(scope_apps or []))
     compiled = compiler.attach_approved_commit(compiled, approved_commit)
-    app_vm_specs = [spec for spec in compiler.app_vm_specs_for_scope(compiled, scope_apps)
-                    if spec["app"] not in model.APPLIANCE_APPS]  # Headless appliances use the fixed image workflow.
     boxes = compiler.boxes_for_scope(compiled, scope_apps)
     if not boxes:
         print("platform-resources: no selected boxes; nothing to do")
@@ -645,7 +521,6 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
         "app_resource_claims": compiled.get("app_resource_claims") or [],
         "app_resource_effective_files": compiled.get("app_resource_effective_files") or [],
         "app_resource_cleanup_scopes": compiled.get("app_resource_cleanup_scopes") or [],
-        "platform_app_vm_specs": app_vm_specs,
         "platform_managed_iot_devices": compiled.get("managed_iot_devices") or [],
         "platform_resources_box_access": {
             box: (config.get("access") or model.default_box_access())
@@ -670,15 +545,6 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
             repo_root=repo_root,
         )
         inventory_args.extend(["-i", str(inventory_path)])
-    if app_vm_specs:
-        app_inventory_path = tmp / "app-vms.yml"
-        render_app_vm_inventory(
-            compiled,
-            app_inventory_path,
-            magicdns_suffix,
-            app_vm_specs=app_vm_specs,
-        )
-        inventory_args.extend(["-i", str(app_inventory_path)])
 
     env = _ansible_environment(repo_root=repo_root)
 
@@ -750,22 +616,4 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
 
     run_resource_targets()
 
-    if command == "apply" and app_vm_specs:
-        app_vm_playbook = repo_root / "ansible" / "playbooks" / "79-platform-app-vms.yml"
-        subprocess.run(
-            [
-                "ansible-playbook",
-                "-vv",
-                *inventory_args,
-                str(app_vm_playbook),
-                "--limit",
-                compiler.limit_for_app_vms(boxes, app_vm_specs),
-                "-e",
-                f"@{vars_path}",
-            ],
-            cwd=repo_root,
-            env=env,
-            check=True,
-        )
-        run_resource_targets()
 

@@ -88,7 +88,6 @@ class ResourceOwnershipTest(ResourceTestCase):
                 "isolation": "",
                 "resource_flags": {"retained-resource": True},
                 "controls": {},
-                "users": [],
                 "app_vms": [],
                 "managed_iot_devices": [],
                 "containers": [],
@@ -98,7 +97,6 @@ class ResourceOwnershipTest(ResourceTestCase):
         self.assertEqual(compiled["app_resource_claims"], [])
         self.assertEqual(compiled["app_resource_effective_files"], [])
         self.assertEqual(compiled["tailnet_resources"], [])
-        self.assertEqual(compiled["tailnet_policy_resources"], [])
         self.assertEqual(compiled["app_vm_specs"], [])
         self.assertEqual(compiled["managed_iot_devices"], [])
 
@@ -356,13 +354,6 @@ class ResourceOwnershipTest(ResourceTestCase):
                     "reason": "disabled-app",
                 },
             ],
-        )
-
-    def test_app_vm_limit_includes_backend_builder_host(self):
-        specs = [{"inventory_hostname": "boxa-usr-alice"}]
-        self.assertEqual(
-            compiler.limit_for_app_vms(["boxa"], specs),
-            "boxa-bak,boxa-dom0,boxa-usr-alice",
         )
 
 

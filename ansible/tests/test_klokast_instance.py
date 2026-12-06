@@ -298,9 +298,7 @@ def saved_configuration(value):
                                                                 'mac': '02:00:00:00:00:AB'}}}},
         'retired-example': {'placement': {'primary': 'boxa', 'secondary': 'boxb'},
                             'resources': {'private-ingress': False}, 'ingress-mode': 'overlay',
-                            'isolation': 'dedicated_vm',
-                            'users': [{'slug': 'example', 'system-user': 'example',
-                                       'tailscale-login': 'example@example.invalid', 'vm-ipv4-address': '192.0.2.22'}]},
+                            'isolation': 'dedicated_vm'},
         'torrent': {'placement': {'primary': 'boxb'}, 'app-vms': {'torrent': {'boxb': {'vm-ipv4-address': '192.0.2.23'}}}},
         'bootstrap-iso-debian': {'placement': {'builder': 'boxa'},
                                  'ephemeral': {'privileged-approval': False, 'cleanup-required': True,
@@ -361,7 +359,8 @@ class RegistrySettingsTests(Case):
             'ephemeral-bool': (lambda v: nested(v, 'inactive-apps', 'bootstrap-iso-debian', 'ephemeral').update({'privileged-approval': 'true'}), 'schema.invalid'),
             'ephemeral-date': (lambda v: nested(v, 'inactive-apps', 'bootstrap-iso-debian', 'ephemeral').update({'expires-at': '2000-02-31T00:00:00Z'}), 'ephemeral.time'),
             'present-conflict': (lambda v: v['apps'].update(music={'desired-state': 'present', 'placement': {'mode': 'multi-box', 'boxes': ['boxa']}}), 'app.inactive-conflict'),
-            'duplicate-user': (lambda v: nested(v, 'inactive-apps', 'retired-example', 'users').append(nested(v, 'inactive-apps', 'retired-example', 'users', 0)), 'binding.duplicate'),
+            # Per-user app VMs are retired; saved user identities are not accepted.
+            'retired-users': (lambda v: nested(v, 'inactive-apps', 'retired-example').update(users=[{'slug': 'example', 'tailscale-login': 'example@example.invalid', 'vm-ipv4-address': '192.0.2.22'}]), 'schema.invalid'),
         }
         for name, (change, code) in cases.items():
             with self.subTest(name):
@@ -448,9 +447,7 @@ class ProjectionTests(Case):
                           'devices': {'local-audio-endpoint': {'boxb': {'hostname': 'speaker', 'ipv4-address': '192.0.2.12',
                                                                         'mac': '02:00:00:00:00:12'}}}},
                 'openclaw': {'placement': {'primary': 'boxa', 'secondary': ''}, 'app-vms': {}, 'ingress-mode': 'none',
-                             'isolation': 'dedicated',
-                             'users': [{'slug': 'tester', 'system-user': 'tester', 'tailscale-login': 'tester@example.com',
-                                        'vm-ipv4-address': '192.0.2.13'}]}}
+                             'isolation': 'dedicated'}}
             value['apps'] = {'music': {'desired-state': 'absent', 'data': {'library': {'box': 'boxb', 'retention': 'preserve'}}}}
             value['boxes']['boxa']['substrate'] = {'bridge-ports': {'lan': ['eth2']}, 'dhcp-reservations': [],
                                                    'shared-guests': {'iot': {'runtime-state': 'stopped'}}}
@@ -465,8 +462,6 @@ class ProjectionTests(Case):
                       'devices': {'local-audio-endpoint': {'boxb': {'hostname': 'speaker', 'ipv4_address': '192.0.2.12',
                                                                     'mac': '02:00:00:00:00:12'}}}},
             'openclaw': {'enabled': False, 'placement': {'active_master': 'boxa', 'passive_backup': ''},
-                         'users': [{'slug': 'tester', 'system_user': 'tester', 'tailscale_login': 'tester@example.com',
-                                    'vm_ipv4_address': '192.0.2.13'}],
                          'app_vms': {}, 'ingress_mode': 'none', 'isolation': 'dedicated'}})
         boxes = projection['registry']['boxes']
         self.assertEqual(sorted(boxes['boxb']), ['access', 'bootstrap_dns', 'routing_profile'])

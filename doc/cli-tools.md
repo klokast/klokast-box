@@ -199,9 +199,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | --- | --- | --- |
 | `klokast-node` | target Podman VM | Nextcloud v2 application runner. Applies, verifies, or removes `nextcloud-v2` only. Source and installer are under `apps/nextcloud-v2/`. |
 | `reconcile-app-resources.py` | target router/VM, staged for each run | Applies or verifies keyed nftables snippets produced by `platform-resources`. Each apply or verification copies it to a root-owned directory under `/run` and removes it after the run. It is not installed, so a replaced VM root does not need it. Earlier releases installed it as `/usr/local/libexec/klokast-app-resources-reconcile`; no step runs that copy. |
-| `klokast-docker-user-firewall` | target Debian app VM | Installs a Docker `DOCKER-USER` baseline to avoid broad published-port ingress. |
-| `debian-app-vm-image-builder-build` | builder target | Builds a Debian app-VM image from a rendered spec and authorized keys. |
-| `debian-app-vm-image-builder-build-inside` | builder target | Inner rootfs/image construction helper for the Debian app-VM image builder. |
 | `bootstrap-live-builder-build` | builder target | Builds the bootstrap live ISO and optional Alpine seed inside the builder workload. |
 | `bootstrap-live-builder-deploy` | builder target | Deploys or refreshes the bootstrap-live-builder runtime service/container. |
 | `airunner-shell` | ops target | Enters the optional AI runner container as the `agent` user. |
