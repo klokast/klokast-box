@@ -2,6 +2,7 @@
 import contextlib
 import fcntl
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -82,6 +83,15 @@ class LockScript(unittest.TestCase):
         self.assertEqual(result.returncode, 75)
         self.assertIn('another operation still holds ' + path, result.stderr)
 
+    def test_a_busy_lock_names_the_process_that_holds_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'run.lock')
+            with held(path):
+                result = script(0, 'k9q1', path)
+        self.assertEqual(result.returncode, 75)
+        self.assertRegex(result.stdout, r'^waiting: process %d, started \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ, holds %s: \S'
+                         % (os.getpid(), re.escape(path)))
+
     def test_the_end_of_the_connection_stops_the_wait(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'run.lock')
@@ -146,6 +156,23 @@ class Hold(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 40)
             # The script stopped while it waited for the first lock; it never took the second one.
             self.assertFalse(Path(paths[1]).exists())
+
+    def test_the_wait_reports_the_process_that_holds_a_lock(self):
+        class Stop(Exception):
+            pass
+        told = []
+        def waiting(holder):
+            told.append(holder)
+            raise Stop()
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(None):
+            paths, locks = self.locks(directory)
+            with locks, held(paths[0]), patch.object(guardian_locks.subprocess, 'Popen', side_effect=local_ssh):
+                with self.assertRaises(Stop):
+                    with guardian_locks.hold('boxa', 'boxb', waiting=waiting):
+                        self.fail('the locks are held by another operation')
+        self.assertEqual(len(told), 1)
+        self.assertTrue(told[0].startswith('boxa-ops process %d, started ' % os.getpid()), told[0])
+        self.assertIn(', holds ' + paths[0] + ': ', told[0])
 
     def test_a_refusal_names_its_cause(self):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(None), \

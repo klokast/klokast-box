@@ -361,7 +361,7 @@ class Dom0Job(unittest.TestCase):
             if isinstance(result, Exception):raise result
             return result
         @contextlib.contextmanager
-        def hold(box, caller, check=None):
+        def hold(box, caller, check=None, waiting=None):
             calls.append(('lock', box, caller))
             if locks:locks(check)
             yield

@@ -809,7 +809,7 @@ class PendingImageJob(unittest.TestCase):
         import signal
         order=[]
         @contextlib.contextmanager
-        def hold(box,caller,check=None):
+        def hold(box,caller,check=None,waiting=None):
             order.append(('lock',box,caller));yield;order.append('unlock')
         @contextlib.contextmanager
         def lock(*,wait=False):
@@ -830,6 +830,28 @@ class PendingImageJob(unittest.TestCase):
             saved=json.loads(path.read_text())
             self.assertEqual(saved['state'],'complete')
             self.assertEqual(saved['checks'][0],'boxa-ops has no nightly run and no update operation: OK')
+
+    def test_the_waiting_reason_names_the_process_that_holds_a_lock(self):
+        import vm_image_update as job
+        import signal
+        holder='boxa-ops process 7, started 2026-12-06T01:00:00Z, holds /var/lib/klokast/ops-nightly/run.lock: python3 ops-controller-nightly --box boxa'
+        reasons=[]
+        with tempfile.TemporaryDirectory() as d:
+            directory=Path(d)/('b'*24);directory.mkdir()
+            path=directory/'image-job.json'
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='ops',created_at=1)))
+            @contextlib.contextmanager
+            def hold(box,caller,check=None,waiting=None):
+                waiting(holder);reasons.append(json.loads(path.read_text())['reason']);yield
+            view={'instance':{'controllers':['boxa','boxb']},'controllers':{'local':'boxb'}}
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
+                    patch.object(job.cycle.source,'snapshot',return_value=view),patch('guardian_locks.hold',side_effect=hold), \
+                    patch.object(signal,'signal'),patch.object(signal,'alarm'), \
+                    patch.object(job.cycle.runtime,'vm_update_installation_lock',return_value=contextlib.nullcontext()), \
+                    patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
+                    patch.object(job.cycle,'step',return_value={'state':'complete'}):
+                job.worker('boxa','b'*24,'ops')
+        self.assertEqual(reasons,['waiting until boxa-ops has no nightly run and no update operation; '+holder])
 
     def test_fenced_runner_needs_no_idle_check_or_migration(self):
         import vm_image_update as job

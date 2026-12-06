@@ -853,7 +853,9 @@ continues with a warning: such a guardian cannot hold these locks. Thus the guar
 work waits until the owner run and the update jobs of the guarded box end, and
 no owner work of that box can start during a router or ops VM replacement or
 a dom0 update. A job holds none of its own locks while it waits, and a cancel request
-stops the wait. Image preparation takes only `build.lock`, so these locks cannot
+stops the wait. While it waits, the guardian names the process of the guarded
+controller that holds a lock, its start time and its command line. A
+`kk update` job puts them in its waiting reason. Image preparation takes only `build.lock`, so these locks cannot
 deadlock. Two controllers that guard each other cannot update each other at the
 same time: the guarded controller refuses to give its locks while it does
 guardian work on the box of the requesting guardian. The dom0 operation lock

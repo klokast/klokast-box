@@ -6,6 +6,7 @@ guardian waits until the owner work that runs has ended. The locks open when the
 ends, also when the dom0 update reboots the box. See doc/architecture.md#schedule-and-locks.
 """
 import contextlib
+import os
 import select
 import subprocess
 
@@ -29,16 +30,39 @@ def guarding(box):
             return "a kk update " + box + "-" + value("--role")[0] + " job"
     return None
 '''
+# The process that holds the flock of PATH, from /proc/locks, which also names root processes.
+HOLDER = r'''
+def holder(path):
+    status = os.stat(path)
+    key = "%02x:%02x:%d" % (os.major(status.st_dev), os.minor(status.st_dev), status.st_ino)
+    with open("/proc/locks") as table:
+        # "1: FLOCK ADVISORY WRITE PID MAJOR:MINOR:INODE 0 EOF"; a blocked request has "->" after the number.
+        pids = [f[4] for f in map(str.split, table) if len(f) > 5 and f[1] == "FLOCK" and f[5] == key]
+    if not pids: return None
+    base = "/proc/" + pids[0]
+    try:
+        argv = open(base + "/cmdline", "rb").read().decode(errors="replace").split("\0")
+        stat = open(base + "/stat").read()
+        boot = [int(line.split()[1]) for line in open("/proc/stat") if line.startswith("btime ")][0]
+    except (OSError, IndexError, ValueError):
+        return "process " + pids[0] + " holds " + path
+    ticks = int(stat[stat.rindex(")") + 2:].split()[19])
+    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(boot + ticks // os.sysconf("SC_CLK_TCK")))
+    return ("process " + pids[0] + ", started " + started + ", holds " + path + ": " +
+            " ".join(a for a in argv if a)[:300])
+'''
 # Arguments: the wait bound in seconds, the box of the guardian, then the lock paths.
 # A guarded controller that does guardian work on the box of the caller at the same time
 # would wait for the locks of the caller, so the script refuses instead of waiting.
+# While a lock is busy, the script prints "waiting: " and its holder each time the holder changes.
 SCRIPT = r'''set -eu
 exec python3 -c '
 import fcntl, os, select, sys, time
 seconds, caller, paths = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
-''' + GUARDING + r'''
+''' + GUARDING + HOLDER + r'''
 deadline = time.monotonic() + seconds
 held = []
+told = None
 for path in paths:
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     while True:
@@ -52,6 +76,11 @@ for path in paths:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
         except BlockingIOError:
+            # The holder can end between the attempt and the read: then the next attempt takes the lock.
+            now = holder(path)
+            if now and now != told:
+                print("waiting: " + now, flush=True)
+                told = now
             if time.monotonic() >= deadline:
                 sys.stderr.write("another operation still holds " + path + " after " + str(seconds // 60) + " minutes\n")
                 raise SystemExit(75)
@@ -94,12 +123,33 @@ def guardian_work(view, box):
     return None if lines[-1] == 'none' else guardian + '-ops runs ' + lines[-1]
 
 
+def lines(process, check):
+    """Yield each stdout line of PROCESS, then '' at its end. CHECK runs about once each second without a line.
+
+    The lines are read from the descriptor: a buffered reader could hold a line that select does not see.
+    """
+    pending = b''
+    while True:
+        while b'\n' in pending:
+            line, pending = pending.split(b'\n', 1)
+            yield line.decode(errors='replace').strip()
+        if select.select([process.stdout], [], [], 1)[0]:
+            chunk = os.read(process.stdout.fileno(), 4096)
+            if not chunk:
+                yield pending.decode(errors='replace').strip()
+                return
+            pending += chunk
+        elif check:
+            check()
+
+
 @contextlib.contextmanager
-def hold(box, caller, check=None):
+def hold(box, caller, check=None, waiting=None):
     """Hold the run lock and the operation lock of BOX-ops for the guardian CALLER.
 
     CHECK runs about once each second while the locks are not held yet; it can stop the
-    wait with an exception, for example a cancel request.
+    wait with an exception, for example a cancel request. WAITING receives each new
+    description of the BOX-ops process that holds a lock.
     """
     process = subprocess.Popen(['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--',
                                 str(WAIT_SECONDS), caller, *LOCKS],
@@ -108,13 +158,14 @@ def hold(box, caller, check=None):
         process.stdin.write(SCRIPT)
         process.stdin.flush()
         print('guardian: waiting until ' + box + '-ops has no nightly run and no update operation', flush=True)
-        while True:
-            ready, _, _ = select.select([process.stdout], [], [], 1)
-            if ready:
+        for line in lines(process, check):
+            if not line.startswith('waiting: '):
                 break
-            if check:
-                check()
-        if process.stdout.readline().strip() != 'locked':
+            holder = box + '-ops ' + line.removeprefix('waiting: ')
+            print('guardian: ' + holder, flush=True)
+            if waiting:
+                waiting(holder)
+        if line != 'locked':
             process.wait(timeout=60)
             detail = process.stderr.read().strip()[-500:] or 'exit status ' + str(process.returncode)
             raise RuntimeError(box + '-ops did not give its nightly and operation locks: ' + detail)

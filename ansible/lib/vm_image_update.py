@@ -304,8 +304,11 @@ def guarded(box,role,path,record):
         yield
         return
     import guardian_locks
-    record.update(state='waiting',reason='waiting until '+box+'-ops has no nightly run and no update operation');save(path,record)
-    with guardian_locks.hold(box,view['controllers']['local'],check=lambda:check_cancel(path)):
+    reason='waiting until '+box+'-ops has no nightly run and no update operation'
+    record.update(state='waiting',reason=reason);save(path,record)
+    # The reason names the process that holds a lock now, so the operator sees what the job waits for.
+    waiting=lambda holder:(record.update(reason=reason+'; '+holder),save(path,record))
+    with guardian_locks.hold(box,view['controllers']['local'],check=lambda:check_cancel(path),waiting=waiting):
         record['checks']=record.get('checks',[])+[box+'-ops has no nightly run and no update operation: OK'];save(path,record)
         yield
 
