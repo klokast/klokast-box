@@ -23,8 +23,11 @@ from vm_guest_identity import preserve_identity
 RECORD_KIND = 'klokast.vpn-egress-record.v1'
 DEVICE = '/dev/xvde'
 DATA_BYTES = 64 * 1024**2
-# Static files that the controller renders from the frozen public checkout.
+# Files that the controller renders from the frozen public checkout: the
+# files of the vpn-egress-runtime role and of its vm-dns role. The health probe
+# requires the DNS files.
 SERVICE_FILES = {'etc/init.d/vpn-egress': 0o755, 'etc/nftables.nft': 0o600,
+                 'etc/klokast/dns-filter.nft': 0o644, 'etc/network/if-up.d/10-klokast-dns': 0o755,
                  'usr/local/bin/vpn-egress-relays': 0o750}
 # The Mihomo caches that a first migration takes from the old root.
 CACHES = ('proxies', 'rules')

@@ -322,18 +322,26 @@ def replacement_service(values, *, repo):
     See doc/vpn-egress.md#gateway-replacement.
     """
     import jinja2
-    role = Path(repo) / 'ansible/roles/vpn-egress-runtime'
-    # The settings of the Ansible template module.
+    import shlex
+    roles = Path(repo) / 'ansible/roles'
+    role = roles / 'vpn-egress-runtime'
+    # The settings of the Ansible template module; its quote filter is shlex.quote.
     environment = jinja2.Environment(trim_blocks=True, keep_trailing_newline=True, undefined=jinja2.StrictUndefined)
+    environment.filters['quote'] = shlex.quote
+    # The variables of the runtime role and of its vm-dns role, which does not preserve an old bootstrap.
     context = dict(values, platform_vpn_egress={'ipv4_address': values['vpn_egress_dns_address']},
-                   vpn_egress_user={'uid': values['vpn_egress_uid']})
-    render = lambda name: environment.from_string((role / 'templates' / name).read_text()).render(**context)
+                   vpn_egress_user={'uid': values['vpn_egress_uid']},
+                   vm_dns_installed_bootstrap=values['vpn_egress_bootstrap_dns'],
+                   vm_dns_effective_resolvers=values['vpn_egress_bootstrap_dns'])
+    render = lambda path: environment.from_string((roles / path).read_text()).render(**context)
     config = values['vpn_egress_config']
     return {'config': json.dumps(vpn.public_config(config), ensure_ascii=False),
             'config_sha256': vpn.config_digest(config),
             'mihomo_sha256': hashlib.sha256(Path(values['vpn_egress_binary']).read_bytes()).hexdigest(),
-            'files': {'etc/init.d/vpn-egress': render('mihomo.openrc.j2'),
-                      'etc/nftables.nft': render('nftables.nft.j2'),
+            'files': {'etc/init.d/vpn-egress': render('vpn-egress-runtime/templates/mihomo.openrc.j2'),
+                      'etc/nftables.nft': render('vpn-egress-runtime/templates/nftables.nft.j2'),
+                      'etc/klokast/dns-filter.nft': render('vm-dns/templates/dns-filter.nft.j2'),
+                      'etc/network/if-up.d/10-klokast-dns': render('vm-dns/templates/dns-hook.sh.j2'),
                       'usr/local/bin/vpn-egress-relays': (role / 'files/vpn-egress-relays').read_text()}}
 
 
