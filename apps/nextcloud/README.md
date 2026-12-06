@@ -24,8 +24,6 @@ Set the required secrets in the controller environment:
 ```sh
 export NEXTCLOUD_ADMIN_PASSWORD='...'
 export NEXTCLOUD_POSTGRES_PASSWORD='...'
-export NEXTCLOUD_RESTIC_PASSWORD='...'
-export NEXTCLOUD_RESTIC_REPOSITORY='sftp:neo@boxb-bak.example.ts.net:/srv/nextcloud-restic/boxa'
 ```
 
 The ops server also needs a root-owned auth-key wrapper for the private
@@ -89,14 +87,18 @@ apps/nextcloud/bin/nextcloudctl verify \
   --passive-backup boxb \
   --domain cloud.example.tld \
   --resources-registry path/to/platform-resources.yml
-
-apps/nextcloud/bin/nextcloudctl backup-check \
-  --active-master boxa \
-  --passive-backup boxb \
-  --domain cloud.example.tld
 ```
 
 The private trusted-user URL is `https://next.<tailnet>`.
+
+## Backup
+
+Nextcloud has no backup and no replication to the passive backend.
+[Cryptography](../../doc/cryptography.md#forbidden) does not permit restic, and
+no replacement exists yet. The install removes the restic files, the Podman
+secret and the backup image of earlier versions from the backend. It does not
+delete the restic repository. A promotion to the passive backend starts
+without the active backend's data.
 
 ## Promote
 

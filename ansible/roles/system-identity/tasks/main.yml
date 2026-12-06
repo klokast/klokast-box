@@ -25,7 +25,8 @@
     that:
       - dom0_admin_password_hash is defined
       - dom0_admin_password_hash | length > 0
-      - dom0_admin_password_hash is match('^\\$(1|5|6|y)\\$')
+      # doc/cryptography.md: SHA-512 crypt is the one console password hash.
+      - dom0_admin_password_hash is match('^\\$6\\$')
     fail_msg: >-
       Missing valid dom0_admin_password_hash for {{ node_name }}. Store per-box
       hashes in controller-private state, for example

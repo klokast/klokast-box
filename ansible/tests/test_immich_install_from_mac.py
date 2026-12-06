@@ -42,8 +42,7 @@ class ImmichInstallFromMacTest(unittest.TestCase):
             self.assertEqual(mode, 0o600)
             content = secret_path.read_text(encoding="utf-8")
             self.assertIn("IMMICH_POSTGRES_PASSWORD=", content)
-            self.assertIn("IMMICH_RESTIC_PASSWORD=", content)
-            self.assertIn("IMMICH_RESTIC_REPOSITORY=", content)
+            self.assertNotIn("IMMICH_RESTIC", content)
             output = result.stdout + result.stderr
             self.assertIn("<redacted>", output)
             self.assertIn("platform-resources --registry", output)

@@ -4,7 +4,7 @@ set -eu
 pod_name={{ nextcloud_pod_name | quote }}
 source_map={{ (nextcloud_service_root ~ '/image-sources.json') | quote }}
 app_image={{ nextcloud_app_image | quote }}
-backup_image={{ nextcloud_backup_image | quote }}
+retired_backup_image={{ nextcloud_retired_backup_image | quote }}
 image_root={{ nextcloud_image_root | quote }}
 env_root={{ nextcloud_env_root | quote }}
 secret_root={{ nextcloud_secret_root | quote }}
@@ -182,23 +182,16 @@ nextcloud_fpm_ref=$(image_ref nextcloud_fpm)
 nginx_ref=$(image_ref nginx)
 postgres_ref=$(image_ref postgres)
 redis_ref=$(image_ref redis)
-alpine_ref=$(image_ref alpine)
 
 ensure_image "$nextcloud_fpm_ref"
 ensure_image "$nginx_ref"
 ensure_image "$postgres_ref"
 ensure_image "$redis_ref"
-ensure_image "$alpine_ref"
 
 podman_cmd build \
     --build-arg NEXTCLOUD_FPM_IMAGE="$nextcloud_fpm_ref" \
     -t "$app_image" \
     "$image_root/nextcloud-app"
-
-podman_cmd build \
-    --build-arg ALPINE_IMAGE="$alpine_ref" \
-    -t "$backup_image" \
-    "$image_root/nextcloud-backup"
 
 app_runtime_uid=$(image_user_id "$app_image" www-data u)
 app_runtime_gid=$(image_user_id "$app_image" www-data g)
@@ -212,7 +205,13 @@ sync_secret nextcloud-admin-password "$secret_root/nextcloud-admin-password"
 sync_secret postgres-db "$secret_root/postgres-db"
 sync_secret postgres-user "$secret_root/postgres-user"
 sync_secret postgres-password "$secret_root/postgres-password"
-sync_secret restic-password "$secret_root/restic-password"
+# doc/cryptography.md does not permit restic: remove its retired secret and image.
+if podman_cmd secret exists restic-password; then
+    podman_cmd secret rm restic-password >/dev/null
+fi
+if podman_cmd image exists "$retired_backup_image"; then
+    podman_cmd image rm "$retired_backup_image" >/dev/null
+fi
 
 ensure_rootless_owner "$html_root" "$app_runtime_uid" "$app_runtime_gid"
 ensure_rootless_owner "$data_root" "$app_runtime_uid" "$app_runtime_gid"

@@ -72,8 +72,10 @@ def known_hosts(first, operation, *, purpose='initial'):
         raise ValueError('router first-contact host alias needs an exact operation')
     alias = 'router-' + purpose + '-' + operation
     keys = host_public_keys(first)
-    lines = [alias + ' ' + ' '.join(keys[kind].split()[:2]) + '\n' for kind in sorted(keys)]
-    return alias, ''.join(lines)
+    # doc/cryptography.md: an SSH client accepts only the Ed25519 host key.
+    if 'ed25519' not in keys:
+        raise ValueError('router first-contact evidence has no Ed25519 host key; the SSH policy accepts no other type')
+    return alias, alias + ' ' + ' '.join(keys['ed25519'].split()[:2]) + '\n'
 
 
 def regular(root, relative, *, maximum=8192):

@@ -247,6 +247,11 @@ def compile_app_vm_guest_spec(app_name, box, user, resource, zone, topology, run
     digest = hashlib.sha1(f"{box}:{app_name}:{slug}".encode("utf-8")).hexdigest()
     mac = f"00:16:3e:{digest[0:2]}:{digest[2:4]}:{digest[4:6]}"
     release = str(resource.get("debian_release") or "trixie")
+    # doc/cryptography.md: the SSH policy needs OpenSSH 9.9 or later. Debian 13
+    # has it; Debian 12 has OpenSSH 9.2, whose sshd refuses the policy.
+    if release != "trixie":
+        model.die(f"{app_name}.{resource['id']}.debian_release must be trixie: "
+                  "the SSH policy of doc/cryptography.md needs OpenSSH 9.9 or later")
     mirror = str(resource.get("debian_mirror") or "http://deb.debian.org/debian")
     node_hostname = f"{box}-{guest_name}"
     network_interfaces = (

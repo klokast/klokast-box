@@ -30,6 +30,8 @@ STATUS = {
               'sshHostKeys': ['ssh-ed25519 AAAA AAAA'], 'Online': True},
         'd': {'DNSName': 'other.example.ts.net.', 'TailscaleIPs': ['100.64.0.5'],
               'sshHostKeys': [ED25519], 'Online': True},
+        'e': {'DNSName': 'boxa-iot.tail.ts.net.', 'TailscaleIPs': ['100.64.0.6'],
+              'sshHostKeys': [RSA], 'Online': True},
     },
 }
 
@@ -59,17 +61,18 @@ class KnownHostsCommandTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(HELPER), *args], capture_output=True, text=True,
                               env={**self.env, **env}, check=False)
 
-    def test_prints_the_published_keys_under_the_requested_name(self):
+    def test_prints_only_the_published_ed25519_key_under_the_requested_name(self):
         for name in ('boxa-bak.tail.ts.net', 'boxa-bak.tail.ts.net.', 'boxa-bak', 'BOXA-BAK', '100.64.0.2'):
             with self.subTest(name=name):
                 result = self.run_helper(name)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines(), [name + ' ' + ED25519, name + ' ' + RSA])
+                self.assertEqual(result.stdout.splitlines(), [name + ' ' + ED25519])
 
     def test_refuses_names_that_do_not_select_one_key_holder(self):
         cases = {'boxa-print': 'publishes no SSH host key', 'nosuch': 'matches 0 peers',
                  'boxb-ops': 'is this machine', '100.64.0.1': 'is this machine',
                  'boxa-dmz': 'unsupported format', 'other': 'matches 0 peers',
+                 'boxa-iot': 'no Ed25519 SSH host key',
                  '-oProxyCommand=x': 'usage', 'a b': 'not a Tailnet host name'}
         for name, message in cases.items():
             with self.subTest(name=name):

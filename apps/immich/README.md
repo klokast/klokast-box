@@ -27,8 +27,6 @@ Set required secrets in the controller environment:
 
 ```sh
 export IMMICH_POSTGRES_PASSWORD='...'
-export IMMICH_RESTIC_PASSWORD='...'
-export IMMICH_RESTIC_REPOSITORY='sftp:neo@boxb-bak.example.ts.net:/srv/immich-restic/boxa'
 ```
 
 The ops server also needs a root-owned auth-key wrapper for the private Immich
@@ -69,19 +67,16 @@ apps/immich/bin/immichctl verify \
   --active-master boxa \
   --passive-backup boxb \
   --resources-registry path/to/platform-resources.yml
-
-apps/immich/bin/immichctl backup-check \
-  --active-master boxa \
-  --passive-backup boxb
 ```
 
-The hourly backup hook briefly stops only `immich-server` while it writes a
-PostgreSQL dump into the backup volume and snapshots the library/model-cache
-volumes with restic. PostgreSQL, Valkey, and machine-learning stay up.
+## Backup
 
-By default the active backend writes restic data over SFTP to the passive
-backend at `/srv/immich-restic/<active-box>`. This SFTP target is transitional
-host-service debt; app runtime state itself lives in Podman volumes.
+Immich has no backup and no replication to the passive backend.
+[Cryptography](../../doc/cryptography.md#forbidden) does not permit restic, and
+no replacement exists yet. The install removes the restic files of earlier
+versions from the backend. It keeps the restic repository on the passive
+backend; `immichctl remove --wipe-data` deletes it. A promotion to the passive
+backend starts without the active backend's data.
 
 ## Promote
 
@@ -94,8 +89,8 @@ apps/immich/bin/immichctl promote \
   --resources-registry path/to/platform-resources.yml
 ```
 
-Before promotion, confirm the old active site is down or explicitly fenced and
-restore the latest backup on the passive site.
+Before promotion, confirm the old active site is down or explicitly fenced.
+No backup exists to restore on the passive site; see [Backup](#backup).
 
 ## Remove
 

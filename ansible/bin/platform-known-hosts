@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""OpenSSH KnownHostsCommand: print the host keys of one Tailnet peer.
+"""OpenSSH KnownHostsCommand: print the Ed25519 host key of one Tailnet peer.
 
-The keys come from the authenticated Tailscale network map, the same source
-that `tailscale ssh` uses. Interface: doc/cli-tools.md.
+The key comes from the authenticated Tailscale network map, the same source
+that `tailscale ssh` uses. Interface: doc/cli-tools.md. The SSH policy
+(doc/cryptography.md) accepts only Ed25519 host keys. Tailscale SSH also
+publishes keys of other types; this command does not print them.
 """
 import ipaddress
 import json
@@ -10,7 +12,7 @@ import re
 import subprocess
 import sys
 
-KEY = re.compile(r'(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]+={0,2}')
+KEY = re.compile(r'ssh-ed25519 [A-Za-z0-9+/]+={0,2}')
 
 
 def fail(message):
@@ -58,9 +60,13 @@ def main(argv):
     if not keys:
         return fail(requested + ' publishes no SSH host key in the Tailscale network map; '
                     'enable Tailscale SSH on it')
+    keys = [key for key in keys if key.startswith('ssh-ed25519 ')]
     for key in keys:
         if not KEY.fullmatch(key):
             return fail(requested + ' publishes an SSH host key in an unsupported format')
+    if not keys:
+        return fail(requested + ' publishes no Ed25519 SSH host key in the Tailscale network map; '
+                    'the SSH policy accepts no other type')
     for key in keys:
         print(requested, key)
     return 0

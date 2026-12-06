@@ -24,7 +24,6 @@ resources:
         - nextcloud-fpm
         - nextcloud-web
         - nextcloud-cron
-        - nextcloud-backup-run
     - id: private-ingress
       type: host_service
       zone: dmz

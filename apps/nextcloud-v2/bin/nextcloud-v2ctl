@@ -344,7 +344,6 @@ def ref(name):
 for name, args in {
     "nextcloud-v2-app": {"NEXTCLOUD_FPM_IMAGE": ref("nextcloud_fpm")},
     "nextcloud-v2-web": {"NGINX_IMAGE": ref("nginx")},
-    "nextcloud-v2-backup": {"ALPINE_IMAGE": ref("alpine")},
     "nextcloud-v2-dmz-proxy": {"ALPINE_IMAGE": ref("alpine")},
 }.items():
     item = lock["built_images"][name]

@@ -40,7 +40,8 @@ RECIPES = {
         # The image recipe owns the static runner root files (vm_template_inputs.AIR_ROOT_FILES)
         # and the runner firewall. air-candidate renders these templates of other roles.
         'files': ('ansible/roles/vm-dns/templates/dns-filter.nft.j2',
-                  'ansible/roles/vm-dns/templates/dns-hook.sh.j2'),
+                  'ansible/roles/vm-dns/templates/dns-hook.sh.j2',
+                  'ansible/lib/ssh-crypto-policy.conf'),
     },
     'ops': {
         'playbooks': {'74-vm-infrastructure-configure.yml': 'ops'},
@@ -52,6 +53,7 @@ RECIPES = {
                             'ansible/roles/ops-replacement/tasks/preflight.yml',
                             'ansible/roles/platform-update-discovery/tasks/main.yml',
                             'ansible/lib/alpine_mirrors.py', 'ansible/lib/github_metadata.py',
+                            'ansible/lib/ssh-crypto-policy.conf',
                             'ansible/update-profiles/ops-alpine-v1.json',
                             'klokast-ops/secret-authority/bin/ksa-github-metadata',
                             'klokast-ops/tailscale/bin/ts-authkey-mint',

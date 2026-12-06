@@ -228,4 +228,4 @@ class MirrorTests(unittest.TestCase):
             self.assertIn('ARG ALPINE_MIRROR', text, str(path))
             self.assertIn('test -n "$ALPINE_MIRROR"', text, str(path))
             self.assertIn('-u all_proxy apk add', text, str(path))
-        self.assertGreaterEqual(found, 6)
+        self.assertGreaterEqual(found, 4)

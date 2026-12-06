@@ -24,6 +24,14 @@
     state: present
   loop: '{{ air_github_known_hosts }}'
 
+# doc/cryptography.md: SSH clients accept only Ed25519 host keys. Remove the
+# GitHub keys of other types that earlier versions added.
+- name: Remove GitHub host keys of types that the SSH policy does not accept
+  ansible.builtin.lineinfile:
+    path: /home/agent/.ssh/known_hosts
+    regexp: '^github\.com (?!ssh-ed25519 )'
+    state: absent
+
 - name: Protect the runner known-hosts file
   ansible.builtin.file:
     path: /home/agent/.ssh/known_hosts
@@ -74,6 +82,7 @@
         -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15
         -o HostName=ssh.github.com -p 443 -o HostKeyAlias=github.com
         -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/agent/.ssh/known_hosts
+        {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf').splitlines() | reject('match', '^(#|$)') | map('regex_replace', ' ', '=') | map('regex_replace', '^', '-o ') | join(' ') }}
   register: air_git_transport
   changed_when: false
   failed_when: air_git_transport.rc not in [0, 1]

@@ -71,7 +71,6 @@
     dest: "{{ diskless_apkovl_build_root.path }}/etc/lbu/lbu.conf"
     mode: "0644"
     content: |
-      DEFAULT_CIPHER=aes-256-cbc
       LBU_MEDIA={{ lbu_media_name }}
 
 - name: Persist protected lbu paths in the first diskless apkovl

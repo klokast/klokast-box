@@ -70,7 +70,7 @@ Source: `ansible/bin/`.
 | `platform-guest` | owner of the box | Lists, inspects, applies, and verifies declared shared Xen guests. Edit Instance to change desired state. |
 | `platform-check` | controller | Runs read-only Platform health checks for dom0, router, Podman VMs, ops, map, resources, and Tailnet paths. |
 | `platform-tailnet-paths` | controller | `--box BOX [--json]` pings each Tailnet machine of the box and reports a path that uses a DERP relay where the [path rule](architecture.md#overlay-management-plane) requires a direct path. Exit status `1` means a relayed or failed path. `platform-check --target paths` calls it. |
-| `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the SSH host keys that one Tailnet peer publishes in the Tailscale network map. It refuses this machine and a name that does not select exactly one peer. Installed as `/usr/local/bin/platform-known-hosts`. |
+| `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the Ed25519 SSH host key that one Tailnet peer publishes in the Tailscale network map. It prints no key of another type ([SSH policy](cryptography.md#algorithms)). It refuses this machine and a name that does not select exactly one peer. Installed as `/usr/local/bin/platform-known-hosts`. |
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
 | `platform-image-build` | owner of the box | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
 | `platform-ansible` | controller | Runs a caller-selected playbook or ping with private temporary inventories and variables. See the [shared helper interface](../ansible/lib/app_support/README.md#ansible-invocation). |
@@ -166,7 +166,7 @@ Source: `apps/*/bin/`.
 | `torrentctl` | controller | Deploys, installs, verifies, and checks status for the torrent app VM. |
 | `musicctl` | controller | Runs Music preflight, backend install, Pi endpoint install, full install, verification, and guarded removal. |
 | `print-serverctl` | controller | Runs print-server preflight, install, verify and the read-only `health` of `kk status BOX-print`. |
-| `nextcloudctl` | controller | Nextcloud active/passive preflight, install, verify, backup-check, promote/failback, and remove wrapper. |
+| `nextcloudctl` | controller | Nextcloud active/passive preflight, install, verify, promote/failback, and remove wrapper. |
 | `nextcloud-v2ctl` | controller | Grant-based Nextcloud v2 image build, infra-prepare, install/start/stop/verify/backup/promote/remove wrapper. |
 | `immichctl` | controller | Immich active/passive preflight, image checks, private ingress identity, install, verify, backup, promote/failback, and remove wrapper. |
 | `static-sitectl` | controller | Static-site bootstrap-repo, preflight, install, verify, and remove wrapper. |
@@ -218,11 +218,9 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `nextcloud-cloudflared-deploy` | Nextcloud target | Starts or refreshes Nextcloud Cloudflare tunnel connector. |
 | `nextcloud-private-ingress-converge` | Nextcloud target | Converges Nextcloud private Tailnet ingress. |
 | `nextcloud-occ` | Nextcloud target | Runs Nextcloud `occ` inside the backend container context. |
-| `nextcloud-backup-run` | Nextcloud target | Runs the Nextcloud restic backup flow. |
 | `nextcloud-image-source-preflight` | Nextcloud target | Checks Nextcloud image source/pin expectations before install. |
 | `immich-backend-deploy` | Immich target | Starts or refreshes Immich backend containers. |
 | `immich-private-ingress-converge` | Immich target | Converges Immich private Tailnet ingress. |
-| `immich-backup-run` | Immich target | Runs the Immich backup flow. |
 | `immich-image-source-preflight` | Immich target | Checks Immich image source/pin expectations before install. |
 | `music-backend-deploy` | music target | Starts or refreshes the music backend container service. |
 | `print-server-deploy` | print-server target | Starts or refreshes the print server container service. |

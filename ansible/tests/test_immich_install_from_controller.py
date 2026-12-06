@@ -39,7 +39,7 @@ class ImmichInstallFromControllerTest(unittest.TestCase):
         self.assertIn("Repository:", output)
         self.assertIn("Registry:", output)
         self.assertIn("Secrets:", output)
-        self.assertIn("Restic repository:", output)
+        self.assertNotIn("RESTIC", script)
         self.assertIn("doas -u minion", script)
         self.assertIn("/home/minion/.ansible/cp", script)
         self.assertIn("/home/minion/.ansible/facts", script)

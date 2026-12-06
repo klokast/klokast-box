@@ -26,7 +26,8 @@ HOST = re.compile(r'[a-z][a-z0-9-]{0,30}-ops')
 VALUE = re.compile(r'[^\s"\'\\$`]{1,512}')
 # A Tailscale OAuth client secret contains its client ID as the third field.
 CLIENT_SECRET = re.compile(r'tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9]+')
-PUBLIC_KEY = re.compile(r'(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,3}(?: [ -~]{1,120})?')
+# doc/cryptography.md: Ed25519 is the one SSH user key type.
+PUBLIC_KEY = re.compile(r'ssh-ed25519 [A-Za-z0-9+/]+={0,3}(?: [ -~]{1,120})?')
 TAILSCALE_PAGE = 'https://console.tailscale.com/admin/settings/trust-credentials'
 TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new'
 ACCOUNT_KEY_PAGE = 'https://github.com/settings/ssh/new'

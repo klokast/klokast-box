@@ -165,7 +165,7 @@
       - >-
         verify_dom0_base_admin_passwd.stdout is search(':/bin/ash$')
       - >-
-        verify_dom0_base_console_shadow.stdout is search('^' ~ dom0_admin_user_name ~ ':\\$', multiline=True)
+        verify_dom0_base_console_shadow.stdout is search('^' ~ dom0_admin_user_name ~ ':\\$6\\$', multiline=True)
       - verify_dom0_base_console_shadow.stdout is search('^root:[!*]', multiline=True)
       - not (verify_dom0_base_console_shadow.stdout is search('^root::', multiline=True))
       - "'wheel' in verify_dom0_base_admin_groups.stdout.split()"

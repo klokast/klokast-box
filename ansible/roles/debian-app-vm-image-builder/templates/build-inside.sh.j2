@@ -187,16 +187,20 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 PermitRootLogin prohibit-password
+HostKey /etc/ssh/ssh_host_ed25519_key
+{{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') }}
 EOF
 
 cat >"${rootfs}/etc/systemd/system/klokast-ssh-host-keys.service" <<'EOF'
 [Unit]
 Description=Generate SSH host keys for the Klokast app VM
 Before=ssh.service
+ConditionPathExists=!/etc/ssh/ssh_host_ed25519_key
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/ssh-keygen -A
+# doc/cryptography.md: the SSH policy accepts only Ed25519 host keys.
+ExecStart=/usr/bin/ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/ssh_host_ed25519_key
 
 [Install]
 WantedBy=multi-user.target

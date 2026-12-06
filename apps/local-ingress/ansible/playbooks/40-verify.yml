@@ -2,6 +2,9 @@
 - name: Verify local HTTPS ingress
   hosts: dmz
   gather_facts: false
+  # The verification role checks the services and the TLS values that the install declares.
+  vars_files:
+    - ../roles/local-ingress/defaults/main.yml
   tasks:
     - name: Verify local ingress service
       ansible.builtin.import_role:

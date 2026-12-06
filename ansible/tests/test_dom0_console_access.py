@@ -52,11 +52,12 @@ class Dom0ConsoleAccessTest(unittest.TestCase):
         health_text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
 
         self.assertIn("Collect dom0 console shadow entries", base_text)
-        self.assertIn("is search('^' ~ dom0_admin_user_name ~ ':\\\\$'", base_text)
+        self.assertIn("is search('^' ~ dom0_admin_user_name ~ ':\\\\$6\\\\$'", base_text)
         self.assertIn("is search('^root:[!*]'", base_text)
         self.assertIn("permit nopass :wheel", base_text)
 
         self.assertIn("console password is not a usable hash", health_text)
+        self.assertIn("console password hash is not SHA-512 crypt ($6$)", health_text)
         self.assertIn("root password is not locked", health_text)
         self.assertIn("doas policy does not permit passwordless wheel escalation", health_text)
 

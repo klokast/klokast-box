@@ -20,8 +20,3 @@ nextcloud_images:
     canonical: docker.io/library/redis
     tag: 8.6.3-alpine3.23
     digest: sha256:d146f83b1e0f02fc27c26a50cee39338c736674c5959db84363e6ae3cd9e02d2
-  alpine:
-    repository: library/alpine
-    canonical: docker.io/library/alpine
-    tag: 3.23.4
-    digest: sha256:5b10f432ef3da1b8d4c7eb6c487f2f5a8f096bc91145e68878dd4a5019afde11

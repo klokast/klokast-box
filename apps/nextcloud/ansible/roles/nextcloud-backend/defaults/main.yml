@@ -20,13 +20,13 @@ nextcloud_backup_root: "{{ nextcloud_stack_root }}/backup"
 nextcloud_restore_root: "{{ nextcloud_stack_root }}/restore"
 
 nextcloud_app_image: localhost/klokast-nextcloud-app:33.0.3
-nextcloud_backup_image: localhost/klokast-nextcloud-backup:1
+# Removed by the deploy helper: doc/cryptography.md does not permit restic.
+nextcloud_retired_backup_image: localhost/klokast-nextcloud-backup:1
 nextcloud_postgres_container_name: nextcloud-postgres
 nextcloud_redis_container_name: nextcloud-redis
 nextcloud_fpm_container_name: nextcloud-fpm
 nextcloud_web_container_name: nextcloud-web
 nextcloud_cron_container_name: nextcloud-cron
-nextcloud_backup_container_name: nextcloud-backup
 
 nextcloud_admin_user: ncadmin
 nextcloud_postgres_db: nextcloud
@@ -44,5 +44,3 @@ nextcloud_trusted_proxies:
 nextcloud_backend_required_secret_env:
   - NEXTCLOUD_ADMIN_PASSWORD
   - NEXTCLOUD_POSTGRES_PASSWORD
-  - NEXTCLOUD_RESTIC_PASSWORD
-  - NEXTCLOUD_RESTIC_REPOSITORY

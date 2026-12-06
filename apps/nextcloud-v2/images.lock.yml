@@ -40,12 +40,6 @@ built_images:
     image: localhost/klokast/nextcloud-v2-web
     digest: ""
     archive_sha256: ""
-  nextcloud-v2-backup:
-    context: images/nextcloud-v2-backup
-    archive: nextcloud-v2-backup.oci.tar
-    image: localhost/klokast/nextcloud-v2-backup
-    digest: ""
-    archive_sha256: ""
   nextcloud-v2-dmz-proxy:
     context: images/nextcloud-v2-dmz-proxy
     archive: nextcloud-v2-dmz-proxy.oci.tar

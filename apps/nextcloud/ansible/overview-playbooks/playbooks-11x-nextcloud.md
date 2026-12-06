@@ -87,7 +87,6 @@ site is a recovery target, not a read replica.
 | `preflight-images` | `05-preflight-images.yml` | Verify and pull locked image digests from each target VM. |
 | `install` | platform resources verify, `00`, `20` | Full convergence for active/passive backend and optional DMZ services. |
 | `verify` | platform resources verify, `40` | Verify platform-resource policy, backend runtime, and optional DMZ tunnel state. |
-| `backup-check` | `50-backup-check.yml` | Confirm the active backend backup marker is recent. |
 | `promote` | `60-promote.yml` | Stop old active services, move the stable private ingress identity, and start promoted backend/DMZ services. |
 | `failback` | same as `install` | Reinstall/converge with the desired active/passive direction. |
 | `remove` | `90-remove.yml` | Stop and remove managed app services, preserving data by default. |
@@ -114,7 +113,6 @@ App-local roles:
 - `nextcloud-verification`: checks active backend HTTP/config state, passive
   backend stopped state, active-only private ingress state, and optional
   active-only Cloudflare connector state.
-- `nextcloud-backup-check`: checks the active backend backup success marker.
 - `nextcloud-remove`: removes the app-local services, helpers, config roots,
   containers, and optionally persistent data.
 
@@ -192,18 +190,17 @@ Roles:
 Backend role details:
 
 - Reads required environment secrets:
-  `NEXTCLOUD_ADMIN_PASSWORD`, `NEXTCLOUD_POSTGRES_PASSWORD`,
-  `NEXTCLOUD_RESTIC_PASSWORD`, and `NEXTCLOUD_RESTIC_REPOSITORY`.
+  `NEXTCLOUD_ADMIN_PASSWORD` and `NEXTCLOUD_POSTGRES_PASSWORD`.
 - Deploys the rootless Podman pod through
   `/usr/local/sbin/nextcloud-backend-deploy`.
-- Builds `localhost/klokast-nextcloud-app:33.0.3` and
-  `localhost/klokast-nextcloud-backup:1` from locked base images.
+- Builds `localhost/klokast-nextcloud-app:33.0.3` from a locked base image.
 - Creates containers for PostgreSQL, Redis, Nextcloud FPM, nginx, and active
   site cron. The passive backend pod is stopped after deployment.
 - Enables and starts `nextcloud` only on the active backend.
 - Keeps both the public hostname and `next.<tailnet>` in Nextcloud trusted
   domains, and removes `overwritehost` so both ingress paths work.
-- Installs `/etc/periodic/hourly/nextcloud-backup` only on the active backend.
+- Runs no backup, and removes the restic files of earlier versions; see
+  [Backup](../../README.md#backup).
 
 Private ingress role details:
 
@@ -239,14 +236,6 @@ Purpose: verify the multisite runtime state on backend and DMZ VMs.
   enrolls as `next` with `tag:nextcloud`, and serves the private URL.
 - DMZ checks confirm Cloudflare Tunnel is stopped when disabled, or running
   only on the active DMZ when enabled.
-
-### `50-backup-check.yml`
-
-Purpose: verify recent active-backend backup success.
-
-- Runs only on the selected active backend VM.
-- Checks `/srv/nextcloud/backup/last-success.epoch`.
-- Fails when the marker is missing or older than 3900 seconds.
 
 ## Phase 5: Promote, Fail Back, Remove
 

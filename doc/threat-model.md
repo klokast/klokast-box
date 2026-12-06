@@ -215,6 +215,10 @@ The [cryptography policy](cryptography.md) therefore uses a hybrid post-quantum 
 It replaces signatures when the upstream tools support ML-DSA.
 Each usage permits one algorithm, so an attacker cannot force a downgrade.
 
+A VM that an attacker controls, or the router, can see the traffic of other VMs on its network.
+The cryptography policy therefore encrypts each flow between two kernels (rule 6).
+This encryption does not protect against dom0: dom0 can read the memory of each guest.
+
 ## Accepted residual risks
 
 The model does not claim to survive compromise of every integrity-TCB component.

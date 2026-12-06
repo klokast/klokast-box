@@ -30,8 +30,8 @@ Backend VM, rootless Podman under `neo`:
 - `immich-valkey`: pinned Valkey image, no host port.
 - Named Podman volumes hold library, database, cache, backup, and restore
   state.
-- Backups run through a short-lived pinned Alpine container with restic
-  installed at runtime.
+- No backup runs. [Cryptography](../../doc/cryptography.md#forbidden) does not
+  permit restic, and no replacement exists yet.
 
 DMZ VM, rootless Podman under `neo`:
 
@@ -78,8 +78,6 @@ apps/immich/bin/immichctl install \
 Required install environment:
 
 - `IMMICH_POSTGRES_PASSWORD`
-- `IMMICH_RESTIC_PASSWORD`
-- `IMMICH_RESTIC_REPOSITORY`
 
 The deployment server must also expose `/usr/local/sbin/ts-authkey-immich` for
 `tag:immich`. It uses OAuth-backed one-use key minting from

@@ -307,6 +307,8 @@
           KbdInteractiveAuthentication no
           PubkeyAuthentication yes
           PermitRootLogin prohibit-password
+          HostKey /etc/ssh/ssh_host_ed25519_key
+          {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') }}
 
     - name: Check whether nftables is installed in the cloned Podman guest
       ansible.builtin.stat:

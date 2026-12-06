@@ -65,7 +65,8 @@ def validate(value):
     if 'bootstrap_source' in value:
         ipaddress.IPv4Address(value['bootstrap_source'])
     if 'public_key' in value:
-        if not re.fullmatch(r'(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+(?: [^\r\n]+)?', value['public_key']):
+        # doc/cryptography.md: Ed25519 is the one SSH user key type.
+        if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]+)?', value['public_key']):
             raise RuntimeError('invalid bootstrap public key')
     if any(type(value[k]) is not int or not 1001 <= value[k] <= 60000 for k in ('agent_uid', 'agent_gid')):
         raise RuntimeError('invalid bootstrap public key or runner numeric ownership')

@@ -23,7 +23,6 @@ Usage:
   apps/nextcloud/bin/nextcloudctl remove-legacy --active-master BOX [--passive-backup BOX] [--wipe-legacy-data]
   apps/nextcloud/bin/nextcloudctl install --active-master BOX --passive-backup BOX --domain HOST --resources-registry PATH
   apps/nextcloud/bin/nextcloudctl verify --active-master BOX --passive-backup BOX --domain HOST --resources-registry PATH
-  apps/nextcloud/bin/nextcloudctl backup-check --active-master BOX --passive-backup BOX --domain HOST
   apps/nextcloud/bin/nextcloudctl promote --old-active BOX --new-active BOX --domain HOST --resources-registry PATH
   apps/nextcloud/bin/nextcloudctl failback --active-master BOX --passive-backup BOX --domain HOST --resources-registry PATH
   apps/nextcloud/bin/nextcloudctl remove --box BOX [--wipe-data]
@@ -31,8 +30,6 @@ Usage:
 Required install environment:
   NEXTCLOUD_ADMIN_PASSWORD
   NEXTCLOUD_POSTGRES_PASSWORD
-  NEXTCLOUD_RESTIC_PASSWORD
-  NEXTCLOUD_RESTIC_REPOSITORY
 
 Required only when platform resources enable cloudflare-tunnel-egress:
   NEXTCLOUD_CLOUDFLARED_TOKEN_ACTIVE
@@ -183,9 +180,7 @@ check_secret_env() {
     local name
     for name in \
         NEXTCLOUD_ADMIN_PASSWORD \
-        NEXTCLOUD_POSTGRES_PASSWORD \
-        NEXTCLOUD_RESTIC_PASSWORD \
-        NEXTCLOUD_RESTIC_REPOSITORY; do
+        NEXTCLOUD_POSTGRES_PASSWORD; do
         [[ -n "${!name:-}" ]] || missing+=("$name")
     done
     if [[ "$cloudflare_enabled" == true ]]; then
@@ -400,13 +395,6 @@ cmd_verify() {
         "$active_master" "$passive_backup"
 }
 
-cmd_backup_check() {
-    parse_pair "$@"
-    run_playbook_extra "${PLAYBOOK_DIR}/50-backup-check.yml" \
-        "$(nextcloud_pair_extra)" \
-        "$active_master" "$passive_backup"
-}
-
 cmd_promote() {
     old_active=
     new_active=
@@ -473,7 +461,6 @@ case "$cmd" in
     remove-legacy) cmd_remove_legacy "$@" ;;
     install) cmd_install "$@" ;;
     verify) cmd_verify "$@" ;;
-    backup-check) cmd_backup_check "$@" ;;
     promote) cmd_promote "$@" ;;
     failback) cmd_install "$@" ;;
     remove) cmd_remove "$@" ;;

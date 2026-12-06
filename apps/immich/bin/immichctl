@@ -24,7 +24,6 @@ Usage:
   apps/immich/bin/immichctl resource-grant-check --active-master BOX --passive-backup BOX --resource-grant PATH
   apps/immich/bin/immichctl install --active-master BOX --passive-backup BOX (--resource-grant PATH | --resources-registry PATH)
   apps/immich/bin/immichctl verify --active-master BOX --passive-backup BOX (--resource-grant PATH | --resources-registry PATH)
-  apps/immich/bin/immichctl backup-check --active-master BOX --passive-backup BOX
   apps/immich/bin/immichctl promote --old-active BOX --new-active BOX --resources-registry PATH
   apps/immich/bin/immichctl failback --active-master BOX --passive-backup BOX --resources-registry PATH
   apps/immich/bin/immichctl remove --box BOX [--wipe-data]
@@ -32,8 +31,6 @@ Usage:
 
 Required install environment:
   IMMICH_POSTGRES_PASSWORD
-  IMMICH_RESTIC_PASSWORD
-  IMMICH_RESTIC_REPOSITORY
 
 Platform resources:
   Prefer --resource-grant from /var/lib/klokast/approved-state/apps/immich/grant.json.
@@ -163,9 +160,7 @@ check_secret_env() {
     local missing=()
     local name
     for name in \
-        IMMICH_POSTGRES_PASSWORD \
-        IMMICH_RESTIC_PASSWORD \
-        IMMICH_RESTIC_REPOSITORY; do
+        IMMICH_POSTGRES_PASSWORD; do
         [[ -n "${!name:-}" ]] || missing+=("$name")
     done
     [[ ${#missing[@]} -eq 0 ]] || die "missing required environment: ${missing[*]}"
@@ -537,16 +532,6 @@ cmd_verify() {
         "$active_master" "$passive_backup"
 }
 
-cmd_backup_check() {
-    parse_pair "$@"
-    local tmp
-    tmp=$(mktemp -d)
-    trap '[[ -z "${tmp:-}" ]] || rm -rf "$tmp"' RETURN
-    run_playbook_extra "$tmp" "${PLAYBOOK_DIR}/50-backup-check.yml" \
-        "$(immich_pair_extra)" \
-        "$active_master" "$passive_backup"
-}
-
 cmd_promote() {
     old_active=
     new_active=
@@ -614,7 +599,6 @@ case "$cmd" in
     resource-grant-check) cmd_resource_grant_check "$@" ;;
     install) cmd_install "$@" ;;
     verify) cmd_verify "$@" ;;
-    backup-check) cmd_backup_check "$@" ;;
     promote) cmd_promote "$@" ;;
     failback) cmd_failback "$@" ;;
     remove) cmd_remove "$@" ;;

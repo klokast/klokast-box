@@ -28,7 +28,10 @@ http {
 
         ssl_certificate {{ local_ingress_tls_cert_path }};
         ssl_certificate_key {{ local_ingress_tls_key_path }};
-        ssl_protocols TLSv1.2 TLSv1.3;
+        # doc/cryptography.md: one TLS version, one key exchange and one cipher suite.
+        ssl_protocols {{ local_ingress_tls_version }};
+        ssl_ecdh_curve {{ local_ingress_tls_group }};
+        ssl_conf_command Ciphersuites {{ local_ingress_tls_ciphersuite }};
         ssl_session_cache shared:LOCALINGRESS:10m;
         ssl_session_timeout 1d;
 

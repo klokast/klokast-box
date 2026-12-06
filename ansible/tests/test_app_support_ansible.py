@@ -289,7 +289,7 @@ class SharedInvocationTest(InvocationFixture):
 class ApplicationInvocationTest(InvocationFixture):
     def nextcloud(self, operation='install', *extra):
         script = self.install_app('nextcloud')
-        for name in ('ADMIN_PASSWORD', 'POSTGRES_PASSWORD', 'RESTIC_PASSWORD', 'RESTIC_REPOSITORY'):
+        for name in ('ADMIN_PASSWORD', 'POSTGRES_PASSWORD'):
             self.env['NEXTCLOUD_' + name] = 'private-sentinel'
         return [str(script), operation, '--active-master', 'boxa', '--passive-backup', 'boxb',
                 '--domain', 'cloud.example.com', *extra]

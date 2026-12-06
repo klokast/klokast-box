@@ -11,56 +11,22 @@ POSTGRES_ENV = REPO_ROOT / "apps" / "immich" / "ansible" / "roles" / "immich-bac
 
 
 class ImmichBackendRoleTest(unittest.TestCase):
-    def test_restic_sftp_installs_client_before_ssh_use(self):
+    def test_restic_is_retired_and_its_files_are_removed(self):
+        # doc/cryptography.md does not permit restic.
         tasks = TASKS.read_text(encoding="utf-8")
         defaults = DEFAULTS.read_text(encoding="utf-8")
+        templates = TASKS.parents[1] / "templates"
 
-        self.assertIn("openssh-client-default", defaults)
-        self.assertIn("openssh", defaults)
-        self.assertIn("immich_restic_sftp_port: 22220", defaults)
-        self.assertIn("Ensure active Restic SFTP client tools are installed", tasks)
-        self.assertIn("Ensure passive Restic SFTP server tools are installed", tasks)
-        self.assertIn("Keep passive Restic SFTP OpenSSH running", tasks)
-        self.assertIn("immich_restic_sftp_client_packages", tasks)
-        self.assertIn("immich_restic_sftp_server_packages", tasks)
-        self.assertIn("Resolve the active backend MagicDNS name for Restic SFTP", tasks)
-        self.assertIn("Resolve the passive backend MagicDNS name for Restic SFTP", tasks)
-        self.assertIn("Ensure active backend resolves the passive Restic SFTP host", tasks)
-        self.assertIn(
-            "ListenAddress {{ immich_passive_backend_tailscale_ipv4.stdout | trim }}:{{ immich_restic_sftp_port }}",
-            tasks,
-        )
-        self.assertIn("ssh-keyscan -p {{ immich_restic_sftp_port | quote }}", tasks)
-        self.assertIn('key_options: "from=\\"{{ immich_active_backend_tailscale_ipv4.stdout | trim }}\\",restrict"', tasks)
-        self.assertIn("immich_manage_default_restic_sftp | default(false) | bool", tasks)
-        self.assertLess(
-            tasks.index("Ensure active Restic SFTP client tools are installed"),
-            tasks.index("Trust the passive backend SSH host key for Restic SFTP"),
-        )
-        self.assertLess(
-            tasks.index("Keep passive Restic SFTP OpenSSH running"),
-            tasks.index("Trust the passive backend SSH host key for Restic SFTP"),
-        )
-        self.assertLess(
-            tasks.index("Resolve the passive backend MagicDNS name for Restic SFTP"),
-            tasks.index("Configure passive Restic SFTP OpenSSH policy"),
-        )
-        self.assertLess(
-            tasks.index("Resolve the active backend MagicDNS name for Restic SFTP"),
-            tasks.index("Authorize active Restic SFTP key on the passive backend"),
-        )
-        self.assertLess(
-            tasks.index("Ensure active backend resolves the passive Restic SFTP host"),
-            tasks.index("Trust the passive backend SSH host key for Restic SFTP"),
-        )
-        self.assertLess(
-            tasks.index("Ensure active Restic SFTP client tools are installed"),
-            tasks.index("Verify the active backend can reach the passive Restic SFTP target"),
-        )
-        self.assertLess(
-            tasks.index("Ensure active backend resolves the passive Restic SFTP host"),
-            tasks.index("Verify the active backend can reach the passive Restic SFTP target"),
-        )
+        self.assertNotIn("IMMICH_RESTIC", tasks + defaults)
+        self.assertNotIn("restic snapshots", tasks)
+        for name in ("immich-backup-run.sh.j2", "immich-restic.env.j2", "immich-periodic-backup.j2"):
+            self.assertFalse((templates / name).exists(), name)
+        self.assertIn("- name: Remove the retired restic backup files", tasks)
+        for path in ("/etc/periodic/hourly/immich-backup", "/usr/local/sbin/immich-backup-run",
+                     '"{{ immich_env_root }}/restic.env"', '"{{ immich_service_root }}/ssh"'):
+            self.assertIn("    - " + path + "\n", tasks)
+        self.assertIn("regexp: ' immich-restic '", tasks)
+        self.assertIn("when: immich_retired_restic_sshd_policy.changed", tasks)
 
     def test_deploy_owns_postgres_and_valkey_named_volumes(self):
         deploy = DEPLOY_TEMPLATE.read_text(encoding="utf-8")

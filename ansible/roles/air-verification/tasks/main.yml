@@ -32,6 +32,14 @@
         version = json.loads(claude.read_text())['version'].rsplit('-r', 1)[0]
         assert subprocess.check_output(['/usr/local/bin/claude', '--version'], text=True,
                                        env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}).strip() == version + ' (Claude Code)'
+    # doc/cryptography.md: the image installs the SSH client policy (AIR_ROOT_FILES).
+    policy = {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') | to_json }}
+    effective = subprocess.check_output(['ssh', '-G', 'runner-policy-check.invalid'], text=True,
+                                        stdin=subprocess.DEVNULL).splitlines()
+    for line in policy.splitlines():
+        if line and not line.startswith('#'):
+            keyword, value = line.split(' ', 1)
+            assert keyword.lower() + ' ' + value in effective, 'runner SSH client does not apply ' + line
     assert not pathlib.Path('/usr/sbin/sshd').exists()
     assert not pathlib.Path('/etc/init.d/sshd').exists()
     assert not pathlib.Path('/etc/runlevels/default/sshd').exists()

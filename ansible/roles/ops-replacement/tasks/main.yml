@@ -11,7 +11,8 @@
     python3 - <<'PY'
     from pathlib import Path
     shadow = dict((line.split(':')[0], line.split(':')[1]) for line in Path('/etc/shadow').read_text().splitlines())
-    assert shadow['neo'].startswith(('$6$', '$y$', '$2')), 'neo requires a usable console password hash'
+    # doc/cryptography.md: SHA-512 crypt is the one console password hash.
+    assert shadow['neo'].startswith('$6$'), 'neo requires a SHA-512 crypt console password hash'
     assert shadow['root'].startswith(('!', '*')), 'root must stay locked'
     PY
   changed_when: false

@@ -45,7 +45,7 @@ variable "bootstrap_ssh_public_key" {
   sensitive   = false
 
   validation {
-    condition     = can(regex("^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+( .*)?$", trimspace(var.bootstrap_ssh_public_key)))
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$", trimspace(var.bootstrap_ssh_public_key)))
     error_message = "bootstrap_ssh_public_key must be an OpenSSH public key."
   }
 }

@@ -35,15 +35,12 @@ KNOWN_MANAGED_CONTAINER_NAMES = {
     "nextcloud-fpm",
     "nextcloud-web",
     "nextcloud-cron",
-    "nextcloud-backup",
-    "nextcloud-backup-run",
     "nextcloud-cloudflared",
     "immich",
     "immich-server",
     "immich-machine-learning",
     "immich-postgres",
     "immich-valkey",
-    "immich-backup-run",
 }
 
 

@@ -33,7 +33,8 @@ Backend VM, rootless Podman under `neo`:
 - `nextcloud-postgres`: pinned `postgres:*alpine`, no host port.
 - `nextcloud-redis`: pinned `redis:*alpine`, no host port.
 - `nextcloud-cron`: same app image running `/cron.sh`, active site only.
-- `nextcloud-backup`: custom Alpine image with restic and PostgreSQL client.
+- No backup runs. [Cryptography](../../doc/cryptography.md#forbidden) does not
+  permit restic, and no replacement exists yet.
 
 DMZ VM:
 
@@ -87,8 +88,6 @@ Required install environment:
 
 - `NEXTCLOUD_ADMIN_PASSWORD`
 - `NEXTCLOUD_POSTGRES_PASSWORD`
-- `NEXTCLOUD_RESTIC_PASSWORD`
-- `NEXTCLOUD_RESTIC_REPOSITORY`
 
 Required only when the semantic public-ingress feature enables
 `cloudflare-tunnel-egress` and both placement boxes enable `edge-ingress`:

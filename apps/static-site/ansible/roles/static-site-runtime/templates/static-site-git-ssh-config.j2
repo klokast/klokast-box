@@ -7,3 +7,4 @@ Host github.com
     HostKeyAlias github.com
     StrictHostKeyChecking yes
     UserKnownHostsFile {{ static_site_git_ssh_known_hosts_path }}
+    {{ lookup('ansible.builtin.file', role_path ~ '/../../../../../ansible/lib/ssh-crypto-policy.conf') | indent(4) }}

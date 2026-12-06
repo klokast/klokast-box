@@ -16,7 +16,6 @@ Options:
   --registry PATH             Controller-local private platform resources registry.
   --secrets PATH              Local MacBook secrets file. Default:
                               ~/.klokast/secrets/immich-ACTIVE-PASSIVE.env
-  --restic-repository VALUE   Override generated restic repository URL.
   --rotate-secrets            Replace an existing local Immich secrets file.
   --dry-run                   Generate/reuse local secrets and print remote steps.
 USAGE
@@ -103,7 +102,6 @@ active_master=
 passive_backup=
 registry="$DEFAULT_REGISTRY"
 secrets_path=
-restic_repository=
 rotate_secrets=false
 dry_run=false
 
@@ -119,8 +117,6 @@ while [[ $# -gt 0 ]]; do
         need_value "$@"; registry=$2; shift 2 ;;
     --secrets)
         need_value "$@"; secrets_path=$2; shift 2 ;;
-    --restic-repository)
-        need_value "$@"; restic_repository=$2; shift 2 ;;
     --rotate-secrets)
         rotate_secrets=true; shift ;;
     --dry-run)
@@ -150,9 +146,6 @@ if [[ -z "$secrets_path" ]]; then
 else
     secrets_path="$(expand_local_path "$secrets_path")"
 fi
-if [[ -z "$restic_repository" ]]; then
-    restic_repository="sftp:neo@${passive_backup}-bak.${MAGICDNS_SUFFIX}:/srv/immich-restic/${active_master}"
-fi
 
 mkdir -p "$(dirname "$secrets_path")"
 if [[ -f "$secrets_path" && "$rotate_secrets" != true ]]; then
@@ -162,8 +155,6 @@ else
     chmod 0600 "$tmp_secret"
     {
         printf 'IMMICH_POSTGRES_PASSWORD=%q\n' "$(random_alnum)"
-        printf 'IMMICH_RESTIC_PASSWORD=%q\n' "$(random_alnum)"
-        printf 'IMMICH_RESTIC_REPOSITORY=%q\n' "$restic_repository"
     } >"$tmp_secret"
     mv "$tmp_secret" "$secrets_path"
 fi
@@ -171,18 +162,11 @@ fi
 # shellcheck source=/dev/null
 source "$secrets_path"
 [[ -n "${IMMICH_POSTGRES_PASSWORD:-}" ]] || die "IMMICH_POSTGRES_PASSWORD is missing from $secrets_path"
-[[ -n "${IMMICH_RESTIC_PASSWORD:-}" ]] || die "IMMICH_RESTIC_PASSWORD is missing from $secrets_path"
-[[ -n "${IMMICH_RESTIC_REPOSITORY:-}" ]] || die "IMMICH_RESTIC_REPOSITORY is missing from $secrets_path"
-if [[ -n "${restic_repository:-}" && "$IMMICH_RESTIC_REPOSITORY" != "$restic_repository" && "$rotate_secrets" == true ]]; then
-    die "generated restic repository did not match local secrets file"
-fi
 
 active_q="$(shell_quote "$active_master")"
 passive_q="$(shell_quote "$passive_backup")"
 registry_q="$(shell_quote "$registry")"
 postgres_q="$(shell_quote "$IMMICH_POSTGRES_PASSWORD")"
-restic_password_q="$(shell_quote "$IMMICH_RESTIC_PASSWORD")"
-restic_repo_q="$(shell_quote "$IMMICH_RESTIC_REPOSITORY")"
 
 infra_script="$(cat <<REMOTE
 set -euo pipefail
@@ -250,8 +234,6 @@ export ANSIBLE_LOCAL_TEMP=/home/minion/.ansible/tmp
 export ANSIBLE_SSH_CONTROL_PATH_DIR=/home/minion/.ansible/cp
 export ANSIBLE_CACHE_PLUGIN_CONNECTION=/home/minion/.ansible/facts
 export IMMICH_POSTGRES_PASSWORD=${postgres_q}
-export IMMICH_RESTIC_PASSWORD=${restic_password_q}
-export IMMICH_RESTIC_REPOSITORY=${restic_repo_q}
 cd /home/minion/src/klokast-box
 apps/immich/bin/immichctl resource-grant-check --active-master ${active_q} --passive-backup ${passive_q} --resource-grant /var/lib/klokast/approved-state/apps/immich/grant.json
 apps/immich/bin/immichctl install --active-master ${active_q} --passive-backup ${passive_q} --resource-grant /var/lib/klokast/approved-state/apps/immich/grant.json
@@ -266,8 +248,6 @@ export ANSIBLE_LOCAL_TEMP=/home/minion/.ansible/tmp
 export ANSIBLE_SSH_CONTROL_PATH_DIR=/home/minion/.ansible/cp
 export ANSIBLE_CACHE_PLUGIN_CONNECTION=/home/minion/.ansible/facts
 export IMMICH_POSTGRES_PASSWORD='<redacted>'
-export IMMICH_RESTIC_PASSWORD='<redacted>'
-export IMMICH_RESTIC_REPOSITORY='<redacted>'
 cd /home/minion/src/klokast-box
 apps/immich/bin/immichctl resource-grant-check --active-master ${active_q} --passive-backup ${passive_q} --resource-grant /var/lib/klokast/approved-state/apps/immich/grant.json
 apps/immich/bin/immichctl install --active-master ${active_q} --passive-backup ${passive_q} --resource-grant /var/lib/klokast/approved-state/apps/immich/grant.json

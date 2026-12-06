@@ -145,9 +145,8 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
     }
     # Install tests get fixture values only; no inherited controller secrets.
     for name in ('NEXTCLOUD_ADMIN_PASSWORD', 'NEXTCLOUD_POSTGRES_PASSWORD',
-                 'NEXTCLOUD_RESTIC_PASSWORD', 'NEXTCLOUD_RESTIC_REPOSITORY',
                  'NEXTCLOUD_CLOUDFLARED_TOKEN_ACTIVE', 'NEXTCLOUD_CLOUDFLARED_TOKEN_PASSIVE',
-                 'IMMICH_POSTGRES_PASSWORD', 'IMMICH_RESTIC_PASSWORD', 'IMMICH_RESTIC_REPOSITORY',
+                 'IMMICH_POSTGRES_PASSWORD',
                  'STATIC_SITE_CLOUDFLARED_TOKEN'):
         environment[name] = 'isolated-test-only'
     return environment

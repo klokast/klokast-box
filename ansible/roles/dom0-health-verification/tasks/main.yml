@@ -590,6 +590,11 @@
         admin_hash = admin_shadow[1] if len(admin_shadow) > 1 else ""
         expect(admin_hash.startswith("$"), f"{dom0_admin_user_name} console password is not a usable hash")
         expect(not admin_hash.startswith(("!", "*")) and admin_hash != "", f"{dom0_admin_user_name} console password is locked or empty")
+        # doc/cryptography.md permits only SHA-512 crypt. A warning, not a
+        # failure: a failure would block the update that replaces the hash.
+        if admin_hash.startswith("$") and not admin_hash.startswith("$6$"):
+            warnings.append(f"{dom0_admin_user_name} console password hash is not SHA-512 crypt ($6$); "
+                            "store a $6$ hash in ~/private/klokast/dom0-console.yml and converge dom0 identity")
     expect(root_shadow is not None, "root shadow entry is missing")
     if root_shadow is not None:
         root_hash = root_shadow[1] if len(root_shadow) > 1 else ""

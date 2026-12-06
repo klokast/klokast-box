@@ -17,3 +17,31 @@
       - "https://{{ item.hostname }}/.well-known/klokast-local-ingress"
   loop: "{{ local_ingress_services }}"
   changed_when: false
+
+# doc/cryptography.md: the server accepts the policy offer and refuses every
+# other one. Each refused offer is a downgrade that must not succeed.
+- name: Require the TLS policy at each local ingress name
+  ansible.builtin.command:
+    argv: "{{ ['curl', '-ksS', '-o', '/dev/null', '--resolve', item.0.hostname ~ ':443:127.0.0.1',
+              'https://' ~ item.0.hostname ~ '/.well-known/klokast-local-ingress'] + item.1.options }}"
+  loop: "{{ local_ingress_services | product(local_ingress_tls_probes) | list }}"
+  loop_control:
+    label: "{{ item.0.hostname }}: {{ item.1.name }}"
+  vars:
+    local_ingress_tls_probes:
+      - name: policy offer is accepted
+        accepted: true
+        options: [--tlsv1.3, --tls-max, '1.3', --tls13-ciphers, "{{ local_ingress_tls_ciphersuite }}",
+                  --curves, "{{ local_ingress_tls_group }}"]
+      - name: TLS 1.2 is refused
+        accepted: false
+        options: [--tls-max, '1.2']
+      - name: a key exchange without ML-KEM is refused
+        accepted: false
+        options: [--tlsv1.3, --curves, X25519]
+      - name: another TLS 1.3 cipher suite is refused
+        accepted: false
+        options: [--tlsv1.3, --tls13-ciphers, TLS_AES_256_GCM_SHA384]
+  register: local_ingress_tls_probe
+  changed_when: false
+  failed_when: (local_ingress_tls_probe.rc == 0) != item.1.accepted

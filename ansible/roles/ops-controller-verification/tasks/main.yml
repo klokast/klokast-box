@@ -187,6 +187,23 @@
     argv: [/usr/local/bin/platform-ansible, --help]
   changed_when: false
 
+- name: Read the effective SSH client configuration without connecting
+  ansible.builtin.command:
+    argv: [ssh, -G, controller-policy-check.invalid]
+  register: ops_controller_check_ssh_client
+  changed_when: false
+
+- name: Require the SSH client cryptography policy
+  ansible.builtin.assert:
+    that:
+      - (item.split(' ', 1)[0] | lower) ~ ' ' ~ item.split(' ', 1)[1] in ops_controller_check_ssh_client.stdout_lines
+    fail_msg: >-
+      The controller SSH client does not apply '{{ item }}' from doc/cryptography.md.
+      Converge the controller with ansible/playbooks/67-ops-controller-converge.yml.
+    quiet: true
+  loop: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf').splitlines()
+            | reject('match', '^(#|$)') | list }}"
+
 - name: Verify the installed Tailscale signature verifier module without connecting
   ansible.builtin.command:
     argv:

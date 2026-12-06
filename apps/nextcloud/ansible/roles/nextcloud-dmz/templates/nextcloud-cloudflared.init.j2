@@ -4,7 +4,8 @@ description="Klokast Nextcloud Cloudflare Tunnel connector"
 token_file={{ (nextcloud_cloudflared_secret_root ~ '/tunnel-token') | quote }}
 
 command="/usr/bin/cloudflared"
-command_args="tunnel --no-autoupdate --loglevel info run --token-file $token_file"
+# doc/cryptography.md: the tunnel to the Cloudflare edge uses only post-quantum key agreement.
+command_args="tunnel --no-autoupdate --post-quantum --loglevel info run --token-file $token_file"
 command_user="{{ vm_admin_user_name }}:wheel"
 command_background=yes
 pidfile={{ nextcloud_cloudflared_pidfile | quote }}

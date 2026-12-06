@@ -15,7 +15,6 @@ resources:
         - immich-machine-learning
         - immich-postgres
         - immich-valkey
-        - immich-backup-run
     - id: private-ingress
       type: podman_workload
       zone: dmz

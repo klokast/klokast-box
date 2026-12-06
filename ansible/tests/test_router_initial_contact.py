@@ -73,6 +73,23 @@ class RouterInitialContactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exact operation'):
                 contact.known_hosts(receipt, 'host\n*')
 
+    def test_public_host_pin_keeps_only_the_ed25519_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            public = {}
+            for kind in ('ed25519', 'ecdsa'):
+                key = Path(temporary) / kind
+                subprocess.run(['ssh-keygen', '-q', '-t', kind, '-N', '', '-f', str(key)],
+                               check=True, capture_output=True, timeout=30)
+                public[kind] = key.with_suffix('.pub').read_text()
+            receipt = {'host_key_public': public,
+                       'host_key_public_sha256': {k: contact.digest_bytes(v.encode()) for k, v in public.items()}}
+            alias, content = contact.known_hosts(receipt, 'a'*24)
+            self.assertEqual(content, alias + ' ' + ' '.join(public['ed25519'].split()[:2]) + '\n')
+            only_other = {'host_key_public': {'ecdsa': public['ecdsa']},
+                          'host_key_public_sha256': {'ecdsa': contact.digest_bytes(public['ecdsa'].encode())}}
+            with self.assertRaisesRegex(ValueError, 'no Ed25519 host key'):
+                contact.known_hosts(only_other, 'a'*24)
+
     def test_backend_address_is_a_single_ipv4_host(self):
         self.assertEqual(
             contact.first_contact_interfaces('192.0.2.8', 24),

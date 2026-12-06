@@ -18,7 +18,6 @@ Options:
                               Default: /home/smith/private/klokast/platform-resources.yml
   --secrets PATH              Controller-local secrets file. Default:
                               ~/private/klokast/apps/immich/ACTIVE-PASSIVE.env
-  --restic-repository VALUE   Override generated restic repository URL.
   --rotate-secrets            Replace an existing controller-local Immich secrets file.
   --dry-run                   Print the controller-local steps without changing state.
   -h, --help                  Show this help.
@@ -89,8 +88,6 @@ write_secret_file() {
     chmod 0600 "$tmp_secret"
     {
         printf 'IMMICH_POSTGRES_PASSWORD=%q\n' "$(random_alnum)"
-        printf 'IMMICH_RESTIC_PASSWORD=%q\n' "$(random_alnum)"
-        printf 'IMMICH_RESTIC_REPOSITORY=%q\n' "$restic_repository"
     } >"$tmp_secret"
     mv "$tmp_secret" "$secrets_path"
 }
@@ -99,11 +96,6 @@ load_secret_file() {
     # shellcheck source=/dev/null
     source "$secrets_path"
     [[ -n "${IMMICH_POSTGRES_PASSWORD:-}" ]] || die "IMMICH_POSTGRES_PASSWORD is missing from $secrets_path"
-    [[ -n "${IMMICH_RESTIC_PASSWORD:-}" ]] || die "IMMICH_RESTIC_PASSWORD is missing from $secrets_path"
-    [[ -n "${IMMICH_RESTIC_REPOSITORY:-}" ]] || die "IMMICH_RESTIC_REPOSITORY is missing from $secrets_path"
-    if [[ "$rotate_secrets" == true && "$IMMICH_RESTIC_REPOSITORY" != "$restic_repository" ]]; then
-        die "generated restic repository did not match controller secrets file"
-    fi
 }
 
 enable_immich_registry_entry() {
@@ -163,8 +155,6 @@ run_app_phase() {
 
     {
         printf 'IMMICH_POSTGRES_PASSWORD=%q\n' "$IMMICH_POSTGRES_PASSWORD"
-        printf 'IMMICH_RESTIC_PASSWORD=%q\n' "$IMMICH_RESTIC_PASSWORD"
-        printf 'IMMICH_RESTIC_REPOSITORY=%q\n' "$IMMICH_RESTIC_REPOSITORY"
     } >"$app_env_file"
     chmod 0600 "$app_env_file"
     doas chown minion:minion "$app_env_file"
@@ -199,7 +189,6 @@ active_master=
 passive_backup=
 registry="$DEFAULT_REGISTRY"
 secrets_path=
-restic_repository=
 rotate_secrets=false
 dry_run=false
 
@@ -213,8 +202,6 @@ while [[ $# -gt 0 ]]; do
         need_value "$@"; registry=$2; shift 2 ;;
     --secrets)
         need_value "$@"; secrets_path=$2; shift 2 ;;
-    --restic-repository)
-        need_value "$@"; restic_repository=$2; shift 2 ;;
     --rotate-secrets)
         rotate_secrets=true; shift ;;
     --dry-run)
@@ -239,16 +226,12 @@ if [[ -z "$secrets_path" ]]; then
 else
     secrets_path="$(expand_controller_path "$secrets_path")"
 fi
-if [[ -z "$restic_repository" ]]; then
-    restic_repository="sftp:neo@${passive_backup}-bak.${MAGICDNS_SUFFIX}:/srv/immich-restic/${active_master}"
-fi
 
 if [[ "$dry_run" == true ]]; then
     printf 'Controller user: %s\n' "$(id -un)"
     printf 'Repository: %s\n' "$REPO_ROOT"
     printf 'Registry: %s\n' "$registry"
     printf 'Secrets: %s\n' "$secrets_path"
-    printf 'Restic repository: %s\n' "$restic_repository"
     printf 'Would: enable Immich registry entry, apply app-scoped resources, mint private ingress identity, prepare minion workspace, install and verify Immich.\n'
     exit 0
 fi

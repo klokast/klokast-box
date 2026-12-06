@@ -7,6 +7,24 @@
       - local_ingress_tls_key_source | length > 0
     fail_msg: "Local ingress requires --local-domain, --tls-cert, and --tls-key."
 
+- name: Read the local ingress certificate key type on the controller
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ local_ingress_tls_cert_source }}", -noout, -text]
+  delegate_to: localhost
+  become: false
+  register: local_ingress_certificate
+  changed_when: false
+
+- name: Require the certificate key type of doc/cryptography.md
+  ansible.builtin.assert:
+    that:
+      - "'Public Key Algorithm: id-ecPublicKey' in local_ingress_certificate.stdout"
+      - "'ASN1 OID: ' ~ local_ingress_tls_certificate_curve in local_ingress_certificate.stdout"
+    fail_msg: >-
+      {{ local_ingress_tls_cert_source }} does not hold an ECDSA {{ local_ingress_tls_certificate_curve }}
+      key. doc/cryptography.md accepts only that certificate key type. Issue a new certificate with an
+      ECDSA P-256 key.
+
 - name: Ensure local ingress package is installed
   community.general.apk:
     name:

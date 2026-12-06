@@ -195,6 +195,16 @@
     group: root
     mode: '0755'
 
+# doc/cryptography.md: each SSH client on the controller offers one algorithm
+# for each usage. Command-line options cannot add another one.
+- name: Install the SSH client cryptography policy
+  ansible.builtin.copy:
+    src: '{{ playbook_dir }}/../lib/ssh-crypto-policy.conf'
+    dest: /etc/ssh/ssh_config.d/10-klokast-crypto.conf
+    owner: root
+    group: root
+    mode: '0644'
+
 - name: Install the shared application Ansible invocation command
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/../bin/platform-ansible'

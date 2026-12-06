@@ -532,6 +532,7 @@ AIR_ROOT_FILES = {
     'etc/bash/klokast-air.sh': ('roles/vm-template-builder/files/air-root/klokast-air.sh', 0o644),
     'etc/tmux.conf': ('roles/vm-template-builder/files/air-root/tmux.conf', 0o644),
     'etc/codex/requirements.toml': ('roles/vm-template-builder/files/air-root/codex-requirements.toml', 0o644),
+    'etc/ssh/ssh_config.d/10-klokast-crypto.conf': ('lib/ssh-crypto-policy.conf', 0o644),
     'usr/local/bin/klokast-air-workspace': ('lib/air_workspace.py', 0o755),
     'usr/local/bin/air-update': ('bin/air-update', 0o755),
     **{'usr/local/lib/klokast-air/' + name: ('lib/' + name, 0o644)

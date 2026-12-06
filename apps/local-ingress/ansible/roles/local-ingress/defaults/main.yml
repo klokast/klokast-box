@@ -6,6 +6,12 @@ local_ingress_tls_dir: /etc/klokast/local-ingress/tls
 local_ingress_tls_cert_path: "{{ local_ingress_tls_dir }}/fullchain.pem"
 local_ingress_tls_key_path: "{{ local_ingress_tls_dir }}/privkey.pem"
 local_ingress_nginx_conf_path: /etc/nginx/nginx.conf
+# doc/cryptography.md owns these values; ansible/tests/test_cryptography_policy.py binds them.
+local_ingress_tls_version: TLSv1.3
+local_ingress_tls_group: X25519MLKEM768
+local_ingress_tls_ciphersuite: TLS_CHACHA20_POLY1305_SHA256
+# The certificate key type that public certificate authorities issue (WebPKI exception).
+local_ingress_tls_certificate_curve: prime256v1
 
 local_ingress_backend_ipv4_address: "{{ platform_zones.bak.vm_ipv4_address }}"
 local_ingress_services:
