@@ -29,6 +29,7 @@ PATHS = (
 )
 HASH = re.compile(r'[0-9a-f]{64}')
 LEGACY_FIREWALL_SOURCE = 'ansible/update-profiles/legacy-shared-vm-firewall-v1.j2'
+LEGACY_IDENTITY_SOURCE = 'ansible/update-profiles/legacy-shared-vm-identity-v1.yml'
 LEGACY_FIREWALL_COMMIT = '17cfd0ba7501a733873d3c4b5e8ef90280865c32'
 LEGACY_FIREWALL_SHA256 = 'a72cd510fa5b6958bbafcd2a491db4639393dd6f77204f948f7bdb263de23a8e'
 ADMIN_HASH_SOURCE = 'ansible/inventory-policy/group_vars/all.yml'
@@ -111,13 +112,13 @@ def render(repo, host, variables):
          'Configure doas for the wheel group'),
         ('/etc/motd', 'ansible/roles/vm-base/tasks/main.yml',
          'Ensure the VM MOTD is configured'),
-        ('/etc/hostname', 'ansible/roles/podman-guest-clone/tasks/main.yml',
+        ('/etc/hostname', LEGACY_IDENTITY_SOURCE,
          'Persist the Podman guest hostname'),
-        ('/etc/hosts', 'ansible/roles/podman-guest-clone/tasks/main.yml',
+        ('/etc/hosts', LEGACY_IDENTITY_SOURCE,
          'Persist the Podman guest hosts file'),
-        ('/etc/network/interfaces', 'ansible/roles/podman-guest-clone/tasks/main.yml',
+        ('/etc/network/interfaces', LEGACY_IDENTITY_SOURCE,
          'Persist the Podman guest network interfaces'),
-        ('/etc/fstab', 'ansible/roles/podman-template-rootfs/tasks/main.yml',
+        ('/etc/fstab', LEGACY_IDENTITY_SOURCE,
          'Seed Podman template filesystem table'),
         ('/etc/containers/containers.conf.d/10-klokast-network.conf',
          'ansible/roles/podman-host/tasks/main.yml',

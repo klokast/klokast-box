@@ -80,6 +80,15 @@
         }}
     platform_app_vm_guest_os: "{{ app_vm.guest_spec.guest_os | default('debian') }}"
 
+- name: Refuse an Alpine app VM outside the appliance image workflow
+  ansible.builtin.assert:
+    that:
+      - platform_app_vm_guest_os == 'debian'
+    fail_msg: >-
+      {{ app_vm.inventory_hostname }} is an {{ platform_app_vm_guest_os }} app VM.
+      This path builds only Debian per-user VMs; the Podman template clone
+      for Alpine app VMs is retired.
+
 - name: Check platform app VM LV
   ansible.builtin.stat:
     path: "{{ platform_app_vm_guest_spec.installed.required_lvs | first }}"
@@ -135,36 +144,12 @@
     xen_guest_runtime_state: stopped
   when: platform_app_vm_needs_offline_converge | bool
 
-- name: Clone and personalize the platform app VM disk from the Podman template
-  ansible.builtin.include_role:
-    name: podman-guest-clone
-  vars:
-    podman_clone_guest_spec: "{{ platform_app_vm_guest_spec }}"
-    podman_clone_inventory_host: "{{ platform_app_vm_inventory_host }}"
-  when:
-    - platform_app_vm_needs_offline_converge | bool
-    - platform_app_vm_guest_os != 'debian'
-
 - name: Build and personalize the platform app VM Debian rootfs
   ansible.builtin.include_role:
     name: debian-app-vm-rootfs
   when:
     - platform_app_vm_needs_offline_converge | bool
     - platform_app_vm_guest_os == 'debian'
-
-- name: Copy the installed platform app VM kernel and initramfs into dom0 shared storage
-  ansible.builtin.include_role:
-    name: xen-guest-artifacts
-  vars:
-    xen_guest_name: "{{ platform_app_vm_guest_spec.guest_name }}"
-    xen_guest_lv_path: "{{ platform_app_vm_guest_spec.installed.required_lvs | first }}"
-    xen_guest_kernel_source_name: vmlinuz-virt
-    xen_guest_initramfs_source_name: initramfs-virt
-    xen_guest_kernel_dest_path: "{{ platform_app_vm_guest_spec.installed.kernel_path }}"
-    xen_guest_initramfs_dest_path: "{{ platform_app_vm_guest_spec.installed.initramfs_path }}"
-  when:
-    - platform_app_vm_needs_offline_converge | bool
-    - platform_app_vm_guest_os != 'debian'
 
 - name: Render the installed-stage platform app VM Xen guest configuration
   ansible.builtin.include_role:

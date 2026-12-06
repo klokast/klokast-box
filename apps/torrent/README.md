@@ -2,6 +2,15 @@
 
 Dedicated torrent download edge for a box.
 
+## Status
+
+Not deployable. The Podman template clone that built this VM is retired, and
+the resource compiler refuses an Instance that declares the application. A
+deployment needs an image profile and a workflow on the common image path,
+like the [appliances](../README.md#supported-apps). Its downloads must then
+leave through the box gateway (`BOX-vpn-egress`), not a VM-local VPN. The
+code below is kept for that work.
+
 ## Model
 
 - `<box>-torrent`: Alpine app VM in the DMZ, `tag:torrent`.

@@ -1,5 +1,6 @@
 # Household VPN
 
+- Not deployable; see [Status](README.md#status).
 - Dedicated Alpine app VM: `<box>-household-vpn`, DMZ policy, `tag:vm,tag:household-vpn`.
 - The router policy-routes household/admin Wi-Fi public egress through this VM.
 - Requires box access policy selecting `household-wan-egress: vpn-egress`;

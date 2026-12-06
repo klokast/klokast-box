@@ -132,10 +132,9 @@ class InputAbsenceTest(unittest.TestCase):
         apps = {app: {'enabled': True, 'placement': dict(pair)}
                 for app in ('nextcloud', 'nextcloud-v2', 'immich')}
         apps['nextcloud-v2']['runtime_state'] = 'stopped'
+        # torrent and household-vpn are not deployable; the compiler refuses them.
         apps.update({app: {'enabled': True, 'placement': dict(single)}
-                     for app in ('household-vpn', 'local-ingress', 'torrent', 'static-site')})
-        apps['household-vpn']['app_vms'] = {'gateway': {'boxa': {'vm_ipv4_address': '192.168.200.40'}}}
-        apps['torrent']['app_vms'] = {'torrent': {'boxa': {'vm_ipv4_address': '192.168.200.30'}}}
+                     for app in ('local-ingress', 'static-site')})
         for app, resource, ip, mac in (
                 ('music', 'local-audio-endpoint', '192.168.150.60', '02:00:00:00:00:01'),
                 ('print-server', 'printer', '192.168.150.78', '02:00:00:00:00:02')):

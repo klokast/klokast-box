@@ -172,10 +172,10 @@ class Dom0ApkPolicyTest(unittest.TestCase):
     def test_persisting_build_playbooks_lock_before_lbu_commit(self):
         # Only playbooks that unlock the APK policy must restore it before persisting.
         unlocking = [
-            path for path in sorted((REPO_ROOT / "ansible" / "playbooks").glob("*.yml"))
+            path for path in sorted((REPO_ROOT / "ansible" / "playbooks").rglob("*.yml"))
             if "tasks_from: maintenance-unlock.yml" in path.read_text(encoding="utf-8")
         ]
-        self.assertIn("40-vm-golden-image.yml", [path.name for path in unlocking])
+        self.assertIn("platform-app-vm-dom0.yml", [path.name for path in unlocking])
         for path in unlocking:
             with self.subTest(playbook=path.name):
                 text = path.read_text(encoding="utf-8")

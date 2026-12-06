@@ -1,0 +1,25 @@
+---
+# Historical recipes of the retired Podman template clone. Shared VMs that
+# were cloned from lv_podman_template received these files. The config audit
+# (ansible/lib/vm_config_audit.py) renders them to compare such a VM; no
+# workflow writes them.
+- name: Persist the Podman guest hostname
+  ansible.builtin.copy:
+    content: "{{ podman_clone_hostname }}\n"
+
+- name: Persist the Podman guest hosts file
+  ansible.builtin.copy:
+    content: |
+      127.0.0.1 localhost localhost.localdomain
+      ::1 localhost localhost.localdomain
+      127.0.1.1 {{ podman_clone_hostname }}
+
+- name: Persist the Podman guest network interfaces
+  ansible.builtin.copy:
+    content: "{{ podman_clone_network_interfaces }}"
+
+- name: Seed Podman template filesystem table
+  ansible.builtin.copy:
+    content: |
+      /dev/xvda3 / ext4 defaults 0 1
+      /dev/xvda1 /boot ext4 defaults 0 2

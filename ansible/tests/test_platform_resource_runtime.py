@@ -235,142 +235,31 @@ class ResourceRuntimeTest(ResourceTestCase):
         self.assertNotIn("79-platform-app-vms.yml", joined_calls)
         self.assertNotIn("app-vms.yml", joined_calls)
 
-    def test_torrent_compiles_dedicated_alpine_app_vm(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "torrent": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxb"},
-                        "app_vms": {
-                            "torrent": {
-                                "boxb": {"vm_ipv4_address": "192.168.200.30"}
-                            }
-                        },
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["torrent"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["torrent"]["boxes"], ["boxb"])
-        specs = compiled["app_vm_specs"]
-        self.assertEqual(len(specs), 1)
-        spec = specs[0]
-        self.assertEqual(spec["inventory_hostname"], "boxb-torrent")
-        self.assertEqual(spec["node_domain_role"], "dmz")
-        self.assertEqual(spec["advertised_tags"], ["tag:vm", "tag:torrent"])
-        self.assertEqual(spec["guest_spec"]["guest_os"], "alpine")
-        self.assertEqual(spec["guest_spec"]["container_runtime"], "none")
-        self.assertEqual(spec["guest_spec"]["installed"]["required_lvs"], ["/dev/vg0/lv_torrent_torrent"])
-        self.assertIn("address 192.168.200.30/", spec["guest_spec"]["network_interfaces"])
-
-        egress_tcp = self.claims_for_comment(compiled, "app-torrent-vpn-egress-torrent-tcp")
-        self.assertEqual(egress_tcp[0]["normalized"]["source"], "192.168.200.30")
-        self.assertEqual(egress_tcp[0]["normalized"]["out_interface"], "eth0")
-        bootstrap = self.claims_for_comment(
-            compiled, "app-torrent-app-vm-bootstrap-ssh-torrent-dmz-router"
-        )
-        self.assertEqual(bootstrap[0]["normalized"]["destination"], "192.168.200.30")
-        underlay_ops_to_app = self.claims_for_comment(
-            compiled,
-            "app-torrent-app-vm-tailscale-underlay-torrent-dmz-ops-to-app-router",
-        )
-        self.assertEqual(underlay_ops_to_app, [])
-        underlay_app_to_ops = self.claims_for_comment(
-            compiled,
-            "app-torrent-app-vm-tailscale-underlay-torrent-dmz-app-to-ops-router",
-        )
-        self.assertEqual(underlay_app_to_ops, [])
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            output = Path(tmpdir) / "app-vms.yml"
-            runtime.render_app_vm_inventory(compiled, output, "example.ts.net")
-            inventory = yaml.safe_load(output.read_text(encoding="utf-8"))
-        hosts = inventory["all"]["hosts"]
-        self.assertEqual(hosts["boxb-torrent"]["ansible_become_method"], "doas")
-        self.assertEqual(hosts["boxb-torrent"]["platform_app_vm_guest_os"], "alpine")
-        self.assertEqual(hosts["boxb-torrent"]["platform_app_vm_zone"], "dmz")
-        self.assertEqual(hosts["boxb-torrent"]["platform_app_vm_interface"], "eth0")
-        self.assertIn("vm_admin_authorized_key_file", hosts["boxb-torrent"])
-        self.assertIn("vm_bootstrap_private_key_file", hosts["boxb-torrent"])
-        self.assertIn("vm_bootstrap_known_hosts_file", hosts["boxb-torrent"])
-        self.assertEqual(hosts["boxb-torrent"]["vm_local_users"][0]["name"], "neo")
-        self.assertIn("boxb-torrent", inventory["all"]["children"]["torrent_app_vms"]["hosts"])
-        self.assertIn("boxb-torrent", inventory["all"]["children"]["dmz_app_vms"]["hosts"])
-        self.assertNotIn("dmz", inventory["all"]["children"])
-
-    def test_household_vpn_compiles_dedicated_alpine_app_vm(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "access": {
-                            "available_capabilities": [
-                                "overlay",
-                                "local-lan",
-                                "vpn-egress",
-                            ],
-                            "enabled_capabilities": [
-                                "overlay",
-                                "local-lan",
-                                "vpn-egress",
-                            ],
+    def test_alpine_app_vms_outside_the_appliance_workflow_are_refused(self):
+        # The Podman template clone that built these VMs is retired.
+        for app, vm, address in (("torrent", "torrent", "192.168.200.30"),
+                                 ("household-vpn", "gateway", "192.168.200.40")):
+            path = self.write_registry(
+                {
+                    "schema_version": 1,
+                    "boxes": {"boxb": {"access": {
+                        "available_capabilities": ["overlay", "local-lan", "vpn-egress"],
+                        "enabled_capabilities": ["overlay", "local-lan", "vpn-egress"],
+                    }}},
+                    "apps": {
+                        app: {
+                            "enabled": True,
+                            "placement": {"active_master": "boxb"},
+                            "app_vms": {vm: {"boxb": {"vm_ipv4_address": address}}},
                         }
-                    }
-                },
-                "apps": {
-                    "household-vpn": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxb"},
-                        "app_vms": {
-                            "gateway": {
-                                "boxb": {"vm_ipv4_address": "192.168.200.40"}
-                            }
-                        },
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["household-vpn"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["household-vpn"]["boxes"], ["boxb"])
-        specs = compiled["app_vm_specs"]
-        self.assertEqual(len(specs), 1)
-        spec = specs[0]
-        self.assertEqual(spec["inventory_hostname"], "boxb-household-vpn")
-        self.assertEqual(spec["node_domain_role"], "dmz")
-        self.assertEqual(spec["advertised_tags"], ["tag:vm", "tag:household-vpn"])
-        self.assertEqual(spec["guest_spec"]["guest_os"], "alpine")
-        self.assertEqual(spec["guest_spec"]["container_runtime"], "none")
-        self.assertEqual(
-            spec["guest_spec"]["installed"]["required_lvs"],
-            ["/dev/vg0/lv_household_vpn_household_vpn"],
-        )
-        self.assertIn("address 192.168.200.40/", spec["guest_spec"]["network_interfaces"])
-
-        egress_tcp = self.claims_for_comment(
-            compiled, "app-household-vpn-vpn-egress-gateway-tcp"
-        )
-        self.assertEqual(egress_tcp[0]["normalized"]["source"], "192.168.200.40")
-        self.assertEqual(egress_tcp[0]["normalized"]["out_interface"], "eth0")
-        bootstrap = self.claims_for_comment(
-            compiled, "app-household-vpn-app-vm-bootstrap-ssh-gateway-dmz-router"
-        )
-        self.assertEqual(bootstrap[0]["normalized"]["destination"], "192.168.200.40")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            output = Path(tmpdir) / "app-vms.yml"
-            runtime.render_app_vm_inventory(compiled, output, "example.ts.net")
-            inventory = yaml.safe_load(output.read_text(encoding="utf-8"))
-        self.assertIn(
-            "boxb-household-vpn",
-            inventory["all"]["children"]["household_vpn_app_vms"]["hosts"],
-        )
-        self.assertIn(
-            "boxb-household-vpn",
-            inventory["all"]["children"]["dmz_app_vms"]["hosts"],
-        )
+                    },
+                }
+            )
+            error = io.StringIO()
+            with self.subTest(app=app), redirect_stderr(error), self.assertRaises(SystemExit):
+                compiler.compile_registry(path, [app], repo_root=REPO_ROOT)
+            self.assertIn(f"apps.{app}: its Alpine app VM ", error.getvalue())
+            self.assertIn("only the appliance image workflow builds an app VM", error.getvalue())
 
     def test_tailscale_ssh_quotes_remote_command_arguments(self):
         calls = []

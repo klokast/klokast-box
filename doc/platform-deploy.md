@@ -57,7 +57,7 @@ Run `ansible/bin/provision-box --box BOX` on the owner of the box. It owns
 phase selection, inventory generation, operator gates, Ansible execution,
 logs, and temporary-file cleanup.
 
-`provision-box` does not install a router. Phases 40-69 require the accepted
+`provision-box` does not install a router. Phases 41-69 require the accepted
 router and the controller of the box. The first router and the first controller
 of a new box are one separate task; see
 [provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).

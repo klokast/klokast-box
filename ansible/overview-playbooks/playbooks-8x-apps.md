@@ -65,7 +65,8 @@ The Debian live ISO enrolls the host. The Alpine seed supplies the dom0 boot fil
 # Dedicated App VMs
 
 Some applications request dedicated Debian PVH app VMs through the
-`per_user_app_vm` resource type. The compiler renders the VM inventory,
+`per_user_app_vm` resource type. An Alpine `app_vm` is deployable only as an
+appliance (`print-server`, `exit-node`) through its fixed image workflow. The compiler renders the VM inventory,
 firewall grants, and Tailnet tags from the app manifest plus the private
 deployment registry. App-specific automation then consumes the approved grant;
 it does not mutate dom0/router/firewall baselines directly.

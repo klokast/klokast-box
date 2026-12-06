@@ -118,6 +118,12 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
     resources = model.app_vm_resources(manifest)
     if not resources:
         return []
+    if app_name not in model.APPLIANCE_APPS:
+        # The Podman template clone that built these VMs is retired.
+        model.die(
+            f"apps.{app_name}: its Alpine app VM {resources[0]['id']} is not deployable; only the "
+            f"appliance image workflow builds an app VM. See apps/{app_name}/README.md"
+        )
 
     registry = model.registry_app_vms(entry)
     runtime_state = model.app_runtime_state(app_name, entry, manifest)

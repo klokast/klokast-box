@@ -1,6 +1,6 @@
 # Apps deployment & repair strategy: thin orchestration
 
-- VMs are created by following versioned Alpine templates: clone, attach, boot, finalize identity.
+- VMs are created from versioned Alpine images on the common image path: clone, attach, boot, finalize identity.
 - Don't build application images on the target during deploys: build once on the `<box>-ops` controller of the target box with `ansible/bin/platform-image-build`, pin digests in `images.lock.yml`, load the OCI archive onto the target VM, then start containers locally. The controller account needs working rootless Podman subordinate UID/GID ranges; the builder uses Buildah chroot isolation for Alpine/OpenRC controllers with cgroups v1.
 - Artifact-based, local, deterministic.
 - Ansible is the installer and repair tool; the boxes apply and preserve their own declared runtime state.
@@ -76,8 +76,8 @@ This list should stay as short. The Platform is very opiniated. For a specific u
 - `apps/music`: local music playback through a backend MPD/Snapcast stack and a Raspberry Pi USB-DAC endpoint.
 - `apps/print-server`: disposable native CUPS VM with private LAN/Tailnet printing to an IoT Ethernet printer.
 - `apps/exit-node`: disposable DMZ VM that is a Tailscale web exit node through the box's public address.
-- `apps/torrent`: dedicated DMZ Alpine app VM with qBittorrent and VPN egress.
-- `apps/household-vpn`: dedicated DMZ Alpine app VM that provides VPN egress and DNS for household/admin Wi-Fi clients.
+- `apps/torrent`: dedicated DMZ Alpine app VM with qBittorrent and VPN egress. Not deployable; see [its status](torrent/README.md#status).
+- `apps/household-vpn`: dedicated DMZ Alpine app VM that provides VPN egress and DNS for household/admin Wi-Fi clients. Not deployable; see [its status](household-vpn/README.md#status).
 - `apps/local-ingress`: DMZ-local HTTPS ingress for LAN-presence access to music, Nextcloud, and Immich.
 - `apps/bitcoin-core`: bitcoin-core
 - `apps/lightning`: Lightning

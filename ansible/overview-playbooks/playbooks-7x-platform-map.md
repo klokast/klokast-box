@@ -194,18 +194,34 @@ the `dom0-storage` role without the other Xen host tasks of
 See [VM images and replacement](../../doc/platform-updates.md) for commands and
 recovery dependencies.
 
-## Legacy agent VM deletion
+## Legacy VM deletion
 
-`75-legacy-agent-vm-retirement.yml` removes one stopped legacy OpenClaw
-`agt-<slug>` VM on a development deployment. Run it from the owner of the box
-with the execution inventory. Set `legacy_agent_box`, `legacy_agent_slug`,
-`legacy_agent_config_sha256`, and `legacy_agent_lv_uuid` from current inspection.
-The default is inspection only. Set the Boolean `legacy_agent_apply: true`
-to delete the inspected disk, guest boot files, configuration, and image
-manifest. This is data deletion; it does not create a backup.
+`75-legacy-vm-retirement.yml` removes one stopped legacy VM that no
+declaration uses, and its exclusive storage, on a development deployment:
 
-The playbook refuses active application intent, running guests, autostart
-entries, changed disk identities, snapshots, open disks, and references from
-other Xen configurations. Review retained copies separately. After deletion,
-remove the obsolete Instance application entry and verify that its exact
-Tailnet identity is absent. Keep the deletion evidence in the controller journal.
+- an app VM of application `APP`: its disk `lv_<APP>_<VM>`, configuration,
+  autostart link, boot files, convergence marker and Debian image manifest;
+- the retired Podman template (application `podman`, VM `template`): its disk
+  `lv_podman_template` and the Alpine installer inputs in
+  `/mnt/dom0_data/xen_images` that built it. It has no configuration.
+
+Run it from the owner of the box with the execution inventory. Set
+`legacy_vm_box`, `legacy_vm_app` and `legacy_vm_name`. The default reports the
+plan, with the disk UUID and the configuration SHA-256. To delete, run it
+again with `legacy_vm_lv_uuid` and `legacy_vm_config_sha256` from that plan
+(an empty value when there is no configuration) and the Boolean
+`legacy_vm_apply: true`. It persists dom0 after the deletion. This is data
+deletion; it does not create a backup.
+
+```sh
+ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -i ansible/execution-inventory/hosts \
+  ansible/playbooks/75-legacy-vm-retirement.yml \
+  -e legacy_vm_box=BOX -e legacy_vm_app=APP -e legacy_vm_name=VM
+```
+
+The playbook refuses an active application, a running guest, a changed disk
+identity or configuration, snapshots, an open disk, a mounted or loop-attached
+file, and references from other Xen configurations. Review retained copies
+separately. After deletion, remove the obsolete Instance application entry and
+verify that its exact Tailnet identity is absent. Record the deletion in the
+operations journal.

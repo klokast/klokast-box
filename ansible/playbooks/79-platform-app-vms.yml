@@ -238,19 +238,14 @@
       delay: 3
       until: app_vm_bootstrap_ssh_probe.rc == 0
   tasks: &app_vm_enrollment_tasks
-    - name: Ensure Python is available over the Alpine app VM bootstrap SSH path
-      ansible.builtin.import_role:
-        name: bootstrap-python-alpine
-      when: platform_app_vm_guest_os | default('') == 'alpine'
-
     - name: Gather app VM bootstrap facts
       ansible.builtin.setup:
 
     - name: Assert the app VM OS matches its compiled guest spec
       ansible.builtin.assert:
         that:
-          - platform_app_vm_guest_os | default('') in ['alpine', 'debian']
-          - platform_app_vm_guest_os != 'debian' or ansible_service_mgr == 'systemd'
+          - platform_app_vm_guest_os | default('') == 'debian'
+          - ansible_service_mgr == 'systemd'
         fail_msg: "Platform app VM guest OS does not match its compiled spec."
 
     - name: Converge the Debian app VM base access model before Tailscale enrollment
@@ -264,18 +259,6 @@
       ansible.builtin.import_role:
         name: debian-tailscale-client
       when: platform_app_vm_guest_os | default('') == 'debian'
-
-    - name: Converge the Alpine app VM base access model before Tailscale enrollment
-      ansible.builtin.import_role:
-        name: vm-base
-      vars:
-        vm_lock_root_password: false
-      when: platform_app_vm_guest_os | default('') == 'alpine'
-
-    - name: Ensure the Alpine app VM Tailscale client is installed and running
-      ansible.builtin.import_role:
-        name: tailscale-client
-      when: platform_app_vm_guest_os | default('') == 'alpine'
 
     - name: Enroll the app VM into Tailscale through the auth-key wrapper
       ansible.builtin.import_role:
@@ -373,45 +356,4 @@
       ansible.builtin.debug:
         msg:
           - "{{ inventory_hostname }} is ready for Debian Docker app workloads."
-          - "Tailscale identity: {{ app_vm_tailscale_dns_name | default(ansible_host) }}"
-
-- name: Converge running app VMs into steady-state Alpine appliance hosts
-  hosts: alpine_app_vms:&running_app_vms
-  gather_facts: false
-  vars:
-    vm_manage_sshd: false
-    vm_removed_packages:
-      - openssh
-      - podman
-      - buildah
-      - fuse-overlayfs
-      - slirp4netns
-      - crun
-      - conmon
-  pre_tasks:
-    - name: Gather Alpine app VM steady-state facts
-      ansible.builtin.setup:
-
-  tasks:
-    - name: Assert the steady-state app VM is Alpine
-      ansible.builtin.assert:
-        that:
-          - platform_app_vm_guest_os | default('') == 'alpine'
-        fail_msg: "Alpine app VM inventory must target Alpine guests."
-
-    - name: Keep the Alpine app VM Tailscale client converged first
-      ansible.builtin.import_role:
-        name: tailscale-client
-
-    - name: Reset the app VM SSH connection after Tailscale SSH changes
-      ansible.builtin.meta: reset_connection
-
-    - name: Keep the Alpine app VM base system converged
-      ansible.builtin.import_role:
-        name: vm-base
-
-    - name: Show the app VM host state
-      ansible.builtin.debug:
-        msg:
-          - "{{ inventory_hostname }} is ready for Alpine app workloads."
           - "Tailscale identity: {{ app_vm_tailscale_dns_name | default(ansible_host) }}"

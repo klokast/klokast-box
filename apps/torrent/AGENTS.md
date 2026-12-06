@@ -1,5 +1,6 @@
 # Torrent App
 
+- Not deployable; see [Status](README.md#status).
 - Dedicated Alpine app VM: `<box>-torrent`, DMZ policy, `tag:vm,tag:torrent`.
 - qBittorrent is the family UI/workload; expose it only via Tailscale Serve HTTPS 443.
 - Mihomo owns VPN egress. Keep qBittorrent unprivileged and blocked by nftables unless traffic exits through the TUN device.
