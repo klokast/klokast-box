@@ -12,9 +12,9 @@ kk app APPLICATION COMMAND [ARGUMENTS...]
 kk status [TARGET]
 kk boots [MACHINE...]
 kk update BOX-ROLE [--detach]
-kk update BOX-ROLE --cancel
+kk update --cancel ID
 kk update --all
-kk reboot BOX-dom0 [--detach | --cancel]
+kk reboot BOX-dom0 [--detach]
 kk restart BOX-ROLE
 kk vpn list [--box BOX]
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
@@ -150,8 +150,19 @@ When the task does not change, the line repeats every two minutes and tells
 how long the task runs. Press Ctrl-C to stop following, or use
 `--detach` to return after the request. Use `kk status BOX-ROLE` to inspect
 progress. The controller job survives MacBook disconnection.
-The controller selects the job of each request. If a job of the target waits
-or runs, the command joins it. If its worker stopped, or if the latest job of
+The controller starts no second update of a machine. It refuses the request
+when a job of the target waits or runs, or when a nightly run updates the target
+now or has it in its queue. Before the request, `kk update` prints the nightly
+runs that run now on the controllers, with the state of each of their machine
+updates, and says if each run includes the target. A refusal names the job and
+the commands to follow it and to cancel it, for example:
+
+```text
+2026-12-06T01:31:02Z macbook kk: k002-ops runs the nightly owner run 5f0c2a81d94be7130c6a77e2 of k002, which started at 2026-12-06T01:00:04Z: k002-bak complete, k002-dmz running, k002-iot queued, k002-vpn-egress queued, k002-air queued
+2026-12-06T01:31:02Z macbook kk: not started: this run will update k002-air as job 9a3e17c4b05d28f6e1a4c903. Cancel this update: kk update --cancel 9a3e17c4b05d28f6e1a4c903. Cancel the whole nightly run: kk update --cancel 5f0c2a81d94be7130c6a77e2
+```
+
+Otherwise the controller selects the job of the request. If its worker stopped, or if the latest job of
 the target failed, the controller restarts that job with the same job ID, so
 the job continues its recorded VM transaction. If the deadline of that
 transaction passed before the new VM started, dom0 kept the old generation;
@@ -163,18 +174,25 @@ The first line names the controller and the job, and gives the
 commands to follow and to stop the job, for example:
 
 ```text
-2026-11-30T12:00:43Z k002-ops k001-air: restarting the failed update job 041ccd154114f0e0c2e150bb. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop the job before it changes k001-air: kk update k001-air --cancel
+2026-11-30T12:00:43Z k002-ops k001-air: restarting the failed update job 041ccd154114f0e0c2e150bb. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop the job before it changes k001-air: kk update --cancel 041ccd154114f0e0c2e150bb
 ```
 
-`kk update BOX-ROLE` joins a job that runs, and retries
-a job after a failure or an uncertain SSH delivery without a second job.
+`kk update BOX-ROLE` retries a job after a failure without a second job. After
+an uncertain SSH delivery, a new request names the job that runs.
 To follow a job again after Ctrl-C, use `kk log -f BOX-ROLE`: it never
-requests an update, also when the job ended. Use `kk update BOX-ROLE --cancel` to stop a job that you
-requested by mistake, for example for the wrong machine. The stop is safe but
+requests an update, also when the job ended. Use `kk update --cancel ID`, with
+the job ID of the first line, to stop a job that you
+requested by mistake, for example for the wrong machine. The ID selects the
+job, so the command never stops another job. The stop is safe but
 not instant: the job ends its current stage, for example the image build and
 its tests, then stops before it changes the VM or the host. The command follows
 the job until it stops. A job that already changes the VM, or resumes a recorded
-VM operation, cannot stop; the command refuses and the job continues. A cancelled job leaves no unfinished operation. A `BOX-air` job that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For `BOX-air`, the update detaches each tmux client
+VM operation, cannot stop; the command refuses and the job continues. A cancelled job leaves no unfinished operation.
+The same command with the ID of a nightly run, or of one machine update of a
+nightly run, stops that run or that update before it changes its machine.
+`kk update` and `kk log` show these IDs. A cancelled run starts no further
+machine update; a machine update that already changes its machine runs to its
+end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A `BOX-air` job that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For `BOX-air`, the update detaches each tmux client
 after its final check, then saves, replaces and restores the idle workspace. The public checkout of each
 controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).
@@ -205,7 +223,9 @@ changed, and a dom0 update with a new image reboots its box. Machines that are
 declared stopped are not updated, and a busy runner and the dom0 of its box are
 skipped. Follow a plan that runs, or read the events of a plan that ended,
 with `kk log -f` or `kk log`. While a plan runs, `kk update --all` joins it;
-after the plan ended, it starts a new plan. When an update fails before its
+after the plan ended, it starts a new plan. The command first prints the
+nightly runs that run now; each run of the plan waits until the nightly run of
+its controller ended. When an update fails before its
 new VM starts, the run abandons the attempt and the old VM continues; the next
 plan starts a new attempt. See the
 [nightly coordinator](../doc/controller.md#nightly-coordinator). Another failed

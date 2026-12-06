@@ -27,16 +27,16 @@ sys.path.insert(0, str(REPO / 'ansible/lib'))
 from guardian_locks import guardian_work, hold as peer_locks
 import infrastructure_images
 import log_retention as log_retention_policy
+import nightly_runs
 import ops_replacement as replacement
 import ops_replacement_inputs as inputs
 import platform_events as events
 import platform_resource_runtime as runtime
 import platform_source
 
-STATE = Path('/var/lib/klokast/ops-nightly')
+STATE = nightly_runs.STATE
 # Each run kind keeps one latest record per box; all runs share the run lock of this controller.
-def record_name(kind, box):
-    return kind + '-' + box + '.json'
+record_name = nightly_runs.record_name
 # A run waits this long for another run of this controller.
 LOCAL_LOCK_SECONDS = 2 * 3600
 # The guardian enrolls the replacement ops VM with its own Tailnet credentials.
@@ -99,11 +99,24 @@ def resume_command(box, record):
     return value
 
 
-def service_run(box, role, dry_run, builds):
+class Cancelled(Exception):
+    """A cancel request stops a machine update before it changes its machine."""
+
+
+def service_run(box, role, dry_run, builds, cancel=None):
+    """Update BOX-ROLE. CANCEL, the machine updates of the run, stops it on a cancel request before the VM changes."""
+    try:
+        return service_update(box, role, dry_run, builds, cancel)
+    except Cancelled as error:
+        return {'state': 'cancelled', 'box': box, 'role': role, 'reason': str(error) + ' before ' + box + '-' + role + ' changed'}
+
+
+def service_update(box, role, dry_run, builds, cancel):
     import vm_service_updates as services
     services.authority(box, role)
     if dry_run:
         return services.execute(box, role, dry_run=True, lock_held=True)
+    if cancel: cancel.check()
     observed = services.step(box, role, 'status')
     if observed['pending']:
         raise RuntimeError('incomplete VM operation; resume with: '+services.resume_command(box, observed['pending'][0]))
@@ -127,10 +140,13 @@ def service_run(box, role, dry_run, builds):
         if built.get('state') not in ('candidate-built', 'candidate-reused'):
             raise RuntimeError('VM image preparation did not complete')
         builds[profile] = built['operation_id']
+    # An image build can take long; a cancel request during it stops the update here.
+    if cancel: cancel.check()
     started = []
     try:
         result = services.execute(box, role, image=builds[profile], lock_held=True,
-                                  operation_started=lambda operation, work, before: started.append(operation))
+                                  operation_started=lambda operation, work, before: started.append(operation),
+                                  before_change=cancel.before_change if cancel else None)
     except Exception as error:
         if not started: raise
         raise RuntimeError(close_failed(box, role, started[0], error)) from error
@@ -168,13 +184,39 @@ class MachineUpdates:
     def __init__(self, result, save):
         self.entries = result.setdefault('machines', [])
         self.save = save
+        self.run = result.get('id')
+        self.current = None
+
+    def queue(self, targets):
+        """Record the machine updates that the run will do, each with its job ID.
+
+        A request for a queued machine refuses; kk update --cancel stops one update or the run.
+        """
+        self.entries += [{'target': target, 'job': secrets.token_hex(12), 'state': 'queued'} for target in targets]
+        self.save()
+
+    def check(self):
+        """Stop the machine update that runs now when it or the run has a cancel request."""
+        reason = nightly_runs.cancelled(self.run, (self.current or {}).get('job'), STATE)
+        if reason: raise Cancelled(reason)
+
+    def before_change(self):
+        """Check a cancel request just before the first change of the machine; then a cancel of this update refuses."""
+        with nightly_runs.cancel_lock(STATE):
+            self.check()
+            self.current['changing'] = now()
+            self.save()
 
     @contextlib.contextmanager
     def machine(self, target):
-        entry = {'target': target, 'started': now(), 'state': 'running'}
-        self.entries.append(entry)
+        entry = next((e for e in self.entries if e['target'] == target and e['state'] == 'queued'), None)
+        if entry is None:
+            entry = {'target': target, 'job': secrets.token_hex(12)}
+            self.entries.append(entry)
+        entry.update(started=now(), state='running')
+        self.current = entry
         self.save()
-        events.record(target, 'update started')
+        events.record(target, 'update started: job ' + entry['job'] + ' of the nightly run ' + str(self.run))
         previous = os.environ.get('KLOKAST_EVENT_SUBJECT')
         os.environ['KLOKAST_EVENT_SUBJECT'] = target
         try:
@@ -188,14 +230,33 @@ class MachineUpdates:
             if entry['state'] == 'running':
                 entry['state'] = 'complete'
             entry['finished'] = now()
+            self.current = None
             detail = entry.get('error') or entry.get('reason')
             events.record(target, 'update ' + entry['state'] + (': ' + str(detail) if detail else ''))
             self.save()
 
+    def close(self, cancelled):
+        """End the queued machine updates that the run did not start; CANCELLED is the cancel of the run, or None."""
+        for entry in self.entries:
+            if entry['state'] == 'queued' and cancelled:
+                entry.update(state='cancelled', reason=cancelled)
+            elif entry['state'] == 'queued':
+                entry.update(state='skipped', reason='the run ended before this update started')
+        self.save()
+
 
 def updating(updates, target):
-    """Return the context that records the update of TARGET; a plan or a test without a record records nothing."""
-    return updates.machine(target) if updates else contextlib.nullcontext({})
+    """Return the context that records the update of TARGET; a plan or a test without a record records nothing.
+
+    After a cancel of the run, raise Cancelled: the run starts no further machine update, and
+    MachineUpdates.close ends the queued ones.
+    """
+    if not updates:
+        return contextlib.nullcontext({})
+    reason = nightly_runs.cancelled(updates.run, None, STATE)
+    if reason:
+        raise Cancelled(reason)
+    return updates.machine(target)
 
 
 def outcome(entry, result):
@@ -204,7 +265,7 @@ def outcome(entry, result):
     return result
 
 
-def replace_router(view, box, dry_run):
+def replace_router(view, box, dry_run, updates=None):
     """Replace the router of the guarded BOX when its image or its configuration changed.
 
     The router carries the network of the controller of BOX, so that controller cannot repair
@@ -215,7 +276,7 @@ def replace_router(view, box, dry_run):
         return {'state': 'skipped', 'box': box, 'role': 'router', 'reason': 'declared stopped'}
     with runtime.vm_update_installation_lock():
         builds = {}
-        result = service_run(box, 'router', dry_run, builds)
+        result = service_run(box, 'router', dry_run, builds, updates)
         for profile, image in builds.items():
             services.authority(box, 'router')
             infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
@@ -238,14 +299,14 @@ def ops_common(box):
     return False
 
 
-def replace_ops(box, dry_run, common):
+def replace_ops(box, dry_run, common, updates=None):
     """Replace the ops VM of the guarded BOX when its image or its configuration changed."""
     if not common:
         return {'state': 'planned' if dry_run else 'complete', 'replaced': False, 'migration_required': True}
     with runtime.vm_update_installation_lock():
         replacement.authority(box)
         builds = {}
-        result = service_run(box, 'ops', dry_run, builds)
+        result = service_run(box, 'ops', dry_run, builds, updates)
         for profile, image in builds.items():
             replacement.authority(box)
             infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
@@ -294,9 +355,11 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                                    box + ' --role dom0 --resume ' + waiting['operation'])
         controller = box in view['instance']['controllers']
         locked = controller and not dry_run
+        # A cancel of the run also stops its wait for the locks of the guarded controller.
+        check = updates.check if updates else None
         with contextlib.ExitStack() as held:
             if locked:
-                held.enter_context(peer_locks(box, view['controllers']['local']))
+                held.enter_context(peer_locks(box, view['controllers']['local'], check=check))
             # In an update plan, the guardian works on a box only after the owner run of the plan completed there.
             skip = plan_skip(view, box, plan) if plan and not dry_run else None
             if skip:
@@ -307,10 +370,10 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
             common = ops_common(box) if controller else False
             command(['sh', '-s'], stdin=CREDENTIALS, timeout=120)
             with updating(updates, box + '-router') as entry:
-                result['router'] = outcome(entry, replace_router(view, box, dry_run))
+                result['router'] = outcome(entry, replace_router(view, box, dry_run, updates))
             if controller:
                 with updating(updates, box + '-ops') as entry:
-                    ops = outcome(entry, replace_ops(box, dry_run, common))
+                    ops = outcome(entry, replace_ops(box, dry_run, common, updates))
                 result['ops'] = ops
                 result['ops_update'] = (ops['state'] if ops['state'] != 'complete' else
                                         'replaced' if ops.get('replaced') else 'unchanged')
@@ -319,14 +382,29 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                     # The locks are on the old ops VM. The new ops VM has its own locks, and its owner
                     # run must not start while the dom0 update reboots the box.
                     held.close()
-                    held.enter_context(peer_locks(box, view['controllers']['local']))
+                    held.enter_context(peer_locks(box, view['controllers']['local'], check=check))
                 with updating(updates, box + '-dom0') as entry:
-                    result['dom0'] = outcome(entry, dom0_updates.execute(box, dry_run=dry_run))
+                    result['dom0'] = outcome(entry, dom0_run(box, dry_run, updates))
         result['state'] = 'planned' if dry_run else 'complete'
+    except Cancelled as error:
+        print('guardian: ' + str(error), flush=True)
+        result.update(state='cancelled', reason=str(error))
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, platform_source.SourceError) as error:
         traceback.print_exc()
         result.update(state='failed', error=describe(error))
     return result
+
+
+def dom0_run(box, dry_run, cancel=None):
+    """Update the dom0 of BOX. CANCEL, the machine updates of the run, stops it on a cancel request before the host changes."""
+    import dom0_updates
+    if not cancel:
+        return dom0_updates.execute(box, dry_run=dry_run)
+    try:
+        cancel.check()
+        return dom0_updates.execute(box, dry_run=dry_run, before_change=cancel.before_change)
+    except Cancelled as error:
+        return {'state': 'cancelled', 'reason': str(error) + ' before ' + box + '-dom0 changed'}
 
 
 # A cron run starts at its scheduled minute; a later start shows a stale schedule or a manual run.
@@ -366,6 +444,9 @@ def guardian_run(box, dom0, dry_run, updates=None, plan=None):
         platform_source.require_guardian(view, box)
     except platform_source.SourceError as error:
         raise RuntimeError('guardian run refused: ' + str(error)) from None
+    if updates:
+        updates.queue([box + '-router', *([box + '-ops'] if box in view['instance']['controllers'] else []),
+                       *([box + '-dom0'] if dom0 else [])])
     # An update plan runs outside the maintenance windows.
     window_value = None if dry_run or plan else window(view, box, 'guardian', utcnow())
     results = [guard_box(view, box, dom0, dry_run, updates, plan)]
@@ -383,21 +464,30 @@ def guardian_run(box, dom0, dry_run, updates=None, plan=None):
     return value
 
 
+def selected_roles(view, box, roles=None):
+    """Return the service roles of BOX that the owner run updates, in order; ROLES limits them."""
+    declaration = view['instance']['boxes'][box]
+    selected = ['bak','dmz','iot'] + (['vpn-egress'] if declaration.get('vpn-egress') else [])
+    if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
+    return selected if roles is None else [role for role in selected if role in roles]
+
+
 def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):
     import vm_service_updates as services
     results = []
     for box in boxes:
-        declaration = view['instance']['boxes'][box]
-        selected = ['bak','dmz','iot'] + (['vpn-egress'] if declaration.get('vpn-egress') else [])
-        if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
-        if roles is not None: selected = [role for role in selected if role in roles]
+        selected = selected_roles(view, box, roles)
         builds = {}
-        for role in selected:
-            if services.target(view, box, role) == 'stopped':
-                results.append({'state':'skipped','box':box,'role':role,'reason':'declared stopped'})
-                continue
-            with runtime.vm_update_installation_lock(), updating(updates, box + '-' + role) as entry:
-                results.append(outcome(entry, service_run(box, role, dry_run, builds)))
+        try:
+            for role in selected:
+                if services.target(view, box, role) == 'stopped':
+                    results.append({'state':'skipped','box':box,'role':role,'reason':'declared stopped'})
+                    continue
+                with runtime.vm_update_installation_lock(), updating(updates, box + '-' + role) as entry:
+                    results.append(outcome(entry, service_run(box, role, dry_run, builds, updates)))
+        except Cancelled as error:
+            # The images that the run built before the cancel are still removed when unused.
+            print('owner: ' + str(error), flush=True)
         if builds: events.record(box, 'removal of the unused images started')
         for profile, image in builds.items():
             with runtime.vm_update_installation_lock():
@@ -415,6 +505,10 @@ def owner_run(args, dry_run, updates=None):
         raise RuntimeError('owner run refused: ' + str(error)) from None
     boxes = [args.box]
     value = {'state': 'planned' if dry_run else 'complete', 'boxes': boxes}
+    if updates and (args.services or args.service_role):
+        import vm_service_updates as services
+        updates.queue([args.box + '-' + role for role in selected_roles(view, args.box, args.service_role)
+                       if services.target(view, args.box, role) != 'stopped'])
     if not dry_run and not args.plan:
         value['window'] = window(view, args.box, 'owner', utcnow())
     if args.services or args.service_role:
@@ -500,21 +594,7 @@ def run_lock(wait=0):
 
 def status(kind, box):
     """Read the latest run record of one kind and box without taking the run lock."""
-    try:
-        value = json.loads((STATE / record_name(kind, box)).read_text())
-    except FileNotFoundError:
-        return {'state': 'none'}
-    if value.get('state') == 'running':
-        try:
-            alive = b'ops-controller-nightly' in Path('/proc/' + str(int(value['pid'])) + '/cmdline').read_bytes()
-        except (OSError, KeyError, TypeError, ValueError):
-            alive = False
-        if not alive:
-            value = dict(value, state='interrupted', error='the run stopped before it recorded a result; inspect the run log')
-            # The machine that the run was updating has no end either.
-            value['machines'] = [dict(m, state='interrupted') if isinstance(m, dict) and m.get('state') == 'running' else m
-                                 for m in value.get('machines') or []]
-    return value
+    return nightly_runs.status(kind, box, STATE)
 
 
 def guardian_busy(box, result):
@@ -607,6 +687,9 @@ def chain(box, plan, result):
     if result.get('state') == 'failed':
         return {'state': 'stopped', 'reason': 'the guardian run of ' + box + ' failed, so ' + box + '-ops does not '
                 'update the next box. Correct the cause, then run kk update --all again'}
+    if nightly_runs.cancelled(result.get('id'), None, STATE):
+        return {'state': 'stopped', 'reason': 'the guardian run of ' + box + ' was cancelled on request, so ' + box +
+                '-ops does not update the next box'}
     view = authority()
     controllers = view['controllers']
     if box == controllers['platform_owner']:
@@ -737,6 +820,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run-plan', action='store_true', help='print the plan; write no run record')
     mode.add_argument('--status', action='store_true', help='print the latest run record of the selected kind')
+    mode.add_argument('--running', action='store_true', help='print the records of the runs of this controller that run now')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','air'), help='owner run: also update only the selected service roles; repeatable')
     selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN and runner guests')
@@ -750,6 +834,12 @@ def main(argv=None):
     plans.add_argument('--run-plan', metavar='PLAN', help='platform owner: drive the update plan PLAN; --start-plan starts it')
     plans.add_argument('--plan-status', nargs='?', const='', metavar='PLAN', help='print the records of PLAN on this controller, by default of its latest plan')
     args = parser.parse_args(argv)
+    if args.running:
+        if (args.box or args.plan or args.chain or args.guardian or args.dom0 or args.services or args.service_role or
+                args.start_plan or args.run_plan or args.plan_status is not None):
+            parser.error('--running takes no other option')
+        print(json.dumps(nightly_runs.running(STATE), sort_keys=True))
+        return 0
     for value in (args.plan, args.run_plan, args.plan_status or None):
         if value is not None and not PLAN.fullmatch(value):
             parser.error('a plan is 24 lowercase hexadecimal characters')
@@ -811,13 +901,14 @@ def main(argv=None):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + suffix
     log_path = STATE / (stamp + '.log')
     started = now()
-    result = {'state': 'failed', 'kind': kind, 'box': args.box, 'log': str(log_path), 'started': started,
-              **({'plan': args.plan} if args.plan else {})}
+    # The run ID and the job ID of each machine update select them for kk update --cancel.
+    result = {'state': 'failed', 'kind': kind, 'box': args.box, 'id': secrets.token_hex(12), 'log': str(log_path),
+              'started': started, **({'plan': args.plan} if args.plan else {})}
     running = lambda: inputs.save(STATE / record_name(kind, args.box), dict(result, state='running', pid=os.getpid()))
     running()
     work = ('the ops VM and the dom0' if args.dom0 else 'the ops VM') if args.guardian else 'the VMs'
-    events.record(args.box, 'started the ' + kind + ' run' + (' of update plan ' + args.plan if args.plan else '') +
-                  ', which updates ' + work + '; run log ' + str(log_path))
+    events.record(args.box, 'started the ' + kind + ' run ' + result['id'] + (' of update plan ' + args.plan if args.plan else '') +
+                  ', which updates ' + work + '; run log ' + str(log_path) + '. Cancel it: kk update --cancel ' + result['id'])
     updates = MachineUpdates(result, running)
     with log_path.open('x') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         # subprocesses also inherit these descriptors; wait for their actual completion.
@@ -833,6 +924,11 @@ def main(argv=None):
         finally:
             sys.stdout.flush(); sys.stderr.flush()
             os.dup2(saved_out, 1); os.dup2(saved_err, 2); os.close(saved_out); os.close(saved_err)
+    # A cancel of the run ends its queued machine updates; a run that did not fail is then cancelled.
+    cancelled = nightly_runs.cancelled(result['id'], None, STATE)
+    updates.close(cancelled)
+    if cancelled and result['state'] != 'failed':
+        result.update(state='cancelled', reason=cancelled)
     result['finished'] = now()
     detail = result.get('error') or result.get('reason')
     # The event precedes the final record, so a client that sees the record ended also finds the event.
@@ -841,7 +937,11 @@ def main(argv=None):
         # A run that ends after its window can overlap the window of the next box.
         result['window']['overran'] = result['finished'] > result['window']['end']
     inputs.save(STATE / (stamp + '.json'), result)
-    inputs.save(STATE / record_name(kind, args.box), result)
+    # A cancel request reads the record under this lock: after it, no request can name an ID of this run.
+    with nightly_runs.cancel_lock(STATE):
+        inputs.save(STATE / record_name(kind, args.box), result)
+        for identifier in [result['id'], *(m['job'] for m in result['machines'] if m.get('job'))]:
+            nightly_runs.marker(identifier, STATE).unlink(missing_ok=True)
     # Keep completed run records and at most the last 8 MiB of each log.
     if log_path.stat().st_size > 8 * 1024**2:
         with log_path.open('rb') as stream:

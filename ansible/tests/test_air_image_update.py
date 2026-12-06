@@ -136,7 +136,7 @@ class MacCommands(unittest.TestCase):
         import argparse
         for role in self.client.ROLES:
             args=argparse.Namespace(instance='/fixture',target='box-a-'+role,detach=True)
-            with patch.object(self.client,'declared_boxes',return_value=['box-a']), \
+            with patch.object(self.client,'declared_boxes',return_value=['box-a']),patch.object(self.client,'show_nightly',return_value=False), \
                     patch.object(self.client,'executor',return_value='boxb'),patch.object(self.client,'remote',return_value={'state':'waiting'}) as remote:
                 self.client.image_update(args)
             command=remote.call_args.args[2]
@@ -147,9 +147,9 @@ class MacCommands(unittest.TestCase):
         args=argparse.Namespace(instance='/fixture',target='boxa-air',detach=True);at=time.time()-7
         for answer,line in (({'request':'restarted','previous':'failed'},'restarting the failed update job '+'b'*24),
                             ({'request':'restarted','previous':'interrupted'},'restarting the interrupted update job '+'b'*24),
-                            ({'request':'joined'},'update job '+'b'*24+' already runs'),
                             ({'request':'new'},'started update job '+'b'*24)):
             with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
+                    patch.object(self.client,'show_nightly',return_value=False), \
                     patch.object(self.client,'remote',return_value=dict(answer,state='waiting',operation='b'*24,requested_at=at)) as remote, \
                     contextlib.redirect_stdout(io.StringIO()) as output:
                 self.client.image_update(args)
@@ -158,36 +158,87 @@ class MacCommands(unittest.TestCase):
             first=output.getvalue().splitlines()[0]
             self.assertEqual(first,time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(at))+' boxb-ops boxa-air: '+line+
                              '. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f boxa-air`. '
-                             'Stop the job before it changes boxa-air: kk update boxa-air --cancel')
-    def test_cancel_requests_the_waiting_job_and_excludes_resume(self):
+                             'Stop the job before it changes boxa-air: kk update --cancel '+'b'*24)
+    def test_a_nightly_run_that_updates_the_target_stops_the_request_before_the_start(self):
+        import argparse,contextlib,io
+        run={'id':'c'*24,'kind':'owner','box':'boxa','started':'2026-12-06T01:00:00Z',
+             'machines':[{'target':'boxa-bak','job':'d'*24,'state':'complete'},{'target':'boxa-dmz','job':'e'*24,'state':'running'},
+                         {'target':'boxa-iot','job':'f'*24,'state':'queued'}]}
+        for target,code,lines in (
+                ('boxa-iot',1,['not started: this run will update boxa-iot as job '+'f'*24+'. Cancel this update: kk update --cancel '+'f'*24+
+                               '. Cancel the whole nightly run: kk update --cancel '+'c'*24]),
+                ('boxa-dmz',1,['not started: this run updates boxa-dmz now as job '+'e'*24+'. Cancel this update: kk update --cancel '+'e'*24+
+                               '. Cancel the whole nightly run: kk update --cancel '+'c'*24]),
+                ('boxa-bak',0,['boxa-bak is not part of this run']),('boxa-ops',0,['boxa-ops is not part of this run'])):
+            calls=[]
+            def remote(user,host,argv,**kwargs):
+                calls.append((host,argv[1:]))
+                if argv[1:]==['--running']:return [run] if host=='boxa-ops' else []
+                return {'state':'waiting','operation':'b'*24,'request':'new'}
+            with self.subTest(target=target),patch.object(self.client,'declared_boxes',return_value=['boxa']), \
+                    patch.object(self.client,'authority',return_value={'controllers':['boxa','boxb'],'owners':{'boxa':'boxa'},'guardians':{'boxa':'boxb'}}), \
+                    patch.object(self.client,'remote',side_effect=remote),contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.client.image_update(argparse.Namespace(instance='/fixture',target=target,detach=True)),code)
+            said=[line.split(' kk: ',1)[1] for line in output.getvalue().splitlines() if ' kk: ' in line]
+            # Each controller tells its running nightly runs; the request starts only for a machine outside them.
+            self.assertEqual(said[0],'boxa-ops runs the nightly owner run '+'c'*24+' of boxa, which started at 2026-12-06T01:00:00Z: '
+                             'boxa-bak complete, boxa-dmz running, boxa-iot queued')
+            self.assertEqual(said[1:2],lines)
+            self.assertEqual([c[1][0] for c in calls if c[1][0]!='--running'],[] if code else ['start'])
+            self.assertEqual([c[0] for c in calls if c[1]==['--running']],['boxa-ops','boxb-ops'])
+    def cancel(self,argv,answers):
         import contextlib,io
-        record={'state':'cancelled','operation':'b'*24,'reason':'cancelled on request before the update changed the VM'}
-        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
-                patch.object(self.client,'remote',return_value=record) as remote,contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(self.client.main(['--instance','/fixture','update','boxa-air','--cancel']),0)
-        self.assertEqual(remote.call_args.args[2][1:],['cancel','--box','boxa','--role','air'])
-        self.assertIn('Cancelled: cancelled on request before the update changed the VM',output.getvalue())
-        error=io.StringIO()
-        with contextlib.redirect_stderr(error),self.assertRaises(SystemExit):
-            self.client.main(['update','boxa-air','--cancel','--detach'])
-        self.assertIn('not allowed with argument',error.getvalue())
-        error=io.StringIO()
-        with contextlib.redirect_stderr(error),self.assertRaises(SystemExit):
-            self.client.main(['update','boxa-air','--resume','b'*24])
-        self.assertIn('unrecognized arguments: --resume',error.getvalue())
+        calls=[]
+        def remote(user,host,command,**kwargs):
+            calls.append((host,command[1:]));answer=answers.pop(0)
+            if isinstance(answer,Exception):raise answer
+            return answer
+        with patch.object(self.client,'authority',return_value={'controllers':['boxa','boxb']}), \
+                patch.object(self.client,'remote',side_effect=remote),patch.object(self.client.time,'sleep'), \
+                contextlib.redirect_stdout(io.StringIO()) as output,contextlib.redirect_stderr(io.StringIO()) as error:
+            code=self.client.main(['--instance','/fixture','update',*argv])
+        return code,output.getvalue()+error.getvalue(),calls
+    def test_cancel_selects_the_job_by_its_id_on_the_controller_that_has_it(self):
+        import contextlib,io
+        record={'state':'cancelled','operation':'b'*24,'box':'boxa','role':'air','reason':'cancelled on request before the update changed the VM'}
+        code,out,calls=self.cancel(['--cancel','b'*24],[{'state':'absent','operation':'b'*24},record])
+        self.assertEqual(code,0,out)
+        self.assertEqual(calls,[('boxa-ops',['cancel','--operation','b'*24]),('boxb-ops',['cancel','--operation','b'*24])])
+        self.assertIn('Cancelled: cancelled on request before the update changed the VM',out)
+        self.assertIn(' kk: request it again: kk update boxa-air\n',out)
+        # No controller has the ID: the command names it and changes nothing.
+        code,out,calls=self.cancel(['--cancel','b'*24],[{'state':'absent'},{'state':'absent'}])
+        self.assertEqual(code,2);self.assertIn('no job or nightly run with ID '+'b'*24+' runs on the controllers',out)
+        # A refusal of the controller that has the job stops the request.
+        code,out,calls=self.cancel(['--cancel','b'*24],[RuntimeError('boxa-ops: VM update: job '+'b'*24+' already changes boxa-dmz')])
+        self.assertEqual((code,len(calls)),(2,1));self.assertIn('already changes boxa-dmz',out)
+        for argv,message in ((['boxa-air','--cancel','b'*24],'name no target'),(['--cancel','B'*24],'24 hexadecimal characters'),
+                             (['--cancel','b'*24,'--detach'],'not allowed with argument'),(['boxa-air','--resume','b'*24],'unrecognized arguments: --resume')):
+            error=io.StringIO()
+            with self.subTest(argv=argv),contextlib.redirect_stderr(error):
+                try:self.client.main(['--instance','/fixture','update',*argv])
+                except SystemExit:pass
+            self.assertIn(message,error.getvalue())
+    def test_cancel_of_a_nightly_run_or_of_one_of_its_updates(self):
+        answer={'state':'cancel requested','nightly':True,'operation':'e'*24,'run':'c'*24,'kind':'owner','box':'boxa','target':'boxa-dmz'}
+        code,out,_=self.cancel(['--cancel','e'*24],[answer])
+        self.assertEqual(code,0)
+        self.assertIn(' kk: cancel of job '+'e'*24+' of the nightly run '+'c'*24+' on boxa-ops accepted: boxa-dmz stops at its next '
+                      'check, at the latest before it changes. Follow progress with `kk log -f boxa-dmz`',out)
+        answer={'state':'cancel requested','nightly':True,'operation':'c'*24,'run':'c'*24,'kind':'owner','box':'boxa'}
+        code,out,_=self.cancel(['--cancel','c'*24],[answer])
+        self.assertEqual(code,0)
+        self.assertIn(' kk: cancel of the nightly owner run '+'c'*24+' of boxa on boxa-ops accepted: it starts no further machine update',out)
     def test_cancel_of_a_running_job_follows_it_until_it_stops(self):
-        import contextlib,io
-        running={'state':'updating','operation':'b'*24,'progress':'image build: run the boot tests','cancel_requested':True}
+        running={'state':'updating','operation':'b'*24,'box':'boxa','role':'dmz','progress':'image build: run the boot tests','cancel_requested':True}
         stopped={'state':'cancelled','operation':'b'*24,'reason':'cancelled on request before the update changed the VM'}
-        with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
-                patch.object(self.client,'remote',side_effect=[running,stopped]) as remote,patch.object(self.client.time,'sleep'), \
-                contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(self.client.main(['--instance','/fixture','update','boxa-dmz','--cancel']),0)
-        self.assertEqual(remote.call_args_list[0].args[2][1:],['cancel','--box','boxa','--role','dmz'])
-        self.assertIn(' kk: cancel of job '+'b'*24+' accepted. The current stage ends first; then the job stops before it changes boxa-dmz\n',output.getvalue())
-        self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-dmz',output.getvalue())
-        self.assertIn('Cancelled: cancelled on request before the update changed the VM',output.getvalue())
-        self.assertIn(' kk: request it again: kk update boxa-dmz\n',output.getvalue())
+        code,out,calls=self.cancel(['--cancel','b'*24],[running,stopped])
+        self.assertEqual(code,0,out)
+        self.assertEqual(calls[1],('boxa-ops',['status','--box','boxa','--role','dmz','--operation','b'*24]))
+        self.assertIn(' kk: cancel of job '+'b'*24+' accepted. The current stage ends first; then the job stops before it changes boxa-dmz\n',out)
+        self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-dmz',out)
+        self.assertIn('Cancelled: cancelled on request before the update changed the VM',out)
+        self.assertIn(' kk: request it again: kk update boxa-dmz\n',out)
     def test_a_long_stage_prints_its_current_task_instead_of_the_same_line(self):
         import contextlib,io
         stage={'state':'updating','operation':'b'*24,'progress':'configuring the replacement boxa-ops','progress_at':1,
@@ -468,7 +519,9 @@ class ControllerJobs(unittest.TestCase):
         import air_image_update,vm_image_update
         self.job=vm_image_update;self.fresh=air_image_update
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        nightly=tempfile.TemporaryDirectory();self.addCleanup(nightly.cleanup);self.nightly=Path(nightly.name)
         for obj,name,kwargs in ((self.job.cycle,'ROOT',{'new':Path(temporary.name)}),
+                (self.job.nightly_runs,'STATE',{'new':self.nightly}),
                 (self.job.inputs,'update_checkout',{'return_value':'e'*40}),
                 (self.job.cycle.source,'require_controller',{'return_value':None}),
                 (self.job.cycle.source,'snapshot',{'return_value':authority_fixture.view('boxa',authority_fixture.instance(
@@ -578,19 +631,46 @@ class ControllerJobs(unittest.TestCase):
             self.assertEqual((record['state'],launched),('complete',False));launch.assert_not_called()
             record=self.job.start('boxa')
         self.assertEqual(record['request'],'new');self.assertNotEqual(record['operation'],'a'*24)
-    def test_repeated_request_joins_the_existing_job(self):
+    def test_a_request_refuses_a_target_whose_job_runs(self):
         import fcntl
         directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()
-        record=dict(state='updating',box='boxa',operation='a'*24,created_at=1)
+        record=dict(state='updating',box='boxa',operation='a'*24,created_at=1,progress='image build: run the boot tests')
         (directory/'image-job.json').write_text(json.dumps(record))
         with (directory/'worker.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
             with patch.object(self.job.subprocess,'Popen') as launch:
-                joined=self.job.start('boxa')
-                self.assertEqual(dict(joined,requested_at=None),dict(record,request='joined',requested_at=None))
+                with self.assertRaises(RuntimeError) as refused:self.job.start('boxa')
                 launch.assert_not_called()
                 self.job.inputs.update_checkout.assert_not_called()
+        self.assertEqual(str(refused.exception),'not started: update job '+'a'*24+' of boxa-air is updating (image build: run the boot tests). '
+                         'Follow it: kk log -f boxa-air. Cancel it: kk update --cancel '+'a'*24)
         self.assertEqual([p.name for p in self.job.cycle.ROOT.iterdir() if p.is_dir()],['a'*24])
+    def test_a_request_refuses_a_target_that_a_running_nightly_run_updates_now_or_later(self):
+        import subprocess,sys
+        process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)','ops-controller-nightly'])
+        self.addCleanup(process.wait);self.addCleanup(process.kill)
+        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':process.pid,
+            'started':'2026-12-06T01:00:00Z','machines':[{'target':'boxa-dmz','job':'d'*24,'state':'complete'},
+                                                         {'target':'boxa-air','job':'e'*24,'state':'queued'}]}))
+        with patch.object(self.job.subprocess,'Popen') as launch:
+            with self.assertRaisesRegex(RuntimeError,'^not started: the nightly owner run '+'c'*24+' of boxa, which started at '
+                                        '2026-12-06T01:00:00Z, will update boxa-air as job '+'e'*24+r'\. Cancel this update: kk update --cancel '+
+                                        'e'*24+r'\. Cancel the whole nightly run: kk update --cancel '+'c'*24+'$'):
+                self.job.start('boxa','air')
+            launch.assert_not_called()
+            # A machine that the run updated already, or that it does not update, starts.
+            self.assertEqual(self.job.start('boxa','dmz')['request'],'new')
+    def test_cancel_selects_a_job_or_a_nightly_update_by_its_id(self):
+        self.assertEqual(self.job.cancel('a'*24),{'state':'absent','operation':'a'*24})
+        with patch.object(self.job.nightly_runs,'cancel',return_value=({'id':'c'*24,'kind':'owner','box':'boxb'},
+                                                                        {'target':'boxb-air','job':'e'*24})) as nightly:
+            self.assertEqual(self.job.cancel('e'*24),{'state':'cancel requested','nightly':True,'operation':'e'*24,'run':'c'*24,
+                                                      'kind':'owner','box':'boxb','target':'boxb-air'})
+        nightly.assert_called_once_with('e'*24)
+        tool=str(Path(__file__).resolve().parents[1]/'bin/vm-image-update')
+        for arguments in (['cancel'],['cancel','--box','boxa','--role','air'],['cancel','--operation','a'*24,'--box','boxa']):
+            result=subprocess.run([sys.executable,tool,*arguments],capture_output=True,text=True)
+            self.assertEqual(result.returncode,2);self.assertIn('cancel needs --operation ID and no --box or --role',result.stderr)
     def test_request_restarts_the_failed_or_interrupted_job_with_its_operation(self):
         # Only the operation of the failed job holds its recorded VM transaction.
         for state,previous,role,operation in (('failed','failed','dmz','a'*24),('updating','interrupted','air','b'*24)):
@@ -986,7 +1066,7 @@ class PendingImageJob(unittest.TestCase):
                 with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
                         patch.object(job,'running',return_value=live),patch.object(job.time,'sleep'), \
                         patch.object(job.time,'monotonic',side_effect=itertools.count(0,10)):
-                    return job.cancel('boxa',role)
+                    return job.cancel('b'*24)
             with self.assertRaisesRegex(RuntimeError,'nothing to cancel'):run('complete')
             self.assertEqual(run('waiting')['state'],'cancelled')
             with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'):

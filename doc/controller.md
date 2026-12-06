@@ -187,12 +187,31 @@ times.
   controller does not guard.
 
 Each record contains the window of the run and shows if the run started on
-schedule and ended in its window. For each machine that the run updates, the
-record keeps the start, the end and the result, with the error of a failed
-update. The run saves its record when each machine update starts and ends, so
-the record of a running or a stopped run shows the machine that it was
-updating. A run waits up to 2 hours for another run of
-this controller. A run records the public and Instance commits at its start, as
+schedule and ended in its window. Each run has an ID. At its start, the run
+queues the machine updates that it will do, and gives each one a job ID. For
+each machine update, the record keeps the job ID, the state (`queued`,
+`running`, then the result), the start, the end, and the error of a failed
+update. The run saves its record when it queues its updates and when each
+machine update starts and ends, so the record of a running or a stopped run
+shows the machine that it updates and the machines that it will update. At the
+end of the run, a machine update that did not start becomes `skipped`, or
+`cancelled` after a cancel of the run. `--running` prints the records of the
+runs of this controller that run now. A run waits up to 2 hours for another run of
+this controller.
+
+`vm-image-update cancel --operation ID` requests the stop of a run or of one
+of its machine updates by its ID; see
+[VM image update requests](#air-image-update-requests). A cancel request is the
+file `cancel-ID` in `/var/lib/klokast/ops-nightly`; the run deletes it at its
+end. The run checks the requests before each machine update, while it waits for
+the peer locks, after an image build, and once more just before the first
+change of each machine. That last check marks the machine update as changing,
+under `cancel.lock`: after it, a cancel of that machine update refuses, and the
+update runs to its end. A cancelled machine update ends `cancelled`, and the
+run continues with the next one. After a cancel of the run, the run starts no
+further machine update and ends `cancelled`. An owner run still checks the
+relay and the machine health and applies the log retention; a guardian run of
+an update plan does not start the next guardian run. A run records the public and Instance commits at its start, as
 an operation does ([frozen inputs](#frozen-inputs-and-recovery-repair)), and
 each of its machine updates uses them. A later upstream push does not stop the
 run. A checkout that moves during the run stops its next machine update,
@@ -250,9 +269,25 @@ applies the same target check as `platform-update update`: it refuses an
 undeclared guest, a guest declared stopped and a box that it does not own or
 guard. A request cannot select an image, grant first-migration or data-discard
 consent, or move controller authority. `air-update` selects only its own runner.
-`kk update BOX-ROLE --cancel` stops a job only before it changes the VM or the
-host. The worker checks the request while it waits and once more just before
-its first change, so a cancel cannot interrupt a replacement.
+
+The controller starts no second update of a machine. It refuses a request for
+a target whose job waits or runs, and a request for a target that a running
+[nightly run](#nightly-coordinator) of this controller updates now or has
+queued. The refusal names the job, its state, how to follow it, and how to
+cancel it; for a nightly run, it also names the run, its start time, and how to
+cancel the whole run. The executing controller of a target is the controller
+whose nightly runs update it, so this check sees each run that can conflict.
+Before its request, `kk update` asks each controller for its running nightly
+runs with `ops-controller-nightly --running`, prints them, and says if each run
+includes the target.
+
+`vm-image-update cancel --operation ID` selects the job to stop by its ID, so
+a cancel never stops another job of the same machine. The ID is a manual job, a
+nightly run or one machine update of a nightly run. A controller that has no
+such job answers `absent`; `kk update --cancel ID` asks each controller in
+turn. A cancel stops a job only before it changes the VM or the host. The
+worker checks the request while it waits and once more just before its first
+change, so a cancel cannot interrupt a replacement.
 
 <a id="status-requests"></a>
 

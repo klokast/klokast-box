@@ -24,6 +24,7 @@ class ImageUpdate(unittest.TestCase):
         out=io.StringIO()
         with patch.object(client,'declared_boxes',return_value=['k001']), \
                 patch.object(client,'authority',return_value=AUTHORITY),patch.object(client,'remote',side_effect=remote), \
+                patch.object(client,'show_nightly',return_value=False), \
                 patch.object(client.time,'sleep'),contextlib.redirect_stdout(out):
             code=client.main(['--instance','instance','update','k001-air',*argv])
         return code,out.getvalue(),calls
@@ -147,7 +148,7 @@ class ImageUpdate(unittest.TestCase):
         start=out.splitlines()[0]
         self.assertRegex(start,r'^- k\d+-ops k001-air: started update job c{24}\. Ctrl-C or closing the terminal does not stop the job\. '
                          r'Follow progress with `kk log -f k001-air`\. '
-                         r'Stop the job before it changes k001-air: kk update k001-air --cancel$')
+                         r'Stop the job before it changes k001-air: kk update --cancel c{24}$')
         self.assertEqual(out.count('active: waiting; busy processes: 2. Let the work on k001-air finish\n'),1)
         self.assertNotIn('attached clients',out)
         self.assertIn('Waiting: checking that no other update work is ongoing',out)
@@ -211,7 +212,7 @@ T='2026-11-30T16:08:%02dZ'
 class UpdateAll(unittest.TestCase):
     """kk update --all starts the update plan on the platform owner, k002-ops, and prints the merged event log."""
 
-    def run_all(self,polls,events,latest=None,start=None,sleep=None):
+    def run_all(self,polls,events,latest=None,start=None,sleep=None,running=None):
         """POLLS is the list of {controller: plan-status reply}, and EVENTS the list of {controller: event lines},
         one per display poll. A controller answers with its lines at or after the asked time."""
         calls=[];state={'poll':0}
@@ -223,6 +224,7 @@ class UpdateAll(unittest.TestCase):
                 if isinstance(lines,Exception):raise lines
                 since=argv[argv.index('--since')+1] if '--since' in argv else ''
                 return {'now':max([since,*(l[:20] for l in lines)]) or T%0,'lines':[l for l in lines if l[:20]>=since]}
+            if argv[1:]==['--running']:return (running or {}).get(box,[])
             if argv[1:]==['--plan-status']:return latest or {'plan':None,'driver':None,'runs':[]}
             if argv[1:]==['--start-plan']:
                 return start or {'plan':PLAN,'state':'running','request':'new','started':T%1,
@@ -266,10 +268,17 @@ class UpdateAll(unittest.TestCase):
                 'k002':{'driver':dict(self.DRIVER,state='running'),'runs':[]}}
 
     def test_the_command_starts_the_plan_and_prints_each_event_once_in_time_order(self):
-        code,out,calls=self.run_all([self.running(),self.complete()],[self.EARLY,self.LATE])
+        nightly={'k001':[{'id':'c'*24,'kind':'guardian','box':'k002','started':T%0,
+                          'machines':[{'target':'k002-router','job':'d'*24,'state':'running'}]}]}
+        code,out,calls=self.run_all([self.running(),self.complete()],[self.EARLY,self.LATE],running=nightly)
         self.assertEqual(code,0,out)
-        self.assertEqual(calls[:2],[('k002-ops',['--plan-status']),('k002-ops',['--start-plan'])])
+        # The command first prints the nightly runs that run now; each run of the plan waits for them.
+        self.assertEqual(calls[:4],[('k001-ops',['--running']),('k002-ops',['--running']),
+                                    ('k002-ops',['--plan-status']),('k002-ops',['--start-plan'])])
         lines=out.splitlines()
+        self.assertTrue(lines[0].endswith(' macbook kk: k001-ops runs the nightly guardian run '+'c'*24+' of k002, which started at '+
+                                          T%0+': k002-router running'),lines[0])
+        lines=lines[1:]
         # One line starts the plan; it gives the follow command that never starts a plan.
         self.assertEqual(lines[0],self.START+self.HINT)
         events=[line for line in lines[1:] if ' kk: ' not in line]
@@ -319,7 +328,8 @@ class UpdateAll(unittest.TestCase):
                                                       ' continues on the controllers. Follow progress with `kk log -f`'))
 
     def test_all_refuses_a_target_and_the_options_of_one_job(self):
-        for argv in (['update','--all','k001-air'],['update','--all','--detach'],['update','--all','--cancel'],['update'],['update','--all','--yes']):
+        for argv in (['update','--all','k001-air'],['update','--all','--detach'],['update','--all','--cancel','a'*24],['update'],['update','--all','--yes'],
+                     ['update','--cancel']):
             with self.assertRaises(SystemExit),contextlib.redirect_stderr(io.StringIO()):client.main(['--instance','instance',*argv])
 
 

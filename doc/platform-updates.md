@@ -917,8 +917,8 @@ on the executing controller. The job waits for the shared update lock, then runs
 this same update. With the lock held, a new job fast-forwards the controller
 checkout to upstream `main`. If the checkout moved while the job waited, the
 worker restarts on the new source and checks again; the job keeps its
-operation ID and its twelve-hour bound. `vm-image-update cancel --box BOX
---role ROLE` requests the stop of a job before it changes the VM. A waiting job
+operation ID and its twelve-hour bound. `vm-image-update cancel --operation
+OPERATION_ID` requests the stop of a job before it changes the VM. A waiting job
 stops at once. A running job ends its current stage, for example the image
 build and its tests, and stops at its last check before it freezes the
 replacement inputs. That check and the cancel use one lock in the job

@@ -14,6 +14,7 @@ import air_maintenance_cycle as cycle
 import air_maintenance
 from vm_service_updates import RUNNER_BUSY
 import ops_replacement_inputs as inputs
+import nightly_runs
 import platform_events as events
 from platform_maintenance import write
 from vm_lifecycle_roles import INFRASTRUCTURE
@@ -96,7 +97,11 @@ def kind(reboot):
 
 
 def start(box,role='air',reboot=False):
-    """Join the running job of the target, restart its interrupted or failed job, or start a new job."""
+    """Start a new job for the target, or restart its interrupted or failed job.
+
+    A request refuses a target that a running nightly run of this controller updates
+    now or will update, and a target whose job runs: one update of a machine at a time.
+    """
     cycle.source.require_controller()
     if reboot and role!='dom0':raise RuntimeError('only a dom0 job can reboot without an update')
     # The common target check is the only selection authority for a request.
@@ -106,9 +111,13 @@ def start(box,role='air',reboot=False):
     elif cycle.service.target(cycle.source.snapshot(),box,role)=='stopped':
         raise RuntimeError(box+'-'+role+' is declared stopped; change Instance before an update')
     cycle.ROOT.mkdir(parents=True,mode=0o700,exist_ok=True)
-    # Serialize selection and launch so repeated requests join the same job.
+    # Serialize selection and launch, so two requests never start two jobs of one target.
+    target=box+'-'+role
     with (cycle.ROOT/'launch.lock').open('a') as launch:
         fcntl.flock(launch,fcntl.LOCK_EX)
+        # The nightly runs of this controller update the machines whose requests this controller runs.
+        nightly=nightly_runs.pending(target)
+        if nightly:raise RuntimeError('not started: '+nightly_runs.describe(*nightly))
         records=[r for r in (json.loads(p.read_text()) for p in cycle.ROOT.glob('*/image-job.json')) if selected(r,box,role)]
         active=[r for r in records if r['state'] in ('waiting','updating')]
         latest=max(records,key=lambda r:r['created_at']) if records else None
@@ -121,7 +130,10 @@ def start(box,role='air',reboot=False):
         record,launched=launch_job(box,operation,role,reboot)
     # The client prints the request with the controller time, like each stage.
     if not previous:return dict(record,request='new',requested_at=time.time())
-    if not launched:return dict(record,request='joined',requested_at=time.time())
+    if not launched:
+        raise RuntimeError('not started: '+kind(record.get('reboot'))+' job '+operation+' of '+target+' is '+str(record['state'])+
+                           ' ('+str(record.get('progress') or record.get('reason') or 'no detail')+'). Follow it: kk log -f '+target+
+                           '. Cancel it: kk update --cancel '+operation)
     return dict(record,request='restarted',previous='failed' if previous['state']=='failed' else 'interrupted',requested_at=time.time())
 
 
@@ -213,19 +225,29 @@ def changes_target(directory,record):
     return False
 
 
-def cancel(box,role='air'):
-    """Request the stop of a job before it changes its target.
+def cancel(operation):
+    """Request the stop of the job OPERATION before it changes its target.
 
     The job does not stop its current stage, for example an image build. It
     stops at the next check, at the latest just before its first change of the
-    target. A job that changes its target always runs to its end.
+    target. A job that changes its target always runs to its end. OPERATION can
+    also be the ID of a nightly run of this controller or of one of its machine
+    updates. Return {'state': 'absent'} when this controller has no such job.
     """
     cycle.source.require_controller()
+    path=cycle.ROOT/operation/'image-job.json'
+    if not path.exists():
+        found=nightly_runs.cancel(operation)
+        if found is None:return {'state':'absent','operation':operation}
+        run,entry=found
+        return {'state':'cancel requested','nightly':True,'operation':operation,'run':run.get('id'),'kind':run.get('kind'),
+                'box':run.get('box'),**({'target':entry['target']} if entry else {})}
     with (cycle.ROOT/'launch.lock').open('a') as launch:
         fcntl.flock(launch,fcntl.LOCK_EX)
-        record=status(box,None,role);target=box+'-'+role
+        saved_job=json.loads(path.read_text());box,role=saved_job['box'],saved_job.get('role','air')
+        record=status(box,operation,role);target=box+'-'+role
         if record['state'] not in ('waiting','updating'):
-            raise RuntimeError('no waiting or running update job exists for '+target+'; nothing to cancel')
+            raise RuntimeError('update job '+operation+' of '+target+' is '+record['state']+'; nothing to cancel')
         directory=cycle.ROOT/record['operation'];path=directory/'image-job.json'
         thing='host' if role=='dom0' else 'VM'
         with cancel_lock(directory):

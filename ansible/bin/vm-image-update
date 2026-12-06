@@ -8,21 +8,21 @@ from vm_lifecycle_roles import PROFILES
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('action',choices=('start','status','cancel','worker','list'));p.add_argument('--box')
 p.add_argument('--role',choices=('dom0',)+tuple(PROFILES))
-p.add_argument('--operation',help='status and worker only; start selects the job of the target itself')
+p.add_argument('--operation',help='status and worker: the job; cancel: the ID of a job, of a nightly run or of a nightly machine update; start selects a new job itself')
 p.add_argument('--reboot',action='store_true',help='start only: reboot the dom0 on its accepted generation and verify it')
 a=p.parse_args();os.umask(0o077)
 if a.reboot and (a.action!='start' or a.role!='dom0'):p.error('--reboot needs start and --role dom0')
 if a.action=='list' and (a.box or a.role or a.operation):p.error('list accepts no --box, --role or --operation')
-if a.action!='list' and not (a.box and a.role):p.error(a.action+' needs --box and --role')
+# An ID selects the job to cancel, so that a cancel never stops another job of the same target.
+if a.action=='cancel' and (a.box or a.role or not a.operation):p.error('cancel needs --operation ID and no --box or --role')
+if a.action not in ('list','cancel') and not (a.box and a.role):p.error(a.action+' needs --box and --role')
 try:
  if a.action=='list':print(json.dumps(update.latest()));sys.exit(0)
- if not re.fullmatch('[a-z][a-z0-9-]{0,30}',a.box) or a.operation and not re.fullmatch('[0-9a-f]{24}',a.operation):raise RuntimeError('invalid update selector')
+ if a.operation and not re.fullmatch('[0-9a-f]{24}',a.operation) or a.box and not re.fullmatch('[a-z][a-z0-9-]{0,30}',a.box):raise RuntimeError('invalid update selector')
+ if a.action=='cancel':print(json.dumps(update.cancel(a.operation)));sys.exit(0)
  if a.action=='worker':update.worker(a.box,a.operation,a.role)
- elif a.action=='cancel':
-  if a.operation:raise RuntimeError('cancel selects the waiting job of the target; omit --operation')
-  print(json.dumps(update.cancel(a.box,a.role)))
  elif a.action=='start':
-  if a.operation:raise RuntimeError('start selects the job of the target: it joins a running job, restarts an interrupted or failed job, or starts a new one; omit --operation')
+  if a.operation:raise RuntimeError('start selects the job of the target: it restarts an interrupted or failed job, or starts a new one; omit --operation')
   print(json.dumps(update.start(a.box,a.role,a.reboot)))
  else:print(json.dumps(update.status(a.box,a.operation,a.role)))
 except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as e:print('VM update: '+str(e),file=sys.stderr);sys.exit(1)

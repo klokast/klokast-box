@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import ANY, patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,13 +26,14 @@ OPERATION = 'a' * 24
 
 class ManualDom0(unittest.TestCase):
     def args(self, **values):
-        return argparse.Namespace(**dict(dict(instance='fixture', detach=False, cancel=False), **values))
+        return argparse.Namespace(**dict(dict(instance='fixture', detach=False), **values))
 
-    def run_update(self, args, box, remote, authority=AUTHORITY):
+    def run_update(self, args, box, remote, authority=AUTHORITY, nightly=False):
         output = io.StringIO()
         with patch.object(client, 'authority', return_value=authority), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
-                patch.object(client, 'remote', side_effect=remote), contextlib.redirect_stdout(output):
+                patch.object(client, 'remote', side_effect=remote), \
+                patch.object(client, 'show_nightly', return_value=nightly) as self.nightly, contextlib.redirect_stdout(output):
             code = client.dom0_update(args, box)
         return code, output.getvalue()
 
@@ -52,7 +54,7 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual([line.split(' ', 2)[2] for line in lines[:2]],
                          ['kk: Checking that no agent session is open on boxa-air.', 'kk: All checks passed.'])
         self.assertIn('- boxb-ops boxa-dom0: started update job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
-                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update boxa-dom0 --cancel', lines)
+                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update --cancel ' + OPERATION, lines)
         self.assertNotIn('UTC', output)
 
     def test_reboot_uses_the_same_checks_and_requests_a_reboot_job(self):
@@ -67,14 +69,22 @@ class ManualDom0(unittest.TestCase):
         with patch.object(client, 'authority', return_value=AUTHORITY), \
                 patch.object(client, 'declared_boxes', return_value=['boxa', 'boxb']), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
-                patch.object(client, 'remote', side_effect=remote), contextlib.redirect_stdout(output):
+                patch.object(client, 'remote', side_effect=remote), \
+                patch.object(client, 'show_nightly', return_value=False), contextlib.redirect_stdout(output):
             code = client.main(['--instance', 'fixture', 'reboot', 'boxa-dom0'])
         self.assertEqual(code, 0, output.getvalue())
         self.assertIn('dom0-preflight', calls[1][1])
         self.assertEqual(calls[2][1][1:], ['start', '--box', 'boxa', '--role', 'dom0', '--reboot'])
         self.assertIn('- boxb-ops boxa-dom0: started reboot job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
-                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk reboot boxa-dom0 --cancel',
+                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update --cancel ' + OPERATION,
                       output.getvalue().splitlines())
+
+    def test_a_nightly_run_that_updates_the_dom0_stops_the_request_before_its_checks(self):
+        remote = unittest.mock.Mock()
+        code, _output = self.run_update(self.args(), 'boxa', remote, nightly=True)
+        self.assertEqual(code, 1)
+        self.nightly.assert_called_once_with('fixture', 'boxa-dom0')
+        remote.assert_not_called()
 
     def test_reboot_refuses_a_vm_target(self):
         error = io.StringIO()
@@ -88,6 +98,7 @@ class ManualDom0(unittest.TestCase):
     def test_busy_runner_prevents_the_update(self):
         with patch.object(client, 'authority', return_value=AUTHORITY), \
                 patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa'])), \
+                patch.object(client, 'show_nightly', return_value=False), \
                 patch.object(client, 'remote', side_effect=[{'state': 'absent'}, RuntimeError('waiting Claude main:8')]) as remote:
             with self.assertRaisesRegex(RuntimeError, 'main:8'), contextlib.redirect_stdout(io.StringIO()):
                 client.dom0_update(self.args(), 'boxa')
