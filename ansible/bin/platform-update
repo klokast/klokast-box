@@ -8,7 +8,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ansible/lib"))
 from platform_updates import (UpdateError, canonical, health, timestamp)
-import vm_no_application
 import infrastructure_images
 import platform_update_images as images
 import platform_update_inspection as inspection
@@ -54,11 +53,6 @@ def main(argv=None):
         sub.add_parser(name)
     for name in ("scan", "status", "verify", "retention"):
         sub.choices[name].add_argument("--json", action="store_true")
-    for name in ("inspect-target", "audit-accepted"):
-        target = sub.add_parser(name, help="inspect one VM without adopting or replacing it")
-        target.add_argument("--box", required=True)
-        target.add_argument("--role", choices=vm_no_application.ROLES, required=True)
-        target.add_argument("--json", action="store_true")
     prepare_parser = sub.add_parser("prepare", help="build latest stable Alpine, test, and retire unused older images; never deploy")
     prepare_parser.add_argument("--box", required=True)
     prepare_parser.add_argument('--profile', choices=('dom0-alpine-v1', 'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'), default='shared-alpine-v1')
@@ -161,14 +155,6 @@ def main(argv=None):
             result = images.prepare(args.box, args.inputs_only, args.test_app, args.profile)
             print(canonical(result))
             return 1 if result['cleanup']['status'] == 'deferred' else 0
-        if args.command == "inspect-target":
-            result, record = inspection.inspect_target(args.box, args.role)
-            print(canonical(result) if args.json else str(record))
-            return 0 if result['qualified'] else 1
-        if args.command == "audit-accepted":
-            result = inspection.audit_accepted(args.box, args.role)
-            print(canonical(result))
-            return 1 if result['summary']['unresolved'] or result['findings'] else 0
         require_controller()
         if args.command == "verify":
             result = inspection.verify_accepted()

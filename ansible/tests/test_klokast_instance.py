@@ -472,7 +472,6 @@ class ProjectionTests(Case):
         for scope in ('apps.music.data.library', 'apps.unavailable-app.enabled', 'boxes.boxb.dhcp_reservations',
                       'boxes.boxb.dom0_bridge_ports', 'boxes.boxb.shared_guests'):
             self.assertIn(scope, projection['scopes'])
-        # The consumers recompute this digest: ansible/lib/vm_no_application.py.
         self.assertEqual(projection['registry_sha256'], instance.digest(projection['registry']))
         self.assertEqual(result['inputs'], [{'path': instance.INSTANCE_PATH, 'sha256': hashlib.sha256(
             (root / instance.INSTANCE_PATH).read_bytes()).hexdigest()}])

@@ -105,10 +105,6 @@ provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
 - `ansible/bin/platform-update verify --json` checks recorded shared-VM
   assignments, packages, boot files, and services. An absent assignment is
   reported; the command does not adopt a VM.
-- `ansible/bin/platform-update inspect-target --box BOX --role dmz --json`
-  reports workload, data, configuration, and storage classification.
-- `ansible/bin/platform-update-config-audit --box BOX --role dmz --json`
-  compares configuration with the checked-in recipes.
 - Use `platform-map` and `platform-check --box BOX --target router` for router
   observations and health checks. Standalone router release comparisons are retired.
 
