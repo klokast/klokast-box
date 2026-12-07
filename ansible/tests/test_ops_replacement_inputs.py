@@ -169,6 +169,12 @@ class InputsTests(unittest.TestCase):
         commit = inputs.revision(self.repos['public'], True)
         inputs.published(self.repos['public'], commit)
 
+    def test_unreachable_upstream_names_the_command_and_the_native_git_error(self):
+        inputs.run(['git', '-C', self.repos['public'], 'remote', 'set-url', 'origin', self.base / 'absent'])
+        with patch.dict(inputs.RUN, clear=True), self.assertRaisesRegex(
+                RuntimeError, r'git -C .* ls-remote origin refs/heads/main failed: exit status 128: .*fatal: '):
+            inputs.revision(self.repos['public'], True)
+
     def test_unapproved_or_dirty_source_refuses_before_snapshot(self):
         (self.repos['public'] / 'input').write_text('dirty')
         with self.assertRaisesRegex(RuntimeError, 'uncommitted'):

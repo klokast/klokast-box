@@ -14,7 +14,16 @@ INSTANCE = Path('/home/smith/private/klokast/instance')
 
 
 def run(argv, *, timeout=180):
-    return subprocess.check_output([str(v) for v in argv], text=True, timeout=timeout).strip()
+    """Return the output of a command; a failure names the command and its native error text."""
+    import command_failure
+    argv = [str(v) for v in argv]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(' '.join(argv) + ' failed: ' + command_failure.detail(error)) from error
+    if result.returncode:
+        raise RuntimeError(' '.join(argv) + ' failed: ' + command_failure.detail(result))
+    return result.stdout.strip()
 
 
 def upstream(repo, *argv):
@@ -69,10 +78,9 @@ def published(repo, commit):
         return
     try:
         upstream(repo, 'fetch', '--quiet', 'origin', 'refs/heads/main')
-    except (OSError, subprocess.SubprocessError) as error:
-        import command_failure
+    except RuntimeError as error:
         raise RuntimeError('cannot fetch upstream main to check the recorded source: ' + str(repo) + ' (' +
-                           command_failure.detail(error) + ')') from error
+                           str(error) + ')') from error
     # Exit status 1 is the answer "not an ancestor"; another status is a failure.
     checked = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD'],
                              capture_output=True, text=True, timeout=60)
@@ -92,13 +100,15 @@ def update_checkout(repo):
     print('Checking controller source against upstream main: ' + str(repo), file=sys.stderr, flush=True)
     try:
         run(['git', '-C', repo, 'fetch', '--quiet', 'origin', 'refs/heads/main:refs/remotes/origin/main'], timeout=60)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError('cannot fetch controller source; check network and Git access: ' + str(repo)) from error
+    except RuntimeError as error:
+        raise RuntimeError('cannot fetch controller source; check network and Git access: ' + str(repo) + ' (' +
+                           str(error) + ')') from error
     latest = run(['git', '-C', repo, 'rev-parse', 'refs/remotes/origin/main'])
     try:
         run(['git', '-C', repo, 'merge', '--ff-only', '--no-edit', latest])
-    except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError('cannot fast-forward controller source; preserve local changes and divergent history: ' + str(repo)) from error
+    except RuntimeError as error:
+        raise RuntimeError('cannot fast-forward controller source; preserve local changes and divergent history: ' + str(repo) +
+                           ' (' + str(error) + ')') from error
     if revision(repo) != latest:
         raise RuntimeError('controller source has unpublished commits; preserve them before updating: ' + str(repo))
     if latest != before:
