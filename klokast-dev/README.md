@@ -145,9 +145,11 @@ A controller cannot replace its own ops VM. The command shows the stages and pri
 stage changes, until the job ends. While a stage runs a playbook, the
 `klokast_progress` Ansible callback publishes the current task, and the
 command prints it at most once a minute, for example
-`Configuring the replacement k002-ops (14 min in this stage): ops-controller : Install the Apply toolchain`.
-When the task does not change, the line repeats every two minutes and tells
-how long the task runs. Press Ctrl-C to stop following, or use
+`Configuring the replacement k002-ops: ops-controller : Install the Apply toolchain`.
+When the line does not change, it repeats every two minutes and tells how
+long the stage and the task run, for example
+`Configuring the replacement k002-ops (14 min in this stage): ops-controller : Install the Apply toolchain (this task for 2 min)`.
+A changed line does not show these times. Press Ctrl-C to stop following, or use
 `--detach` to return after the request. Use `kk status BOX-ROLE` to inspect
 progress. The controller job survives MacBook disconnection.
 The controller starts no second update of a machine. It refuses the request

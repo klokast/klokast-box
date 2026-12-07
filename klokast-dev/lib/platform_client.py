@@ -785,8 +785,9 @@ def follow(controller,target,operation,record,box,role,want='complete'):
         elif text!=last:show_stage(record,origin,text);last=text;shown=entered=now;told=''
         elif now-shown>=(TASK_SECONDS if task!=told else REPEAT_SECONDS):
             # A long stage prints its current playbook task, and still prints a line when it stalls.
-            line=target+': '+text+' (%d min in this stage)'%((now-entered)//60)
-            if task:line+=': '+task+(' (this task for %d min)'%((now-began)//60) if now-began>=60 else '')
+            # Only a line that repeats the previous one tells how long the stage and the task run.
+            if task!=told:line=target+': '+text+(': '+task if task else '')
+            else:line=target+': '+text+' (%d min in this stage)'%((now-entered)//60)+(': '+task+' (this task for %d min)'%((now-began)//60) if task else '')
             say(line);shown=now;told=task
     return 1 if record.get('state')!=want else 0
 

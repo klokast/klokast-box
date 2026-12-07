@@ -243,18 +243,23 @@ class MacCommands(unittest.TestCase):
         import contextlib,io
         stage={'state':'updating','operation':'b'*24,'progress':'configuring the replacement boxa-ops','progress_at':1,
                'stages':[[1,'configuring the replacement boxa-ops']]}
-        records=[dict(stage,task='ops-controller : Install the Apply toolchain'),
+        records=[dict(stage),dict(stage),
+                 dict(stage,task='ops-controller : Read the package policy'),
+                 dict(stage,task='ops-controller : Install the Apply toolchain'),
                  dict(stage,task='ops-controller : Install the Apply toolchain'),
                  dict(stage,task='ops-controller : Install the Apply toolchain'),
                  {'state':'complete','operation':'b'*24}]
-        clock=iter([0,70,100,195,400])
+        clock=iter([0,60,130,200,270,300,395,600])
         with patch.object(self.client,'remote',side_effect=records),patch.object(self.client.time,'sleep'), \
                 patch.object(self.client.time,'monotonic',side_effect=lambda:next(clock)), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(self.client.follow('boxb','boxa-ops','b'*24,dict(stage),'boxa','ops'),0)
         lines=[line.split(' kk: ',1)[1] for line in output.getvalue().splitlines() if ' kk: ' in line]
-        self.assertEqual(lines,['boxa-ops: Configuring the replacement boxa-ops (1 min in this stage): ops-controller : Install the Apply toolchain',
-            'boxa-ops: Configuring the replacement boxa-ops (3 min in this stage): ops-controller : Install the Apply toolchain (this task for 2 min)'])
+        # Only a line that repeats the previous line tells the stage and task times.
+        self.assertEqual(lines,['boxa-ops: Configuring the replacement boxa-ops (2 min in this stage)',
+            'boxa-ops: Configuring the replacement boxa-ops: ops-controller : Read the package policy',
+            'boxa-ops: Configuring the replacement boxa-ops: ops-controller : Install the Apply toolchain',
+            'boxa-ops: Configuring the replacement boxa-ops (6 min in this stage): ops-controller : Install the Apply toolchain (this task for 2 min)'])
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
                         'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxc':{}},
