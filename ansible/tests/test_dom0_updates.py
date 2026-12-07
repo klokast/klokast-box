@@ -592,7 +592,6 @@ class Dom0Updates(unittest.TestCase):
             failed = build('d' * 24, ['capsule.tar', 'bootstrap-kernel', 'bootstrap-initramfs'], stage=None)
             running = build('e' * 24, ['bundle.tar', 'capsule.tar'], stage='allocated')
             with patch.object(self.native, 'BASE', base), patch.object(self.native, 'BUILDS', builds), \
-                    patch.object(self.native, 'BUILD_LOCK', root / 'build.lock'), \
                     patch.object(self.native, 'verify', side_effect=dict), \
                     patch.object(self.native, 'record_history', return_value=None):
                 self.native.save(base / 'accepted.json', {'operation': 'a' * 24, 'image': 'a' * 24, 'box': 'boxa'})
@@ -614,23 +613,27 @@ class Dom0Updates(unittest.TestCase):
                     self.assertEqual(self.native.accept(repeat)['previous_image'], 'a' * 24)
                     self.assertTrue((builds / ('a' * 24) / 'bundle.tar').exists())
 
-    def test_a_held_build_lock_keeps_the_bundles_and_the_acceptance_with_a_warning(self):
+    def test_acceptance_under_the_operation_locks_of_main_removes_the_unused_bundles(self):
+        # main() holds the build lock for each action. The cleanup must not lock it a
+        # second time: that lock conflicts with the first one in the same process.
+        import contextlib
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); base = root / 'base'
+            for name in ('klokast-vm-updates', 'klokast-vm-templates'): (root / name).mkdir()
             builds, build = self.builds(root)
             old = build('c' * 24, ['bundle.tar'])
-            import fcntl
-            with (root / 'build.lock').open('a') as lock, patch.object(self.native, 'BASE', base), \
-                    patch.object(self.native, 'BUILDS', builds), patch.object(self.native, 'BUILD_LOCK', root / 'build.lock'), \
+            with contextlib.ExitStack() as stack, patch.object(self.native, 'BASE', base), \
+                    patch.object(self.native, 'BUILDS', builds), \
                     patch.object(self.native, 'verify', side_effect=dict), \
                     patch.object(self.native, 'record_history', return_value=None):
-                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.native.hold_locks(stack)
                 current = {'operation': 'b' * 24, 'image': 'b' * 24, 'box': 'boxa', 'state': 'boot-verified'}
                 self.native.save(base / 'pending.json', current)
                 value = self.native.accept(dict(current))
             self.assertEqual(value['state'], 'accepted')
-            self.assertIn('unused dom0 bundles on boxa-dom0 kept: ', value['bundle_warning'])
-            self.assertTrue((old / 'bundle.tar').exists())
+            self.assertNotIn('bundle_warning', value)
+            self.assertEqual(value['bundle_cleanup']['removed'], ['c' * 24 + '/bundle.tar'])
+            self.assertFalse((old / 'bundle.tar').exists())
             self.assertEqual(self.native.read(base / 'accepted.json')['image'], 'b' * 24)
 
     def test_controller_records_the_rollback_after_a_fallback_boot(self):

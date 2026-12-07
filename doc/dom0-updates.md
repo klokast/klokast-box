@@ -33,9 +33,10 @@ shared package cache and compact build evidence, and verifies reuse
 of a saved bundle when the package versions and construction recipe match.
 Each acceptance keeps the bundle of the accepted image and of the image that it
 replaces, for a rollback. It deletes the bundles and the staged inputs of all
-other builds; their compact evidence stays. A build that has not released its
-resources keeps its files. A file that stays, or a build lock that a build
-holds, gives a warning in the job result; the acceptance stays complete.
+other builds; their compact evidence stays. The acceptance holds the build
+lock of dom0, so no build runs during the deletion. A build that has not
+released its resources keeps its files. A file that stays gives a warning in
+the job result; the acceptance stays complete.
 Preparation reports `hardware_qualified: false`.
 Preparation does not change EFI boot files, commit an overlay, enroll an
 identity, reboot, or enable a dom0 schedule.
