@@ -220,12 +220,12 @@
     state: present
   loop: "{{ ops_github_known_hosts }}"
 
-# doc/cryptography.md: SSH clients accept only Ed25519 host keys. Remove the
+# doc/cryptography.md: SSH clients accept only the RSA host key. Remove the
 # GitHub keys of other types that earlier versions added.
 - name: Remove GitHub host keys of types that the SSH policy does not accept
   ansible.builtin.lineinfile:
     path: "{{ ops_airunner_home }}/.ssh/known_hosts"
-    regexp: '^github\.com (?!ssh-ed25519 )'
+    regexp: '^github\.com (?!ssh-rsa )'
     state: absent
 
 - name: Set strict permissions on the airunner GitHub known-hosts file

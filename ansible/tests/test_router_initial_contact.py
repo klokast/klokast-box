@@ -41,11 +41,11 @@ class RouterInitialContactTests(unittest.TestCase):
     def test_public_host_pin_works_with_native_openssh_and_rejects_changed_evidence(self):
         with tempfile.TemporaryDirectory() as temporary:
             key = Path(temporary) / 'synthetic-host'
-            subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'fixture', '-f', str(key)],
+            subprocess.run(['ssh-keygen', '-q', '-t', 'rsa', '-b', '3072', '-N', '', '-C', 'fixture', '-f', str(key)],
                            check=True, capture_output=True, timeout=30)
             public = key.with_suffix('.pub').read_text()
-            receipt = {'host_key_public':{'ed25519':public},
-                       'host_key_public_sha256':{'ed25519':contact.digest_bytes(public.encode())}}
+            receipt = {'host_key_public':{'rsa':public},
+                       'host_key_public_sha256':{'rsa':contact.digest_bytes(public.encode())}}
             alias, content = contact.known_hosts(receipt, 'a'*24)
             pinned = Path(temporary) / 'known_hosts'
             pinned.write_text(content)
@@ -54,29 +54,30 @@ class RouterInitialContactTests(unittest.TestCase):
             self.assertIn(content, native.stdout)
             fingerprint = subprocess.run(['ssh-keygen', '-lf', str(pinned)], check=True,
                                          capture_output=True, text=True, timeout=30)
-            self.assertIn('ED25519', fingerprint.stdout)
+            self.assertIn('3072 SHA256:', fingerprint.stdout)
+            self.assertIn('(RSA)', fingerprint.stdout)
             replacement_alias, replacement_content = contact.known_hosts(
                 receipt,'a'*24,purpose='replacement')
             self.assertEqual(replacement_alias,'router-replacement-'+'a'*24)
             self.assertIn(replacement_alias,replacement_content)
             self.assertNotEqual(replacement_alias,alias)
             changed = copy.deepcopy(receipt)
-            changed['host_key_public_sha256']['ed25519'] = '0'*64
+            changed['host_key_public_sha256']['rsa'] = '0'*64
             with self.assertRaisesRegex(ValueError, 'recorded checksum'):
                 contact.known_hosts(changed, 'a'*24)
-            for invalid in (public + public, public.replace('ssh-ed25519', 'ssh-rsa'),
-                            public.replace(' fixture', '\rfixture'), 'ssh-ed25519 !!!!\n'):
-                changed = {'host_key_public':{'ed25519':invalid},
-                           'host_key_public_sha256':{'ed25519':contact.digest_bytes(invalid.encode())}}
+            for invalid in (public + public, public.replace('ssh-rsa', 'ssh-ed25519'),
+                            public.replace(' fixture', '\rfixture'), 'ssh-rsa !!!!\n'):
+                changed = {'host_key_public':{'rsa':invalid},
+                           'host_key_public_sha256':{'rsa':contact.digest_bytes(invalid.encode())}}
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     contact.known_hosts(changed, 'a'*24)
             with self.assertRaisesRegex(ValueError, 'exact operation'):
                 contact.known_hosts(receipt, 'host\n*')
 
-    def test_public_host_pin_keeps_only_the_ed25519_key(self):
+    def test_public_host_pin_keeps_only_the_rsa_key(self):
         with tempfile.TemporaryDirectory() as temporary:
             public = {}
-            for kind in ('ed25519', 'ecdsa'):
+            for kind in ('rsa', 'ecdsa', 'ed25519'):
                 key = Path(temporary) / kind
                 subprocess.run(['ssh-keygen', '-q', '-t', kind, '-N', '', '-f', str(key)],
                                check=True, capture_output=True, timeout=30)
@@ -84,10 +85,10 @@ class RouterInitialContactTests(unittest.TestCase):
             receipt = {'host_key_public': public,
                        'host_key_public_sha256': {k: contact.digest_bytes(v.encode()) for k, v in public.items()}}
             alias, content = contact.known_hosts(receipt, 'a'*24)
-            self.assertEqual(content, alias + ' ' + ' '.join(public['ed25519'].split()[:2]) + '\n')
-            only_other = {'host_key_public': {'ecdsa': public['ecdsa']},
-                          'host_key_public_sha256': {'ecdsa': contact.digest_bytes(public['ecdsa'].encode())}}
-            with self.assertRaisesRegex(ValueError, 'no Ed25519 host key'):
+            self.assertEqual(content, alias + ' ' + ' '.join(public['rsa'].split()[:2]) + '\n')
+            only_other = {'host_key_public': {'ed25519': public['ed25519']},
+                          'host_key_public_sha256': {'ed25519': contact.digest_bytes(public['ed25519'].encode())}}
+            with self.assertRaisesRegex(ValueError, 'no RSA host key'):
                 contact.known_hosts(only_other, 'a'*24)
 
     def test_backend_address_is_a_single_ipv4_host(self):
@@ -219,6 +220,10 @@ class RouterInitialContactTests(unittest.TestCase):
                           if argv[:3] == ['chroot', str(fixture.root), '/usr/bin/ssh-keygen'] and '-t' in argv],
                          ['rsa', 'ecdsa', 'ed25519'])
         self.assertFalse([argv for argv in native_calls if '-A' in argv])
+        # doc/cryptography.md#ssh-host-keys: the pinned RSA identity has 3072 bits.
+        self.assertEqual({argv[argv.index('-t') + 1]: argv[argv.index('-t') + 2:argv.index('-N')] for argv in native_calls
+                          if argv[:3] == ['chroot', str(fixture.root), '/usr/bin/ssh-keygen'] and '-t' in argv},
+                         {'rsa': ['-b', '3072'], 'ecdsa': [], 'ed25519': []})
 
         firewall_path = fixture.root / 'etc/nftables.nft'
         temporary_firewall = firewall_path.read_text()

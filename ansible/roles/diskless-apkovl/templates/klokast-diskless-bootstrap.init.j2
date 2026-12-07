@@ -267,7 +267,25 @@ tailscale_backend_state() {
 	tailscale status --json 2>/dev/null | awk -F'"' '/"BackendState"/ {print $4; exit}'
 }
 
+# doc/cryptography.md#ssh-host-keys: without an RSA host key, tailscaled makes
+# one with 2048 bits. Platform SSH clients accept only 3072 bits or more.
+ensure_tailscale_rsa_host_key() {
+	key=/var/lib/tailscale/ssh/ssh_host_rsa_key
+	[ -e "$key" ] && return 0
+	log_info "Creating the 3072-bit Tailscale SSH RSA host key"
+	key_output="$( (umask 077 && mkdir -p /var/lib/tailscale/ssh &&
+		openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$key.new" &&
+		mv -f "$key.new" "$key") 2>&1)"
+	key_rc=$?
+	[ "$key_rc" -eq 0 ] && return 0
+	rm -f "$key.new"
+	log_error "Tailscale SSH RSA host key creation in /var/lib/tailscale/ssh failed with status $key_rc"
+	printf '%s\n' "$key_output" | log_multiline "openssl: "
+	return 1
+}
+
 ensure_tailscale_service_started() {
+	ensure_tailscale_rsa_host_key || return 1
 	rc-update add tailscale default 2>&1 | log_multiline "rc-update: " || true
 
 	log_info "Starting OpenRC Tailscale service"

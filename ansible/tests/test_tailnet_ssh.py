@@ -1,4 +1,5 @@
 """Controller SSH to Tailnet hosts: network-map host keys, the same-box hop and path checks."""
+import base64
 from importlib.machinery import SourceFileLoader
 import importlib.util
 import json
@@ -18,7 +19,18 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / 'ansible/bin/platform-known-hosts'
 POLICY = ROOT / 'ansible/inventory-policy/group_vars'
 ED25519 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
-RSA = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDIneaT9u9VSZ='
+
+
+def rsa_key(bits):
+    """An ssh-rsa public key line in wire format with a modulus of exactly this size."""
+    def string(value):
+        return len(value).to_bytes(4, 'big') + value
+    modulus = (1 << (bits - 1)) | 1
+    blob = string(b'ssh-rsa') + string((65537).to_bytes(3, 'big')) + string(b'\0' + modulus.to_bytes(bits // 8, 'big'))
+    return 'ssh-rsa ' + base64.b64encode(blob).decode()
+
+
+RSA = rsa_key(3072)
 STATUS = {
     'MagicDNSSuffix': 'tail.ts.net',
     'Self': {'DNSName': 'boxb-ops.tail.ts.net.', 'TailscaleIPs': ['100.64.0.1']},
@@ -27,11 +39,13 @@ STATUS = {
               'sshHostKeys': [ED25519, RSA + '\n'], 'Online': True},
         'b': {'DNSName': 'boxa-print.tail.ts.net.', 'TailscaleIPs': ['100.64.0.3'], 'Online': True},
         'c': {'DNSName': 'boxa-dmz.tail.ts.net.', 'TailscaleIPs': ['100.64.0.4'],
-              'sshHostKeys': ['ssh-ed25519 AAAA AAAA'], 'Online': True},
+              'sshHostKeys': [ED25519, 'ssh-rsa AAAA AAAA'], 'Online': True},
         'd': {'DNSName': 'other.example.ts.net.', 'TailscaleIPs': ['100.64.0.5'],
-              'sshHostKeys': [ED25519], 'Online': True},
-        'e': {'DNSName': 'boxa-iot.tail.ts.net.', 'TailscaleIPs': ['100.64.0.6'],
               'sshHostKeys': [RSA], 'Online': True},
+        'e': {'DNSName': 'boxa-dom0.tail.ts.net.', 'TailscaleIPs': ['100.64.0.6'],
+              'sshHostKeys': [ED25519, rsa_key(2048)], 'Online': True},
+        'f': {'DNSName': 'boxa-iot.tail.ts.net.', 'TailscaleIPs': ['100.64.0.7'],
+              'sshHostKeys': [ED25519], 'Online': False},
     },
 }
 
@@ -61,19 +75,28 @@ class KnownHostsCommandTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(HELPER), *args], capture_output=True, text=True,
                               env={**self.env, **env}, check=False)
 
-    def test_prints_only_the_published_ed25519_key_under_the_requested_name(self):
+    def test_prints_only_the_published_rsa_key_under_the_requested_name(self):
         for name in ('boxa-bak.tail.ts.net', 'boxa-bak.tail.ts.net.', 'boxa-bak', 'BOXA-BAK', '100.64.0.2'):
             with self.subTest(name=name):
                 result = self.run_helper(name)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.splitlines(), [name + ' ' + ED25519])
+                self.assertEqual(result.stdout.splitlines(), [name + ' ' + RSA])
+
+    def test_reads_the_rsa_modulus_size_from_the_wire_format(self):
+        helper = load(HELPER, 'platform_known_hosts')
+        for bits in (2048, 3072, 4096):
+            self.assertEqual(helper.rsa_bits(rsa_key(bits)), bits)
+        for line in (ED25519, 'ssh-rsa AAAA', RSA + ' comment', RSA[:-8], 'ssh-rsa ' + base64.b64encode(
+                b'\0\0\0\x07ssh-rsa\0\0\0\x01\x03').decode()):
+            self.assertIsNone(helper.rsa_bits(line), line[:40])
 
     def test_refuses_names_that_do_not_select_one_key_holder(self):
         cases = {'boxa-print': 'publishes no SSH host key', 'nosuch': 'matches 0 peers',
                  'boxb-ops': 'is this machine', '100.64.0.1': 'is this machine',
                  'boxa-dmz': 'unsupported format', 'other': 'matches 0 peers',
-                 'boxa-iot': 'no Ed25519 SSH host key',
-                 '-oProxyCommand=x': 'usage', 'a b': 'not a Tailnet host name'}
+                 'boxa-dom0': 'publishes a 2048-bit RSA SSH host key',
+                 'boxa-iot': 'publishes 0 RSA SSH host keys',
+                 '-oProxyCommand=x': 'usage', 'a b': 'not a Tailnet host name', '--check-all': 'usage'}
         for name, message in cases.items():
             with self.subTest(name=name):
                 result = self.run_helper(name)
@@ -82,12 +105,30 @@ class KnownHostsCommandTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
     def test_a_failed_status_read_prints_no_key(self):
-        result = self.run_helper('boxa-bak', TEST_STATUS_RC='1')
+        for args in (['boxa-bak'], ['--check']):
+            with self.subTest(args=args):
+                (self.directory / 'status.json').write_text(json.dumps(STATUS))
+                result = self.run_helper(*args, TEST_STATUS_RC='1')
+                self.assertEqual((result.returncode, result.stdout), (1, ''))
+                self.assertIn('tailscale status failed', result.stderr)
+                (self.directory / 'status.json').write_text('not json')
+                result = self.run_helper(*args)
+                self.assertEqual((result.returncode, result.stdout), (1, ''))
+                self.assertIn('not valid JSON status', result.stderr)
+
+    def test_check_names_each_ssh_peer_without_a_usable_rsa_key(self):
+        result = self.run_helper('--check')
         self.assertEqual((result.returncode, result.stdout), (1, ''))
-        self.assertIn('tailscale status failed', result.stderr)
-        (self.directory / 'status.json').write_text('not json')
-        result = self.run_helper('boxa-bak')
-        self.assertEqual((result.returncode, result.stdout), (1, ''))
+        lines = result.stderr.splitlines()
+        self.assertEqual([line.split()[1] for line in lines],
+                         ['boxa-dmz.tail.ts.net', 'boxa-dom0.tail.ts.net', 'boxa-iot.tail.ts.net'])
+        self.assertIn('2048-bit RSA SSH host key', lines[1])
+        self.assertIn('doc/cryptography.md#rollout', lines[1])
+        status = {**STATUS, 'Peer': {key: STATUS['Peer'][key] for key in ('a', 'b', 'd')}}
+        (self.directory / 'status.json').write_text(json.dumps(status))
+        result = self.run_helper('--check')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('each Tailscale SSH peer publishes one RSA host key of 3072 bits or more', result.stdout)
 
 
 class InventoryTransportTests(unittest.TestCase):

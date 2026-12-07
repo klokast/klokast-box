@@ -10,7 +10,7 @@ SSH_POLICY = Path(__file__).with_name('ssh-crypto-policy.conf')
 
 TLS_VERSION = 'TLSv1.3'
 TLS_GROUP = 'X25519MLKEM768'
-TLS_CIPHERSUITE = 'TLS_CHACHA20_POLY1305_SHA256'
+TLS_CIPHERSUITE = 'TLS_AES_256_GCM_SHA384'
 
 
 def ssh_settings():

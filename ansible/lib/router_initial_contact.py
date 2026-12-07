@@ -72,10 +72,10 @@ def known_hosts(first, operation, *, purpose='initial'):
         raise ValueError('router first-contact host alias needs an exact operation')
     alias = 'router-' + purpose + '-' + operation
     keys = host_public_keys(first)
-    # doc/cryptography.md: an SSH client accepts only the Ed25519 host key.
-    if 'ed25519' not in keys:
-        raise ValueError('router first-contact evidence has no Ed25519 host key; the SSH policy accepts no other type')
-    return alias, alias + ' ' + ' '.join(keys['ed25519'].split()[:2]) + '\n'
+    # doc/cryptography.md#ssh-host-keys: an SSH client pins only the RSA host key.
+    if 'rsa' not in keys:
+        raise ValueError('router first-contact evidence has no RSA host key; the SSH policy accepts no other type')
+    return alias, alias + ' ' + ' '.join(keys['rsa'].split()[:2]) + '\n'
 
 
 def regular(root, relative, *, maximum=8192):
@@ -275,8 +275,10 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
     personalize.put(root, 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf', sshd_config, 0o644)
     _service_link(root, enable=True)
     # The router identity is the key types of its contract, not the default set of this OpenSSH.
+    # doc/cryptography.md#ssh-host-keys: the RSA key is the pinned identity and needs 3072 bits.
     for name in router_state.KEY_TYPES:
-        command = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-q', '-t', name, '-N', '',
+        size = ['-b', '3072'] if name == 'rsa' else []
+        command = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-q', '-t', name, *size, '-N', '',
                                   '-f', '/etc/ssh/ssh_host_' + name + '_key'],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         if command.returncode:

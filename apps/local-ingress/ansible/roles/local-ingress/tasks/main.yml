@@ -23,7 +23,7 @@
     fail_msg: >-
       {{ local_ingress_tls_cert_source }} does not hold an ECDSA {{ local_ingress_tls_certificate_curve }}
       key. doc/cryptography.md accepts only that certificate key type. Issue a new certificate with an
-      ECDSA P-256 key.
+      ECDSA P-384 key on a P-384 chain.
 
 - name: Ensure local ingress package is installed
   community.general.apk:

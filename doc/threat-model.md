@@ -209,14 +209,17 @@ Protection should instead come from authenticated release channels, isolation, l
 
 An attacker can record encrypted traffic now and decrypt it later with a quantum computer.
 This attack applies to key exchange.
-It does not apply to signatures: a forged signature is useful only at the time of use.
 
-The [cryptography policy](cryptography.md) therefore uses a hybrid post-quantum key exchange now.
-It replaces signatures when the upstream tools support ML-DSA.
+A forged signature is useful only at the time of use.
+But the NSA advisory of December 2026 names EdDSA and the elliptic curves other than P-384 and P-521 as algorithms to replace now, and no public analysis gives the cause.
+An attacker who can forge such a signature now can impersonate a host or a user now.
+
+The [cryptography policy](cryptography.md) therefore uses the CNSA 2.0 sizes now: a hybrid post-quantum key exchange, AES-256, SHA-512, and no Ed25519 or ECDSA P-256 signature alone.
+Where the tools do not support ML-DSA yet, it uses the CNSA 1.0 values as interim values.
 Each usage permits one algorithm, so an attacker cannot force a downgrade.
 
 A VM that an attacker controls, or the router, can see the traffic of other VMs on its network.
-The cryptography policy therefore encrypts each flow between two kernels (rule 6).
+The cryptography policy therefore encrypts each flow between two kernels (rule 7).
 This encryption does not protect against dom0: dom0 can read the memory of each guest.
 
 ## Accepted residual risks
@@ -229,7 +232,8 @@ In particular:
 - compromise of privileged Platform executors may bypass Platform policy;
 - a malicious update from a trusted software supplier may compromise the scope in which that software runs;
 - compromise of the human authorization mechanism may authorize malicious changes;
-- until Tailscale releases a post-quantum key exchange, an attacker that records Tailnet traffic may decrypt it later with a quantum computer, unless the traffic has its own [hybrid layer](cryptography.md#algorithms).
+- until Tailscale releases a post-quantum key exchange, an attacker that records Tailnet traffic may decrypt it later with a quantum computer, unless the traffic has its own [hybrid layer](cryptography.md#algorithms);
+- until the [interim values](cryptography.md#exceptions) end, a weakness of Ed25519 permits a login with a Platform SSH user key, and a quantum computer at the time of a connection permits a forged RSA host key.
 
 These risks are mitigated primarily by reducing the integrity-TCB, isolating roles, controlling code and capability admission, and maintaining recovery paths.
 

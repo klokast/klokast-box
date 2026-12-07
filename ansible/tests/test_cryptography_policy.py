@@ -28,14 +28,17 @@ SSHD_WRITERS = (
 
 FORBIDDEN = {
     'TLS 1.2 or older': r'TLSv1\.[012]\b|TLSv1_[012]\b|tls1_[012]\b|--tlsv1\.[012]\b',
-    'RSA SSH key': r'\bssh-rsa\b|\brsa-sha2-(?:256|512)\b',
+    'RSA SSH signature with SHA-256': r'\brsa-sha2-256\b',
     'ECDSA SSH key': r'\becdsa-sha2-',
+    'Ed25519 SSH key': r"\bssh-ed25519\b|-t['\", ]+ed25519\b|^\s+- ed25519\s*$",
+    'ChaCha20 or AES-128 cipher': r'chacha20-poly1305@openssh\.com|TLS_CHACHA20_POLY1305_SHA256|'
+                                  r'TLS_AES_128_GCM_SHA256|\baes128-(?:gcm|ctr)\b',
     'CBC mode': r'\baes-(?:128|192|256)-cbc\b',
     'classical SSH key exchange': r'\bcurve25519-sha256\b|\bsntrup761x25519-sha512\b|diffie-hellman-group',
     'all SSH host key types': r'ssh-keygen\s+-A\b',
     'SSH algorithm setting': r'\b(?:KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms|PubkeyAcceptedAlgorithms|'
                              r'PubkeyAcceptedKeyTypes|CASignatureAlgorithms)[ =]',
-    'SHA-512 checksum': r'\bsha512sum\b',
+    'SHA-256 checksum command': r'\bsha256sum\b',
     'MD5 crypt': r"\$1\$[A-Za-z0-9./]|password_hash\('md5'\)",
     'restic': r'\brestic (?:init|snapshots|forget|restore|check|backup /)|^\s+restic \\$',
 }
@@ -45,19 +48,40 @@ EXCEPTIONS = {
     # Vendor protocols: the NanoKVM password transport.
     'CBC mode': {'ansible/bin/nanokvm-virtual-media', 'klokast-ops/runbooks/60-nanokvm-recovery-skill.md'},
     'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
+    # Tailscale SSH host key files: identity code checks and keeps each type
+    # that tailscaled publishes. No client accepts these types.
+    'ECDSA SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py'},
+    'Ed25519 SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py',
+                        'ansible/roles/infrastructure-guest/files/ops-replacement-fixture-guest'},
+    # doc/cryptography.md#enforcement: the live probes send these offers, which
+    # the server must refuse.
+    'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},
 }
 
-# doc/cryptography.md#migration-plan. Each phase removes its entries; the list
-# can only become shorter.
+# doc/cryptography.md#remaining. Each phase removes its entries; the list can
+# only become shorter.
 KNOWN_VIOLATIONS = {
-    # Host key file handling: phase "SSH host key files".
-    'RSA SSH key': {'ansible/lib/router_initial_contact.py', 'ansible/roles/vm-personalize/files/vm_personalize.py'},
-    'ECDSA SSH key': {'ansible/lib/router_initial_contact.py', 'ansible/roles/vm-personalize/files/vm_personalize.py'},
-    # Bootstrap ISO sidecars: phase "Bootstrap ISO checksums".
-    'SHA-512 checksum': {
-        'ansible/bin/bootstrap-live-iso', 'ansible/bin/bootstrap-live-iso-release', 'ansible/bin/nanokvm-virtual-media',
-        'ansible/roles/bootstrap-live-builder/tasks/main.yml', 'apps/bootstrap-iso-debian/build-alpine-seed.sh',
-        'apps/bootstrap-iso-debian/build-bootstrap-iso.sh', 'apps/bootstrap-iso-debian/release-artifacts.md',
+    # Phase 2, SSH user keys. The first-contact key check also accepts ECDSA.
+    'ECDSA SSH key': {'ansible/lib/router_initial_contact.py'},
+    'Ed25519 SSH key': {
+        'ansible/lib/ssh-crypto-policy.conf', 'ansible/lib/router_initial_contact.py',
+        'ansible/playbooks/68-ops-instance-git.yml', 'ansible/roles/air-user-bootstrap/tasks/main.yml',
+        'ansible/roles/bootstrap-live-builder/tasks/main.yml', 'ansible/roles/ops-airunner/tasks/main.yml',
+        'ansible/roles/ops-controller/tasks/instance.yml', 'ansible/roles/ops-controller/tasks/main.yml',
+        'ansible/roles/vm-bootstrap-access-retire/files/retire-bootstrap-access',
+        'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
+        'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
+        'klokast-ops/ansible/roles/source-repositories/tasks/main.yml',
+        'klokast-ops/ansible/roles/vultr-coder-guest/tasks/main.yml', 'klokast-ops/secret-authority/bin/ksa-air-git',
+        'klokast-ops/secret-authority/bin/ksa-instance-key', 'klokast-ops/terraform/vultr-ops/20-manual-credentials.md',
+        'klokast-ops/terraform/vultr-ops/tests/vultr_ops.tftest.hcl', 'klokast-ops/terraform/vultr-ops/variables.tf',
+    },
+    # Phase 3, SHA-512 digests.
+    'SHA-256 checksum command': {
+        'ansible/bin/archive-codex-sessions', 'ansible/bin/bootstrap-live-iso-release', 'ansible/bin/platform-image-build',
+        'ansible/roles/bootstrap-live-builder/tasks/main.yml', 'ansible/roles/diskless-seed-source/tasks/main.yml',
+        'apps/bootstrap-iso-debian/build-alpine-seed.sh', 'apps/nextcloud-v2/bin/nextcloud-v2ctl',
+        'klokast-ops/runbooks/82-archive-hetzner-codex-sessions.md',
     },
 }
 
@@ -68,7 +92,7 @@ def algorithm_table():
     for line in section.splitlines():
         cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
         if line.startswith('|') and len(cells) == 3 and cells[0] not in ('Usage', '---'):
-            table[cells[0]] = re.findall(r'`([^`]+)`', cells[2])
+            table[cells[0]] = re.findall(r'`([^`]+)`', cells[1])
     return table
 
 
@@ -99,16 +123,17 @@ class AlgorithmValues(unittest.TestCase):
     def test_ssh_policy_file_is_the_table(self):
         settings = crypto_policy.ssh_settings()
         self.assertEqual([keyword for keyword, _ in settings],
-                         ['KexAlgorithms', 'Ciphers', 'MACs', 'HostKeyAlgorithms', 'PubkeyAcceptedAlgorithms'])
+                         ['KexAlgorithms', 'Ciphers', 'MACs', 'HostKeyAlgorithms', 'RequiredRSASize',
+                          'PubkeyAcceptedAlgorithms'])
         usage = {'KexAlgorithms': 'SSH key exchange', 'Ciphers': 'SSH cipher', 'MACs': 'SSH MAC',
-                 'HostKeyAlgorithms': 'SSH host key and user key',
-                 'PubkeyAcceptedAlgorithms': 'SSH host key and user key'}
+                 'HostKeyAlgorithms': 'SSH host key', 'RequiredRSASize': 'SSH RSA key size',
+                 'PubkeyAcceptedAlgorithms': 'SSH user key'}
         for keyword, value in settings:
             self.assertEqual([value], self.table[usage[keyword]], keyword)
 
     def test_tls_values_are_the_table(self):
         self.assertEqual([crypto_policy.TLS_VERSION], self.table['TLS version'])
-        self.assertEqual([crypto_policy.TLS_GROUP], self.table['TLS key exchange'])
+        self.assertEqual([crypto_policy.TLS_GROUP], self.table['TLS key exchange with browsers'])
         self.assertEqual([crypto_policy.TLS_CIPHERSUITE], self.table['TLS cipher suite'])
 
     def test_local_ingress_serves_only_the_table_values(self):
@@ -117,7 +142,7 @@ class AlgorithmValues(unittest.TestCase):
         self.assertEqual(defaults['local_ingress_tls_version'], crypto_policy.TLS_VERSION)
         self.assertEqual(defaults['local_ingress_tls_group'], crypto_policy.TLS_GROUP)
         self.assertEqual(defaults['local_ingress_tls_ciphersuite'], crypto_policy.TLS_CIPHERSUITE)
-        self.assertEqual([defaults['local_ingress_tls_certificate_curve']], self.table['TLS certificate key'])
+        self.assertEqual([defaults['local_ingress_tls_certificate_curve']], self.table['TLS certificate key for browsers'])
         nginx = (role / 'templates/nginx.conf.j2').read_text()
         for line in ('ssl_protocols {{ local_ingress_tls_version }};',
                      'ssl_ecdh_curve {{ local_ingress_tls_group }};',
@@ -131,7 +156,8 @@ class PolicyInstallation(unittest.TestCase):
         for name in SSHD_WRITERS:
             text = (ROOT / name).read_text()
             self.assertIn(POLICY_LOOKUP, text, name)
-            self.assertIn('HostKey /etc/ssh/ssh_host_ed25519_key', text, name)
+            self.assertIn('HostKey /etc/ssh/ssh_host_rsa_key', text, name)
+            self.assertEqual(text.count('HostKey '), 1, name)
 
     def test_platform_ssh_clients_apply_the_policy(self):
         controller = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
@@ -147,6 +173,30 @@ class PolicyInstallation(unittest.TestCase):
         static_site = (ROOT / 'apps/static-site/ansible/roles/static-site-runtime/templates/'
                               'static-site-git-ssh-config.j2').read_text()
         self.assertIn('ansible/lib/ssh-crypto-policy.conf', static_site)
+
+    def test_rsa_host_keys_have_3072_bits_before_clients_require_them(self):
+        # doc/cryptography.md#rollout: the controller checks every peer before it
+        # installs the host key source and the client policy.
+        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        check = tools.index('platform-known-hosts --check')
+        self.assertLess(check, tools.index("dest: /usr/local/bin/platform-known-hosts"))
+        self.assertLess(check, tools.index('dest: /etc/ssh/ssh_config.d/10-klokast-crypto.conf'))
+        # tailscaled makes a 2048-bit RSA key on a host without one: dom0 gets
+        # a 3072-bit key at its first boot and from each Tailscale converge.
+        dom0 = yaml.safe_load((ROOT / 'ansible/roles/dom0-tailscale/tasks/main.yml').read_text())
+        names = [task['name'] for task in dom0]
+        replace = names.index('Replace a dom0 Tailscale SSH RSA host key that has fewer than 3072 bits')
+        decide = names.index('Detect whether Tailscale must restart outside its SSH session')
+        self.assertLess(replace, decide)
+        self.assertIn('rsa_keygen_bits:3072', dom0[replace]['ansible.builtin.shell'])
+        self.assertIn('dom0_tailscale_rsa_host_key_replacement is changed',
+                      dom0[decide]['ansible.builtin.set_fact']['tailscale_restart_required'])
+        init = (ROOT / 'ansible/roles/diskless-apkovl/templates/klokast-diskless-bootstrap.init.j2').read_text()
+        start = init.split('\nensure_tailscale_service_started() {\n', 1)[1]
+        self.assertTrue(start.startswith('\tensure_tailscale_rsa_host_key || return 1\n'))
+        self.assertIn('rsa_keygen_bits:3072', init)
+        router = (ROOT / 'ansible/lib/router_initial_contact.py').read_text()
+        self.assertIn("size = ['-b', '3072'] if name == 'rsa' else []", router)
 
 
 class ForbiddenNames(unittest.TestCase):

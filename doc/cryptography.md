@@ -4,10 +4,12 @@ This document owns the cryptographic policy of the Platform. The
 [threat model](threat-model.md#future-quantum-computers) names the attacker.
 Other documents link here and do not repeat the algorithm list.
 
-Status: the human approved this policy on 2026-12-05. On 2026-12-06 the cipher
-changed from AES-256-GCM to ChaCha20-Poly1305, so that TLS, SSH and the
-Tailscale data plane use one cipher. The code does not obey all of the policy
-yet. The [migration plan](#migration-plan) lists the remaining work, and
+Status: the human approved this policy on 2026-12-05. On 2026-12-06 the human
+approved its revision after the NSA advisory "Immediate Actions to Push Toward
+Post-Quantum" (PP-26-4956, December 2026): the CNSA 2.0 sizes apply now, no
+signature uses Ed25519 or ECDSA P-256 alone, and the cipher is AES-256-GCM.
+The code does not obey all of the policy yet. The
+[migration plan](#migration-plan) lists the remaining work, and
 `ansible/tests/test_cryptography_policy.py` lists each known violation.
 
 ## Rules
@@ -18,62 +20,96 @@ yet. The [migration plan](#migration-plan) lists the remaining work, and
 2. **No support for old clients.** A client that does not support the
    algorithm cannot connect. The connection fails with the native error. The
    Platform adds no fallback.
-3. **Hybrid key exchange.** Key exchange combines ML-KEM-768 with X25519.
-   X25519 is permitted only inside this hybrid. If one of the two is broken,
-   the other one continues to protect the session.
-4. **Ed25519 signatures until ML-DSA is available.** OpenSSH, GitHub and
-   Tailscale do not support ML-DSA keys yet. When they support ML-DSA, or
-   ML-DSA combined with Ed25519, replace Ed25519 in one change. Recorded
-   traffic does not help an attacker against a signature: a forged signature
-   is useful only at the time of use.
-5. **Exceptions are listed here.** An algorithm outside the policy is
+3. **CNSA 2.0 sizes now.** The Platform uses the sizes that CNSA 2.0 requires:
+   ML-KEM-1024, ML-DSA-87, AES-256, and SHA-384 or SHA-512. The classical
+   part of a hybrid is P-384. When no released tool has the target value for
+   a usage, use the strongest released value, in this order:
+   1. a post-quantum or hybrid algorithm;
+   2. a CNSA 1.0 algorithm: P-384, or RSA with 3072 bits or more.
+
+   Record each such value in the [exceptions](#exceptions) with the release
+   that ends it. Do not use unreleased code.
+4. **Post-quantum signatures now.** The advisory names EdDSA and the elliptic
+   curves other than P-384 and P-521 as algorithms to replace. No public
+   analysis gives the cause. A forged signature is useful at the time of
+   use, so a weakness of these curves is a risk now, not only when a quantum
+   computer exists. A signature that the Platform makes or accepts is
+   therefore ML-DSA, or a composite that contains ML-DSA. Until the tools
+   support it, the CNSA 1.0 value of rule 3 is the interim value.
+5. **Choose on merit.** Each value comes from CNSA 2.0, then from CNSA 1.0.
+   The choice of a provider, for example Tailscale or GitHub, is not a reason.
+   A provider that cannot use the value goes to the [exceptions](#exceptions).
+6. **Exceptions are listed here.** An algorithm outside the policy is
    permitted only in the [exceptions](#exceptions) table. Code does not add an
    exception that this document does not list.
-6. **Encryption between kernels.** Each flow between two kernels uses
-   encryption with the policy algorithms: between two VMs, between a VM and
-   dom0, and between boxes. A flow on one Xen bridge is between two kernels.
-   The Tailscale network obeys this rule under its exception. A flow inside
-   one kernel does not need encryption, for example between two containers in
-   one VM: an attacker who can read that flow controls the kernel that holds
-   the plaintext. The [migration plan](#encryption-between-kernels) lists the
-   known flows without encryption.
+7. **Encryption between kernels.** Each flow between two kernels uses
+   encryption with the policy values: between two VMs, between a VM and dom0,
+   and between boxes. A flow on one Xen bridge is between two kernels. The
+   Tailscale network does not satisfy this rule: its WireGuard key exchange
+   is X25519 alone. A flow inside one kernel does not need encryption, for
+   example between two containers in one VM: an attacker who can read that
+   flow controls the kernel that holds the plaintext. The
+   [migration plan](#encryption-between-kernels) lists the known flows
+   without encryption.
 
 ## Algorithms
 
-| Usage | Algorithm | Configuration value |
-| --- | --- | --- |
-| TLS version | TLS 1.3 | `TLSv1.3` |
-| TLS key exchange | ML-KEM-768 with X25519 | `X25519MLKEM768` |
-| TLS cipher suite | ChaCha20-Poly1305 with SHA-256 | `TLS_CHACHA20_POLY1305_SHA256` |
-| TLS certificate key | ECDSA P-256 ([exception](#exceptions)) | `prime256v1` |
-| SSH key exchange | ML-KEM-768 with X25519, SHA-256 | `mlkem768x25519-sha256` |
-| SSH cipher | ChaCha20-Poly1305 | `chacha20-poly1305@openssh.com` |
-| SSH MAC | Not used: ChaCha20-Poly1305 authenticates. One value keeps the effective configuration fixed. | `hmac-sha2-256-etm@openssh.com` |
-| SSH host key and user key | Ed25519 | `ssh-ed25519` |
-| Integrity digest and checksum | SHA-256 | `sha256` |
-| Console and admin password hash | SHA-512 crypt | `$6$` |
-| Random values | Kernel random generator | `getrandom`, `/dev/urandom` |
+The "Value" column is the value that the Platform uses now. When it differs
+from the CNSA 2.0 target, the [exceptions](#exceptions) table gives the cause
+and the release that ends it.
 
-The Platform has one cipher: ChaCha20-Poly1305. WireGuard, and thus the
-Tailscale data plane, also uses it. A 256-bit symmetric key keeps its
-security against a quantum computer.
+| Usage | Value | CNSA 2.0 target |
+| --- | --- | --- |
+| TLS version | `TLSv1.3` | TLS 1.3 |
+| TLS key exchange between Platform hosts | `SecP384r1MLKEM1024` | ML-KEM-1024 with P-384 |
+| TLS key exchange with browsers | `X25519MLKEM768` | ML-KEM-1024 with P-384 |
+| TLS cipher suite | `TLS_AES_256_GCM_SHA384` | AES-256-GCM with SHA-384 |
+| TLS certificate key between Platform hosts | `ML-DSA-87` | ML-DSA-87 |
+| TLS certificate key for browsers | `secp384r1` | ML-DSA-87 |
+| SSH key exchange | `mlkem768x25519-sha256` | ML-KEM-1024 with P-384 |
+| SSH cipher | `aes256-gcm@openssh.com` | AES-256-GCM |
+| SSH MAC | `hmac-sha2-512-etm@openssh.com` | Not used: AES-GCM authenticates. One value keeps the effective configuration fixed. |
+| SSH host key | `rsa-sha2-512` | ML-DSA-87 with P-384 |
+| SSH RSA key size | `3072` | No RSA |
+| SSH user key | `ssh-ed25519` (known violation) | ML-DSA-87 with P-384 |
+| Integrity digest and checksum | `sha512` | SHA-512 |
+| Console and admin password hash | `$6$` | SHA-512 crypt |
+| Random values | `getrandom`, `/dev/urandom` | Kernel random generator |
 
 SSH and TLS have three settings because a connection does three different
 things, and one algorithm cannot do all three:
 
-- **Key exchange** (`mlkem768x25519-sha256`) makes a shared secret that a
-  recording of the traffic does not reveal.
-- **Cipher** (`chacha20-poly1305@openssh.com`) encrypts and authenticates the
-  data with that secret.
-- **Signature** (`ssh-ed25519`) proves the identity of the server and of the
-  user.
+- **Key exchange** makes a shared secret that a recording of the traffic does
+  not reveal.
+- **Cipher** encrypts and authenticates the data with that secret.
+- **Signature** proves the identity of the server and of the user.
 
-Each function has one value. Thus the Platform has one key exchange, one
-cipher, one signature and one hash. The SSH values are in one file,
+AES-256-GCM is the one cipher. CNSA 1.0 and CNSA 2.0 approve it, and each box
+CPU has the AES instructions (measured on 2026-12-07). A 256-bit key keeps its
+security against a quantum computer.
+
+The SSH values are in one file,
 [`ansible/lib/ssh-crypto-policy.conf`](../ansible/lib/ssh-crypto-policy.conf),
 that each SSH server and client configuration includes.
 [`ansible/lib/crypto_policy.py`](../ansible/lib/crypto_policy.py) gives the TLS
 values to Platform code.
+
+### SSH host keys
+
+Each SSH server of the Platform is a Tailscale SSH server, except for short
+periods: the router first contact, the VM bootstrap and the dom0
+reinstallation. When `tailscaled` runs as root on Linux, it serves the OpenSSH
+host key files in `/etc/ssh`. For a type without a file there, it makes its own
+key in `/var/lib/tailscale/ssh`. Its own RSA key has 2048 bits. Thus:
+
+- The `/etc/ssh` RSA key of a VM or router is its identity for OpenSSH and
+  for Tailscale SSH. Identity, retention and update code keeps these files.
+- Dom0 has no OpenSSH files. The first SSD boot and the `dom0-tailscale` role
+  put a 3072-bit RSA key in `/var/lib/tailscale/ssh` before `tailscaled` makes
+  a 2048-bit one.
+- A client pins exactly one key for each host: the RSA key. The
+  [`platform-known-hosts`](../ansible/bin/platform-known-hosts) command reads
+  it from the authenticated Tailscale network map.
 
 ## Scope
 
@@ -87,19 +123,21 @@ The rules apply to:
   system configuration, for example `ssh -F /dev/null`, gives the same options
   on its command line;
 - each TLS client that Platform code starts, when the tool can be configured;
-- each flow between two kernels (rule 6).
+- each flow between two kernels (rule 7).
 
 ## Forbidden
 
 These are forbidden outside the [exceptions](#exceptions):
 
 - TLS 1.2 and older versions.
-- RSA, ECDSA and DSA SSH keys, and the `ssh-keygen -A` command, which makes
-  them.
+- Ed25519, ECDSA and DSA SSH keys, the `ssh-rsa` (SHA-1) and `rsa-sha2-256`
+  signatures, RSA keys with fewer than 3072 bits, and the `ssh-keygen -A`
+  command, which makes keys of each type.
 - A key exchange without ML-KEM, for example `curve25519-sha256` alone.
-- CBC cipher modes.
-- MD5, SHA-1 and SHA-512 for a security function. `$6$` (SHA-512 crypt) is
-  the one permitted use of SHA-512.
+- ChaCha20-Poly1305, AES-128 and CBC cipher modes in a configuration that the
+  Platform writes.
+- MD5, SHA-1, SHA-224 and SHA-256 for a security function that the Platform
+  chooses.
 - MD5 crypt (`$1$`), yescrypt (`$y$`) and bcrypt (`$2`) password hashes.
 - restic. Its repository format uses AES-256-CTR with Poly1305-AES, and it
   cannot be changed. Immich and Nextcloud have no backup until a replacement
@@ -107,16 +145,49 @@ These are forbidden outside the [exceptions](#exceptions):
 
 ## Exceptions
 
-| Item | Algorithms | Owner | Reason | Review when |
+This table is the mitigation plan that the advisory asks for. Each row names
+the product, the algorithm, the risk, the owner and the event that ends the
+row. Review the table when a listed event occurs.
+
+| Item | Algorithm now | Risk | Owner | Ends when |
 | --- | --- | --- | --- | --- |
-| Tailscale: WireGuard data plane, control plane, network map, Tailscale SSH server, `tailscaled` host key files | X25519, ChaCha20-Poly1305, BLAKE2s. Host key files: RSA, ECDSA and Ed25519. | Tailscale | The human accepts Tailscale as a trusted provider (2026-12-05). Platform SSH clients accept only the Ed25519 host key. | Tailscale releases post-quantum key exchange (planned for 2027). |
-| Cloudflare edge: the public TLS of Nextcloud and of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Cloudflare | The human accepts Cloudflare as a trusted provider (2026-12-06). The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. | Cloudflare permits one key exchange and one cipher suite for each zone. |
-| Upstream release signatures | Alpine APK: RSA. Claude Code APK: RSA-4096. Debian, Tailscale and Docker apt repositories: OpenPGP. Tailscale archives ([`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py)): Ed25519 over a BLAKE2s-256 digest and the length. | Each upstream | Verification stays mandatory. Without it, security decreases. Platform code verifies with library primitives and implements no primitive. | The upstream changes its signing algorithm. |
-| WebPKI certificates | ECDSA P-256 with SHA-256 | Certificate authorities | Public certificate authorities do not issue Ed25519 or ML-DSA certificates. | Public authorities issue ML-DSA certificates. |
-| Git object names | SHA-1 with collision detection | Git, GitHub | GitHub does not host SHA-256 repositories. | GitHub supports SHA-256 repositories. |
-| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py` | Platform | These derive MAC address octets and guest resource names. They protect nothing, and an attacker gains nothing from a collision. A change renames live resources. | Never, unless a label becomes a security function. |
-| Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. Freebox login: HMAC-SHA1. | Vendor | The vendor sets the protocol. The NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | The vendor changes the firmware. |
-| WebSocket handshake | SHA-1 (RFC 6455) | IETF | It is a protocol constant, not a security function. | Never. |
+| SSH key exchange | `mlkem768x25519-sha256`: ML-KEM-768 with X25519 | Medium: below the CNSA 2.0 size. ML-KEM-768 still protects recorded traffic. | OpenSSH | OpenSSH releases an ML-KEM-1024 key exchange that Tailscale SSH and GitHub accept. |
+| SSH host key | `rsa-sha2-512` with 3072 bits or more (CNSA 1.0) | Medium: no post-quantum signature. A forgery needs a quantum computer at the time of the connection. | Tailscale, OpenSSH | A Tailscale stable release contains commit `737e33224f` (`ssh-mldsa44-ed25519` host keys, expected in 1.108). Then the Platform uses `ssh-mldsa44-ed25519` (phase 1), and `ssh-mldsa87-p384` when OpenSSH releases it. |
+| SSH user key | `ssh-ed25519` | High: a weakness of Ed25519 permits a login as the controller, for example a push to the Instance repository. | Platform | Phase 2 rotates the keys. |
+| GitHub SSH host | Host key `rsa-sha2-512` (3072 bits). GitHub offers no ML-DSA host or user key. | Medium | GitHub | GitHub offers an ML-DSA key type. |
+| TLS key exchange with browsers (`local-ingress`) | `X25519MLKEM768` | Medium: below the CNSA 2.0 size. | Browser vendors | The household browsers and apps support `SecP384r1MLKEM1024`. |
+| WebPKI certificates for browsers | ECDSA P-384 (CNSA 1.0) | Medium: no post-quantum signature. | Certificate authorities | Public authorities issue ML-DSA certificates. |
+| Tailscale: WireGuard data plane, control plane, network map | X25519, ChaCha20-Poly1305, BLAKE2s | High for recorded traffic. Rule 7 gives each flow its own layer. | Tailscale | Tailscale releases a post-quantum key exchange (planned for 2027). |
+| Tailscale SSH host key files in `/etc/ssh` and `/var/lib/tailscale/ssh` | RSA, ECDSA P-256 and Ed25519 files | Low: `tailscaled` publishes each type. No Platform client accepts ECDSA or Ed25519. | Tailscale | Phase 1. |
+| Cloudflare edge: the public TLS of Nextcloud and of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Medium | Cloudflare | Cloudflare permits one key exchange and one cipher suite for each zone. The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. |
+| Upstream release signatures | Alpine APK: RSA. Claude Code APK: RSA-4096. Debian, Tailscale and Docker apt repositories: OpenPGP. Tailscale archives ([`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py)): Ed25519 over a BLAKE2s-256 digest and the length. | Medium: a forged release signature installs code. | Each upstream | The upstream signs with ML-DSA. Verification stays mandatory: without it, security decreases. |
+| Upstream digest formats | SHA-256 where the upstream format sets it, for example OCI image digests and published release checksums | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
+| Git object names | SHA-1 with collision detection | Low | Git, GitHub | GitHub hosts SHA-256 repositories. |
+| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py` | None: these derive MAC address octets and guest resource names. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
+| Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. Freebox login: HMAC-SHA1. | Low: the NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | Vendor | The vendor changes the firmware. |
+| WebSocket handshake | SHA-1 (RFC 6455) | None: a protocol constant | IETF | Never. |
+
+## Product inventory
+
+Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
+
+| Product | Version | Where | Cryptography that the Platform depends on |
+| --- | --- | --- | --- |
+| OpenSSH | 10.6p2 | Controllers and router template (Alpine 3.25) | SSH client and the first-contact server |
+| OpenSSH | 10.3p1 | Runners (Alpine 3.24) | SSH client. No ML-DSA keys. |
+| OpenSSH | 10.0 | Bootstrap ISO (Debian 13) | Bootstrap server. No ML-DSA keys. |
+| OpenSSL | 3.5.10 (`k001-dom0`: 3.5.9) | Controllers and dom0 | TLS, key generation. Has ML-KEM-1024 and ML-DSA-87. |
+| `tailscaled` | 1.106.4 | Each Platform host and the NanoKVM | WireGuard, Tailscale SSH host keys (RSA, ECDSA P-256, Ed25519) |
+| nginx | Alpine package | `local-ingress` (not deployed: no controller has its certificate) | Browser TLS |
+| `cloudflared` | Pinned in the Nextcloud and static site roles | DMZ | Post-quantum key exchange to the Cloudflare edge |
+| NanoKVM firmware | `kvm-4729` | Each box | Tailscale SSH (RSA 3072), vendor password transport |
+| Freebox | Vendor firmware | Home network | Vendor login |
+| MacBook OpenSSH | Not measured | Operator | SSH client of `kk` |
+| Browsers and mobile apps | Not measured | Household | Browser TLS |
+
+Data that must stay secret for a long time: the Nextcloud and Immich user
+data. Cloudflare exposes it to the internet, and its flows between VMs have no
+encryption yet (rule 7). These are the first flows to fix.
 
 ## Enforcement
 
@@ -130,10 +201,21 @@ These are forbidden outside the [exceptions](#exceptions):
   forbidden algorithm outside the exceptions. During the migration, the test
   also holds a list of known violations. The test fails when a listed
   violation no longer exists, so the list can only become shorter.
-- Live checks read the effective configuration. The controller and runner
-  verifications compare `ssh -G` with the policy file. The `local-ingress`
-  verification sends the policy offer, which the server must accept. It also
-  sends TLS 1.2, X25519 alone and AES-256-GCM, which the server must refuse.
+- Live checks read the effective configuration and the live keys:
+  - The controller and runner verifications compare `ssh -G` with the policy
+    file.
+  - `platform-known-hosts --check` names each Tailnet peer whose Tailscale SSH
+    RSA key is absent or has fewer than 3072 bits. The controller converge
+    runs it before it installs the client policy. Thus the converge stops
+    before the controller loses its path to that peer.
+  - The dom0 health check warns when the dom0 Tailscale SSH RSA key has fewer
+    than 3072 bits.
+  - The `local-ingress` verification sends the policy offer, which the server
+    must accept. It also sends TLS 1.2, X25519 alone, ChaCha20-Poly1305 and
+    AES-128-GCM, which the server must refuse.
+- An SSH client offers only one key exchange. Thus a peer without a
+  post-quantum key exchange cannot connect, and the native error names it.
+  The OpenSSH `WarnWeakCrypto` warning has no case to report.
 - A live check that a converge or a new image satisfies runs only after that
   converge or image. A check that fails on the old state would block the
   update that removes the old state.
@@ -150,25 +232,39 @@ fallback.
 
 ### Measured
 
-Measured on 2026-12-05 and 2026-12-06 from `k002-ops` (OpenSSH 10.6, OpenSSL
+Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 3.5) and the runner (OpenSSH 10.3):
 
-- The Tailscale SSH server of each probed role, and of the NanoKVM, accepts
-  `mlkem768x25519-sha256`, `chacha20-poly1305@openssh.com` and `ssh-ed25519`
-  alone.
-- GitHub SSH (`ssh.github.com:443`) accepts the same values alone.
+- Each Tailscale SSH server negotiates `mlkem768x25519-sha256`,
+  `aes256-gcm@openssh.com` and `rsa-sha2-512` alone. Its RSA key has 3072
+  bits, except `k001-dom0` and `k002-dom0`: 2048 bits, which `tailscaled`
+  made in May 2026.
+- On `k002-bak`, the network map keys are the `/etc/ssh` keys. The router has
+  no `/var/lib/tailscale/ssh` directory.
+- GitHub SSH (`ssh.github.com:443`) negotiates the same values with its
+  3072-bit RSA key. It accepts the user key types `ecdsa-sha2-nistp384`,
+  `rsa-sha2-512` and Ed25519, and no ML-DSA type.
+- OpenSSH 10.6 makes `ssh-mldsa44-ed25519` keys. No OpenSSH release has an
+  ML-KEM-1024 key exchange or `ssh-mldsa87-p384`.
+- OpenSSL 3.5 completes TLS 1.3 with an ML-DSA-87 certificate,
+  `SecP384r1MLKEM1024` and `TLS_AES_256_GCM_SHA384`, and refuses a client
+  that offers only `X25519MLKEM768`.
+- Each box CPU has the AES instructions.
 - The pinned `cloudflared` has `--post-quantum`.
 
 ### Done
 
 - The SSH policy file, the client policy on controllers and runners, the
   runner Git command and the static site Git client.
-- The server policy in `vm-base`. It loads only the Ed25519 host key.
-- `platform-known-hosts` and the router first-contact pin return only Ed25519
-  keys. The pinned `github.com` keys are Ed25519 only, and converges remove
-  the other types from `known_hosts`. User key checks accept only Ed25519.
-- `local-ingress` serves only the TLS values, with live probes.
-  `cloudflared` runs with `--post-quantum`.
+- The server policy in `vm-base`. It loads only the RSA host key.
+- `platform-known-hosts` and the router first-contact pin return only the RSA
+  key. The pinned `github.com` key is the RSA key, and converges remove the
+  other types from `known_hosts`.
+- The router first contact makes its RSA key with 3072 bits. The dom0 first
+  SSD boot and the `dom0-tailscale` role give dom0 a 3072-bit Tailscale SSH
+  RSA key.
+- `local-ingress` serves only the TLS values, with live probes, and requires
+  a P-384 certificate. `cloudflared` runs with `--post-quantum`.
 - Console hash checks accept only `$6$`. The dom0 health check warns on
   another hash. The unused lbu cipher setting and the Hetzner SSH file are
   removed.
@@ -176,36 +272,66 @@ Measured on 2026-12-05 and 2026-12-06 from `k002-ops` (OpenSSH 10.6, OpenSSL
   files, the backup hooks, the SFTP listener and key, and the Podman secret.
   The restic repositories stay until the human decides about them.
 
+### Rollout
+
+Do these steps in this order. Each controller can reach a dom0 only while
+both agree on the host key.
+
+1. Update the checkout on each controller.
+2. From the owner controller of each box, run
+   `ansible/playbooks/22-dom0-base-verify.yml` for its dom0. The
+   `dom0-tailscale` role replaces the 2048-bit RSA key and restarts
+   `tailscaled`. The controllers still use the old client policy here.
+3. Run `ansible/bin/platform-known-hosts --check` on each controller. It must
+   name no peer.
+4. Converge each controller with
+   `ansible/playbooks/67-ops-controller-converge.yml`.
+5. Rebuild and replace each image through the normal image process. Do not
+   change a host at runtime.
+
 ### Remaining
 
-1. **Rollout.** Rebuild and replace each image through the normal image
-   process, then converge the controllers and the runners. Do not change a
-   host at runtime.
-2. **SSH host key files.** Remove RSA and ECDSA from the `/etc/ssh` key
-   handling in identity, personalization, retention, audit, update and
-   recovery code, and from the router seed in
-   `ansible/lib/router_initial_contact.py`. Each image must stop making those
-   keys before the code stops carrying them. Keep the `tailscaled` key files
-   in `/var/lib/tailscale/ssh` as Tailscale state.
-3. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
+1. **ML-DSA host keys.** Start when a Tailscale stable release contains commit
+   `737e33224f`. That release makes `mldsa44` and `mldsa44_ed25519` key files
+   in `/var/lib/tailscale/ssh`. Before the update, add these files to each
+   identity contract that lists `('rsa', 'ecdsa', 'ed25519')`, for example
+   `router_state.KEY_TYPES`, `vm_router_state.py`, `retained_data.py`,
+   `vm_guest_identity.py`, `vm_update_engine.py`, `vm_supervised_probe.py`
+   and `collect-vm-update-facts`. Otherwise the router and VM updates find an
+   undeclared identity file. Then change the host key value to
+   `ssh-mldsa44-ed25519` for Tailscale SSH and for each OpenSSH server that
+   the Platform configures. GitHub keeps `rsa-sha2-512` with its own option.
+   Remove the dom0 RSA key tasks.
+2. **SSH user keys.** Make new GitHub keys with `ecdsa-sha2-nistp384`. The
+   human registers each new public key at GitHub, then the old key is
+   removed. These are the runner Git key (`air-user-bootstrap`), the
+   Instance keys (`68-ops-instance-git.yml`, `ops-controller`), the static
+   site and source repository keys, and the checks in `controller_setup.py`,
+   `ksa-air-git` and `ksa-instance-key`. The keys for Platform OpenSSH
+   servers (router first contact, VM bootstrap, out-of-band upload) change to
+   `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
+   violation.
+3. **SHA-512 digests.** Change the SHA-256 records that the Platform chooses
+   to SHA-512: `sha256sum` in 8 files, and `hashlib.sha256` in 87 Platform
+   files (253 lines), for example evidence checksums, build identifiers and
+   manifests. First mark each use that an upstream format sets; that use goes
+   to the upstream digest exception. Change a record and its readers in one
+   step, with each install and rollback path.
+4. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
    and cannot apply the client policy. Retire it.
-4. **MacBook.** `kk` gives the policy options on each SSH command that it
+5. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
    Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are
    ECDSA P-256 only.
-5. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
+6. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
    Python), find out whether it obeys the system OpenSSL configuration. Then
    test each external destination with the policy values. Install one system
    configuration where the tools obey it. Add each destination that refuses
    to the exceptions, or remove it.
-6. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
-   mobile apps of the household with `X25519MLKEM768` and ChaCha20-Poly1305.
-   A client that does not support them cannot connect (rule 2).
-7. **Bootstrap ISO checksums.** Change the `.sha512` sidecars to SHA-256 in
-   the builder, `bootstrap-live-iso`, `bootstrap-live-iso-release`,
-   `nanokvm-virtual-media`, `reinstall-box` and the `require_sha512` resource
-   field. Transfer each ISO again with its new sidecar before the change
-   reaches `reinstall-box`. Otherwise the break-glass path fails.
+7. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
+   mobile apps of the household with `X25519MLKEM768`, AES-256-GCM and a
+   P-384 certificate. A client that does not support them cannot connect
+   (rule 2). Issue the certificate with a P-384 key on a P-384 chain.
 8. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
    uses the policy algorithms.
 
@@ -219,13 +345,14 @@ Known flows without encryption (an inventory is part of this item):
 - The `nextcloud-v2` DMZ proxy to `192.168.100.10:8080`: HTTP.
 - `local-ingress` to its upstreams: HTTP, ports 18082, 8080 and 2283.
 
-Open decision: the mechanism. The options are:
+Recommended mechanism: TLS 1.3 on each backend with the values for Platform
+hosts: `SecP384r1MLKEM1024`, `TLS_AES_256_GCM_SHA384` and a self-signed
+ML-DSA-87 certificate that the client pins. The router firewall continues to
+authorize the flow. A proxy that cannot pin a certificate, for example
+Tailscale Serve, sends to a local proxy that pins it. This uses only CNSA 2.0
+values and adds no authority. Measure nginx and each client of these flows
+first.
 
-1. TLS 1.3 with the policy values on each backend, with a self-signed Ed25519
-   certificate that the client pins. The router firewall continues to
-   authorize the flow. A proxy that cannot pin a certificate, for example
-   Tailscale Serve, sends to a local proxy that pins it.
-2. The Tailscale network between the VMs. This changes the authority model:
-   Tailscale policy, not the router, authorizes the flow.
-3. An internal certificate authority. This adds a new authority, and its
-   revocation and recovery.
+The other options add an authority: the Tailscale network between the VMs
+makes Tailscale policy, not the router, authorize the flow, and an internal
+certificate authority adds its revocation and recovery.

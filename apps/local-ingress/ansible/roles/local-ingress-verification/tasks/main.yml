@@ -39,9 +39,12 @@
       - name: a key exchange without ML-KEM is refused
         accepted: false
         options: [--tlsv1.3, --curves, X25519]
-      - name: another TLS 1.3 cipher suite is refused
+      - name: ChaCha20-Poly1305 is refused
         accepted: false
-        options: [--tlsv1.3, --tls13-ciphers, TLS_AES_256_GCM_SHA384]
+        options: [--tlsv1.3, --tls13-ciphers, TLS_CHACHA20_POLY1305_SHA256]
+      - name: AES-128-GCM is refused
+        accepted: false
+        options: [--tlsv1.3, --tls13-ciphers, TLS_AES_128_GCM_SHA256]
   register: local_ingress_tls_probe
   changed_when: false
   failed_when: (local_ingress_tls_probe.rc == 0) != item.1.accepted

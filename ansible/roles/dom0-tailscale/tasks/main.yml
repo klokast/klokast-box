@@ -69,6 +69,42 @@
         and not (dom0_wan_resolver_was_missing | bool)
       }}
 
+# doc/cryptography.md#ssh-host-keys: Platform SSH clients accept only one RSA
+# host key of 3072 bits or more. Dom0 has no OpenSSH key files, so tailscaled
+# serves its own RSA key, and it makes that key with 2048 bits.
+- name: Read the size of the dom0 Tailscale SSH RSA host key
+  ansible.builtin.shell: |
+    set -eu
+    key=/var/lib/tailscale/ssh/ssh_host_rsa_key
+    if [ ! -e "$key" ]; then
+      echo 0
+      exit 0
+    fi
+    public=$(openssl pkey -in "$key" -pubout)
+    printf '%s\n' "$public" | openssl pkey -pubin -noout -text | sed -n 's/^Public-Key: (\([0-9][0-9]*\) bit)$/\1/p'
+  args:
+    executable: /bin/sh
+  register: dom0_tailscale_rsa_host_key_bits
+  changed_when: false
+  failed_when: >-
+    dom0_tailscale_rsa_host_key_bits.rc != 0
+    or not (dom0_tailscale_rsa_host_key_bits.stdout | trim is match('^[0-9]+$'))
+
+- name: Replace a dom0 Tailscale SSH RSA host key that has fewer than 3072 bits
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    mkdir -p /var/lib/tailscale/ssh
+    temporary=$(mktemp /var/lib/tailscale/ssh/.ssh_host_rsa_key.XXXXXX)
+    trap 'rm -f "$temporary"' EXIT
+    openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$temporary"
+    mv -f "$temporary" /var/lib/tailscale/ssh/ssh_host_rsa_key
+  args:
+    executable: /bin/sh
+  register: dom0_tailscale_rsa_host_key_replacement
+  when: dom0_tailscale_rsa_host_key_bits.stdout | trim | int < 3072
+  notify: Commit lbu changes
+
 - name: Detect whether Tailscale must restart outside its SSH session
   ansible.builtin.set_fact:
     tailscale_restart_required: >-
@@ -76,6 +112,7 @@
         (tailscale_daemon_version_mismatch | bool)
         or (tailscale_dns_restart_required | bool)
         or (dom0_apk_release_reconcile.changed | default(false) | bool)
+        or (dom0_tailscale_rsa_host_key_replacement is changed)
       }}
 
 - name: Prepare the private volatile Tailscale restart result directory

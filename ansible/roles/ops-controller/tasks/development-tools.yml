@@ -187,6 +187,15 @@
     group: root
     mode: '0755'
 
+- name: Refuse the SSH host key policy while a Tailscale SSH peer has no usable RSA host key
+  # doc/cryptography.md#rollout: the host key source and the client policy
+  # accept only one RSA host key of 3072 bits or more. With them installed
+  # first, this controller could no longer reach the dom0 whose key must change.
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../bin/platform-known-hosts --check"
+    executable: python3
+  changed_when: false
+
 - name: Install the Tailnet SSH host key source
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/../bin/platform-known-hosts'

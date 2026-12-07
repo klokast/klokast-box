@@ -748,6 +748,26 @@
     if tailscale_other_health:
         warnings.append(f"Tailscale health entries: {tailscale_other_health}")
 
+    # doc/cryptography.md#ssh-host-keys: Platform SSH clients accept only one RSA
+    # host key of 3072 bits or more. Warn only: the dom0-tailscale role replaces
+    # a smaller key, and a failure here would block that update.
+    tailscale_rsa_key = "/var/lib/tailscale/ssh/ssh_host_rsa_key"
+    tailscale_rsa_public = capture(["openssl", "pkey", "-in", tailscale_rsa_key, "-pubout"])
+    if tailscale_rsa_public["rc"] != 0:
+        warnings.append(f"cannot read the Tailscale SSH RSA host key {tailscale_rsa_key}: "
+                        f"{tailscale_rsa_public['stderr'].strip()[-300:]}")
+    else:
+        tailscale_rsa_text = subprocess.run(["openssl", "pkey", "-pubin", "-noout", "-text"],
+                                            input=tailscale_rsa_public["stdout"], text=True,
+                                            capture_output=True, check=False)
+        tailscale_rsa_bits = re.search(r"^Public-Key: \((\d+) bit\)$", tailscale_rsa_text.stdout, re.MULTILINE)
+        if not tailscale_rsa_bits:
+            warnings.append(f"cannot read the size of the Tailscale SSH RSA host key {tailscale_rsa_key}: "
+                            f"{tailscale_rsa_text.stderr.strip()[-300:]}")
+        elif int(tailscale_rsa_bits.group(1)) < 3072:
+            warnings.append(f"the Tailscale SSH RSA host key {tailscale_rsa_key} has {tailscale_rsa_bits.group(1)} bits; "
+                            "Platform SSH clients need 3072 bits or more. See doc/cryptography.md#rollout")
+
     expect(xl_info["rc"] == 0 and "xen_major" in xl_info["stdout"], "xl info does not report a Xen runtime")
     expect(xl_list["rc"] == 0 and "Domain-0" in domains, "xl list does not include Domain-0")
     expect(dom0_data_mount is not None, f"dom0 data mount is missing: {dom0_data_mount_path}")

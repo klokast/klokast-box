@@ -156,7 +156,7 @@
       KbdInteractiveAuthentication no
       PubkeyAuthentication yes
       PermitRootLogin prohibit-password
-      HostKey /etc/ssh/ssh_host_ed25519_key
+      HostKey /etc/ssh/ssh_host_rsa_key
       {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') }}
   register: vm_base_sshd_policy
   when: vm_manage_sshd | default(true)
