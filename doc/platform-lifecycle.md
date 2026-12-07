@@ -32,7 +32,7 @@ Development mode is optimized for rapid Platform iteration:
 - there is no Integrity-TCB guarantee
 - code can be tested and iterated freely without code-admission authorizations
 
-The developper and the development-agent are the root authority. They can:
+The developer and the [development agent](threat-model.md#development-agent) are the root authority. They can:
 
 - inspect the Platform
 - diagnose missing functionality
@@ -47,24 +47,36 @@ The developper and the development-agent are the root authority. They can:
 
 The focus of development is to gradually convert operational intelligence into deterministic automation.
 
+Only a development deployment has the AI runner `<box>-air`, its Git write
+access, and the Tailnet grants that let `agent` reach `smith` on the
+controllers. These components do not select the lifecycle: the deployment
+property selects it at provisioning. A production deployment must refuse to
+create a runner or to render its grants.
+
 ## Production
 
 Production is optimized for controlled Platform integrity.
 Production can identify which Platform implementation was admitted
 and prevent unauthorized replacement of it.
 
+Production has no AI administrator and no AI runner. Deterministic automation
+of the admitted release operates it; see
+[No AI agent in production](threat-model.md#no-ai-agent-in-production).
+
 The production Platform implementation is not writable by:
 
-- developer-agent
-- admin-agent
-- user-agent
+- user-agents
 - application workloads
 - ordinary unprivileged Platform processes
-
-The AI may invoke the syscalls and automation provided by the installed release,
-but it cannot make newly generated privileged code executable.
+- operator commands other than release admission
 
 In production mode, code has no privileged authority until it is included in a Platform release that passes the production admission boundary.
+
+The human operates production with `kk`, through named Platform operations
+only. In production, `kk` must not open a general `smith` shell, run arbitrary
+Ansible, or run code outside the admitted release. Otherwise the operator's
+computer, and each AI on it, gets the authority that production removes from
+AI agents.
 
 ## Application installation
 
@@ -109,6 +121,14 @@ It specifies:
 
 A production deployment runs a specific approved Platform release.
 
+A release for production must provide the operations of the full deployment
+lifecycle: install, update, backup, restore, replace and recover. Without one
+of them, a task would need a development agent, which production does not have.
+
+Test a release as built, on a test deployment with the production lifecycle,
+no runner and no manual step. In development, the agent can fill a gap by hand,
+so the gap stays hidden until this test.
+
 Compromise of a development environment should not provide the ability to push a production release.
 
 ## Production upgrade
@@ -118,4 +138,7 @@ It requires human authorization.
 The human can only authorize the new Platform release as a whole.
 
 - In development: development and testing produce a release artifact, which may then be admitted into a production deployment.
-- In production mode: admin-agent detects a new release in Klokast upstream code repository -> human approve platform upgrade -> admin AI applies the upgrade
+- In production: a scheduled job finds a new release in the Klokast upstream
+  repository and notifies the human. The human approves the whole release with
+  `kk`. A deterministic job applies it; each replaced root is
+  [accepted or fenced](architecture.md#complete-before-boot-accepted-or-fenced).

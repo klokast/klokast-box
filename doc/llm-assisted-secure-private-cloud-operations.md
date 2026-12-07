@@ -112,6 +112,14 @@ application inside deterministic, least-privilege control paths. That made the
 platform faster to build without making the model itself part of the permanent
 trusted computing base.
 
+The same reasoning removes the AI from production. A production deployment has
+no AI administrator: deterministic automation of the admitted release operates
+it, and the AI runner exists only in development. This automation distills the
+AI and human work of development into fixed code. Prompt injection then has no
+path to production authority, and production needs no AI accounts, runner
+grants or model credentials. See
+[No AI agent in production](threat-model.md#no-ai-agent-in-production).
+
 Repository evidence includes [Architecture](architecture.md),
 [Development controller operations](platform-syscalls.md),
 `ansible/bin/platform-resources`, `ansible/roles/ops-controller`,

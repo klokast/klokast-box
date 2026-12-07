@@ -253,8 +253,9 @@ reuse requires those inputs to match.
 
 ### `<box>-air`
 
-Optional Platform-owned AI runner VM. The Instance `airunners` list
-selects its placement. It is independent of application manifests.
+Optional Platform-owned AI runner VM, in a development deployment only; see
+[Platform lifecycle](platform-lifecycle.md#development). The Instance
+`airunners` list selects its placement. It is independent of application manifests.
 [AI runner](airunner.md) describes its image, enrollment, Git credentials,
 workspace and retained home.
 
@@ -268,8 +269,8 @@ workspace and retained home.
   state. Its own Git key can write only to the public implementation repository.
 
 The VM boundary contains a compromised runner process or development dependency.
-It does not change lifecycle authority. Development runner access to the active
-controller remains available; production authorization is a separate mechanism.
+It does not change lifecycle authority: the runner reaches the controllers with
+development authority, and production has no runner.
 The attackers in scope are:
 
 - Test code or a playbook plugin written under a prompt injection. The runner is
@@ -556,29 +557,21 @@ On infrastructure machines it may have privilege escalation appropriate to the m
 
 #### `agent`
 
-Runs the `admin-agent` on `<box>-air` or an approved `<cloud>-ops` runner.
-Legacy `<box>-ops-airunner` containers are accepted during migration.
+Runs the [development agent](threat-model.md#development-agent) on
+`<box>-air` or an approved `<cloud>-ops` runner. Legacy `<box>-ops-airunner`
+containers are accepted during migration. A production deployment has no
+`agent` account.
 
 It owns the AI runtime, its sessions, tools, public source checkout, and credentials needed for those purposes.
 
-The privileges of `agent` depend on the Platform lifecycle mode.
+The development agent:
 
-In **development**:
+- may modify Platform source;
+- may add or change privileged automation;
+- may deploy from the mutable development tree;
+- may obtain direct administrative access needed for Platform development.
 
-- the admin-agent may modify Platform source;
-- it may add or change privileged automation;
-- it may deploy from the mutable development tree;
-- it may obtain direct administrative access needed for Platform development;
-- no production Integrity-TCB guarantee is provided.
-
-In **production**:
-
-- the admin-agent may inspect state, diagnose problems, propose changes, and invoke existing Platform syscalls;
-- it may write proposed Platform code but cannot make that code privileged or executable as part of the Platform;
-- it does not have a general-purpose `smith` shell, unrestricted infrastructure SSH, arbitrary Ansible execution, or equivalent privileged programming interface;
-- it does not hold controller-private infrastructure credentials.
-
-There is no separate `development-agent`. The same admin-agent operates under different privileges according to the lifecycle mode of the Platform deployment.
+A development deployment has no production Integrity-TCB guarantee.
 
 #### `smith`
 
@@ -593,7 +586,7 @@ Privileged infrastructure execution account on a controller.
 - invoke credential brokers and builders;
 - perform other privileged operations implemented by the Platform.
 
-In production, `smith` is an implementation identity behind the Platform's privileged API. The admin-agent does not receive unrestricted access to it.
+In production, `smith` is an implementation identity behind the named Platform operations. It has no interactive login, and no operator command opens a general `smith` shell.
 
 In development, direct use of `smith` may be permitted because development intentionally does not enforce the production code-integrity boundary.
 
@@ -622,23 +615,27 @@ It has no general privilege escalation or infrastructure mutation authority.
 
 Infrastructure Services operate the Platform.
 
-During bootstrap, the controller and admin-agent runtime may initially run on `<cloud>-ops`.
+During bootstrap, the controller may initially run on `<cloud>-ops`. In
+development, the development agent runtime may run there too.
 
 After the first box is ready:
 
 - the controller normally moves to `<box>-ops`;
-- the admin-agent normally runs in `<box>-air`;
-- an approved cloud admin-agent runtime may remain online without controller-private credentials.
+- in development, the development agent normally runs in `<box>-air`;
+- in development, an approved cloud development agent runtime may remain online without controller-private credentials.
+
+Production has no AI agent runtime.
 
 Only one controller is active at a time.
 
 ### `airunner`
 
-`airunner` is the runtime environment for the admin-agent.
+`airunner` is the runtime environment of the development agent. It exists only
+in a development deployment.
 
 It contains:
 
-- the AI coding/administration client;
+- the AI coding client;
 - the model/API credentials required by that client;
 - public Platform source;
 - agent sessions and tools;
@@ -646,25 +643,17 @@ It contains:
 
 It does not need controller-private Instance data or infrastructure provider credentials.
 
-Its authority depends on lifecycle mode:
+Its authority is development authority:
 
 ```text
-development:
-    admin-agent
-        -> mutable Platform source
-        -> development administrative interfaces
-        -> infrastructure
-
-production:
-    admin-agent
-        -> Platform syscalls
-        -> admitted Platform implementation
-        -> infrastructure
+development agent
+    -> mutable Platform source
+    -> development administrative interfaces
+    -> infrastructure
 ```
 
-The production airunner is therefore not part of the Integrity TCB merely because it makes administrative decisions.
-
-Compromise of the production admin-agent may cause misuse of capabilities already exposed to it, but must not permit the attacker to redefine the privileged mechanisms themselves.
+A production deployment has no airunner. See
+[No AI agent in production](threat-model.md#no-ai-agent-in-production).
 
 Multiple airunners may exist, although the active set should remain small.
 
@@ -923,7 +912,7 @@ Credential brokers are deterministic privileged Platform components.
 
 They perform narrow operations using credentials without exposing those credentials to callers.
 
-The admin-agent should request semantic actions rather than receive the underlying provider, enrollment, or infrastructure secrets.
+Callers, including the development agent, request semantic actions rather than receive the underlying provider, enrollment, or infrastructure secrets.
 
 Examples include:
 
@@ -1121,7 +1110,7 @@ Current Platform identities include roles such as:
 
 - operator;
 - controller;
-- admin-agent runtime;
+- development agent runtime, in development only;
 - dom0;
 - VM;
 - out-of-band recovery;
@@ -1174,10 +1163,12 @@ It is intended to provide human-understandable operations such as:
 High-authority operations should use strong local user authentication, preferably hardware-backed and biometric where available.
 
 The human authorizes semantic intent rather than generated nftables, Ansible, Xen, or shell implementation details.
+In production, `kk` calls only named Platform operations; see
+[production](platform-lifecycle.md#production).
 
 `og` may also use direct console or operator access for recovery.
 
-The production admin-agent does not inherit those human recovery permissions.
+No AI agent inherits those human recovery permissions.
 
 ### 2. `<cloud>-ops`
 
@@ -1186,11 +1177,11 @@ The production admin-agent does not inherit those human recovery permissions.
 During bootstrap it may temporarily host:
 
 - a controller;
-- the admin-agent runtime.
+- the development agent runtime, in development only.
 
 When controller authority moves into `<box>-ops`, the cloud machine must lose controller-private state and controller credentials.
 
-If retained as an admin-agent runtime, it receives only the permissions appropriate to that role and the deployment lifecycle mode.
+If retained as a development agent runtime, it receives only the permissions of that role. A production deployment has no such runtime.
 
 A cloud host must not stay in Instance `controllers` after its controller role ends. A cloud guardian of a one-box Platform is a controller; see [one-box Platform](#one-box-platform).
 
@@ -1327,7 +1318,7 @@ implemented.
 
 Each controller's credentials and secrets remain outside Git, under controller-owned storage such as `/etc/klokast` or another root-protected location.
 
-The admin-agent should not receive raw credentials when a brokered operation is sufficient.
+The development agent should not receive raw credentials when a brokered operation is sufficient.
 
 ### Controller operational state
 
@@ -1364,7 +1355,7 @@ The lifecycle model has two modes: development and production.
 
 Development is intended for rapid Platform iteration.
 
-The admin-agent and human developer may modify privileged code and automation directly.
+The development agent and human developer may modify privileged code and automation directly.
 
 A development deployment may execute from a mutable source tree.
 
@@ -1384,7 +1375,7 @@ The admitted release contains the privileged Platform implementation, including 
 - playbooks;
 - automation.
 
-The admin-agent may invoke operations supplied by that release but cannot make newly generated privileged code executable.
+Production has no AI agent. Schedules, Platform checks and human commands invoke the operations of that release.
 
 A new Platform release changes the Integrity TCB and requires human admission.
 
@@ -1436,7 +1427,8 @@ Conceptually:
 
 Apply may be initiated by:
 
-- the admin-agent;
+- the development agent, in development only;
+- a human command;
 - scheduled automation;
 - the Klokast application;
 - recovery workflows;
@@ -1448,7 +1440,7 @@ If the requested result needs a capability not authorized by current policy, the
 
 Apply also does not decide which Platform code is trusted.
 
-In production, if an operation requires a privileged mechanism not present in the admitted release, the admin-agent may diagnose the gap and propose code, but that code becomes executable only through a new human-admitted Platform release.
+In production, if an operation requires a privileged mechanism not present in the admitted release, the operation stops and reports the gap. The development agent writes the missing code in a development deployment. That code becomes executable in production only through a new human-admitted Platform release.
 
 Routine operations inside existing authority require no additional human authorization.
 
@@ -1474,11 +1466,11 @@ See:
 | GitHub | Hosts public Platform source and private Instance source. A public branch does not become production Platform authority by itself. Production code authority comes from Platform-release admission. Private Instance changes remain subject to Instance authorization policy. |
 | Tailscale | Provides overlay connectivity, identities, and remote-management transport. Tailnet membership does not by itself grant arbitrary Platform mutation authority. |
 | Cloudflare Tunnel | Provides optional public ingress through approved DMZ connectors. Tunnel credentials do not grant controller authority. |
-| Cloud providers | May provide bootstrap compute or optional admin-agent runtimes. The provider controls its hosted machine; controller authority exists only while the machine has that explicit role. |
+| Cloud providers | May provide bootstrap compute or optional development agent runtimes. The provider controls its hosted machine; controller authority exists only while the machine has that explicit role. |
 | Package and image providers | Supply software executed within defined Platform scopes. Their release/authentication mechanisms are part of the supply-chain trust accepted for that scope. |
 | Off-platform storage | May store encrypted recovery and backup data. It should not receive plaintext or general Platform authority. |
 
-External-service credentials remain outside application workloads and, where practical, outside the admin-agent.
+External-service credentials remain outside application workloads and, where practical, outside the development agent.
 
 # Initial Platform deployment
 
@@ -1487,7 +1479,7 @@ Bootstrap establishes the first controller and permanent box identities.
 Typical flow:
 
 1. The trusted Mac starts the Platform bootstrap workflow.
-2. A temporary `<cloud>-ops` machine may initially host the controller and admin-agent.
+2. A temporary `<cloud>-ops` machine may initially host the controller and, in development, the development agent.
 3. The controller prepares a generic bootstrap ISO for NanoKVM.
 4. The box boots the installer and exposes its local onboarding interface.
 5. The human selects or confirms the box identity and authorizes onboarding.
@@ -1509,9 +1501,7 @@ Cybersecurity is a primary design constraint of the Platform.
 
 The normative trust model is defined in [Threat model](threat-model.md).
 
-The central rule is:
-
-> Human-approved code defines privileged mechanisms; authorized policy defines their permitted scope; the admin-agent chooses when to invoke them.
+The central rule is the [design principle](threat-model.md#design-principle) of the threat model.
 
 The **Integrity TCB** contains the minimum components whose compromise can redefine or bypass Platform security policy.
 
@@ -1527,7 +1517,7 @@ Typical members include:
 
 User workloads are outside the Integrity TCB.
 
-In production, the admin-agent is also outside the Integrity TCB: it operates the Platform but must not be able to redefine its privileged mechanisms.
+Production has no AI agent; see [No AI agent in production](threat-model.md#no-ai-agent-in-production).
 
 Applications and user agents may request capabilities but must not directly control:
 
@@ -1651,7 +1641,8 @@ use the existing development controller authority. They add no listener,
 credential, Tailnet rule or persistent state, and they cannot bypass the checks
 of the workflow that they start. A compromised runner or MacBook can misuse its
 existing development-controller access. See
-[request interfaces](controller.md#request-interfaces).
+[request interfaces](controller.md#request-interfaces). These are development
+interfaces; production rules are in [production](platform-lifecycle.md#production).
 
 ### Shared guest image and enrollment
 

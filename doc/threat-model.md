@@ -2,7 +2,8 @@
 
 Human-approved Platform code defines privileged mechanisms.
 Authorized policy defines their permitted scope.
-The admin-agent decides when to invoke them.
+Schedules, Platform checks and human commands invoke them.
+No AI agent has authority in a production deployment.
 
 Klokast separates **Platform infrastructure** from **user workloads**.
 
@@ -36,40 +37,51 @@ It is not intended to guarantee uninterrupted availability.
 
 The integrity-TCB should remain as small and deterministic as practical.
 
-## Admin-agent
+## AI agents
 
-The **admin-agent** is the autonomous AI administrator of the Platform.
+The **development agent** is the AI agent that develops the Platform. It runs
+as `agent` on the [AI runner](architecture.md#box-air), and only in a
+development deployment.
 
-Its trust depends on the Platform lifecycle mode.
+### No AI agent in production
 
-### Production
+A production deployment has no AI administrator, no AI runner and no AI agent
+with Platform authority. Deterministic automation of the admitted release
+operates it: Ansible playbooks, Python wrappers and the other Platform code.
+This automation keeps what development learned, as code with fixed rules.
 
-In production, the admin-agent is an operator of the Platform, not an authority that can redefine it.
+An operation in production starts in one of these ways only:
 
-It may:
+- a schedule of the admitted release, for example the nightly update window;
+- a Platform check that starts a declared action, for example the
+  [health stop](platform-updates.md#health-stop);
+- a human command through a named Platform operation.
 
-- inspect Platform and application state;
-- diagnose problems;
-- choose among existing Platform operations;
-- invoke approved privileged automation;
-- propose configuration changes;
-- write and test proposed new Platform automation.
+The attacker in scope is a prompt injection. Logs, application data, web
+content and release notes can contain text from an attacker. In production,
+this text goes only to parsers with fixed rules. No AI model reads it with
+Platform authority.
 
-It must not:
+Deterministic means fixed decision rules and recorded inputs. It does not mean
+fixed package versions: image builds select current upstream packages, and the
+[qualification gates](architecture.md#complete-before-boot-accepted-or-fenced)
+accept or fence each result.
 
-- modify the admitted Platform implementation;
-- make newly written privileged code executable;
-- bypass Platform policy through an unrestricted privileged programming interface.
+If the automation cannot do an operation, the job stops and reports the cause.
+The human then runs an existing operation, or reproduces the failure in a
+development deployment. A fix goes to production only in a new admitted
+release. The human can ask an AI for advice outside the Platform. That AI has
+no Platform credentials, and the human decides each command.
 
-A compromised admin-agent may misuse operations already available to it, but must not be able to create new privileged mechanisms or expand its own execution authority.
+### Development agent
 
-### Development
+In development, the development agent may modify, deploy, and execute Platform
+code and privileged automation as part of normal development. A development
+deployment therefore does not provide the production code-integrity guarantee.
 
-In development, the admin-agent may modify, deploy, and execute Platform code and privileged automation as part of normal development.
-
-A development deployment therefore does not provide the production code-integrity guarantee.
-
-The difference between development and production is a lifecycle property of the Platform, not a different AI-agent role.
+The runner, its controller access and its Git write access exist only in a
+development deployment. They do not select the lifecycle; see
+[Platform lifecycle](platform-lifecycle.md#development).
 
 ## User workloads
 
@@ -85,6 +97,10 @@ They may request capabilities but must not directly control:
 
 Compromise of one user workload should be contained to the capabilities explicitly granted to that workload.
 
+A user-agent is an AI agent inside an application. It is a user workload in
+development and in production: it has only the grants of its application and
+no Platform authority.
+
 ## Human authority
 
 The human is the root authority for durable changes to Platform trust or deployment authority.
@@ -97,7 +113,7 @@ Code admission decides which privileged Platform implementation is trusted.
 
 In production, admitting a new Platform release is a human-authorized change to the integrity-TCB.
 
-Once admitted, the Platform and admin-agent may use the mechanisms provided by that release without further human approval for each execution.
+Once admitted, the schedules and checks of that release use its mechanisms without further human approval for each execution.
 
 ### Capability admission
 
@@ -239,6 +255,6 @@ These risks are mitigated primarily by reducing the integrity-TCB, isolating rol
 
 ## Design principle
 
-> Human-approved code defines privileged mechanisms; authorized policy defines their permitted scope; the admin-agent chooses when to invoke them.
+> Human-approved code defines privileged mechanisms; authorized policy defines their permitted scope; schedules, Platform checks and human commands invoke them. AI agents work only in development, where they turn operational knowledge into that code.
 
 Klokast should add security complexity only when it preserves a concrete trust boundary.

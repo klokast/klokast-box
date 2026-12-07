@@ -34,7 +34,8 @@ If Apply discovers that the requested result requires authority not present in d
 
 Apply may be invoked by:
 
-- the autonomous AI administrator;
+- the development agent, in development only;
+- a human command;
 - scheduled automation;
 - the Klokast application;
 - recovery or reconciliation jobs;
@@ -159,7 +160,7 @@ Development mode therefore does not provide the production code-integrity guaran
 
 In production, Apply executes only Platform implementation admitted under the production lifecycle policy.
 
-The autonomous AI may invoke that implementation but must not modify it or substitute newly generated privileged code.
+Production has no AI agent. Schedules, Platform checks and human commands invoke that implementation; see [No AI agent in production](threat-model.md#no-ai-agent-in-production).
 
 A production Platform software update changes the code that Apply is allowed to execute and therefore follows the production Platform-update authorization path.
 

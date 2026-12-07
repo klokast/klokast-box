@@ -81,6 +81,11 @@ not enable a gateway. See [VPN egress architecture](architecture.md#box-vpn-egre
 
 ## AI runner placement
 
+Runners exist only in a development deployment; see
+[Platform lifecycle](platform-lifecycle.md#development). The schema requires
+at least one runner because the current Platform tools support development
+only. A production Instance must declare no runner.
+
 `airunners` is a nonempty list of unique runtime names. It is the only
 runner placement registry. `<box>-air` declares an optional Platform Xen guest
 on a known box, including a box without a controller. Supported `<cloud>-ops`

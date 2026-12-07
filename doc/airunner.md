@@ -94,7 +94,7 @@ In development, the image-managed Claude Code settings allow
 `tailscale ssh smith@<box>-ops` for each controller of the verified Instance
 without a prompt. Codex has no equivalent rule. The `air-candidate` role reads
 the controllers with `platform-source controllers`, which refuses outside
-development, so a production runner cannot receive this rule.
+development. A production deployment has no runner.
 
 Controller credentials and private state stay on `ops`. Instance Git
 credentials stay on their owning controller. Runner-visible archives use a

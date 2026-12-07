@@ -22,9 +22,9 @@
 
 - *external users*: don't belong to the trusted entity of the admins, for example anonymous users who visit a website hosted on the Platform. Typically, they belong to the `group:family` Tailscale group.
 
-- *infra-agent* : AI-automated user with elevated privileges, for example users `smith` and `neo`. In development mode, it acts a a developer of the Platform. In production mode, it acts as a system administrator for the deployed platform.
+- *development agent*: the AI agent that develops the Platform, as user `agent` on `<box>-air`. It exists only in a development deployment. A production deployment has no AI agent with Platform authority; see [AI agents](threat-model.md#ai-agents). The retired cloud runner hosts used the role name *infra-agent* (`tag:infra-agent`).
 
-- *user-agent*: both in production and development mode, AI-automated user with elevated privileges within a limited application service (e.g. a few related containers or a VM).
+- *user-agent*: an AI agent inside one application service, for example a few related containers or a VM. It is a user workload in development and production: it has only the grants of its application and no Platform authority.
 
 - *manufacturer*: the company that sells and ships the box, typically the OEM of the box, or the company that markets the Platform.
 
