@@ -34,8 +34,7 @@
                                        env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}).strip() == version + ' (Claude Code)'
     # doc/cryptography.md: the image installs the SSH client policy (AIR_ROOT_FILES).
     policy = {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') | to_json }}
-    effective = subprocess.check_output(['ssh', '-G', 'runner-policy-check.invalid'], text=True,
-                                        stdin=subprocess.DEVNULL).splitlines()
+    effective = subprocess.check_output(['ssh', '-G', 'runner-policy-check.invalid'], text=True).splitlines()
     for line in policy.splitlines():
         if line and not line.startswith('#'):
             keyword, value = line.split(' ', 1)

@@ -274,20 +274,38 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 
 ### Rollout
 
-Do these steps in this order. Each controller can reach a dom0 only while
-both agree on the host key.
+Done on 2026-12-07 for k001 and k002, in this order. Each controller can
+reach a dom0 only while both agree on the host key.
 
-1. Update the checkout on each controller.
-2. From the owner controller of each box, run
-   `ansible/playbooks/22-dom0-base-verify.yml` for its dom0. The
-   `dom0-tailscale` role replaces the 2048-bit RSA key and restarts
-   `tailscaled`. The controllers still use the old client policy here.
-3. Run `ansible/bin/platform-known-hosts --check` on each controller. It must
-   name no peer.
-4. Converge each controller with
-   `ansible/playbooks/67-ops-controller-converge.yml`.
-5. Rebuild and replace each image through the normal image process. Do not
-   change a host at runtime.
+1. `ansible/bin/controller-checkout-update` on each controller.
+2. `ansible/bin/provision-box --box BOX --from 22 --to 22` from the owner of
+   each box. The `dom0-tailscale` role replaced the 2048-bit RSA key,
+   restarted `tailscaled` and committed `lbu`. The controllers still used the
+   old client policy here.
+3. `ansible/bin/platform-known-hosts --check` on each controller named no
+   peer.
+4. `ansible/bin/converge-ops-controller --box BOX` on each controller.
+5. The images follow through the normal image process. The configuration
+   identity of the `air` and `ops` roles contains the policy file, so their
+   next update replaces them.
+
+On a dom0 that runs an image generation, phase 22 ends with a failure of
+`dom0-base-verification`: that role expects the provisioning paths, for
+example `/etc/apk/cache` in the EFI root. The failure comes after the key
+change. Accept the key with `platform-known-hosts --check` and the dom0 health
+check (`ansible/bin/platform-check-remote --box BOX --target dom0`).
+
+The controllers now refuse a dom0 that publishes an RSA key with fewer than
+3072 bits, so SSH cannot repair it. A `Recovery:` GRUB entry can cause this:
+its saved overlay from a dom0 update before 2026-12-07 has the 2048-bit key,
+until the next dom0 update saves a new one. Repair from the NanoKVM console
+as `neo`:
+
+```sh
+doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
+  openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$k.new" &&
+  mv -f "$k.new" "$k" && rc-service tailscale restart && lbu commit -d'
+```
 
 ### Remaining
 
