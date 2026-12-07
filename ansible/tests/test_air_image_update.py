@@ -555,6 +555,24 @@ class ControllerJobs(unittest.TestCase):
         self.assertEqual(record['progress'],'checking the health')
         self.assertEqual([text for _at,text in record['stages']],['all 3 VMs are online','checking the health'])
 
+    def test_tasks_list_the_stage_and_task_of_each_running_job_for_kk_log(self):
+        def job(operation,box,role,state,progress=None):
+            directory=self.job.cycle.ROOT/operation;directory.mkdir()
+            (directory/'image-job.json').write_text(json.dumps(dict(operation=operation,box=box,role=role,state=state,created_at=1)))
+            if progress:(directory/'progress.json').write_text(json.dumps(progress))
+        stage={'progress':'configuring the replacement boxa-ops','updated_at':1000.0,'stages':[]}
+        job('a'*24,'boxa','ops','updating',dict(stage,task='ops-controller : Clone\nrepositories',task_at=1300.0))
+        job('b'*24,'boxb','dmz','updating',stage)  # A stage without a task yet.
+        job('c'*24,'boxb','iot','updating')  # The job has not published a stage yet.
+        job('d'*24,'boxb','bak','complete',dict(stage,task='x',task_at=1300.0))
+        job('e'*24,'boxb','air','updating',dict(stage,task='x',task_at=1300.0))  # Its worker process ended.
+        with patch.object(self.job.time,'time',return_value=1420.5), \
+                patch.object(self.job,'running',side_effect=lambda operation:operation!='e'*24):
+            self.assertEqual(self.job.tasks(),[{'subject':'boxa-ops','stage':'configuring the replacement boxa-ops',
+                'task':'ops-controller : Clone repositories','stage_seconds':420,'task_seconds':120}])
+            self.assertEqual(self.job.tasks('boxb'),[])
+            self.assertEqual([row['subject'] for row in self.job.tasks('boxa-ops')],['boxa-ops'])
+
     def test_status_reports_the_task_that_the_playbook_publishes_for_the_current_stage(self):
         import platform_maintenance
         directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()

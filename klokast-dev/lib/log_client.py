@@ -43,6 +43,7 @@ STAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z')
 NAME = r'[a-z][a-z0-9-]{0,62}'
 # A line that does not have this form, or that has a control character, is not printed.
 LINE = re.compile(STAMP.pattern + ' ' + NAME + ' ' + NAME + r': [^\x00-\x1f\x7f-\x9f]*')
+TEXT = re.compile(r'[^\x00-\x1f\x7f-\x9f]{1,2000}')
 FILE_ACTIONS = ('files', 'clean', 'view', 'get')
 
 
@@ -226,14 +227,28 @@ def get(instance, machine, path, directory):
     return 0
 
 
+def task_row(row):
+    """Tell if ROW is a valid stage and task of a running job."""
+    return (isinstance(row, dict) and set(row) == {'subject', 'stage', 'task', 'stage_seconds', 'task_seconds'} and
+            isinstance(row['subject'], str) and re.fullmatch(NAME, row['subject']) is not None and
+            all(isinstance(row[k], str) and TEXT.fullmatch(row[k]) for k in ('stage', 'task')) and
+            all(type(row[k]) is int and row[k] >= 0 for k in ('stage_seconds', 'task_seconds')))
+
+
 def events(box, target=None, since=None, lines=None):
-    """Read the event log of BOX-ops. Return the time at which the controller started to read, and the valid lines."""
+    """Read the event log of BOX-ops.
+
+    Return the time at which the controller started to read, the valid lines, and the valid
+    stages and tasks of its running jobs. A controller checkout without tasks gives none.
+    """
     argv = [TOOL, 'events', *(['--target', target] if target else []), *(['--since', since] if since else []),
             *(['--lines', str(lines)] if lines else [])]
     value = client.remote('smith', box + '-ops', argv, timeout=EVENT_SECONDS)
     if not isinstance(value, dict) or not isinstance(value.get('lines'), list) or not STAMP.fullmatch(str(value.get('now'))):
         raise RuntimeError(box + '-ops returned an invalid event log')
-    return value['now'], [line for line in value['lines'] if isinstance(line, str) and LINE.fullmatch(line)]
+    tasks = value.get('tasks') if isinstance(value.get('tasks'), list) else []
+    return (value['now'], [line for line in value['lines'] if isinstance(line, str) and LINE.fullmatch(line)],
+            [row for row in tasks if task_row(row)])
 
 
 def merged(lines):
@@ -245,8 +260,9 @@ class Feed:
     """Read the new events of each controller since the previous read (kk log -f, kk update --all).
 
     Each read asks a controller for the lines from the time at which its previous read started,
-    and drops the lines of that second that were printed already. When no new event comes for
-    QUIET_SECONDS, kk prints a line that names the controllers that answer.
+    and drops the lines of that second that were printed already. While a job runs a playbook,
+    kk prints its current task; see show_task. When no job runs a playbook and no new event
+    comes for QUIET_SECONDS, kk prints a line that names the controllers that answer.
     """
     def __init__(self, instance, target=None, since=None, lines=None, seen=None):
         self.boxes = client.declared_controllers(instance)
@@ -255,6 +271,8 @@ class Feed:
         self.since = dict.fromkeys(self.boxes, since)
         self.seen = {box: set((seen or {}).get(box, ())) for box in self.boxes}
         self.silent = {}
+        # The running jobs of each controller, and the last task line of each job.
+        self.tasks, self.told = {}, {}
         self.first = True
         self.event = self.shown = time.monotonic()
 
@@ -264,8 +282,9 @@ class Feed:
         for box in self.boxes:
             since = self.since[box]
             try:
-                now, got = events(box, self.target, since, None if since else self.lines)
+                now, got, self.tasks[box] = events(box, self.target, since, None if since else self.lines)
             except (RuntimeError, subprocess.SubprocessError) as error:
+                self.tasks.pop(box, None)
                 if box not in self.silent:
                     self.silent[box] = time.monotonic()
                     client.say(box + '-ops does not answer; a dom0 update can reboot it. Retrying. Cause: ' + str(error)[-300:])
@@ -287,12 +306,29 @@ class Feed:
         for line in found: print(line, flush=True)
         now = time.monotonic()
         if found: self.event = self.shown = now
+        jobs = [job for box in self.boxes for job in self.tasks.get(box, [])]
+        for job in jobs: self.show_task(job, now)
+        self.told = {job['subject']: self.told[job['subject']] for job in jobs if job['subject'] in self.told}
         answering = [box + '-ops' for box in self.boxes if box not in self.silent]
-        # A controller that does not answer has its own line.
-        if answering and now - self.shown >= QUIET_SECONDS:
+        # A controller that does not answer has its own line. The task lines of a running job replace this line.
+        if answering and not jobs and now - self.shown >= QUIET_SECONDS:
             client.say('no new event for %d min; %s answer%s. Waiting.' % (
                 (now - self.event) // 60, ', '.join(answering), 's' if len(answering) == 1 else ''))
             self.shown = now
+
+    def show_task(self, job, now):
+        """Print the stage and task of a running job when they changed, at most once each TASK_SECONDS.
+
+        When they did not change for QUIET_SECONDS, print them again with the time in the stage and in the task.
+        """
+        current, last = (job['stage'], job['task']), self.told.get(job['subject'])
+        if last is None or (last[0] != current and now - last[1] >= client.TASK_SECONDS): times = None
+        elif last[0] == current and now - last[1] >= QUIET_SECONDS: times = (job['stage_seconds'], job['task_seconds'])
+        else: return
+        stage = job['stage'][:1].upper() + job['stage'][1:]
+        client.say(client.progress_line(job['subject'], stage, job['task'], times))
+        self.told[job['subject']] = (current, now)
+        self.event = self.shown = now
 
     def lost(self, seconds):
         """Return the controllers that did not answer for SECONDS."""

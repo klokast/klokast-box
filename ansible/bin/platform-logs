@@ -28,7 +28,11 @@ try:
  if machine is not None and not platform_logs.MACHINE.fullmatch(machine):raise ValueError('invalid machine name')
  if a.action=='events':
   if a.lines is not None and not 1<=a.lines<=100000:raise ValueError('--lines must be from 1 through 100000')
-  print(json.dumps(platform_events.read(a.since,a.target,a.lines)))
+  value=platform_events.read(a.since,a.target,a.lines)
+  # The playbook task of each running job tells kk log -f where a long stage is.
+  import vm_image_update
+  value['tasks']=vm_image_update.tasks(a.target)
+  print(json.dumps(value))
  elif a.action=='fetch':
   platform_logs.fetch(a.machine,a.path,sys.stdout.buffer);sys.stdout.buffer.flush()
  else:

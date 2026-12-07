@@ -117,6 +117,7 @@ class KkLogEventTests(unittest.TestCase):
     def setUp(self):
         self.calls = []
         self.events = {box: list(lines) for box, lines in EVENTS.items()}
+        self.tasks = {}
         def remote(user, host, argv, **kwargs):
             box = host[:-4]
             self.calls.append((host, argv[1:]))
@@ -125,7 +126,10 @@ class KkLogEventTests(unittest.TestCase):
             lines = [l for l in self.events[box] if l[:20] >= (option('--since') or '')]
             if option('--target'): lines = [l for l in lines if ' ' + option('--target') in l]
             if option('--lines'): lines = lines[-int(option('--lines')):]
-            return {'now': max([option('--since') or T % 0, *(l[:20] for l in self.events[box] if l[:1] == '2')]), 'lines': lines}
+            value = {'now': max([option('--since') or T % 0, *(l[:20] for l in self.events[box] if l[:1] == '2')]), 'lines': lines}
+            # A controller checkout older than the task lines answers without tasks.
+            if box in self.tasks: value['tasks'] = self.tasks[box]
+            return value
         for name, value in (('remote', remote), ('declared_controllers', lambda instance: ['boxa', 'boxb']),
                             ('declared_boxes', lambda instance: ['boxa', 'boxb']), ('local_host', lambda: 'macbook')):
             mock = patch.object(logs.client, name, side_effect=value); mock.start(); self.addCleanup(mock.stop)
@@ -202,6 +206,32 @@ class KkLogEventTests(unittest.TestCase):
         self.assertEqual(quiet, ['no new event for 5 min; boxa-ops, boxb-ops answer. Waiting.',
                                  'boxb-ops does not answer; a dom0 update can reboot it. Retrying. Cause: boxb-ops: timeout',
                                  'no new event for 5 min; boxa-ops answers. Waiting.'])
+
+    def test_follow_shows_the_task_of_a_running_job_instead_of_the_quiet_line(self):
+        clock = [1000.0]
+        polls = []
+        job = lambda task, seconds: {'subject': 'boxa-ops', 'stage': 'configuring the replacement boxa-ops', 'task': task,
+                                     'stage_seconds': 600 + seconds, 'task_seconds': seconds}
+        self.tasks['boxb'] = [job('ops-controller : Read the package policy', 5)]
+        def sleep(seconds):
+            polls.append(seconds); clock[0] += seconds
+            # A task that changes within a minute is not printed; after a minute the current one is.
+            if len(polls) == 2: self.tasks['boxb'] = [job('ops-controller : Install the toolchain', 0)]
+            if len(polls) == 3: self.tasks['boxb'] = [job('ops-controller : Clone the repositories', 0)]
+            if len(polls) == 4: self.tasks['boxb'] = [job('ops-controller : Clone the repositories', 400), {'subject': 'bad'}]
+            if len(polls) == 26: self.tasks['boxb'] = []
+            if len(polls) == 45: raise KeyboardInterrupt
+        with patch.object(logs.time, 'sleep', side_effect=sleep), patch.object(logs.time, 'monotonic', side_effect=lambda: clock[0]):
+            code, text, error = self.run_kk('-f', '-n', '2')
+        self.assertEqual(code, 130)
+        shown = [line.split(' kk: ', 1)[1] for line in text.splitlines() if ' macbook kk: ' in line]
+        # Only a line that repeats the previous line of the job tells the times; the quiet line
+        # comes back only 5 minutes after the last task line of the ended job.
+        self.assertEqual(shown, ['boxa-ops: Configuring the replacement boxa-ops: ops-controller : Read the package policy',
+                                 'boxa-ops: Configuring the replacement boxa-ops: ops-controller : Clone the repositories',
+                                 'boxa-ops: Configuring the replacement boxa-ops (16 min in this stage): '
+                                 'ops-controller : Clone the repositories (this task for 6 min)',
+                                 'no new event for 5 min; boxa-ops, boxb-ops answer. Waiting.'])
 
     def test_all_saves_the_merged_events_in_a_new_file_on_the_macbook(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(logs.platform, 'system', return_value='Darwin'):

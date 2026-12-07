@@ -380,8 +380,14 @@ kk log --all                # save all events in one file on the MacBook
 Like `tail -f` and `journalctl -f`, `kk log -f` prints the new lines until you
 press Ctrl-C. It reads the controllers every 15 seconds and never starts or
 changes work. When a controller does not answer, for example during the dom0
-update of its box, `kk log -f` says so and retries. When no new event comes for
-5 minutes, it prints a line that names the controllers that answer, for example
+update of its box, `kk log -f` says so and retries. While a `kk update` job runs
+a playbook, `kk log -f` prints its stage and current task when they change, at
+most once a minute, for example
+`k002-ops: Configuring the replacement k002-ops: ops-controller : Clone missing public infra repositories`.
+When they do not change for 5 minutes, it prints them again with the time in
+the stage and in the task, like `kk update`. When no job runs a playbook and no
+new event comes for 5 minutes, it prints a line that names the controllers that
+answer, for example
 `2026-12-02T15:34:45Z macbook kk: no new event for 5 min; k001-ops, k002-ops answer. Waiting.`
 An error ends `kk log -f` with a `kk log:` message, so a quiet terminal without
 such a message is still reading. `kk log --all` writes

@@ -762,6 +762,15 @@ def show_stages(record,origin,shown):
     return shown|set(new),bool(new)
 
 
+def progress_line(target,text,task,times=None):
+    """Return the line of a stage and its playbook task (kk update, kk log -f).
+
+    Only a line that repeats the previous line gets TIMES, the seconds in the stage and in the task.
+    """
+    line=target+': '+text+(' (%d min in this stage)'%(times[0]//60) if times else '')
+    return line+(': '+task+(' (this task for %d min)'%(times[1]//60) if times else '') if task else '')
+
+
 def follow(controller,target,operation,record,box,role,want='complete'):
     """Print each job stage until the controller job ends. Return 0 when it ends in the wanted state."""
     argv=[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role',role,'--operation',operation]
@@ -785,10 +794,7 @@ def follow(controller,target,operation,record,box,role,want='complete'):
         elif text!=last:show_stage(record,origin,text);last=text;shown=entered=now;told=''
         elif now-shown>=(TASK_SECONDS if task!=told else REPEAT_SECONDS):
             # A long stage prints its current playbook task, and still prints a line when it stalls.
-            # Only a line that repeats the previous one tells how long the stage and the task run.
-            if task!=told:line=target+': '+text+(': '+task if task else '')
-            else:line=target+': '+text+' (%d min in this stage)'%((now-entered)//60)+(': '+task+' (this task for %d min)'%((now-began)//60) if task else '')
-            say(line);shown=now;told=task
+            say(progress_line(target,text,task,(now-entered,now-began) if task==told else None));shown=now;told=task
     return 1 if record.get('state')!=want else 0
 
 

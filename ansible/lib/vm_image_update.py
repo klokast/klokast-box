@@ -51,6 +51,21 @@ def status(box,operation=None,role='air'):
     return record
 
 
+def tasks(target=None):
+    """Return the stage and the playbook task of each running job of TARGET, with their ages in seconds (kk log -f)."""
+    rows=[];now=time.time()
+    for path in cycle.ROOT.glob('*/image-job.json'):
+        record=json.loads(path.read_text());subject=record['box']+'-'+record.get('role','air')
+        if record['state']!='updating' or not events.matches(subject,target):continue
+        # The job publishes the progress file after its first stage, and removes it before a new attempt.
+        try:stage=json.loads((path.parent/'progress.json').read_text())
+        except FileNotFoundError:continue
+        if not stage.get('task') or not running(record['operation']):continue
+        rows.append({'subject':subject,'stage':events.clean(stage['progress']),'task':events.clean(stage['task']),
+                     'stage_seconds':max(0,int(now-stage['updated_at'])),'task_seconds':max(0,int(now-stage['task_at']))})
+    return sorted(rows,key=lambda row:row['subject'])
+
+
 def save(path,record):
     """Write the job record with the time of each passed check and of the last stage change.
 
