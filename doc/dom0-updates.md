@@ -17,6 +17,10 @@ then exports Xen, the LTS kernel, initramfs, modloop, and the original signed
 repository indexes with all runtime APKs. The dom0 package policy supplies
 the runtime world; build tools are separate. Tailscale uses the signed upstream
 stable archive and is exported separately from APKs.
+The builder then installs the runtime world from the exported repositories
+into an empty root and runs the package scripts, as a diskless boot does. The
+bundle records the groups of that root. [Boot selection](#boot-selection)
+uses this record.
 Firmware packages must be selected for the target hardware; the preparation
 profile does not include the complete firmware collection.
 
@@ -164,6 +168,12 @@ cache, installs the VM recovery helper, engine and native module of the operatio
 one set, commits the small overlay with `lbu`, and writes a trial GRUB
 selection. A set from two revisions makes boot recovery fail, and boot recovery
 then fences the autostart of all managed VMs.
+Before the `lbu` commit, selection creates each group of the bundle record
+that the host does not have. A package gives a fixed ID below 100, for example
+`render` (29) of Alpine 3.25; `addgroup -S` selects the other IDs. A diskless
+boot runs the package scripts again over the saved overlay, so without this
+step a new group changes `/etc/group` at each boot, and verification refuses
+the boot. Preparation refuses a bundle without the group record.
 Its default entry stays the accepted generation with the overlay saved on EFI.
 The `Trial:` entry starts the candidate with its explicit offline repositories.
 

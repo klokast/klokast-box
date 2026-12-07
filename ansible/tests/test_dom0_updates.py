@@ -157,6 +157,28 @@ class Dom0Updates(unittest.TestCase):
                 self.native.reboot({'boot_before': 'old', 'state': 'prepared'})
             start.assert_not_called()
 
+    def test_selection_creates_the_groups_that_the_bundle_packages_create(self):
+        with tempfile.TemporaryDirectory() as directory:
+            group = Path(directory) / 'group'
+            group.write_text('root:x:0:root\nklogd:x:101:klogd\nneo:x:1000:\nnobody:x:65534:\n')
+            declared = {'root': 0, 'klogd': 100, 'render': 29, 'newd': 104, 'nobody': 65534}
+            with patch.object(self.native, 'GROUP_FILE', group), patch.object(self.native, 'run') as run:
+                self.native.add_groups({'groups': declared})
+            # A fixed package ID stays; addgroup selects an ID in the dynamic range.
+            self.assertEqual([c.args[0] for c in run.call_args_list],
+                             [['addgroup', '-S', 'newd'], ['addgroup', '-S', '-g', 29, 'render']])
+            for bundle in ({}, {'groups': {}}, {'groups': {'Bad': 29}}, {'groups': {'big': '29'}},
+                           {'groups': {'staff': 1001}}):
+                with patch.object(self.native, 'GROUP_FILE', group), patch.object(self.native, 'run') as run:
+                    with self.assertRaisesRegex(RuntimeError, 'group'):
+                        self.native.add_groups(bundle)
+                    run.assert_not_called()
+        source = (ROOT / 'ansible/roles/dom0-update/files/dom0_update.py').read_text()
+        select = source[source.index('def select('):source.index('def verify(')]
+        self.assertLess(select.index('add_groups('), select.index("run(['lbu', 'commit', '-d'])"))
+        prepare = source[source.index('def prepare('):source.index('def select(')]
+        self.assertIn('bundle_groups(bundle)', prepare)
+
     def test_unrelated_post_boot_configuration_is_never_committed(self):
         current = {'tailscale_id': 'node', 'domains': {}}
         with patch.object(self.native, 'identity', return_value='node'), \

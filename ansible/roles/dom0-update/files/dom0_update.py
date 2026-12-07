@@ -20,6 +20,7 @@ BUILDS = Path('/mnt/dom0_data/klokast-dom0-builds')
 BUILD_LOCK = Path('/mnt/dom0_data/klokast-vm-templates/build.lock')
 BUILD_FILES = ('bundle.tar', 'capsule.tar', 'bootstrap-kernel', 'bootstrap-initramfs')
 POLICY = Path('/etc/klokast/dom0-update.json')
+GROUP_FILE = Path('/etc/group')
 ID = re.compile('[0-9a-f]{24}')
 GUEST = re.compile('[a-z][a-z0-9-]{0,30}')
 # These services restore the VM boot assignments before xendomains starts
@@ -194,6 +195,35 @@ def linux_args(bundle):
     return value
 
 
+def bundle_groups(bundle):
+    """The groups that the builder found after it ran the package scripts of the bundle."""
+    value = bundle.get('groups')
+    if not isinstance(value, dict) or not value:
+        raise RuntimeError('dom0 bundle does not record the groups of its packages; build a new dom0 bundle')
+    for name, gid in value.items():
+        if not re.fullmatch('[a-z_][a-z0-9_-]{0,31}', name) or type(gid) is not int or not 0 <= gid <= 65535:
+            raise RuntimeError('dom0 bundle records an invalid group: ' + repr(name)[:40] + ' ' + repr(gid)[:20])
+    return value
+
+
+def add_groups(bundle):
+    """Create each group that the bundle records and the host does not have.
+
+    A diskless boot runs the package scripts again over the saved overlay. A
+    group that a new package creates, for example `render` of
+    alpine-baselayout 3.8, would change /etc/group at each boot, and
+    verification refuses that change. Selection creates the group first, so
+    the trial overlay contains it and the boot finds it."""
+    present = {line.split(':', 1)[0] for line in GROUP_FILE.read_text().splitlines()}
+    for name, gid in sorted(bundle_groups(bundle).items()):
+        if name in present:
+            continue
+        if gid >= 1000:
+            raise RuntimeError('dom0 bundle records a new group outside the system range: ' + name + ' ' + str(gid))
+        # Packages give a fixed ID below 100; addgroup -S selects the others.
+        run(['addgroup', '-S', *(['-g', gid] if gid < 100 else []), name])
+
+
 def same_image(accepted, bundle):
     """True when a bundle boots the same packages, kernel, Tailscale and arguments."""
     return (accepted['packages'] == bundle['packages'] and
@@ -350,6 +380,7 @@ def prepare(args):
     if not isinstance(bundle.get('tailscale'), dict):
         raise RuntimeError('build a new dom0 bundle with signed upstream Tailscale')
     linux_args(bundle)
+    bundle_groups(bundle)
     accepted_path = BASE / 'accepted.json'
     if POLICY.exists() and not accepted_path.exists():
         raise RuntimeError('dom0 image policy has no accepted transaction; explicit recovery is required')
@@ -445,6 +476,7 @@ def select(current):
         shutil.copyfile(BASE / (prefix + '-' + current['operation'] + '.py'), '/usr/local/sbin/' + name)
     install_tailscale(generation, current['bundle'])
     Path('/etc/apk/world').write_text('\n'.join(current['bundle']['world']) + '\n')
+    add_groups(current['bundle'])
     run(['lbu', 'commit', '-d'])
     check_overlay(mount / (current['box'] + '-dom0.apkovl.tar.gz'))
     # An unplanned reboot before the reboot step starts the accepted entry.
