@@ -11,6 +11,7 @@ tags_raw=""
 check_config=0
 dry_run=0
 ephemeral=false
+development_only=0
 
 usage() {
   cat >&2 <<'EOF'
@@ -29,7 +30,7 @@ die() {
 require_controller() {
   guard="${KLOKAST_CONTROLLER_GUARD:-/usr/local/sbin/klokast-controller-guard}"
   [ -x "$guard" ] || die "the controller authority guard is missing; converge the controller before enrollment"
-  "$guard" --require-controller
+  "$guard" --require-controller "$@"
 }
 
 need_value() {
@@ -215,6 +216,12 @@ case "$purpose" in
     ;;
 esac
 
+# An AI runner identity exists only in a development deployment; see
+# doc/platform-lifecycle.md#development.
+if has_tag tag:airunner || has_tag tag:infra-agent; then
+  development_only=1
+fi
+
 tags_json="$(printf '%s\n' "${normalized_tags[@]}" | jq -R . | jq -s .)"
 oauth_tags="$(IFS=' '; printf '%s' "${normalized_tags[*]}")"
 body="$(
@@ -243,7 +250,11 @@ if [ "$dry_run" -eq 1 ]; then
 fi
 
 if [ "$check_config" -eq 0 ]; then
-  require_controller
+  if [ "$development_only" -eq 1 ]; then
+    require_controller --require-development
+  else
+    require_controller
+  fi
 fi
 
 if [ ! -r "$SECRET_FILE" ]; then

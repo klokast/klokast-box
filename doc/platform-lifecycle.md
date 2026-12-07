@@ -51,7 +51,8 @@ Only a development deployment has the AI runner `<box>-air`, its Git write
 access, and the Tailnet grants that let `agent` reach `smith` on the
 controllers. These components do not select the lifecycle: the deployment
 property selects it at provisioning. A production deployment must refuse to
-create a runner or to render its grants.
+create a runner or to render its grants. The
+[AI runner](airunner.md#development-only) names the checks that refuse them.
 
 ## Production
 

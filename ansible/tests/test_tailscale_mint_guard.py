@@ -50,6 +50,28 @@ class MintGuardTests(unittest.TestCase):
         self.assertIn('--require-controller', self.calls.read_text())
         self.assertIn('secret file not readable', result.stderr)
 
+    def test_an_ai_runner_identity_requires_a_development_deployment(self):
+        # Production has no AI runner, so the guard must also confirm the lifecycle.
+        secret = self.root / 'policy.env'
+        secret.write_text('TAILNET_ID="fixture"\nTS_OAUTH_CLIENT_ID="client"\nTS_OAUTH_CLIENT_SECRET="fixture-secret"\n')
+        secret.chmod(0o600)
+        self.stub(78)
+        for argv in (['--purpose', 'airunner', '--hostname', 'boxb-air', '--tags', 'tag:airunner'],
+                     ['--purpose', 'infra-agent', '--hostname', 'cloud-ops', '--tags', 'tag:infra-agent'],
+                     ['--purpose', 'ops', '--hostname', 'cloud-ops', '--tags', 'tag:ops,tag:infra-agent']):
+            with self.subTest(argv=argv):
+                self.calls.unlink(missing_ok=True)
+                result = subprocess.run([str(MINT), *argv], capture_output=True, text=True,
+                                        env=dict(os.environ, KLOKAST_CONTROLLER_GUARD=str(self.guard),
+                                                 TS_AUTHKEY_SECRET_FILE=str(secret)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls.read_text(), '--require-controller --require-development\n')
+                self.assertNotIn('fixture-secret', result.stdout + result.stderr)
+        # Other identities do not depend on the lifecycle.
+        self.calls.unlink()
+        self.mint(secret)
+        self.assertEqual(self.calls.read_text(), '--require-controller\n')
+
     def test_a_missing_guard_never_allows_minting(self):
         result = subprocess.run(ARGV, capture_output=True, text=True,
                                 env=dict(os.environ, KLOKAST_CONTROLLER_GUARD=str(self.root / 'missing-guard')))

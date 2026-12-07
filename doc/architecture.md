@@ -626,7 +626,8 @@ After the first box is ready:
 
 Production has no AI agent runtime.
 
-Only one controller is active at a time.
+Each box in Instance `controllers` has its own controller. The
+[controller authority](#authority) divides the work between them.
 
 ### `airunner`
 
@@ -777,8 +778,9 @@ The target is a per-box half for each box, applied by the owner of that box.
 
 The guard flags are `--require-controller`, `--require-box BOX`,
 `--require-guardian BOX`, `--require-platform` and
-`--require-local-image-box BOX`. `--status --json` prints the calculated
-authority. A refusal exits with status 78 and names the controller that has the
+`--require-local-image-box BOX`. `--require-development` also requires a
+development deployment; the [AI runner](airunner.md#development-only) uses it.
+`--status --json` prints the calculated authority. A refusal exits with status 78 and names the controller that has the
 authority.
 
 #### Schedule and locks

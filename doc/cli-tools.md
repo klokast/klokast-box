@@ -93,13 +93,14 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `ts-authkey-mint` | root wrapper | Validates purpose, hostname, and tags, then mints a short-lived one-use Tailscale auth key via OAuth. |
+| `ts-authkey-mint` | root wrapper | Validates purpose, hostname, and tags, then mints a short-lived one-use Tailscale auth key via OAuth. A `tag:airunner` or `tag:infra-agent` key also requires a development deployment. |
 | `ts-authkey-bootstrap` | root wrapper | Calls `ts-authkey-mint --purpose bootstrap` for bootstrap live hosts. |
 | `ts-authkey-dom0` | root wrapper | Calls `ts-authkey-mint --purpose dom0` for steady-state dom0 identities. |
 | `ts-authkey-vm` | root wrapper | Calls `ts-authkey-mint --purpose vm` for router, shared-zone, app, and per-user VMs. |
 | `ts-authkey-ops` | root wrapper | Calls `ts-authkey-mint --purpose ops` for `<box>-ops` controller identities. |
 | `ts-authkey-infra` | root wrapper | Calls `ts-authkey-mint --purpose infra` for standalone infra-agent hosts. |
 | `ts-authkey-infra-agent` | root wrapper | Mints a one-use infra-agent enrollment key with `--purpose infra-agent`. |
+| `ts-authkey-airunner` | root wrapper | Calls `ts-authkey-mint --purpose airunner` for `<box>-air` runner identities. |
 | `ts-authkey-back` | root wrapper | Calls `ts-authkey-mint --purpose back` for backend builder/container identities. |
 | `ts-authkey-dmz` | root wrapper | Calls `ts-authkey-mint --purpose dmz` for DMZ container identities. |
 | `ts-authkey-iot` | root wrapper | Calls `ts-authkey-mint --purpose iot` for IoT container identities. |
@@ -123,7 +124,7 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | --- | --- | --- | --- |
 | `ksa-static-site` | `klokast-ops/secret-authority/bin/` | root wrapper | Validates Instance placement and brokers GitHub App and Cloudflare token operations. |
 | `ksa-air-git` | `klokast-ops/secret-authority/bin/` | controller root wrapper | Configures the dedicated GitHub App and registers or revokes runner deploy keys for the public source repository. See [runner Git setup](../klokast-dev/runbooks/26-air-github-app.md). |
-| `klokast-controller-guard` | `ansible/roles/ops-controller/files/` | controller target | Calculates the owner, guardian and platform-owner authority from the local Instance checkout. Its `--require-*` flags exit with status 78 unless this controller has the authority; `--status --json` prints it. See [controller authority](architecture.md#authority). |
+| `klokast-controller-guard` | `ansible/roles/ops-controller/files/` | controller target | Calculates the owner, guardian and platform-owner authority from the local Instance checkout. Its `--require-*` flags exit with status 78 unless this controller has the authority; `--require-development` also requires a development deployment. `--status --json` prints it. See [controller authority](architecture.md#authority). |
 
 ## Laptop And Developer Convenience Tools
 

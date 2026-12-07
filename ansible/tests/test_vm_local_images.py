@@ -123,6 +123,23 @@ class LocalAuthorityTests(unittest.TestCase):
         self.mode.unlink(); self.mode.symlink_to(self.instance)
         with self.assertRaises(ValueError): self.guard.local_image_status('boxa')
 
+    def test_runner_scope_requires_a_development_deployment(self):
+        # The AI runner and its grants exist only in development; other scopes do not read the lifecycle.
+        self.assertEqual(self.run_guard('--require-controller', '--require-development')[0], 0)
+        self.mode.write_text('{"schema_version":1,"lifecycle":"production"}')
+        code, _output, error = self.run_guard('--require-controller', '--require-development')
+        self.assertEqual(code, 78)
+        self.assertIn('"lifecycle": "production"', error)
+        self.assertIn('exists only in a development deployment', error)
+        self.assertEqual(self.run_guard('--require-controller')[0], 0)
+        # A controller refusal comes first, and an unprotected record refuses.
+        self.host = 'boxc-ops'
+        self.assertIn('not in Instance controllers', self.run_guard('--require-controller', '--require-development')[2])
+        self.host = 'boxa-ops'
+        self.mode.write_text('{"schema_version":1,"lifecycle":"development"}')
+        self.mode.chmod(0o666)
+        self.assertEqual(self.run_guard('--require-controller', '--require-development')[0], 78)
+
     def test_no_other_account_or_host(self):
         with patch.object(self.guard.os, 'geteuid', return_value=0), self.assertRaises(ValueError):
             self.guard.local_image_status('boxa')

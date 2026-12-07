@@ -5,6 +5,21 @@ The [architecture](architecture.md#box-air) owns its role, authority and trust
 boundary. Operator commands are in the
 [runner runbook](../klokast-ops/runbooks/07-codex-on-ops.md).
 
+## Development only
+
+The runner exists only in a development deployment; see
+[Platform lifecycle](platform-lifecycle.md#development). Each step that creates
+the runner or gives it access refuses outside development:
+
+- the runner image: the `air-candidate` role reads the controllers with
+  `platform-source controllers`;
+- the Tailnet identity: `ts-authkey-mint` asks
+  `klokast-controller-guard --require-development` before it mints a
+  `tag:airunner` or `tag:infra-agent` key;
+- the network rules: the apply commands of `platform-resources`;
+- the Tailnet policy: `platform-apply network`;
+- the Git key: `ksa-air-git`.
+
 ## Virtual machine
 
 - Xen guest name `air`; Alpine Linux; 2 vCPUs, 4096 MiB RAM, a 50 GiB root LV

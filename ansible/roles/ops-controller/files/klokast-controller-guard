@@ -87,6 +87,15 @@ def protected(path):
         raise ValueError('the deployment record must be a protected root-owned file: ' + str(path))
 
 
+def require_development():
+    """Refuse unless the root-owned record declares a development deployment."""
+    protected(DEPLOYMENT)
+    record = json.loads(DEPLOYMENT.read_text(), object_pairs_hook=unique)
+    if record != {'schema_version': 1, 'lifecycle': 'development'}:
+        raise ValueError(str(DEPLOYMENT) + ' declares ' + json.dumps(record, sort_keys=True) +
+                         '; this operation exists only in a development deployment')
+
+
 def local_image_status(box):
     """Local image authority uses the installed identity and does not read Instance."""
     if not BOX.fullmatch(box):
@@ -97,8 +106,7 @@ def local_image_status(box):
     host, local = local_box()
     if local != box:
         raise ValueError('local image preparation for ' + box + ' requires ' + box + '-ops, not ' + host)
-    if json.loads(DEPLOYMENT.read_text()) != {'schema_version': 1, 'lifecycle': 'development'}:
-        raise ValueError('local image preparation requires development mode')
+    require_development()
     return {'schema_version': SCHEMA_VERSION, 'configured': True, 'hostname': host, 'box': box,
             'local_image_box': box}
 
@@ -173,6 +181,8 @@ def main(argv=None):
     scope.add_argument('--require-guardian', metavar='BOX', help='the guardian of BOX: its ops VM and its dom0')
     scope.add_argument('--require-platform', action='store_true', help='the Instance platform-owner')
     scope.add_argument('--require-local-image-box', metavar='BOX', help='local image work on BOX-ops')
+    parser.add_argument('--require-development', action='store_true',
+                        help='also a development deployment: for the AI runner and its grants')
     args = parser.parse_args(argv)
 
     if args.require_local_image_box:
@@ -186,6 +196,11 @@ def main(argv=None):
         value = status()
         required = args.require_controller or args.require_box or args.require_guardian or args.require_platform
         reason = refusal(value, args) if required else None
+    if reason is None and args.require_development:
+        try:
+            require_development()
+        except (OSError, ValueError) as error:
+            reason = str(error)
     value['checked_at'] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     if reason is None or args.status:
         print(json.dumps(value, sort_keys=True, separators=(',', ':')) if args.json else status_text(value))
