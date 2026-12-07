@@ -25,6 +25,15 @@ class DNSReplacementInputs(unittest.TestCase):
         self.assertIn('etc/klokast', module.CONFIG)
         self.assertNotIn('run', module.STATE)
 
+    def test_tailscale_dns_health_is_read_after_a_fresh_lookup(self):
+        # Tailscale keeps a failed forward in Health until a later forward
+        # succeeds; an idle guest would otherwise report an old outage.
+        gateway = (ROOT / 'ansible/playbooks/69-vpn-egress-verify.yml').read_text()
+        for text in (probe.ROOT, gateway):
+            self.assertLess(text.index("getaddrinfo('controlplane.tailscale.com', 443)"),
+                            text.index('Tailscale DNS health failed after a lookup: '))
+            self.assertEqual(text.count("get('Health', [])"), 1)
+
 
 class InfrastructureAuthority(unittest.TestCase):
     def test_failed_deletion_of_older_roots_is_reported_without_failing_the_update(self):

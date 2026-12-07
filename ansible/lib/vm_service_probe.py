@@ -28,8 +28,6 @@ role = 'vpn-egress' if os.uname().nodename.endswith('-vpn-egress') else os.uname
 status = json.loads(run(['tailscale', 'status', '--json']))
 tail = status['Self']
 if not repair:
-    if any('dns' in message.lower() for message in status.get('Health', [])):
-        raise RuntimeError('Tailscale DNS health failed; converge managed DNS before replacement or resume')
     run(['resolvconf', '-l'])
     signal.alarm(30)
     try:
@@ -38,6 +36,11 @@ if not repair:
             if not socket.getaddrinfo(tail['DNSName'], 22): raise RuntimeError('service Tailnet DNS resolution failed')
     finally:
         signal.alarm(0)
+    # Tailscale keeps a failed DNS forward in Health until a later forward
+    # succeeds. Read Health after the lookups, so it shows the current state.
+    dns_health = [m for m in json.loads(run(['tailscale', 'status', '--json'])).get('Health', []) if 'dns' in m.lower()]
+    if dns_health:
+        raise RuntimeError('Tailscale DNS health failed after a lookup: ' + '; '.join(dns_health))
 files = {n:sha('/'+n) for n in ('etc/hostname','etc/passwd','etc/group','etc/shadow','etc/fstab','etc/nftables.nft','etc/network/interfaces','etc/network/if-up.d/10-klokast-dns','etc/klokast/dns-filter.nft') if not repair or n in ('etc/passwd','etc/group') or (P('/'+n).is_file() and not P('/'+n).is_symlink())}
 identity = {'hostname':os.uname().nodename, 'tailscale_id':tail['ID'], 'tailscale_key':tail['PublicKey'],
             'tailscale_hostname':tail['HostName'], 'tailscale_tags':sorted(tail.get('Tags',[])),
