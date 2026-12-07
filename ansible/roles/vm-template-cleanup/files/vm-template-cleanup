@@ -137,8 +137,11 @@ def service_retired(work, record):
     root='/dev/vg0/vmupd_'+work.name+'_root'
     if not initial and root not in record['new_disks']: root='/dev/vg0/vmupd_'+record['role']+'_'+work.name+'_root'
     expected_kind='klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in ('bak','dmz','iot','router','ops','air') else 'klokast.vpn-generation-retired.v1'
+    # Same rule as vm_service_retirement.released(): a generation with a data
+    # LV (a retained role, or a gateway since its data LV) retires its root.
     expected_roots=([record.get('root_lv','/dev/vg0/lv_'+record['role'])] if initial else
-                    [root] if record.get('role') in ('bak','dmz','iot','router','ops','air') and root in record['new_disks'] else list(record['new_disks']))
+                    [root] if (record.get('role') in ('bak','dmz','iot','router','ops','air') or 'retained_disks' in request)
+                    and root in record['new_disks'] else list(record['new_disks']))
     if (proof.get('kind') != expected_kind or record.get('role') not in ('vpn-egress','bak','dmz','iot','router','ops','air') or
             proof.get('record_sha256') != digest(record) or proof.get('request_sha256') != (digest(request) if request else None) or
             not HASH.fullmatch(proof.get('plan_sha256','')) or expected_roots != [proof.get('root_lv')]):

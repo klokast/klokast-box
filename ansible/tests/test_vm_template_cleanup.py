@@ -70,6 +70,24 @@ class Cleanup(unittest.TestCase):
         proof['record_sha256']='c'*64;(work/'retired.json').write_text(json.dumps(proof))
         with self.assertRaisesRegex(c.Refused,'proof differs'):c.service_retired(work,record)
 
+    def test_retired_gateway_with_a_data_lv_is_proven_by_its_root(self):
+        # vm_service_retirement.released() proves such a generation by its root alone.
+        for operation,retained in (('9'*24,True),('8'*24,False)):
+            work=self.base/operation;work.mkdir()
+            root='/dev/vg0/vmupd_vpn-egress_'+operation+'_root'
+            data='/dev/vg0/vmupd_vpn-egress_'+operation+'_data'
+            record={'kind':'klokast.vm-service-update.v1','role':'vpn-egress','new_disks':{root:{},data:{}}}
+            request=dict({'operation_id':operation},**({'retained_disks':{data:{}}} if retained else {}))
+            with self.subTest(retained=retained):
+                c.store(work/'request.json',request)
+                c.store(work/'retired.json',{'kind':'klokast.vpn-generation-retired.v1',
+                    'record_sha256':c.digest(record),'request_sha256':c.digest(request),
+                    'plan_sha256':'b'*64,'root_lv':root})
+                if retained:
+                    self.assertTrue(c.service_retired(work,record))
+                else:
+                    with self.assertRaisesRegex(c.Refused,'proof differs'):c.service_retired(work,record)
+
     def test_retired_dmz_releases_image_while_persistent_data_remains(self):
         for role,char,prefix in (('bak','d',''),('dmz','e',''),('iot','f',''),('dmz','1','dmz_')):
             with self.subTest(role=role,prefix=prefix):
