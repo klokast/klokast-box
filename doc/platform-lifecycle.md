@@ -84,7 +84,10 @@ AI agents.
 Applications must be installable from authorized Instance declarations in both
 development and production. Installation must not require development mode.
 The Instance selects applications, placement, and permitted capabilities; see
-[Instance desired state](klokast-instance-specification.md).
+[Instance desired state](klokast-instance-specification.md). Each application
+comes from a [connector](connectors.md) that the family admin selects. In
+production, the Platform uses a connector only after it verifies the
+maintainer signature; see [trust](connectors.md#trust).
 
 In production, admitted Platform mechanisms supply resources and app-scoped
 inputs. Application-owned code configures and runs the application within its

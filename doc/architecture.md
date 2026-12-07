@@ -9,10 +9,11 @@ Each box of the Platform is one mini-PC that implements the same four-layer arch
 
 Ansible playbooks, Platform tooling, and wrappers automate the lifecycle of the Platform, including bootstrap, reconciliation, maintenance, and updates.
 
-The codebase has two main Git repositories:
+The Platform uses three kinds of Git repositories:
 
 1. the public upstream repository `klokast/klokast-box`, which contains the reusable Platform implementation;
-2. one private Instance repository (`<family-name>/klokast-instance`) for each Platform deployment, which contains deployment-specific desired state such as boxes, placement, enabled applications, and capabilities.
+2. one private Instance repository (`<family-name>/klokast-instance`) for each Platform deployment, which contains deployment-specific desired state such as boxes, placement, enabled applications, and capabilities;
+3. one public [connector](connectors.md) repository for each application, owned by its maintainer outside the Klokast project.
 
 The Platform lifecycle determines which implementation is allowed to perform privileged operations:
 
@@ -78,7 +79,7 @@ starts. See [diskless dom0 activation](dom0-updates.md#activation).
 
 - Tailscale tag: `tag:vm`
 - Xen runs several VMs on each box.
-- Shared zone VMs (`<box>-bak`, `<box>-dmz`, and `<box>-iot`) use Alpine Linux and rootless Podman.
+- Shared zone VMs (`<box>-bak`, `<box>-dmz`, and `<box>-iot`) use Alpine Linux and rootless Podman. They are the transition state; see [workload placement](#workload-placement).
 
 ### Workload placement
 
@@ -86,6 +87,11 @@ starts. See [diskless dom0 activation](dom0-updates.md#activation).
 - Choose the zone by permitted network flows; a zone does not require a shared VM.
 - Inside a VM, use native services unless rootless containers simplify packaging or add useful process restrictions; containers share its kernel.
 - Keep application workloads off dom0 and privileged control-plane VMs.
+- Give each [connector](connectors.md) its own VMs. Two connectors never share
+  a VM, because the family admin trusts their maintainers separately. The
+  shared zone VMs `<box>-bak`, `<box>-dmz` and `<box>-iot` are the transition
+  state: they retire when their workloads move to connector VMs. The zones stay;
+  see [flow control inside a zone](#flow-control-inside-a-zone).
 
 ### `<box>-router`
 
@@ -95,6 +101,8 @@ Responsibilities:
 
 - routing between Platform networks;
 - inter-zone firewall enforcement;
+- enforcement of flows between the VMs of one zone, when
+  [flow control inside a zone](#flow-control-inside-a-zone) is implemented;
 - WAN egress policy;
 - DHCP and DNS where applicable;
 - enforcement of network resources compiled by the Platform.
@@ -168,7 +176,7 @@ for the current tooling gate and required native qualification.
 
 ### `<box>-bak`
 
-Backend service VM.
+Backend service VM. It is the transition state; see [workload placement](#workload-placement).
 
 Role:
 
@@ -181,7 +189,7 @@ The VM uses `tag:vm`. A workload receives a separate Tailnet identity only when 
 
 ### `<box>-dmz`
 
-DMZ service VM.
+DMZ service VM. It is the transition state; see [workload placement](#workload-placement).
 
 Role:
 
@@ -193,7 +201,7 @@ The VM uses `tag:vm`. A workload receives a separate Tailnet identity only when 
 
 ### `<box>-iot`
 
-IoT service VM.
+IoT service VM. It is the transition state; see [workload placement](#workload-placement).
 
 Role:
 
@@ -347,7 +355,8 @@ process or provider, and a compromised public list maintainer:
   do not depend on the gateway. Redirected Tailscale control and relay
   connections use the direct path through the gateway, so an outage can also
   stop them for a VM. Its direct peer UDP path stays available.
-- A same-zone guest with root can spoof an underlay address; source-IP access is
+- Until [flow control inside a zone](#flow-control-inside-a-zone) is
+  implemented, a same-zone guest with root can spoof an underlay address; source-IP access is
   not a new authenticated identity boundary. Do not authorize a same-zone client
   when that distinction is required.
 - A compromised gateway or upstream path can observe proxy destinations and
@@ -499,7 +508,7 @@ Hostname:
 
 ### App manifests
 
-An application manifest is public, app-owned intent describing what an application requires without containing deployment-private bindings.
+An application manifest is part of the application's [connector](connectors.md). It is public intent, owned by the connector maintainer, that describes what the application requires without deployment-private bindings. It declares the manifest interface version that it uses; a Platform release accepts one version.
 
 An application may declare requirements such as:
 
@@ -535,6 +544,9 @@ The main application resource types are:
 - `managed_iot_device`;
 - artifacts;
 - controlled builders.
+
+In the target design, `app_vm` is the compute resource of each connector;
+Podman workloads in the shared zone VMs are the transition state.
 
 Shared service VMs in `bak`, `dmz`, and `iot`, and dedicated workload VMs
 in `usr`, are not credential-bearing infrastructure-control environments.
@@ -677,7 +689,7 @@ Production authority comes from:
 - authorized Instance policy;
 - the privileged interfaces exposed by that release.
 
-`klokast` may contain schemas, canonical templates, public catalogs, and application manifests required for deterministic Platform behavior.
+`klokast` may contain schemas and canonical templates required for deterministic Platform behavior. In the target design, it contains no application manifest: each [connector](connectors.md) supplies its own.
 
 The exact CLI commands are implementation details and may evolve without changing the architecture.
 
@@ -703,6 +715,10 @@ The compiler does not decide which new authority should exist.
 Application manifests describe requirements. Instance state provides deployment-specific authorization and placement. Platform topology provides concrete infrastructure bindings.
 
 The compiler converts these inputs into enforceable state.
+
+The compiler contains no application name: the identity and the grants of each
+application come from its Instance name and its compiled manifest. Not
+implemented: the compiler names `print-server` and `exit-node` today.
 
 ### Mapper and verifier
 
@@ -981,6 +997,10 @@ Build isolation, reproducibility, and network restrictions are implementation an
 
 Builds OCI images and related deployment artifacts.
 
+Connector image recipes are untrusted input: they run only in an isolated
+build VM, never on a controller. Not implemented: `platform-image-build` builds
+the application images on the controller today.
+
 Inputs should be pinned or authenticated where appropriate and outputs should have stable artifact identities.
 
 #### Bootstrap ISO builder
@@ -1016,9 +1036,12 @@ A general implementation is not required by this architecture.
 
 ### User Services
 
-User Services are applications installed and activated by the user.
+User Services are applications that the family admin selects and declares.
+They are outside the scope of the Klokast project: each comes from a
+[connector](connectors.md) whose maintainer the family admin trusts. The base
+contains each connector to its approved capabilities.
 
-Public app manifests define their supported resource requirements.
+The manifest of each connector defines its resource requirements.
 
 The private Instance selects:
 
@@ -1030,8 +1053,11 @@ The private Instance selects:
 
 The Platform supplies authorized resources and app-scoped inputs. Application
 code owns configuration, installation, verification, backup, and removal.
-Keep that code under `apps/<app>/`. Foundation automation must not dispatch
-application-specific lifecycle commands or require an adapter for each app.
+Keep that code in the connector; the in-tree `apps/<app>/` directories are the
+transition state. Foundation automation must not dispatch
+application-specific lifecycle commands or require an adapter for each app. It
+starts each connector through the same fixed entry point; see
+[what runs where](connectors.md#what-runs-where).
 
 Installing an application starts with its declaration in the Instance. This
 requirement applies in development and production. See
@@ -1057,7 +1083,8 @@ lifecycle. Shared helpers must not dispatch application-specific lifecycle
 commands or depend on an application's implementation. Each application must
 remain installable without another application merely to obtain helper code.
 
-A helper operates within the caller's existing authority. Importing or invoking
+These helpers run on the controller, so a connector cannot use them; they
+serve the in-tree applications of the transition. A helper operates within the caller's existing authority. Importing or invoking
 it grants no additional authority. Privileged operations, resource grants, and
 infrastructure credential access remain with the existing Platform mechanisms
 and brokers. Code admission follows [Platform lifecycle](platform-lifecycle.md).
@@ -1069,6 +1096,8 @@ Application runners remain application-owned as described below.
 ### Target-local application runner
 
 A target-local application runner belongs to the application that uses it.
+In the connector design, the [entry point](connectors.md#connector) of the
+connector is this runner.
 The Platform does not require a common application orchestrator or runner.
 
 It is distinct from the privileged Platform controller.
@@ -1140,6 +1169,33 @@ A concrete application flow must also be authorized.
 
 Unknown resource fields, unsupported capabilities, and missing required capabilities fail closed.
 
+### Flow control inside a zone
+
+Not implemented. A zone is a network segment: one bridge, one subnet and one
+router interface. It does not need a shared VM. With one VM for each
+connector, VMs of different maintainers share a zone bridge. Today the dom0
+bridge forwards their frames directly. The router does not see a flow between
+two VMs of one zone, and a VM with root can use the address of another VM.
+
+The attacker in scope is a compromised connector VM. It must not reach another
+VM of its zone without a declared flow, or use the address of another VM.
+
+- dom0 sets the bridge flag `isolated` on each guest port when it starts the
+  VM (`/sys/class/net/<vif>/brport/isolated`). An isolated port sends frames
+  only to ports that are not isolated: the router port. Thus each flow between
+  two VMs of a zone goes through the router.
+- dom0 adds one nftables `bridge` rule for each guest port: its frames and its
+  ARP messages must carry the declared MAC and IPv4 address of that VM.
+- The router enables `proxy_arp` and `proxy_arp_pvlan` on each zone interface.
+  A VM then sends the traffic for another VM of its subnet to the router, which
+  filters it and routes it back into the same interface.
+
+Because dom0 makes the source address authentic for the flows inside the box,
+a router rule can name one VM, not only a zone. dom0 already has `nftables` and
+`bridge-utils`, so this adds no package, daemon or VM. Flows over the Tailnet
+do not pass through the router; the
+[Tailnet policy](#overlay-management-plane) controls them.
+
 ### Overlay management plane
 
 Tailscale is the current overlay and remote-management network.
@@ -1159,6 +1215,12 @@ Current Platform identities include roles such as:
 - app-specific identities.
 
 Application identities must not use control-plane tags that would give them infrastructure authority.
+
+In the target design, the resource compiler derives the tag `tag:app-<name>` of
+each application from its Instance name. The Tailnet policy denies traffic
+between two application tags unless the compiled manifests declare the flow.
+Not implemented: the policy template and `ts-authkey-mint` name the current
+applications.
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 
@@ -1254,9 +1316,11 @@ Persistent state is divided by purpose and authority.
 - generic Platform implementation;
 - schemas;
 - Platform tools;
-- public application manifests;
 - automation;
 - templates.
+
+It contains no application. During the [transition](connectors.md#transition),
+it still contains the in-tree applications under `apps/`.
 
 In development, a deployment may execute directly from mutable Platform source.
 
@@ -1510,6 +1574,7 @@ See:
 | Cloudflare Tunnel | Provides optional public ingress through approved DMZ connectors. Tunnel credentials do not grant controller authority. |
 | Cloud providers | May provide bootstrap compute or optional development agent runtimes. The provider controls its hosted machine; controller authority exists only while the machine has that explicit role. |
 | Package and image providers | Supply software executed within defined Platform scopes. Their release/authentication mechanisms are part of the supply-chain trust accepted for that scope. |
+| Connector repositories | Supply application code that the family admin selects. The Platform verifies the maintainer signature of the pinned commit and contains the connector to its approved capabilities; see [application connectors](threat-model.md#application-connectors). |
 | Off-platform storage | May store encrypted recovery and backup data. It should not receive plaintext or general Platform authority. |
 
 External-service credentials remain outside application workloads and, where practical, outside the development agent.

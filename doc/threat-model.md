@@ -161,8 +161,7 @@ the image builds and replacements, and the controller jobs.
 
 - The declaration is the Platform code and the Instance repository. The
   Instance declares which applications are present and on which boxes. The
-  manifest of each application in the public catalog lists its VMs and its
-  containers. An application that the Instance does not declare is thus only
+  manifest of each application lists its VMs and its containers. An application that the Instance does not declare is thus only
   a set of VMs or containers that are not declared.
 - Automation moves runtime state toward the declaration. It does not adopt or
   keep a change that it observes. For example, after a dom0 reboot, the
@@ -220,6 +219,20 @@ Examples include:
 Human confirmation of every upstream update does not materially improve security when the human cannot audit the update.
 
 Protection should instead come from authenticated release channels, isolation, least privilege, small TCBs, backups, rollback, and recovery procedures.
+
+### Application connectors
+
+Applications are outside the scope of the Klokast project. The family admin
+selects each application [connector](connectors.md) and decides to trust its
+maintainer. The Klokast project does not vet connectors.
+
+The attacker in scope is a malicious or compromised connector, or a leaked
+maintainer key. It can misuse the capabilities that the family admin approved
+for its application, and it can read and change the data of that application.
+It must not reach dom0, the router, a controller, the family admin's computer,
+another application, or a flow that the family admin did not approve. The base
+enforces this containment; the security of the base does not depend on the
+quality of a connector.
 
 ## Future quantum computers
 

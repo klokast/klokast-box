@@ -13,7 +13,7 @@ engine lock. The deployment property described in
 run.
 
 The public [Instance schema](../schemas/klokast-instance-v1.schema.json) defines
-the accepted fields. Public application manifests define available features
+the accepted fields. The manifest of each application defines its features
 and placement modes. A deployment can have one box and one controller.
 
 `controllers` lists one to five distinct box IDs, for example
@@ -125,6 +125,32 @@ dependency validation are not implemented in the current manifest and Instance
 schemas. Do not add undeclared fields to an Instance file. Use the supported
 application instructions for installation. See
 [application installation](platform-lifecycle.md#application-installation).
+
+## Application source
+
+Not implemented: the schema does not accept these fields yet. Do not add them
+to an Instance file.
+
+Each active application will declare its [connector](connectors.md):
+
+```json
+"source": {
+  "repository": "https://github.com/OWNER/REPOSITORY",
+  "commit": "<40 hexadecimal characters>",
+  "maintainer-key": "ecdsa-sha2-nistp384 AAAA..."
+}
+```
+
+- `repository` is an HTTPS URL without credentials, query or fragment.
+- `commit` is a full commit ID. A branch or tag name is refused, because it
+  can move.
+- `maintainer-key` is the public key of the maintainer, `ecdsa-sha2-nistp384`
+  only. A development deployment can omit it.
+
+The Instance stores the selection and the trust decision. It stores no
+signature, no secret and no executable code. Change these fields with
+`kk connector add`, `kk connector update` and `kk connector remove`; see
+[declaration and lifecycle](connectors.md#declaration-and-lifecycle).
 
 ## Shared VM VPN egress
 

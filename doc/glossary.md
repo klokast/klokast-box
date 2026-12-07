@@ -29,3 +29,9 @@
 - *manufacturer*: the company that sells and ships the box, typically the OEM of the box, or the company that markets the Platform.
 
 - *developer*: the humans that maintain the `klokast` upstream codebase.
+
+- *family admin*: the human who owns and operates one Platform deployment. The family admin selects the applications and decides which connector maintainers to trust.
+
+- *connector*: a public repository that integrates one application with the Platform: its manifest, entry point, image recipes and operations. Connectors are outside the Klokast project. See [Application connectors](connectors.md).
+
+- *maintainer*: the person or project that owns a connector and signs its releases.

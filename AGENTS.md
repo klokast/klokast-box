@@ -60,9 +60,10 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you answer questions about current Platform state, box inventory, Tailscale enrollment, NanoKVM status, storage, RAM pressure, Xen guests, or Podman workloads: read `doc/platform-map.md`.
 
-- Before installing or updating an application, read `apps/README.md`: it is
-  the authoritative catalog of supported applications and links to the
-  application-specific deployment instructions.
+- Before installing or updating an application, read `apps/README.md`: it
+  lists the in-tree applications of the transition and links to the
+  application-specific deployment instructions. Applications are outside the
+  Klokast project; see [application connectors](doc/connectors.md).
 
 - Before changing application automation or shared helpers, read the
   [application catalog](apps/README.md) and

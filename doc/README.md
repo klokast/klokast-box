@@ -20,6 +20,7 @@ Read these documents in order:
 - [Controller operations](platform-syscalls.md): supported development controller operations.
 - [Apply specification](apply-specification.md): inputs, authorization, and execution rules.
 - [Resource compiler](architecture.md#resource-compiler): resource requests and Platform grants.
+- [Application connectors](connectors.md): how a family admin selects, trusts and declares an application.
 - [Platform map](platform-map.md): observed state, runtime files, and findings.
 
 ## Operation and mechanisms
@@ -49,7 +50,7 @@ Read these documents in order:
 
 | Start here | Contents |
 | --- | --- |
-| [Application catalog](../apps/README.md) | Supported applications and deployment strategy. Continue to the selected application's README and local instructions. |
+| [Application catalog](../apps/README.md) | In-tree applications of the transition and their deployment strategy. Continue to the selected application's README and local instructions. |
 | [Shared application helpers](../ansible/lib/app_support/README.md) | Available helper interfaces, source locations, and contributor and delivery rules. |
 | [Ansible guide](../ansible/ansible.md) | Automation rules, directory structure, and links to playbook descriptions. |
 | [Playbook descriptions](../ansible/overview-playbooks/) | Purpose and stages of the Platform playbooks. |
