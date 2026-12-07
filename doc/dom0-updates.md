@@ -133,6 +133,9 @@ for a reboot, before the reboot test. A runner that the job closed opens again.
 Run `kk update BOX-dom0` again to follow the job, or, after a failure, to
 start a new worker for the same job and its pending host transaction. The
 controller [selects the job](../klokast-dev/README.md#runner-and-maintenance-commands).
+A rollback or an abort ends the host transaction; the controller records it in
+`abort-result.json` of the operation. After that, the command starts a new job
+with a new operation, and the operation that ended keeps its evidence.
 When it continues a job, the command does not repeat the runner check, because
 a reboot can have already stopped the runner; the job checks it while the
 reboot has not started. Only the runner closure of that transaction is

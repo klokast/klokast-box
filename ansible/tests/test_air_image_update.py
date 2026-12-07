@@ -707,6 +707,25 @@ class ControllerJobs(unittest.TestCase):
                                  (operation,'restarted',previous,'waiting'))
                 self.assertEqual(launch.call_args.args[0][-1],operation)
 
+    def test_failed_dom0_job_whose_transaction_ended_gets_a_new_operation(self):
+        import dom0_updates,shutil
+        with tempfile.TemporaryDirectory() as d, patch.object(dom0_updates,'STATE',Path(d)), \
+                patch.object(dom0_updates,'authority'), patch.object(self.job.subprocess,'Popen'):
+            directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()
+            (directory/'image-job.json').write_text(json.dumps(
+                dict(state='failed',box='boxa',role='dom0',operation='a'*24,created_at=1,error='rolled back')))
+            (Path(d)/('a'*24)).mkdir()
+            # A failed job with a pending host transaction restarts with its operation.
+            self.assertEqual(self.job.start('boxa','dom0')['operation'],'a'*24)
+            (directory/'image-job.json').write_text(json.dumps(
+                dict(state='failed',box='boxa',role='dom0',operation='a'*24,created_at=1,error='rolled back')))
+            for state in ('rolled-back','aborted'):
+                (Path(d)/('a'*24)/'abort-result.json').write_text(json.dumps({'state':state}))
+                record=self.job.start('boxa','dom0')
+                self.assertEqual(record['request'],'new');self.assertNotEqual(record['operation'],'a'*24)
+                for path in self.job.cycle.ROOT.glob('*/image-job.json'):
+                    if path.parent.name!='a'*24:shutil.rmtree(path.parent)
+
     def test_new_worker_starts_after_controller_source_update(self):
         with patch.object(self.job.subprocess,'Popen',side_effect=lambda *a,**k:
                 self.job.inputs.update_checkout.assert_called_once_with(self.job.cycle.source.REPO)):

@@ -98,6 +98,15 @@ def authority(box):
     return view
 
 
+def ended(operation):
+    """Tell if the host transaction of OPERATION was rolled back or aborted.
+
+    The EFI recovery and the dom0 journal of the operation keep the evidence of
+    that transaction, so a new request needs a new operation."""
+    path = STATE / operation / 'abort-result.json'
+    return path.is_file() and load(path).get('state') in ('rolled-back', 'aborted')
+
+
 def step(box, operation, action, directory, image=None, sha256=None, guests=(), commit=None):
     authority(box)
     result_file = directory / (action + '-result.json')

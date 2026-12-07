@@ -137,9 +137,11 @@ def start(box,role='air',reboot=False):
         active=[r for r in records if r['state'] in ('waiting','updating')]
         latest=max(records,key=lambda r:r['created_at']) if records else None
         # Only the operation of a failed job holds its recorded VM or host
-        # transaction; a new operation cannot continue it.
+        # transaction; a new operation cannot continue it. A dom0 transaction
+        # that was rolled back or aborted has ended; a new operation starts.
         if active:previous=min(active,key=lambda r:r['created_at'])
-        elif latest and latest['state']=='failed' and latest.get('reboot',False)==reboot:previous=latest
+        elif (latest and latest['state']=='failed' and latest.get('reboot',False)==reboot and
+              not (role=='dom0' and dom0_updates.ended(latest['operation']))):previous=latest
         else:previous=None
         operation=previous['operation'] if previous else secrets.token_hex(12)
         record,launched=launch_job(box,operation,role,reboot)
