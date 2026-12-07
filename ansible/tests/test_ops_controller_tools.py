@@ -119,6 +119,19 @@ class InstallationBoundaryTests(unittest.TestCase):
         self.assertEqual(activation[0]['ansible.builtin.import_tasks'],
                          '../../platform-update-discovery/tasks/main.yml')
 
+    def test_collection_tools_read_only_the_private_collection_path(self):
+        # Alpine's ansible package can bundle the same community.general
+        # version in site-packages; galaxy then skips the private install.
+        tasks = {task['name']: task for task in
+                 yaml.safe_load((TASKS / 'ansible-toolchain.yml').read_text())}
+        private = '/usr/local/share/klokast/ansible/{{ ops_collection_version }}'
+        for name in ('Install only the resolved archive without resolving dependencies',
+                     'Verify installed collection files offline against the resolved manifest',
+                     'Require the installed doas pipelining option before activation'):
+            self.assertEqual(tasks[name]['environment'],
+                             {'ANSIBLE_COLLECTIONS_PATH': private,
+                              'ANSIBLE_COLLECTIONS_SCAN_SYS_PATH': 'false'}, name)
+
     def test_undeclared_controller_source_reader_refuses_before_reading_instance(self):
         import subprocess as processes
         with patch.object(source.os, 'geteuid', return_value=1000), \

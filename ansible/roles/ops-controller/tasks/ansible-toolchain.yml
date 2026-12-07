@@ -69,6 +69,11 @@
       - --collections-path
       - '/usr/local/share/klokast/ansible/{{ ops_collection_version }}'
     creates: '/usr/local/share/klokast/ansible/{{ ops_collection_version }}/ansible_collections/community/general/MANIFEST.json'
+  # Alpine's ansible package bundles collections in site-packages. Galaxy
+  # counts those as installed unless it reads only the private path.
+  environment: &ops_private_collection_only
+    ANSIBLE_COLLECTIONS_PATH: '/usr/local/share/klokast/ansible/{{ ops_collection_version }}'
+    ANSIBLE_COLLECTIONS_SCAN_SYS_PATH: 'false'
 
 - name: Make the public collection readable without allowing controller writes
   ansible.builtin.file:
@@ -105,12 +110,12 @@
       - --collections-path
       - '/usr/local/share/klokast/ansible/{{ ops_collection_version }}'
   changed_when: false
+  environment: *ops_private_collection_only
 
 - name: Require the installed doas pipelining option before activation
   ansible.builtin.command:
     argv: [ansible-doc, -t, become, community.general.doas, --json]
-  environment:
-    ANSIBLE_COLLECTIONS_PATH: '/usr/local/share/klokast/ansible/{{ ops_collection_version }}'
+  environment: *ops_private_collection_only
   register: ops_collection_doas
   changed_when: false
   failed_when: ops_collection_doas.rc != 0 or 'allow_pipelining' not in ops_collection_doas.stdout
