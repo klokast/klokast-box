@@ -2,22 +2,8 @@
 - The VM identity is the default service-network identity.
 - User `root` is locked on the VMs during steady-state convergence.
 - These playbooks target shared inventory groups. Run them box-scoped with `--limit <box_name>`, for example `--limit k001`.
-- BAK, DMZ and IoT use the qualified image path through playbooks 41–43. The older template and enrollment paths remain for their app-VM callers. Compiler-managed Debian app VMs use `79-platform-app-vms.yml`.
+- BAK, DMZ and IoT use the qualified image path through playbooks 41–43.
 - The Podman VMs use the shared VM Tailscale identity tag `tag:vm`. Application containers can later use more specific service tags when they need their own tailnet identity.
-
-# 40-vm-golden-image.yml
-Build the sealed Alpine VIRT Podman template LV directly on dom0 without QEMU/HVM.
-
-- `alpine-virt-assets`: download and verify the Alpine VIRT ISO, then extract `vmlinuz-virt`, `initramfs-virt`, the ISO package repository, and the modloop.
-- `podman-template-rootfs`:
-  - create `/dev/vg0/lv_podman_template`.
-  - partition it with a boot partition and root partition `xvda3`.
-  - install Alpine VIRT plus first-contact base packages into the mounted root.
-  - seed PVH boot artifacts and kernel modules from the Alpine VIRT assets.
-  - leave only generic/template identity: no hostname-specific Tailscale state, no SSH host keys, and loopback-only networking.
-  - leave Tailscale and Podman installation to playbook 69, after each clone boots as a normal VM.
-- `(Persist Podman golden-image build state on the diskless dom0 host)`.
-- `dom0-apk-policy`: permit the image tools only in RAM, then remove them and restore the exact world before persistence.
 
 # 41-vm-backend.yml
 

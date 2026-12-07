@@ -1,0 +1,83 @@
+---
+# Explicit deletion of one undeclared legacy VM and its exclusive storage, or
+# of the retired Podman template (application podman, VM template). The
+# default reports the plan. See
+# ../overview-playbooks/playbooks-7x-platform-map.md#legacy-vm-deletion.
+- name: Remove an inspected legacy VM and its exclusive storage
+  hosts: "{{ legacy_vm_box }}-dom0"
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    legacy_vm_apply: false
+    legacy_vm_lv_uuid: ''
+    legacy_vm_config_sha256: ''
+  pre_tasks:
+    - name: Require the owner of the box
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ legacy_vm_box }}']
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+
+    - name: Read the controller deployment lifecycle
+      ansible.builtin.command: cat /etc/klokast/deployment.json
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: legacy_vm_deployment
+
+    - name: Read current Instance application intent
+      ansible.builtin.command:
+        argv: ['{{ playbook_dir }}/../bin/platform-registry', read, --json]
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      no_log: true
+      register: legacy_vm_registry
+
+    - name: Require a single explicit target and an inactive application
+      ansible.builtin.assert:
+        that:
+          - (legacy_vm_deployment.stdout | from_json).lifecycle == 'development'
+          - inventory_hostname == legacy_vm_box ~ '-dom0'
+          - ansible_play_hosts_all | length == 1
+          - legacy_vm_app is match('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+          - legacy_vm_name is match('^[a-z0-9]+(?:-[a-z0-9]+)*$')
+          - legacy_vm_apply | type_debug == 'bool'
+          - legacy_vm_lv_uuid is string
+          - legacy_vm_config_sha256 is match('^([a-f0-9]{64})?$')
+          - not ((legacy_vm_registry.stdout | from_json).registry.apps.get(legacy_vm_app, {}).get('enabled', false))
+        fail_msg: >-
+          Legacy VM retirement requires one development box, valid names, a
+          Boolean legacy_vm_apply and an inactive application.
+
+  tasks:
+    - name: Check ownership and remove only the inspected storage
+      ansible.builtin.script:
+        cmd: '{{ playbook_dir }}/../lib/legacy_vm_retirement.py'
+        executable: /usr/bin/python3
+      environment:
+        LEGACY_VM_REQUEST: >-
+          {{ {'app': legacy_vm_app, 'name': legacy_vm_name, 'lv_uuid': legacy_vm_lv_uuid,
+              'config_sha256': legacy_vm_config_sha256,
+              'apply': legacy_vm_apply and not ansible_check_mode} | to_json }}
+      become: true
+      become_method: doas
+      check_mode: false
+      register: legacy_vm_retirement
+      changed_when: legacy_vm_retirement.rc == 0 and (legacy_vm_retirement.stdout | from_json).changed
+
+    - name: Persist the removed configuration and LVM metadata
+      ansible.builtin.include_tasks:
+        file: tasks/dom0-persist.yml
+        apply:
+          become: true
+          become_method: doas
+      when: legacy_vm_apply and not ansible_check_mode
+
+    - name: Report the inspected or removed storage
+      ansible.builtin.debug:
+        msg: '{{ legacy_vm_retirement.stdout | from_json }}'

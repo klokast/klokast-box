@@ -18,8 +18,6 @@ Roles:
 - `network-bridges`
 - `dom0-bridge-runtime`
 - `xen-guest-instance`
-- `podman-guest-clone`
-- `xen-guest-artifacts`
 - `xen-guest`
 - `bootstrap-python-alpine`
 - `vm-base`

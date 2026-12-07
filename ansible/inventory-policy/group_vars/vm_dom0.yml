@@ -2,10 +2,6 @@
 xen_guest_config_dir: /etc/xen
 xen_guest_autostart_dir: /etc/xen/auto
 
-xen_shared_installer_iso_path: "{{ dom0_xen_images_path }}/alpine-virt.iso"
-xen_shared_installer_kernel_path: "{{ dom0_xen_images_path }}/vmlinuz-virt"
-xen_shared_installer_initramfs_path: "{{ dom0_xen_images_path }}/initramfs-virt"
-
 node_xen_mac_octet: "{{ (node_name | hash('sha1'))[0:2] }}"
 
 # The update system owns the disks and boot files of router, bak, dmz and iot,

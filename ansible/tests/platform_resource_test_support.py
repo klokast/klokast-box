@@ -52,37 +52,13 @@ class ResourceTestCase(unittest.TestCase):
         runtime_root.start()
         self.addCleanup(runtime_root.stop)
 
-    def per_user_app_users(self):
-        return [
-            {
-                "slug": "alice",
-                "tailscale_login": "alice@example.com",
-                "system_user": "alice",
-                "vm_ipv4_address": "192.168.175.20",
-            },
-            {
-                "slug": "bob",
-                "tailscale_login": "bob@example.com",
-                "system_user": "bob",
-                "vm_ipv4_address": "192.168.175.21",
-            },
-        ]
-
-    def per_user_app_manifest(self, zone="usr"):
+    def user_shell_manifest(self, zone="usr", compute_type="app_vm"):
         return {
             "schema_version": 1,
             "app": "user-shell",
-            "default_isolation": "per_user_pvh_vm",
             "_manifest_path": "test://user-shell/platform-resources.yml",
             "resources": {
-                "compute": [
-                    {
-                        "id": "runtime",
-                        "type": "per_user_app_vm",
-                        "zone": zone,
-                        "tailnet_tag_prefix": "user-shell",
-                    }
-                ],
+                "compute": [{"id": "runtime", "type": compute_type, "zone": zone}],
                 "network": [
                     {
                         "id": "web-egress",
@@ -90,21 +66,6 @@ class ResourceTestCase(unittest.TestCase):
                         "required": True,
                         "from_zone": zone,
                         "tcp_ports": [443],
-                        "udp_ports": [41641],
-                    }
-                ],
-                "tailnet": [
-                    {
-                        "id": "private-ingress",
-                        "required": True,
-                        "hostname_default": "user-shell",
-                        "tag_default": "tag:user-shell",
-                        "grants": [
-                            {
-                                "src": "exact_user_login",
-                                "tcp_ports": [22],
-                            }
-                        ],
                     }
                 ],
             },

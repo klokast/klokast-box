@@ -9,7 +9,7 @@ import platform_resource_guests as guests
 
 class ResourceModelTest(ResourceTestCase):
     def test_shared_usr_compute_is_rejected(self):
-        manifest = self.per_user_app_manifest()
+        manifest = self.user_shell_manifest()
         manifest['resources']['compute'] = [{'id': 'runtime', 'type': 'podman_workload', 'zone': 'usr'}]
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             model.validate_manifest_resources('user-shell', manifest, model.load_topology(repo_root=REPO_ROOT))
@@ -18,8 +18,10 @@ class ResourceModelTest(ResourceTestCase):
         manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr',
                                              'hostname_suffix': 'usr', 'guest_os': 'alpine'}]}}
         entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.20'}}}}
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            guests.selected_app_vms('user-shell', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            guests.selected_app_vms('exit-node', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+        self.assertIn('cannot recreate the retired shared usr VM', stderr.getvalue())
 
     def test_legacy_raw_topology_fields_are_rejected(self):
         topology = model.load_topology(repo_root=REPO_ROOT)

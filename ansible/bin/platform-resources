@@ -57,11 +57,6 @@ def parse_args():
         help="Run the closed one-box apply action in Ansible check mode.",
     )
     parser.add_argument(
-        "--inventory-output",
-        default="",
-        help="Write the compiled app-VM Ansible inventory to this path.",
-    )
-    parser.add_argument(
         "--box",
         action="append",
         default=[],
@@ -85,7 +80,6 @@ def parse_args():
     subparsers.add_parser("diff", help="Print desired managed resource comments.")
     subparsers.add_parser("apply", help="Apply compiled platform resources.")
     subparsers.add_parser("verify", help="Verify compiled platform resources.")
-    subparsers.add_parser("inventory", help="Render compiled app-VM inventory.")
     subparsers.add_parser("grant", help="Print an app-scoped approved grant JSON.")
     subparsers.add_parser(
         "apply-shared-guests",
@@ -157,14 +151,6 @@ def show_diff(compiled):
             f"{device['hostname']} {device['ipv4_address']} {device['mac']} "
             f"{device['tailnet_tag']}"
         )
-    print("Managed Tailnet policy resources:")
-    for resource in compiled["tailnet_policy_resources"]:
-        print(f"  {resource['app']} {resource['id']} {resource['hostname']} {resource['tag']}")
-        for ssh_rule in resource.get("ssh") or []:
-            print(
-                "    ssh "
-                f"{ssh_rule['src']} -> {ssh_rule['dst']} users={','.join(ssh_rule['users'])}"
-            )
     print("Managed app-resource cleanup scopes:")
     for item in compiled.get("app_resource_cleanup_scopes") or []:
         print(
@@ -256,11 +242,6 @@ def main():
         return
     if args.command == "diff":
         show_diff(compiled)
-        return
-    if args.command == "inventory":
-        if not args.inventory_output:
-            model.die("--inventory-output is required for the inventory command")
-        runtime.render_app_vm_inventory(compiled, Path(args.inventory_output), magicdns_suffix(args))
         return
     if args.command == "grant":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)

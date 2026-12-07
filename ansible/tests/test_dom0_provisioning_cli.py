@@ -187,7 +187,7 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         self.assert_ok(full)
         self.assertEqual(self.phases(full), [
             *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 28,
-            40, 41, 42, 43, 68, 69,
+            41, 42, 43, 68, 69,
         ])
 
     def test_full_bootstrap_matches_runner_arguments_and_private_files(self):

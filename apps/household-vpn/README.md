@@ -2,6 +2,14 @@
 
 Dedicated local-presence gateway for the dumb AP design.
 
+## Status
+
+Not deployable. The Podman template clone that built this VM is retired, and
+the resource compiler refuses an Instance that declares the application. A
+deployment needs an image profile and a workflow on the common image path,
+like the [appliances](../README.md#supported-apps). The code below is
+kept for that work.
+
 ## Model
 
 - `<box>-household-vpn`: Alpine app VM in the DMZ, `tag:household-vpn`.

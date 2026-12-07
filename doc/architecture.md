@@ -530,7 +530,6 @@ Choose VM or container placement using the [workload placement rule](#workload-p
 The main application resource types are:
 
 - shared service zones: `bak`, `dmz`, `iot`;
-- `per_user_app_vm`;
 - `app_vm`;
 - `managed_iot_device`;
 - artifacts;

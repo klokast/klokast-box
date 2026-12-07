@@ -4,6 +4,7 @@ import io
 import unittest
 
 from platform_resource_test_support import ResourceTestCase, REPO_ROOT, model, compiler
+import platform_resource_guests as guests
 
 
 class RunnerResourcesTests(ResourceTestCase):
@@ -52,12 +53,13 @@ class RunnerResourcesTests(ResourceTestCase):
             with self.subTest(runners=runners), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 compiler.compile_airunners({'boxes': {'boxa': {}}, 'airunners': runners}, topology)
 
-    def test_reserved_runner_address_cannot_be_a_user_vm(self):
-        users = self.per_user_app_users()
-        users[0]['vm_ipv4_address'] = '192.168.175.11'
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            model.selected_users('user-shell', self.per_user_app_manifest(),
-                                 {'enabled': True, 'users': users}, model.load_topology(repo_root=REPO_ROOT))
+    def test_reserved_runner_address_cannot_be_an_app_vm(self):
+        manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr', 'guest_os': 'alpine'}]}}
+        entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.11'}}}}
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            guests.selected_app_vms('exit-node', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+        self.assertIn('is reserved: 192.168.175.11', stderr.getvalue())
 
 
 if __name__ == '__main__':

@@ -105,10 +105,6 @@ provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
 - `ansible/bin/platform-update verify --json` checks recorded shared-VM
   assignments, packages, boot files, and services. An absent assignment is
   reported; the command does not adopt a VM.
-- `ansible/bin/platform-update inspect-target --box BOX --role dmz --json`
-  reports workload, data, configuration, and storage classification.
-- `ansible/bin/platform-update-config-audit --box BOX --role dmz --json`
-  compares configuration with the checked-in recipes.
 - Use `platform-map` and `platform-check --box BOX --target router` for router
   observations and health checks. Standalone router release comparisons are retired.
 
@@ -310,10 +306,13 @@ enrollment follows through the [common enrollment transport](architecture.md#sha
 preserves an assigned disk. An unknown existing disk is a reconciliation error.
 Neither command replaces a running legacy controller.
 
-Alpine app-VM provisioning still uses the older `lv_podman_template`.
-Retain that LV for its remaining callers. All new
-infrastructure profiles use the same isolated image builder; templates contain
-no deployment identity, secrets, or application data.
+All infrastructure profiles and the appliances use the same isolated image
+builder; templates contain no deployment identity, secrets, or application
+data. The Podman template clone (`lv_podman_template`, playbook 40) is
+retired, and its Alpine app VMs (`torrent`, `household-vpn`) are not
+deployable; the resource compiler refuses them. The owner of a box removes the
+template and such a VM with
+[legacy VM deletion](../ansible/overview-playbooks/playbooks-7x-platform-map.md#legacy-vm-deletion).
 
 The first router installer and the standalone router state-copy,
 compatibility, candidate-preparation, and cold test workflows are retired. The
