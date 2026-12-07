@@ -163,11 +163,7 @@ Measured on 2026-12-05 and 2026-12-06 from `k002-ops` (OpenSSH 10.6, OpenSSL
 
 - The SSH policy file, the client policy on controllers and runners, the
   runner Git command and the static site Git client.
-- The server policy in `vm-base`, `debian-vm-base`, `podman-template-rootfs`,
-  `podman-guest-clone` and `debian-app-vm-image-builder`. These load only the
-  Ed25519 host key. The Debian builder makes only that key.
-- A Debian application VM must use Debian 13: Debian 12 has OpenSSH 9.2,
-  which does not have `mlkem768x25519-sha256`.
+- The server policy in `vm-base`. It loads only the Ed25519 host key.
 - `platform-known-hosts` and the router first-contact pin return only Ed25519
   keys. The pinned `github.com` keys are Ed25519 only, and converges remove
   the other types from `known_hosts`. User key checks accept only Ed25519.

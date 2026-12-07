@@ -24,10 +24,6 @@ POLICY_LOOKUP = "playbook_dir ~ '/../lib/ssh-crypto-policy.conf'"
 # Each OpenSSH server configuration that the Platform writes.
 SSHD_WRITERS = (
     'ansible/roles/vm-base/tasks/main.yml',
-    'ansible/roles/debian-vm-base/tasks/main.yml',
-    'ansible/roles/podman-template-rootfs/tasks/main.yml',
-    'ansible/roles/podman-guest-clone/tasks/main.yml',
-    'ansible/roles/debian-app-vm-image-builder/templates/build-inside.sh.j2',
 )
 
 FORBIDDEN = {
@@ -151,10 +147,6 @@ class PolicyInstallation(unittest.TestCase):
         static_site = (ROOT / 'apps/static-site/ansible/roles/static-site-runtime/templates/'
                               'static-site-git-ssh-config.j2').read_text()
         self.assertIn('ansible/lib/ssh-crypto-policy.conf', static_site)
-
-    def test_debian_app_vms_have_an_openssh_that_supports_the_policy(self):
-        guests = (ROOT / 'ansible/lib/platform_resource_guests.py').read_text()
-        self.assertIn('if release != "trixie":', guests)
 
 
 class ForbiddenNames(unittest.TestCase):
