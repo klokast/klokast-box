@@ -131,6 +131,23 @@ class MaintenanceCycle(unittest.TestCase):
             self.assertEqual(cycle.update('boxa','air','b'*24,self.path,self.record)['state'],'abandoned')
         execute.assert_not_called();self.assertNotIn('vm_operation',json.loads(self.path.read_text()))
 
+    def test_retired_attempt_replaced_by_another_generation_needs_a_new_attempt(self):
+        self.record.update(vm_operation='a'*24,previous_generation=None,inputs='/private/frozen')
+        observed={'pending':[],'operation':{'operation_id':'a'*24,'stage':'finalized'},'operation_retired':True,
+                  'assignment':{'operation_id':'c'*24,'stage':'complete'},'installed':{'operation_id':'c'*24}}
+        with patch.object(cycle.service,'step',return_value=observed),patch.object(cycle.updates,'execute') as execute:
+            result=cycle.update('boxa','router','b'*24,self.path,self.record)
+        execute.assert_not_called()
+        self.assertEqual((result['state'],result['operation_id']),('abandoned','a'*24))
+        self.assertIn('generation '+'c'*24+' replaced it',result['reason'])
+        record=json.loads(self.path.read_text())
+        self.assertNotIn('vm_operation',record);self.assertEqual(record['retired'],['a'*24])
+        # The next attempt starts a new VM operation.
+        with patch.object(cycle.service,'step',return_value={'pending':[],'operation':None,'installed':{'operation_id':'c'*24}}), \
+                patch.object(cycle.updates,'execute',return_value={'state':'complete','image':'new'}) as execute:
+            cycle.update('boxa','router','b'*24,self.path,record)
+        self.assertIsNone(execute.call_args.kwargs['resume'])
+
     def test_recovered_assignment_of_another_operation_is_not_abandoned(self):
         self.record.update(vm_operation='a'*24,previous_generation='old')
         observed={'pending':[{'operation_id':'a'*24}],'operation':{'operation_id':'a'*24},

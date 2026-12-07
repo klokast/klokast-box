@@ -58,6 +58,16 @@ def update(box,role,operation,path,record,*,wait_for_lock=False,before_change=No
             return {'state':'abandoned','operation_id':resume,
                     'reason':'VM operation '+resume+' ended before the new '+box+'-'+role+' started; dom0 kept the old '
                     'generation. The attempt is abandoned with its disks retained; a new attempt is required'}
+        if resume and observed.get('operation_retired'):
+            # Another generation replaced this operation, and checked cleanup
+            # retired its root. Nothing remains to resume. The caller starts a
+            # new attempt, which checks the current generation.
+            current=(observed.get('installed') or {}).get('operation_id')
+            for key in ('vm_operation','inputs','previous_generation'):record.pop(key,None)
+            record['retired']=record.get('retired',[])+[resume];write(path,record)
+            return {'state':'abandoned','operation_id':resume,
+                    'reason':'VM operation '+resume+' of '+box+'-'+role+' ended, generation '+str(current)+
+                    ' replaced it, and cleanup retired its root. A new attempt is required'}
         if resume:
             protected=observed.get('operation')
             if not protected and not pending:
