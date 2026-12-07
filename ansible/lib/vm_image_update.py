@@ -260,8 +260,7 @@ def cancel(operation):
                 record.update(state='cancelled',reason='cancelled on request; the job was not running');save(path,record)
                 return record
             (directory/CANCEL).touch()
-    # A waiting worker checks the request at least once each second, except
-    # while it waits for the shared update lock.
+    # A waiting worker checks the request at least once each second.
     deadline=time.monotonic()+150
     while time.monotonic()<deadline:
         record=status(box,record['operation'],role)
@@ -335,6 +334,26 @@ def guarded(box,role,path,record):
         yield
 
 
+def lock_waiting(path,record):
+    """Return the check that runs each second while the job waits for the shared update lock.
+
+    The check stops the wait on a cancel request. The job reason names the
+    process that holds the lock, so the operator sees what the job waits for.
+    """
+    import guardian_locks
+    told=[None]
+    def waiting():
+        check_cancel(path)
+        holder=guardian_locks.holder(str(cycle.runtime.VM_UPDATE_INSTALL_LOCK))
+        # The holder can end between the attempt and the read: then the next attempt takes the lock.
+        if not holder or holder==told[0]:return
+        told[0]=holder
+        job=re.search(r'vm-image-update worker --box (\S+) --role (\S+) --operation ([0-9a-f]{24})',holder)
+        if job:holder='the update job '+job[3]+' of '+job[1]+'-'+job[2]
+        record.update(state='waiting',reason=holder+' runs on this controller; this job starts when it ends');save(path,record)
+    return waiting
+
+
 def guardian_idle(box):
     """Refuse owner work while the guardian of BOX works on BOX; return the check line.
 
@@ -360,7 +379,7 @@ def dom0_worker(box,operation,path,record):
             cycle.source.require_controller()
             locks.enter_context(guarded(box,'dom0',path,record))
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
-            with cycle.runtime.vm_update_installation_lock(wait=True):
+            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record)):
                 check_cancel(path)
                 record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
                 progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
@@ -414,9 +433,9 @@ def worker(box,operation,role='air'):
                 else:wait_idle(box,path,record)
             # The locks stay held until the job ends; a restarted worker takes them again.
             locks.enter_context(guarded(box,role,path,record))
-            # The shared lock gives no holder detail, so report only what is known.
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
-            with cycle.runtime.vm_update_installation_lock(wait=True):
+            # The job holds the shared lock from this check to its end, so the check stays true.
+            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record)):
                 check_cancel(path)
                 # The update requires the checkout at upstream main. A long wait can
                 # outlast later pushes; no other update work runs while this lock is held.
@@ -435,12 +454,12 @@ def worker(box,operation,role='air'):
                     # A fenced generation already uses retained data; its replacement needs no migration.
                     if not observed.get('installed') and not observed.get('failed'):
                         raise RuntimeError(target+' requires explicit retained-data migration before requested updates')
-            # Update code in this process and its frozen worker publishes named stages here.
-            progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
-            os.environ['KLOKAST_PROGRESS']=str(progress)
-            check_cancel(path)
-            record.update(state='updating',reason='preparing and verifying the replacement image');save(path,record)
-            result=cycle.step('update',box,operation,role,wait_for_lock=True,before_change=before_change(path.parent))
+                # Update code in this process and its frozen worker publishes named stages here.
+                progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
+                os.environ['KLOKAST_PROGRESS']=str(progress)
+                check_cancel(path)
+                record.update(state='updating',reason='preparing and verifying the replacement image');save(path,record)
+                result=cycle.step('update',box,operation,role,lock_held=True,before_change=before_change(path.parent))
             if result['state']=='abandoned':
                 # The new attempt waits again for an idle runner and fresh source.
                 # Dom0 kept the old generation, so a cancel can stop the new attempt.

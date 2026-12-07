@@ -9,6 +9,7 @@ import contextlib
 import os
 import select
 import subprocess
+import time
 
 LOCKS = ('/var/lib/klokast/ops-nightly/run.lock', '/var/lib/klokast/updates/operation.lock')
 WAIT_SECONDS = 3 * 3600
@@ -51,6 +52,8 @@ def holder(path):
     return ("process " + pids[0] + ", started " + started + ", holds " + path + ": " +
             " ".join(a for a in argv if a)[:300])
 '''
+# The same function names the holder of a lock of this controller.
+exec(HOLDER)
 # Arguments: the wait bound in seconds, the box of the guardian, then the lock paths.
 # A guarded controller that does guardian work on the box of the caller at the same time
 # would wait for the locks of the caller, so the script refuses instead of waiting.

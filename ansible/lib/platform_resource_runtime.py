@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 import yaml
 
@@ -56,8 +57,12 @@ def authority_boxes(compiled, scope_apps=None):
 
 
 @contextmanager
-def vm_update_installation_lock(*, wait=False):
-    """Hold the same fixed lock as signed updates through shared VM Apply."""
+def vm_update_installation_lock(*, wait=False, waiting=None):
+    """Hold the same fixed lock as signed updates through shared VM Apply.
+
+    With WAIT, a busy lock is waited for. WAITING then runs about once each
+    second until the lock is free; it can stop the wait with an exception.
+    """
     try:
         parent = VM_UPDATE_INSTALL_LOCK.parent.lstat()
         descriptor = os.open(VM_UPDATE_INSTALL_LOCK, os.O_RDWR | os.O_NOFOLLOW)
@@ -71,9 +76,21 @@ def vm_update_installation_lock(*, wait=False):
                 stat.S_IMODE(info.st_mode) != 0o660):
             model.die('shared VM update operation lock has unsafe ownership or mode')
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            model.die('another VM update or provisioning operation holds the installation lock')
+            if not wait:
+                model.die('another VM update or provisioning operation holds the installation lock')
+            if waiting is None:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            else:
+                while True:
+                    waiting()
+                    time.sleep(1)
+                    try:
+                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        pass
         yield
     finally:
         os.close(descriptor)

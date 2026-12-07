@@ -877,7 +877,9 @@ Requests from the MacBook use `kk update BOX-ROLE`; see
 [MacBook commands](../klokast-dev/README.md#runner-and-maintenance-commands).
 That command starts `ansible/bin/vm-image-update start --box BOX --role ROLE`
 on the executing controller. The job waits for the shared update lock, then runs
-this same update. With the lock held, a new job fast-forwards the controller
+this same update. It holds the lock from its check that no other update work is
+ongoing to its end. While it waits, its reason names the process or update job
+that holds the lock. With the lock held, a new job fast-forwards the controller
 checkout to upstream `main`. If the checkout moved while the job waited, the
 worker restarts on the new source and checks again; the job keeps its
 operation ID and its twelve-hour bound. `vm-image-update cancel --operation

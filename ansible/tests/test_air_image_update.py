@@ -823,7 +823,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.cycle,'step',return_value={'state':'complete'}) as resume:
                 job.worker('boxa','b'*24)
             probe.assert_not_called()
-            resume.assert_called_once_with('update','boxa','b'*24,'air',wait_for_lock=True,before_change=ANY)
+            resume.assert_called_once_with('update','boxa','b'*24,'air',lock_held=True,before_change=ANY)
             self.assertEqual(json.loads((directory/'image-job.json').read_text())['state'],'complete')
 
     def test_ended_vm_attempt_restarts_the_worker_for_a_new_attempt(self):
@@ -864,8 +864,8 @@ class PendingImageJob(unittest.TestCase):
             path=directory/'image-job.json'
             record=dict(state='waiting',operation='b'*24,box='boxa',created_at=1)
             path.write_text(json.dumps(record))
-            def lock(*,wait=False):
-                self.assertTrue(wait)
+            def lock(*,wait=False,waiting=None):
+                self.assertTrue(wait);self.assertTrue(callable(waiting))
                 saved=json.loads(path.read_text())
                 self.assertEqual(saved['reason'],'checking that no other update work is ongoing')
                 self.assertEqual(saved['checks'],['Discussions on boxa-air are not active: OK'])
@@ -879,10 +879,40 @@ class PendingImageJob(unittest.TestCase):
                         self.assertEqual(os.environ['KLOKAST_PROGRESS'],str(directory/'progress.json')) or
                         {'state':'complete','workspace':'not restored: checkpoint missing'})) as update:
                 job.worker('boxa','b'*24)
-            update.assert_called_once_with('update','boxa','b'*24,'air',wait_for_lock=True,before_change=ANY)
+            update.assert_called_once_with('update','boxa','b'*24,'air',lock_held=True,before_change=ANY)
             self.assertEqual(json.loads(path.read_text())['state'],'complete')
             self.assertEqual(json.loads(path.read_text())['reason'],'update of boxa-air is complete; tmux workspace not restored: checkpoint missing')
             self.assertEqual(json.loads(path.read_text())['checks'][-2:],['No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK'])
+
+    def test_a_job_that_waits_for_the_shared_lock_names_its_holder_and_stops_on_cancel(self):
+        import vm_image_update as job
+        import signal
+        holder=('process 7, started 2026-12-07T09:18:40Z, holds /var/lib/klokast/updates/operation.lock: /usr/bin/python3 '
+                '/home/smith/src/klokast/klokast-box/ansible/bin/vm-image-update worker --box boxb --role ops --operation '+'d'*24)
+        reasons=[]
+        with tempfile.TemporaryDirectory() as d:
+            directory=Path(d)/('b'*24);directory.mkdir()
+            path=directory/'image-job.json'
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='iot',created_at=1)))
+            def lock(*,wait=False,waiting=None):
+                # The holder is reported once; then a cancel request stops the wait.
+                waiting();waiting();reasons.append(json.loads(path.read_text())['reason'])
+                (directory/job.CANCEL).touch();waiting()
+                return contextlib.nullcontext()
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
+                    patch.object(signal,'signal'),patch.object(signal,'alarm'), \
+                    patch('guardian_locks.holder',return_value=holder) as read, \
+                    patch.object(job.events,'record') as event, \
+                    patch.object(job.cycle.runtime,'vm_update_installation_lock',side_effect=lock), \
+                    patch.object(job.cycle,'step') as update:
+                job.worker('boxa','b'*24,'iot')
+            update.assert_not_called()
+            self.assertEqual(read.call_count,2)
+            self.assertEqual(reasons,['the update job '+'d'*24+' of boxb-ops runs on this controller; this job starts when it ends'])
+            self.assertEqual(sum('runs on this controller' in c.args[1] for c in event.call_args_list),1)
+            saved=json.loads(path.read_text())
+            self.assertEqual((saved['state'],saved['reason']),('cancelled','cancelled on request before the update changed the VM'))
+            self.assertNotIn('No other update work is ongoing: OK',saved['checks'])
 
     def test_ops_job_holds_the_locks_of_the_guarded_controller_until_it_ends(self):
         import vm_image_update as job
@@ -892,8 +922,8 @@ class PendingImageJob(unittest.TestCase):
         def hold(box,caller,check=None,waiting=None):
             order.append(('lock',box,caller));yield;order.append('unlock')
         @contextlib.contextmanager
-        def lock(*,wait=False):
-            order.append('operation lock');yield
+        def lock(*,wait=False,waiting=None):
+            order.append('operation lock');yield;order.append('operation unlock')
         view={'instance':{'controllers':['boxa','boxb']},'controllers':{'local':'boxb'}}
         with tempfile.TemporaryDirectory() as d:
             directory=Path(d)/('b'*24);directory.mkdir()
@@ -906,7 +936,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
                     patch.object(job.cycle,'step',side_effect=lambda *a,**k:order.append('update') or {'state':'complete'}):
                 job.worker('boxa','b'*24,'ops')
-            self.assertEqual(order,[('lock','boxa','boxb'),'operation lock','update','unlock'])
+            self.assertEqual(order,[('lock','boxa','boxb'),'operation lock','update','operation unlock','unlock'])
             saved=json.loads(path.read_text())
             self.assertEqual(saved['state'],'complete')
             self.assertEqual(saved['checks'][0],'boxa-ops has no nightly run and no update operation: OK')
@@ -1143,7 +1173,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.cycle,'step',return_value={'state':'complete','replaced':False,'image':'old'}) as update:
                 job.worker('boxa','b'*24,'dmz')
                 runner.assert_not_called();probe.assert_not_called()
-                update.assert_called_once_with('update','boxa','b'*24,'dmz',wait_for_lock=True,before_change=ANY)
+                update.assert_called_once_with('update','boxa','b'*24,'dmz',lock_held=True,before_change=ANY)
                 saved=json.loads(path.read_text())
                 self.assertEqual((saved['state'],saved['reason'],saved['checks']),
                     ('complete','image and configuration unchanged; health checks passed',['No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK']))

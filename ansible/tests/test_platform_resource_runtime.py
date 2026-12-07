@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import yaml
 import platform_resource_model as model
 import platform_resource_compiler as compiler
@@ -39,6 +39,41 @@ class ResourceRuntimeTest(ResourceTestCase):
                 with runtime.vm_update_installation_lock():
                     with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                         with runtime.vm_update_installation_lock():
+                            pass
+
+    def test_a_waiting_check_runs_while_another_process_holds_the_update_lock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'operation.lock'
+            lock.touch()
+            lock.chmod(0o660)
+            original_lstat, original_fstat = Path.lstat, os.fstat
+            def lstat(path):
+                value = list(original_lstat(path))
+                if Path(path) == lock.parent:
+                    value[4] = 0
+                return os.stat_result(value)
+            def fstat(descriptor):
+                value = list(original_fstat(descriptor))
+                value[4] = 0
+                return os.stat_result(value)
+            other = os.open(lock, os.O_RDWR)
+            fcntl.flock(other, fcntl.LOCK_EX)
+            calls = []
+            def waiting():
+                # The holder ends after the second check; the wait then takes the lock.
+                calls.append(1)
+                if len(calls) == 2:
+                    os.close(other)
+            with patch.object(runtime, 'VM_UPDATE_INSTALL_LOCK', lock), \
+                    patch.object(Path, 'lstat', autospec=True, side_effect=lstat), \
+                    patch.object(os, 'fstat', side_effect=fstat), patch.object(runtime.time, 'sleep'):
+                with runtime.vm_update_installation_lock(wait=True, waiting=waiting):
+                    self.assertEqual(len(calls), 2)
+                # An exception of the check stops the wait.
+                with runtime.vm_update_installation_lock():
+                    with self.assertRaises(KeyboardInterrupt):
+                        with runtime.vm_update_installation_lock(wait=True, waiting=Mock(side_effect=KeyboardInterrupt)):
                             pass
 
     def test_apply_converges_router_topology_before_resources(self):

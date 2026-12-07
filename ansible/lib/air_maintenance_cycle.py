@@ -1,4 +1,5 @@
 """The resumable image update step; existing VM transactions own replacement state."""
+import contextlib
 import fcntl
 import json
 from pathlib import Path
@@ -17,8 +18,8 @@ from vm_lifecycle_roles import INFRASTRUCTURE
 ROOT=Path('/home/smith/private/klokast/air-maintenance')
 
 
-def update(box,role,operation,path,record,*,wait_for_lock=False,before_change=None):
-    with (runtime.vm_update_installation_lock(wait=True) if wait_for_lock else runtime.vm_update_installation_lock()):
+def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
+    with (contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock()):
         observed=service.step(box,role,'status',operation=record.get('vm_operation',''))
         pending=observed.get('pending',[])
         resume=record.get('vm_operation')
@@ -92,7 +93,7 @@ def update(box,role,operation,path,record,*,wait_for_lock=False,before_change=No
         return result
 
 
-def step(action,box,operation,role=None,*,wait_for_lock=False,before_change=None):
+def step(action,box,operation,role=None,*,lock_held=False,before_change=None):
     source.require_controller()
     if not re.fullmatch('[a-z][a-z0-9-]{0,30}',box) or not re.fullmatch('[0-9a-f]{24}',operation):
         raise RuntimeError('invalid maintenance box or operation ID')
@@ -113,4 +114,4 @@ def step(action,box,operation,role=None,*,wait_for_lock=False,before_change=None
         write(path,record)
         # Reverify an accepted operation on replay through its native resume
         # path. Never treat a controller-only success note as health proof.
-        return update(box,role,operation,path,record,wait_for_lock=wait_for_lock,before_change=before_change)
+        return update(box,role,operation,path,record,lock_held=lock_held,before_change=before_change)
