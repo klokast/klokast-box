@@ -895,6 +895,46 @@ compromised controller root account with provider credentials. To remove a
 controller, remove its box from Instance `controllers` and publish Instance.
 Suspected compromise also requires provider-side credential revocation.
 
+#### Box failure
+
+A box fails when its dom0, its router or its ops VM stops. The other boxes
+continue, and their authority does not change, because authority comes from
+Instance only. A controller cannot know if a box that it cannot reach has
+failed: an ISP outage or a Tailnet fault gives the same result. Thus no
+automation changes authority or starts a controller when it cannot reach a box.
+
+For the controllers `k001` and `k002`, when `k001-ops` cannot be reached:
+
+- The services of `k002` continue. The nightly owner run of `k002` asks
+  `k001-ops` for its guardian work. When it gets no answer, it records a
+  warning and continues.
+- The guardian run of `k001` on `k002-ops` stops before it makes a change,
+  because it cannot get the [locks](#schedule-and-locks) of `k001-ops`.
+- Nobody replaces the router and the ops VM of `k002` or updates its dom0,
+  because `k001-ops` is their guardian. These operations wait until
+  `k001-ops` operates again.
+- An [update plan](#update-plans) runs the owner run of `k002`. Its guardian
+  chain stops at the first guardian run that fails.
+- If `k001` is the platform owner, the Platform-scope operations stop. To
+  continue them, set `platform-owner` to `k002` and publish Instance from the
+  MacBook.
+
+Keep the failed box in Instance `controllers` while you repair it or wait for
+new hardware. This state is safe: no automation changes the failed box, and
+the nightly warnings show the failure. Do not start a cloud controller for a
+box failure. A cloud controller is necessary only when no box controller
+operates, for example at the
+[initial Platform deployment](#initial-platform-deployment).
+
+If the hardware and the SSD of the failed box operate, its guardian repairs
+it: it replaces its router or its ops VM, or recovers its dom0 through the
+NanoKVM. A box that lost its SSD gets a new installation. The guardian installs
+its dom0 with
+[`provision-box`](platform-deploy.md#dom0-provisioning-entrypoints). The
+first router and the first controller of a box are separate work; see
+[provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).
+Application data that was only on the lost SSD comes back only from a backup.
+
 #### One-box Platform
 
 A Platform with one box has one controller and no guardian. Its ops VM and

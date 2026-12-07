@@ -147,9 +147,9 @@ Instance checkouts, working recovery access, and independently provisioned
 credentials
 ([`kk setup --controller BOX-ops --check`](../klokast-dev/README.md#controller-credentials)).
 
-Authority comes from Instance only. There is no handoff and no promotion. If a
-controller fails, its guardian can still replace its ops VM and its router and update its dom0.
-The owned boxes of the failed controller wait until its replacement is complete.
+Authority comes from Instance only. There is no handoff and no promotion.
+[Box failure](architecture.md#box-failure) gives what continues when a box
+fails, and when to repair or install it again.
 
 To remove a controller from the Platform, first revoke its provider clients if
 compromise is possible. Then remove its box from Instance `controllers`, choose
