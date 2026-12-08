@@ -455,7 +455,12 @@
             or any(Path(path).exists() for path in lvs)
         )
         if optional_present:
-            expected_guests.append((key, spec, False, "running"))
+            runtime_role = "bak" if key == "backend" else key
+            runtime_state = (
+                (shared_guest_runtime_states.get(runtime_role) or {})
+                .get("runtime_state", "running")
+            )
+            expected_guests.append((key, spec, False, runtime_state))
 
     checked_guest_names = []
     desired_guest_runtime_states = {}

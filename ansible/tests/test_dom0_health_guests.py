@@ -191,5 +191,33 @@ class Dom0HealthGuestTest(unittest.TestCase):
         self.assertIn("reconcile-assignment", apply)
 
 
+class Dom0HealthSharedGuestSelectionTest(unittest.TestCase):
+    """bak, dmz and iot can be removed from a box; a present one keeps its declared state."""
+
+    def select(self, present, states):
+        defaults = yaml.safe_load(
+            (REPO_ROOT / "ansible/roles/dom0-health-verification/defaults/main.yml").read_text())
+        script = health_script()
+        block = "expected_guests = []" + script.split("expected_guests = []", 1)[1].split("checked_guest_names = []", 1)[0]
+        specs = {key: {"guest_name": "bak" if key == "backend" else key, "config_path": "/etc/xen/%s.cfg" % key,
+                       "required_lvs": []} for key in ("router", "ops", "backend", "dmz", "iot")}
+        scope = {"required_guest_keys": defaults["dom0_health_required_guest_keys"],
+                 "optional_guest_keys": defaults["dom0_health_optional_guest_keys"],
+                 "node_xen_guest_specs": specs, "shared_guest_runtime_states": states,
+                 "domains": {specs[k]["guest_name"] for k in present}, "Path": Path}
+        exec(block, scope)
+        return {key: (required, state) for key, _, required, state in scope["expected_guests"]}
+
+    def test_removed_shared_guests_are_not_required(self):
+        self.assertEqual(self.select({"router", "ops"}, {}),
+                         {"router": (True, "running"), "ops": (False, "running")})
+
+    def test_a_present_shared_guest_is_checked_with_its_declared_state(self):
+        selected = self.select({"router", "dmz", "backend"}, {"dmz": {"runtime_state": "stopped"}})
+        self.assertEqual(selected["dmz"], (False, "stopped"))
+        self.assertEqual(selected["backend"], (False, "running"))
+        self.assertNotIn("iot", selected)
+
+
 if __name__ == "__main__":
     unittest.main()
