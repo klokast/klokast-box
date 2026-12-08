@@ -290,12 +290,6 @@ reach a dom0 only while both agree on the host key.
    identity of the `air` and `ops` roles contains the policy file, so their
    next update replaces them.
 
-On a dom0 that runs an image generation, phase 22 ends with a failure of
-`dom0-base-verification`: that role expects the provisioning paths, for
-example `/etc/apk/cache` in the EFI root. The failure comes after the key
-change. Accept the key with `platform-known-hosts --check` and the dom0 health
-check (`ansible/bin/platform-check-remote --box BOX --target dom0`).
-
 The controllers now refuse a dom0 that publishes an RSA key with fewer than
 3072 bits, so SSH cannot repair it. A `Recovery:` GRUB entry can cause this:
 its saved overlay from a dom0 update before 2026-12-07 has the 2048-bit key,

@@ -39,6 +39,68 @@
     legacy_apk_root_boot_repository_marker: "{{ verify_dom0_base_runtime_efi_mount.stdout }}/.boot_repository"
     legacy_apk_cache_boot_repository_marker: "{{ verify_dom0_base_runtime_efi_mount.stdout }}/cache/.boot_repository"
 
+# A dom0 that runs an image generation keeps its APK cache and its boot
+# repositories in that generation, not in the provisioning paths. The dom0
+# health check reads the same policy and selects the same paths.
+- name: Read the accepted dom0 image policy
+  ansible.builtin.import_tasks: '{{ role_path }}/../../playbooks/tasks/dom0-image-policy.yml'
+
+- name: Name the accepted dom0 image generation
+  ansible.builtin.set_fact:
+    verify_dom0_base_image_policy: "{{ dom0_image_policy_raw.content | b64decode | from_json }}"
+  when: dom0_image_managed
+
+- name: Require the accepted image generation on the mounted EFI partition
+  ansible.builtin.assert:
+    that:
+      - >-
+        verify_dom0_base_image_policy.generation
+        == efi_mount_path ~ '/klokast-dom0/' ~ verify_dom0_base_image_policy.image
+    fail_msg: >-
+      /etc/klokast/dom0-update.json names the generation
+      {{ verify_dom0_base_image_policy.generation }}, expected
+      {{ efi_mount_path }}/klokast-dom0/{{ verify_dom0_base_image_policy.image }}.
+  when: dom0_image_managed
+
+- name: Find the image repository that holds alpine-base
+  ansible.builtin.command:
+    argv:
+      - find
+      - "{{ verify_dom0_base_image_policy.generation }}/repos"
+      - -mindepth
+      - "3"
+      - -maxdepth
+      - "3"
+      - -path
+      - "*/{{ apk_repository_arch }}/alpine-base-*.apk"
+  register: verify_dom0_base_image_alpine_base
+  changed_when: false
+  when: dom0_image_managed
+
+- name: Require one image repository with alpine-base
+  ansible.builtin.assert:
+    that:
+      - >-
+        verify_dom0_base_image_alpine_base.stdout_lines
+        | map('dirname') | map('dirname') | unique | length == 1
+    fail_msg: >-
+      Expected alpine-base in exactly one repository of
+      {{ verify_dom0_base_image_policy.generation }}/repos, found:
+      {{ verify_dom0_base_image_alpine_base.stdout_lines }}
+  when: dom0_image_managed
+
+- name: Override dom0 verification paths to the accepted image generation
+  ansible.builtin.set_fact:
+    apk_cache_path: "{{ verify_dom0_base_image_policy.generation }}/cache"
+    apk_boot_repository_root: "{{ verify_dom0_base_image_main_repository }}"
+    apk_boot_repository_path: "{{ verify_dom0_base_image_main_repository }}/{{ apk_repository_arch }}"
+    apk_boot_repository_marker: "{{ verify_dom0_base_image_main_repository }}/.boot_repository"
+    apk_boot_repository_index: "{{ verify_dom0_base_image_main_repository }}/{{ apk_repository_arch }}/APKINDEX.tar.gz"
+  vars:
+    verify_dom0_base_image_main_repository: >-
+      {{ verify_dom0_base_image_alpine_base.stdout_lines[0] | dirname | dirname }}
+  when: dom0_image_managed
+
 - name: Collect the runtime root directory mode
   ansible.builtin.stat:
     path: /
