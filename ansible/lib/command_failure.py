@@ -4,7 +4,9 @@ Platform errors keep the native error text of the command that failed. When the
 text can contain a secret value, pass that value: each copy becomes
 [redacted], and the rest of the text stays. See AGENTS.md#clear-errors.
 """
+from pathlib import Path
 import subprocess
+import traceback
 
 LINES = 3
 LIMIT = 600
@@ -39,3 +41,20 @@ def detail(result, secrets=()):
     if not lines:
         return status
     return status + ': ' + redact(' | '.join(lines[-LINES:]), secrets)[-LIMIT:]
+
+
+def exception(error):
+    """Return the text of an exception for an error message.
+
+    A KeyError or a TypeError names no record or step: its text is only a key
+    or a type. For these, the text also gives the exception type and the code
+    line that raised it, so that the reader can find the record.
+    """
+    text = str(error) or 'no message'
+    if not isinstance(error, (KeyError, TypeError)):
+        return text
+    text = type(error).__name__ + ' ' + text
+    frames = traceback.extract_tb(error.__traceback__)
+    if frames:
+        text += ' at ' + Path(frames[-1].filename).name + ':' + str(frames[-1].lineno) + ' in ' + frames[-1].name
+    return text

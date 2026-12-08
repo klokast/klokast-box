@@ -4,6 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import command_failure
 import ops_replacement
 import platform_source
 
@@ -30,6 +31,21 @@ class CommandErrorTests(unittest.TestCase):
         message = str(caught.exception)
         self.assertIn('command failed: sh: exit status 2', message)
         self.assertIn('$.apps.music: schema.invalid', message)
+
+    def test_a_key_error_names_its_type_and_code_line(self):
+        # A record in an old format gave only "platform-update: 'sha512'".
+        def read(record):
+            return record['mihomo']['sha512']
+        try:
+            read({'mihomo': {'sha256': 'a' * 64}})
+        except KeyError as error:
+            message = command_failure.exception(error)
+        self.assertRegex(message, r"^KeyError 'sha512' at test_command_errors\.py:\d+ in read$")
+
+    def test_other_errors_keep_their_own_text(self):
+        self.assertEqual(command_failure.exception(RuntimeError('router data is not initialized')),
+                         'router data is not initialized')
+        self.assertEqual(command_failure.exception(RuntimeError()), 'no message')
 
 
 if __name__ == '__main__':

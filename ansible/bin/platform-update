@@ -8,6 +8,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ansible/lib"))
 from platform_updates import (UpdateError, canonical, health, timestamp)
+import command_failure
 import infrastructure_images
 import platform_update_images as images
 import platform_update_inspection as inspection
@@ -187,7 +188,7 @@ def main(argv=None):
         return 1 if any(v["severity"] == "critical" for v in report["findings"] +
                        [f for h in report.get("hosts", []) for f in h["findings"]]) else 0
     except (UpdateError, RuntimeError, OSError, ValueError, TypeError, KeyError) as error:
-        print("platform-update: " + str(error), file=sys.stderr)
+        print("platform-update: " + command_failure.exception(error), file=sys.stderr)
         return 2
 
 
