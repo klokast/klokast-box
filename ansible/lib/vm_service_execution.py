@@ -162,7 +162,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                     vpn_egress_provisioning.require_network_authority(view)
                 else:
                     current = platform_source.snapshot()['rendered']['projection']
-                    view = dict(registry=current['registry'], registry_sha256=current['registry_sha256'],
+                    view = dict(registry=current['registry'], registry_sha512=current['registry_sha512'],
                                 registry_path=str(platform_source.INSTANCE/'klokast-instance.json'),
                                 installed_routing_profiles=vpn_routing_runtime.installed_profiles(current['registry']),
                                 installed_air_bootstrap=vpn_routing_runtime.installed_air_bootstrap(current['registry']))

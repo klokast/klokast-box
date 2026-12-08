@@ -22,12 +22,12 @@
               - reconcile-assignment
               - --role
               - vpn-egress
-              - --request-sha256
-              - '{{ (vpn_egress_current.stdout | from_json).request_sha256 }}'
+              - --request-sha512
+              - '{{ (vpn_egress_current.stdout | from_json).request_sha512 }}'
               - --runtime-state
               - stopped
-              - --intent-sha256
-              - '{{ vpn_egress_intent_sha256 }}'
+              - --intent-sha512
+              - '{{ vpn_egress_intent_sha512 }}'
         - name: Keep the transaction-owned disabled boot state
           ansible.builtin.meta: end_host
     - name: Read running Xen domains

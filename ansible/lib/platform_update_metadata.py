@@ -193,7 +193,7 @@ def read_json(url):
         value = json.loads(content, object_pairs_hook=unique_object)
         if not isinstance(value, dict):
             raise UpdateError("official metadata is not an object")
-        return value, hashlib.sha256(content).hexdigest()
+        return value, hashlib.sha512(content).hexdigest()
     except (OSError, ValueError) as error:
         raise UpdateError("official metadata could not be read from " + url + ": " +
                           type(error).__name__ + ": " + str(error)) from error
@@ -222,19 +222,19 @@ def mirror_stable_branch(architecture="x86_64"):
     if len(branches) != 1 or not isinstance(next(iter(branches)), str) or not re.fullmatch(r"v[0-9]+\.[0-9]+", next(iter(branches))):
         raise UpdateError("Alpine release record from " + url + " does not name one stable branch: " +
                           ", ".join(sorted(str(v) for v in branches)))
-    return next(iter(branches)), hashlib.sha256(content).hexdigest()
+    return next(iter(branches)), hashlib.sha512(content).hexdigest()
 
 
 def collect_branch(branch, cache_root, profile, now):
     branch_number(branch)
     output = {"observed_at": timestamp(now), "branch": branch, "signature_verified": False,
-              "indexes": {}, "security": {}, "inputs_sha256": {}}
+              "indexes": {}, "security": {}, "inputs_sha512": {}}
     # A new empty cache prevents a network failure from reusing an old index.
     # This root is not a guest filesystem and no package scripts are executed.
     try:
         # A failed metadata read is an error with its native text, never an
         # empty result: no support or security claim is made without it.
-        output["releases"], output["inputs_sha256"]["releases"] = fetch_json(profile["release_metadata"])
+        output["releases"], output["inputs_sha512"]["releases"] = fetch_json(profile["release_metadata"])
         for repository in profile["repositories"]:
             with tempfile.TemporaryDirectory(prefix="index-", dir=cache_root) as temporary:
                 root = Path(temporary)
@@ -245,7 +245,7 @@ def collect_branch(branch, cache_root, profile, now):
                     raise UpdateError("no installed Alpine signing keys are available")
                 for key in installed_keys:
                     shutil.copyfile(key, keys / key.name)
-                    output["inputs_sha256"]["key:" + key.name] = hashlib.sha256(key.read_bytes()).hexdigest()
+                    output["inputs_sha512"]["key:" + key.name] = hashlib.sha512(key.read_bytes()).hexdigest()
                 cache = root / "var/cache/apk"
                 cache.mkdir(parents=True)
                 (root / "lib/apk/db").mkdir(parents=True)
@@ -270,14 +270,14 @@ def collect_branch(branch, cache_root, profile, now):
                         raise UpdateError("verified index has no bounded APKINDEX record")
                     # No archive paths are extracted to the controller filesystem.
                     output["indexes"][repository] = parse_apk_database(stream.extractfile(members[0]).read().decode(), compare_versions)
-                output["inputs_sha256"][repository + ":index"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+                output["inputs_sha512"][repository + ":index"] = hashlib.sha512(archive.read_bytes()).hexdigest()
             security, checksum = fetch_json(f"{profile['security_origin']}/{branch}/{repository}.json")
             if (not isinstance(security.get("archs"), list) or security.get("distroversion") != branch or
                     security.get("reponame") != repository or not isinstance(security.get("packages"), list) or
                     profile["architecture"] not in security["archs"]):
                 raise UpdateError("security metadata identifies a different branch, repository, or architecture")
             output["security"][repository] = security
-            output["inputs_sha256"][repository + ":security"] = checksum
+            output["inputs_sha512"][repository + ":security"] = checksum
         output["signature_verified"] = True
     except (UpdateError, RuntimeError, OSError, ValueError, tarfile.TarError, UnicodeError) as error:
         output["error"] = str(error)

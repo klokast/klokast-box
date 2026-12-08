@@ -21,7 +21,7 @@ class InfrastructureGenerations(unittest.TestCase):
     def accept(self, tx):
         t=recovery.t
         tx.step('stop');tx.step('start')
-        t.store(tx.work/'checks.json',{'request_sha256':t.digest(tx.request),
+        t.store(tx.work/'checks.json',{'request_sha512':t.digest(tx.request),
             'checks':{k:True for k in ('boot','kernel_modules','identity','firewall',
                 'retained_state','workloads_unchanged','service','reboot')}})
         tx.step('tested');tx.step('accept');tx.step('complete')
@@ -30,13 +30,13 @@ class InfrastructureGenerations(unittest.TestCase):
         f=self.fixture(role);t=recovery.t
         first=f.tx();first.arm();self.accept(first)
         work=f.base/'operations'/('b'*24);work.mkdir()
-        request=dict(f.request,operation_id=work.name,release_sha256='f'*64,
+        request=dict(f.request,operation_id=work.name,release_sha512='f'*128,
             old_uuid=f.request['new_uuid'],new_uuid='33333333-3333-4333-8333-333333333333')
         old=first.assignment_content('new')
         new=old.decode().replace(request['old_uuid'],request['new_uuid']).replace('new-','next-').encode()
         for side,content in (('old',old),('new',new)):
             (work/(side+'.cfg')).write_bytes(content)
-            request[side+'_config_sha256']=hashlib.sha256(content).hexdigest()
+            request[side+'_config_sha512']=hashlib.sha512(content).hexdigest()
             for kind in ('disks','artifacts'):
                 request[side+'_'+kind]={(k.replace('new-','next-') if side=='new' else k):v
                     for k,v in f.request['new_'+kind].items()}
@@ -63,7 +63,7 @@ class InfrastructureGenerations(unittest.TestCase):
                 self.assertEqual(tx.recover(),'recovered')
                 current=recovery.t.Transaction(tx.work,backend,lambda:f.now)
                 self.assertEqual(current.release_identity('old'),{
-                    'profile':role+'-alpine-v1','release_sha256':f.request['release_sha256']})
+                    'profile':role+'-alpine-v1','release_sha512':f.request['release_sha512']})
                 self.assertEqual(backend.running,'old')
                 self.assertFalse(any(call[0] in ('stop','start') for call in backend.calls))
 
@@ -112,4 +112,4 @@ class InfrastructureGenerations(unittest.TestCase):
 
     def test_unmigrated_recovery_has_no_accepted_service(self):
         self.assertIsNone(vm_infrastructure_source.recovered_service(None,'boxa','ops',
-            {'profile':None,'release_sha256':None}))
+            {'profile':None,'release_sha512':None}))

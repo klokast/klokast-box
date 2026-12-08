@@ -15,8 +15,8 @@ import vm_template_inputs as inputs
 
 TUNA = 'https://mirrors.tuna.tsinghua.edu.cn/alpine'
 USTC = 'https://mirrors.ustc.edu.cn/alpine'
-CURRENT = ['a' * 64, 'b' * 64]
-OLD = ['0' * 64, '0' * 64]
+CURRENT = ['a' * 128, 'b' * 128]
+OLD = ['0' * 128, '0' * 128]
 
 
 class MirrorTests(unittest.TestCase):

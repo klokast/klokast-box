@@ -117,7 +117,7 @@ def update_checkout(repo):
 
 
 def checksum(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def save(path, value):
@@ -175,7 +175,7 @@ def freeze(repo, variables, *, configuration_key='ops_replace_configuration', ro
                 raise RuntimeError('VPN artifact must be a protected regular file')
             target = directory/key
             shutil.copyfile(source, target); target.chmod(0o600)
-            artifacts[key] = {'sha256': hashlib.sha256(target.read_bytes()).hexdigest(), 'bytes': target.stat().st_size}
+            artifacts[key] = {'sha512': hashlib.sha512(target.read_bytes()).hexdigest(), 'bytes': target.stat().st_size}
             vpn[key] = str(target)
     manifest = {'variables': variables, 'inventory': inventory}
     if artifacts: manifest['artifacts'] = artifacts
@@ -194,7 +194,7 @@ def recover(record, *, configuration_key='ops_replace_configuration', image_key=
         raise RuntimeError('replacement snapshot is absent or not private')
     manifest = json.loads((work / 'manifest.json').read_text())
     # The hash is bound by the protected dom0 record before disk allocation.
-    if checksum(manifest) != record.get('inputs_sha256'):
+    if checksum(manifest) != record.get('inputs_sha512'):
         raise RuntimeError('replacement input snapshot checksum differs; refuse resume')
     saved = manifest['variables'][configuration_key]
     if saved != config or manifest['variables'][image_key] != record['image']:
@@ -211,7 +211,7 @@ def recover(record, *, configuration_key='ops_replace_configuration', image_key=
             raise RuntimeError('snapshot contains an unknown VPN artifact')
         path = work/'artifacts'/name
         if (path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077 or
-                path.stat().st_size != expected['bytes'] or hashlib.sha256(path.read_bytes()).hexdigest() != expected['sha256'] or
+                path.stat().st_size != expected['bytes'] or hashlib.sha512(path.read_bytes()).hexdigest() != expected['sha512'] or
                 manifest['variables']['vpn_runtime'].get(name) != str(path)):
             raise RuntimeError('frozen VPN artifact checksum or path differs')
     return work, manifest['variables']

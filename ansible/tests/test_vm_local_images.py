@@ -250,19 +250,19 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(UpdateError): images.import_receipt(self.destination, 'boxb', self.receipt)
         changed = copy.deepcopy(self.receipt)
         changed['files']['build-result.json']['cleanup'] = {'status': 'complete'}
-        changed['receipt_sha256'] = digest({k: v for k, v in changed.items() if k != 'receipt_sha256'})
+        changed['receipt_sha512'] = digest({k: v for k, v in changed.items() if k != 'receipt_sha512'})
         with self.assertRaisesRegex(UpdateError, 'conflict'): images.import_receipt(self.destination, 'boxa', changed)
         self.assertEqual(images.export_receipt(self.destination, 'boxa', operation), self.receipt)
 
     def test_bad_checksum_incomplete_cleanup_and_extra_files_refuse(self):
         for change in ('checksum', 'cleanup', 'extra', 'candidate', 'operation'):
             bad = copy.deepcopy(self.receipt)
-            if change == 'checksum': bad['receipt_sha256'] = '0' * 64
+            if change == 'checksum': bad['receipt_sha512'] = '0' * 128
             if change == 'cleanup': bad['files']['lifecycle.json']['stage'] = 'running'
             if change == 'extra': bad['files']['secret.json'] = {}
             if change == 'candidate': bad['files']['candidate.json']['box'] = 'boxb'
             if change == 'operation': bad['operation_id'] = '../escape'
-            if change != 'checksum': bad['receipt_sha256'] = digest({k: v for k, v in bad.items() if k != 'receipt_sha256'})
+            if change != 'checksum': bad['receipt_sha512'] = digest({k: v for k, v in bad.items() if k != 'receipt_sha512'})
             with self.subTest(change=change), self.assertRaises((UpdateError, ValueError)):
                 images.import_receipt(self.destination, 'boxa', bad)
         self.assertEqual(list(self.destination.iterdir()), [])

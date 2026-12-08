@@ -21,7 +21,7 @@ class NextcloudV2CtlGrantTest(unittest.TestCase):
             "approved_commit": "commit-a",
             "compiler": "platform-resources",
             "compiler_version": 11,
-            "registry_sha256": "0" * 64,
+            "registry_sha512": "0" * 128,
             "boxes": ["boxa", "boxb"],
             "placement": {"active_master": "boxa", "passive_backup": "boxb"},
             "resources": ["backend-http-upstream"],

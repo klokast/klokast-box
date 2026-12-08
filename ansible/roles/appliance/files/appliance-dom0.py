@@ -160,7 +160,7 @@ def main(box,operation,action):
     for name,record in request['files'].items():
         if name not in ('capsule.tar','bootstrap-kernel','bootstrap-initramfs'):raise RuntimeError('unexpected '+KIND+' input')
         path=work/name;safe_file(path,2100*MIB)
-        if path.stat().st_size!=record['bytes'] or checksum(path)!=record['sha256']:raise RuntimeError(KIND+' input bytes changed')
+        if path.stat().st_size!=record['bytes'] or checksum(path)!=record['sha512']:raise RuntimeError(KIND+' input bytes changed')
     request['capsule']=request['files']['capsule.tar']
     loops={}
     try:
@@ -168,18 +168,18 @@ def main(box,operation,action):
             with (work/(name+'.slot')).open('xb') as stream:stream.truncate(size)
         loops['input']=attach_loop(work/'capsule.tar',readonly=True)
         for name in SLOTS:loops[name]=attach_loop(work/(name+'.slot'))
-        extra=(f'console=hvc0 panic=1 klokast_operation={operation} klokast_inputs={request["inputs_sha256"]} '
-               f'klokast_capsule={request["capsule"]["sha256"]} klokast_capsule_bytes={request["capsule"]["bytes"]}')
+        extra=(f'console=hvc0 panic=1 klokast_operation={operation} klokast_inputs={request["inputs_sha512"]} '
+               f'klokast_capsule={request["capsule"]["sha512"]} klokast_capsule_bytes={request["capsule"]["bytes"]}')
         name=KIND+'-build-'+operation;identity=str(uuid.uuid4())
         disks=[f'phy:{loops["input"]},xvda,r']+[f'phy:{loops[n]},xvd{letter},w' for n,letter in zip(SLOTS,'bcde')]
         config=configuration(work,name,identity,work/'bootstrap-kernel',work/'bootstrap-initramfs',extra,disks)
         boot_guest(work,name,identity,config,request,timeout=900)
         result=read_slot(work/'result.slot')
         if (result.get('success') is not True or result.get('operation_id')!=operation or
-                result.get('inputs_sha256')!=request['inputs_sha256']):raise RuntimeError(KIND+' build failed; inspect isolated console')
+                result.get('inputs_sha512')!=request['inputs_sha512']):raise RuntimeError(KIND+' build failed; inspect isolated console')
         for name in ('kernel','initramfs'):
             record=result['artifacts'][name]
-            if not 0<record['bytes']<=SLOTS[name] or checksum(work/(name+'.slot'),record['bytes'])!=record['sha256']:
+            if not 0<record['bytes']<=SLOTS[name] or checksum(work/(name+'.slot'),record['bytes'])!=record['sha512']:
                 raise RuntimeError(KIND+' boot artifact verification failed')
             with (work/(name+'.slot')).open('r+b') as stream:stream.truncate(record['bytes'])
         # Qualification boots the sealed OS read-only, without a NIC or enrollment.
@@ -187,7 +187,7 @@ def main(box,operation,action):
         test_loop=attach_loop(work/'test-result.slot');loops['test']=test_loop
         test_name=KIND+'-test-'+operation
         config=configuration(work,test_name,str(uuid.uuid4()),work/'kernel.slot',work/'initramfs.slot',
-                f'console=hvc0 root=/dev/xvda1 ro modules=ext4 init=/usr/local/libexec/{KIND}-selftest klokast_operation={operation} klokast_inputs={request["inputs_sha256"]}',
+                f'console=hvc0 root=/dev/xvda1 ro modules=ext4 init=/usr/local/libexec/{KIND}-selftest klokast_operation={operation} klokast_inputs={request["inputs_sha512"]}',
                 [f'phy:{loops["root"]},xvda,r',f'phy:{test_loop},xvdb,w'],memory=2048)
         boot_guest(work,test_name,str_identity(config),config,request,slot='test-result.slot',kind='klokast.'+KIND+'-test.v1',timeout=180)
         test=read_slot(work/'test-result.slot')
@@ -205,10 +205,10 @@ def main(box,operation,action):
     identity=str(uuid.uuid4())
     lv_uuid=run(['lvs','--noheadings','-o','lv_uuid',LV]).stdout.strip()
     write(BASE/'installed.json',dict(uuid=identity,operation_id=operation,hostname=hostname,state='installing',lv_uuid=lv_uuid))
-    source_sha256=checksum(work/'root.slot')
+    source_sha512=checksum(work/'root.slot')
     with (work/'root.slot').open('rb') as source,open(LV,'wb',buffering=0) as target:
         shutil.copyfileobj(source,target,MIB);os.fsync(target.fileno())
-    if checksum(Path(LV),SLOTS['root'])!=source_sha256:raise RuntimeError(KIND+' clone bytes did not verify')
+    if checksum(Path(LV),SLOTS['root'])!=source_sha512:raise RuntimeError(KIND+' clone bytes did not verify')
     for name in ('kernel','initramfs'):shutil.copyfile(work/(name+'.slot'),BASE/('current-'+name))
     public=request['public']
     config=configuration(work,KIND,identity,BASE/'current-kernel',BASE/'current-initramfs',
@@ -217,7 +217,7 @@ def main(box,operation,action):
     shutil.copyfile(config,'/etc/xen/'+KIND+'.cfg')
     Path('/etc/xen/auto').mkdir(exist_ok=True)
     Path('/etc/xen/auto/'+KIND+'.cfg').symlink_to('/etc/xen/'+KIND+'.cfg')
-    write(BASE/'installed.json',dict(uuid=identity,operation_id=operation,hostname=hostname,state='installed',lv_uuid=lv_uuid,clone_sha256=source_sha256,image=result['inputs_sha256']))
+    write(BASE/'installed.json',dict(uuid=identity,operation_id=operation,hostname=hostname,state='installed',lv_uuid=lv_uuid,clone_sha512=source_sha512,image=result['inputs_sha512']))
     persist()
     run(['xl','create','/etc/xen/'+KIND+'.cfg'])
     # Never retain a candidate or private enrollment capsule after installation.

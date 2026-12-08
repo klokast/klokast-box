@@ -15,12 +15,12 @@
     argv: >-
       {{ ['/usr/bin/python3', '/mnt/dom0_data/klokast-infrastructure/staging/ops-controller-replacement',
           '--box', ops_replace_box, '--action', ops_replace_action, '--one-step']
-         + (['--inputs-sha256', ops_replace_inputs_sha256] if ops_replace_inputs_sha256 | default('') | length > 0 else [])
+         + (['--inputs-sha512', ops_replace_inputs_sha512] if ops_replace_inputs_sha512 | default('') | length > 0 else [])
          + (['--image', ops_replace_image, '--config', '/mnt/dom0_data/klokast-infrastructure/staging/ops-configuration.json',
              '--receipt', '/mnt/dom0_data/klokast-infrastructure/staging/ops-receipt.json'] if ops_replace_action == 'replace' else [])
          + (['--operation', ops_replace_operation] if ops_replace_action in ['resume', 'rollback', 'accept'] else [])
          + (['--expected-lv-uuid', ops_replace_expected_lv_uuid,
-             '--expected-config-sha256', ops_replace_expected_config_sha256] if ops_replace_action == 'adopt' else []) }}
+             '--expected-config-sha512', ops_replace_expected_config_sha512] if ops_replace_action == 'adopt' else []) }}
   environment:
     PATH: /usr/sbin:/usr/bin:/sbin:/bin
   async: 1800

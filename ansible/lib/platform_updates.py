@@ -7,7 +7,7 @@ import re
 
 ROLES = ("bak", "dmz", "iot")
 BRANCH = re.compile(r"v([0-9]+)\.([0-9]+)")
-DIGEST = re.compile(r"[0-9a-f]{64}")
+DIGEST = re.compile(r"[0-9a-f]{128}")
 REPORT_KIND = "klokast.vm-update-report.v1"
 VERIFY_AGE = dt.timedelta(hours=2)
 METADATA_AGE = dt.timedelta(hours=24)
@@ -22,7 +22,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return hashlib.sha512(canonical(value).encode()).hexdigest()
 
 
 def unique_object(pairs):
@@ -267,7 +267,7 @@ def health(report, verification, now, selected_hosts=None, report_max_age_hours=
 def validate_release(release, engine, profile, artifact_hashes):
     """Reject incomplete or mismatched immutable artifact evidence."""
     expected = {"kind", "engine_commit", "profile", "branch", "architecture", "packages", "artifacts",
-                "kernel_release", "modules_release", "inputs_sha256", "tests", "release_sha256"}
+                "kernel_release", "modules_release", "inputs_sha512", "tests", "release_sha512"}
     if not isinstance(release, dict) or set(release) != expected or release.get("kind") != "klokast.vm-release.v1":
         raise UpdateError("release has an unknown or incomplete contract")
     if release["engine_commit"] != engine or release["profile"] != profile or release["architecture"] != "x86_64":
@@ -279,14 +279,14 @@ def validate_release(release, engine, profile, artifact_hashes):
         raise UpdateError("release artifact checksums differ")
     if any(not isinstance(v, str) or not DIGEST.fullmatch(v) for v in artifact_hashes.values()):
         raise UpdateError("release artifact checksum is invalid")
-    if not isinstance(release["inputs_sha256"], str) or not DIGEST.fullmatch(release["inputs_sha256"]):
+    if not isinstance(release["inputs_sha512"], str) or not DIGEST.fullmatch(release["inputs_sha512"]):
         raise UpdateError("release has no build input identity")
     if not isinstance(release["packages"], dict) or not {"linux-virt", "podman"} <= set(release["packages"]):
         raise UpdateError("release lacks its complete package manifest")
     tests = {"boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity"}
     if not isinstance(release["tests"], dict) or set(release["tests"]) != tests or any(v is not True for v in release["tests"].values()):
         raise UpdateError("release compatibility tests are incomplete or failed")
-    if release["release_sha256"] != digest({k: v for k, v in release.items() if k != "release_sha256"}):
+    if release["release_sha512"] != digest({k: v for k, v in release.items() if k != "release_sha512"}):
         raise UpdateError("release manifest checksum differs")
 
 
@@ -331,7 +331,7 @@ def verify_vpn_service_qualification(candidate, normal):
     legacy = {'finalized': True, 'invalid_groups_refused': True, 'production_data_used': False}
     if (prepared not in (legacy, dict(legacy, clean_root=True)) or
             reboot.get('success') is not True or reboot.get('operation_id') != boot.get('operation_id') or
-            reboot.get('inputs_sha256') != candidate.get('inputs_sha256') or
+            reboot.get('inputs_sha512') != candidate.get('inputs_sha512') or
             any(proof.get('tests') != checks or proof.get('production_data_used') is not False
                 for proof in (first, second)) or
             any(not isinstance(proof.get('boot_id'), str) or not re.fullmatch(r'[0-9a-f-]{36}', proof['boot_id'])
@@ -350,14 +350,14 @@ def verify_router_qualification(inputs, candidate):
     stages = {'seed','migrate','first','reboot-first','missing','substitute','attach','second','reboot-second'}
     if (boot.get('kind') != 'klokast.vm-template-test-result.v1' or boot.get('success') is not True or
             boot.get('operation_id') != candidate.get('operation_id') or
-            boot.get('inputs_sha256') != inputs['inputs_sha256'] or
+            boot.get('inputs_sha512') != inputs['inputs_sha512'] or
             set(proofs) != stages or boot.get('tests') != dict.fromkeys(ROUTER_TESTS, True) or
-            boot.get('tested_root_sha256') != candidate.get('artifacts', {}).get('root', {}).get('sha256') or
+            boot.get('tested_root_sha512') != candidate.get('artifacts', {}).get('root', {}).get('sha512') or
             boot.get('kernel_release') != candidate.get('kernel_release') or
             any(proof.get('kind') != 'klokast.router-image-fixture.v1' or proof.get('stage') != stage or
                 proof.get('success') is not True or proof.get('production_data_used') is not False or
                 proof.get('kernel_release') != candidate.get('kernel_release') or proof.get('kernel_modules') is not True or
-                proof.get('inputs_sha256') != inputs['inputs_sha256'] or
+                proof.get('inputs_sha512') != inputs['inputs_sha512'] or
                 proof.get('operation_id') != candidate.get('operation_id') for stage, proof in proofs.items())):
         raise UpdateError('router image lacks complete native retained-state qualification')
     seed = proofs['seed'].get('seed', {})
@@ -397,9 +397,9 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
         expected = {'codex_version': codex.get('version'), 'codex_sha256': codex.get('sha256'),
                     'sandbox': True, 'native_tools': True}
         if claude is not None:
-            expected.update(claude_version=claude.get('version'), claude_sha256=claude.get('sha256'))
+            expected.update(claude_version=claude.get('version'), claude_sha512=claude.get('sha512'))
         if (not codex.get('version') or not codex.get('sha256') or
-                claude is not None and (not claude.get('version') or not claude.get('sha256')) or
+                claude is not None and (not claude.get('version') or not claude.get('sha512')) or
                 candidate.get('boot_test', {}).get('native_tools') != expected):
             raise UpdateError('runner image lacks matching native Codex, Claude Code and sandbox qualification')
     if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and (require_infrastructure_storage or 'infrastructure_storage' in candidate.get('boot_test', {})) and candidate.get('boot_test', {}).get('infrastructure_storage') != dict.fromkeys(
@@ -435,7 +435,7 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
         "qualification_profile": inputs['profile'].replace('-v1', '-no-application-v1'),
         "branch": inputs["branch"],
         "architecture": inputs["architecture"],
-        "inputs_sha256": inputs["inputs_sha256"],
+        "inputs_sha512": inputs["inputs_sha512"],
         "package_manifest": inputs["packages"],
         "packages": {row["name"]: row["version"] for row in inputs["packages"]},
         "artifacts": candidate["artifacts"],
@@ -443,9 +443,9 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
         "modules_release": candidate["modules_release"],
         "tests": tests,
         "application_tests": {"status": "not-run", "executed": False},
-        "component_sha256": component_digests(candidate, normal, personalized, maintenance),
+        "component_sha512": component_digests(candidate, normal, personalized, maintenance),
     }
-    value["release_sha256"] = digest(value)
+    value["release_sha512"] = digest(value)
     validate_no_application_release(value, inputs, candidate, normal, personalized, maintenance)
     return value
 
@@ -464,9 +464,9 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     maintenance is None for a v3 record and the old restore evidence for a v2 record."""
     extra = frozenset() if maintenance is None else LEGACY_TESTS
     fields = {"kind", "engine_commit", "profile", "qualification_profile", "branch",
-              "architecture", "inputs_sha256", "package_manifest", "packages",
+              "architecture", "inputs_sha512", "package_manifest", "packages",
               "artifacts", "kernel_release", "modules_release", "tests",
-              "application_tests", "component_sha256", "release_sha256"}
+              "application_tests", "component_sha512", "release_sha512"}
     if (not isinstance(release, dict) or set(release) != fields or
             release.get("kind") != (RELEASE_KIND if maintenance is None else LEGACY_RELEASE_KIND) or
             release.get("profile") not in {'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
@@ -477,20 +477,20 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     branch_number(release["branch"])
     if (not isinstance(inputs, dict) or not isinstance(candidate, dict) or
             inputs.get("kind") != "klokast.vm-template-inputs.v1" or
-            inputs.get("inputs_sha256") != digest({k: v for k, v in inputs.items()
-                                                    if k != "inputs_sha256"}) or
+            inputs.get("inputs_sha512") != digest({k: v for k, v in inputs.items()
+                                                    if k != "inputs_sha512"}) or
             any(release[key] != inputs.get(key) for key in
-                ("engine_commit", "profile", "branch", "architecture", "inputs_sha256")) or
+                ("engine_commit", "profile", "branch", "architecture", "inputs_sha512")) or
             not isinstance(release["engine_commit"], str) or
             not re.fullmatch(r"[0-9a-f]{40}", release["engine_commit"]) or
-            not isinstance(release["inputs_sha256"], str) or
-            not DIGEST.fullmatch(release["inputs_sha256"])):
+            not isinstance(release["inputs_sha512"], str) or
+            not DIGEST.fullmatch(release["inputs_sha512"])):
         raise UpdateError("no-application release differs from frozen source inputs")
     manifest = release["package_manifest"]
     if (not isinstance(manifest, list) or not 3 <= len(manifest) <= 512 or
             manifest != inputs.get("packages") or
             any(not isinstance(row, dict) or set(row) !=
-                {"name", "version", "origin", "architecture", "file", "bytes", "sha256"} or
+                {"name", "version", "origin", "architecture", "file", "bytes", "sha512"} or
                 not isinstance(row["name"], str) or
                 not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", row["name"]) or
                 not isinstance(row["version"], str) or
@@ -500,7 +500,7 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
                 row["architecture"] not in {"x86_64", "noarch"} or
                 row["file"] != "packages/" + row["name"] + "-" + row["version"] + ".apk" or
                 type(row["bytes"]) is not int or not 0 < row["bytes"] <= 512 * 1024 * 1024 or
-                not isinstance(row["sha256"], str) or not DIGEST.fullmatch(row["sha256"])
+                not isinstance(row["sha512"], str) or not DIGEST.fullmatch(row["sha512"])
                 for row in manifest)):
         raise UpdateError("no-application release lacks the exact package manifest")
     router = release['profile'] == 'router-alpine-v3'
@@ -519,9 +519,9 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     if (not isinstance(artifacts, dict) or set(artifacts) != {"root", "kernel", "initramfs"} or
             artifacts != candidate.get("artifacts") or
             candidate.get("accepted") is not False or candidate.get("success") is not True or
-            candidate.get("inputs_sha256") != release["inputs_sha256"] or
-            any(not isinstance(row, dict) or set(row) != {"sha256", "bytes"} or
-                not isinstance(row["sha256"], str) or not DIGEST.fullmatch(row["sha256"]) or
+            candidate.get("inputs_sha512") != release["inputs_sha512"] or
+            any(not isinstance(row, dict) or set(row) != {"sha512", "bytes"} or
+                not isinstance(row["sha512"], str) or not DIGEST.fullmatch(row["sha512"]) or
                 type(row["bytes"]) is not int or row["bytes"] <= 0
                 for row in artifacts.values()) or
             release["kernel_release"] != candidate.get("kernel_release") or
@@ -533,11 +533,11 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     if (not isinstance(release["tests"], dict) or
             set(release["tests"]) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS | extra, names)) or
             any(value is not True for value in release["tests"].values()) or
-            release["component_sha256"] != component_digests(candidate, normal, personalized, maintenance)):
+            release["component_sha512"] != component_digests(candidate, normal, personalized, maintenance)):
         raise UpdateError("no-application release test evidence is incomplete")
-    if (not isinstance(release["release_sha256"], str) or
-            release["release_sha256"] != digest({k: v for k, v in release.items()
-                                                if k != "release_sha256"})):
+    if (not isinstance(release["release_sha512"], str) or
+            release["release_sha512"] != digest({k: v for k, v in release.items()
+                                                if k != "release_sha512"})):
         raise UpdateError("no-application release checksum differs")
 
 

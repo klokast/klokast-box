@@ -107,12 +107,12 @@ def ended(operation):
     return path.is_file() and load(path).get('state') in ('rolled-back', 'aborted')
 
 
-def step(box, operation, action, directory, image=None, sha256=None, guests=(), commit=None):
+def step(box, operation, action, directory, image=None, sha512=None, guests=(), commit=None):
     authority(box)
     result_file = directory / (action + '-result.json')
     arguments = directory / (action + '-args.json')
     write(arguments, {'dom0_update_box': box, 'dom0_update_operation': operation,
-          'dom0_update_action': action, 'dom0_update_image': image or '', 'dom0_update_sha256': sha256 or '', 'dom0_update_commit': commit or '',
+          'dom0_update_action': action, 'dom0_update_image': image or '', 'dom0_update_sha512': sha512 or '', 'dom0_update_commit': commit or '',
           'dom0_update_guests': list(guests), 'dom0_update_result_file': str(result_file)})
     with (directory / (action + '.log')).open('a') as log:
         command(['ansible-playbook', '-vv', '-i', REPO / 'ansible/execution-inventory/hosts',
@@ -319,7 +319,7 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                 health(box, directory, 'before')
                 if before_change: before_change()
                 progress('copying the boot files of image ' + image + ' to the EFI partition of ' + host)
-                pending = step(box, operation, 'prepare', directory, image, built['bundle']['sha256'],
+                pending = step(box, operation, 'prepare', directory, image, built['bundle']['sha512'],
                                commit=ops_replacement_inputs.run(['git', '-C', REPO, 'rev-parse', 'HEAD']))
                 if pending['state'] == 'unchanged':
                     if closed: air_maintenance.release(box, operation)

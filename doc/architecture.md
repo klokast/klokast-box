@@ -1362,7 +1362,7 @@ gateway, it downloads the archive through that gateway, then once directly if th
 gateway attempt fails; see
 [controller public downloads](vpn-egress.md#controller-public-downloads).
 The download task makes a maximum of four such attempts. `root` installs an
-archive only when it agrees with the SHA-256 that the guardian froze.
+archive only when it agrees with the SHA-512 that the guardian froze.
 
 Alpine mirror selection runs on the box, once during setup, after a location
 change, or on explicit refresh. It reads the official list

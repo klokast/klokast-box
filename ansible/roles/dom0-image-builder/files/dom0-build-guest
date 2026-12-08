@@ -49,7 +49,7 @@ def unpack(args):
     if not 0 < size <= 2049 * 1024**2:
         raise RuntimeError('dom0 input capsule exceeds its bound')
     capsule = WORK / 'input.tar'
-    digest = hashlib.sha256()
+    digest = hashlib.sha512()
     with open('/dev/xvda', 'rb') as source, capsule.open('xb') as target:
         while size:
             block = source.read(min(size, 1024**2))
@@ -69,17 +69,17 @@ def unpack(args):
         archive.extractall(INPUT, filter='data')
     capsule.unlink()
     manifest = json.loads((INPUT / 'inputs.json').read_text())
-    value = {k: v for k, v in manifest.items() if k != 'inputs_sha256'}
-    digest = hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-    if manifest['profile'] != 'dom0-alpine-v1' or digest != args['klokast_inputs'] or digest != manifest['inputs_sha256']:
+    value = {k: v for k, v in manifest.items() if k != 'inputs_sha512'}
+    digest = hashlib.sha512(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    if manifest['profile'] != 'dom0-alpine-v1' or digest != args['klokast_inputs'] or digest != manifest['inputs_sha512']:
         raise RuntimeError('dom0 input identity differs')
     for record in manifest['packages']:
         path = INPUT / record['file']
-        if path.stat().st_size != record['bytes'] or guest.sha256(path) != record['sha256']:
+        if path.stat().st_size != record['bytes'] or guest.sha512(path) != record['sha512']:
             raise RuntimeError('package bytes differ')
     for directory, records in (('keys', manifest['keys']), ('cache', manifest['indexes'])):
         for name, expected in records.items():
-            if guest.sha256(INPUT / directory / name) != expected:
+            if guest.sha512(INPUT / directory / name) != expected:
                 raise RuntimeError('APK verification input differs')
     return manifest
 
@@ -194,11 +194,11 @@ def build(manifest):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(RUNTIME / relative, target)
     metadata = {'tailscale': manifest['tailscale'], 'kind': 'klokast.dom0-bundle.v1', 'profile': manifest['profile'],
-                'inputs_sha256': manifest['inputs_sha256'], 'branch': manifest['branch'],
+                'inputs_sha512': manifest['inputs_sha512'], 'branch': manifest['branch'],
                 'kernel_release': release, 'world': manifest['dom0_world'], 'packages': runtime,
                 'linux_args': manifest['dom0_linux_args'], 'groups': boot_groups,
                 'offline_reconstruction_verified': True,
-                'files': {str(p.relative_to(OUTPUT)): {'bytes': p.stat().st_size, 'sha256': guest.sha256(p)}
+                'files': {str(p.relative_to(OUTPUT)): {'bytes': p.stat().st_size, 'sha512': guest.sha512(p)}
                           for p in sorted(OUTPUT.rglob('*')) if p.is_file()}}
     (OUTPUT / 'bundle.json').write_text(json.dumps(metadata, sort_keys=True) + '\n')
     bundle = WORK / 'bundle.tar'
@@ -213,7 +213,7 @@ def build(manifest):
 def main():
     args = guest.parameters()  # Refuse controllers, dom0, and networked guests.
     result = {'kind': 'klokast.dom0-build-result.v1', 'success': False,
-              'operation_id': args['klokast_operation'], 'inputs_sha256': args['klokast_inputs']}
+              'operation_id': args['klokast_operation'], 'inputs_sha512': args['klokast_inputs']}
     for _ in range(100):
         if all(Path('/dev/xvd' + letter).exists() for letter in 'abcd'):
             break

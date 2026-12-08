@@ -116,7 +116,7 @@ def signing_keys(open_url, server, roots, deadline):
 
 
 def download_archive(open_url, url, path, limit, deadline):
-    digest, checksum, size = hashlib.blake2s(digest_size=32), hashlib.sha256(), 0
+    digest, checksum, size = hashlib.blake2s(digest_size=32), hashlib.sha512(), 0
     try:
         with open_url(url, timeout=remaining(deadline, url)) as response:
             declared = response.headers.get('Content-Length', '')
@@ -146,7 +146,7 @@ def download(archive, directory, *, limit, open_url=None, server=SERVER, roots=R
     """Download stable/ARCHIVE into an empty private directory and verify its signature.
 
     The archive gets its final name only after its signature is valid. Returns
-    the archive name, its length and its SHA-256.
+    the archive name, its length and its SHA-512.
     """
     if not ARCHIVE.fullmatch(archive):
         raise DistsignError('not a stable Linux amd64 Tailscale archive name: ' + repr(archive))
@@ -165,4 +165,4 @@ def download(archive, directory, *, limit, open_url=None, server=SERVER, roots=R
         os.link(unverified, target)
     finally:
         unverified.unlink(missing_ok=True)
-    return {'archive': archive, 'bytes': size, 'sha256': checksum}
+    return {'archive': archive, 'bytes': size, 'sha512': checksum}

@@ -6,10 +6,10 @@
       - household_vpn_config.schema_version | default(0) | int == 1
       - household_vpn_config.subscription_url | default('') is match('^https?://')
       - (household_vpn_config.mihomo | default({})).download_url | default('') is match('^https?://')
-      - (household_vpn_config.mihomo | default({})).sha256 | default('') is match('^[0-9a-fA-F]{64}$')
+      - (household_vpn_config.mihomo | default({})).sha512 | default('') is match('^[0-9a-fA-F]{128}$')
       - (household_vpn_config.controller | default({})).secret | default('') | length >= 24
       - household_vpn_mihomo_archive_format in ['gzip', 'raw']
-      - household_vpn_mihomo_subscription_controller_artifact_path | length == 0 or household_vpn_mihomo_subscription_sha256 is match('^[0-9a-fA-F]{64}$')
+      - household_vpn_mihomo_subscription_controller_artifact_path | length == 0 or household_vpn_mihomo_subscription_sha512 is match('^[0-9a-fA-F]{128}$')
       - household_vpn_local_domain | length > 0
     fail_msg: "Household VPN private config or local domain is incomplete or invalid."
   no_log: true
@@ -76,7 +76,7 @@
 - name: Check controller-cached pinned Mihomo artifact
   ansible.builtin.stat:
     path: "{{ household_vpn_mihomo_controller_artifact_path }}"
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   delegate_to: localhost
   become: false
   register: household_vpn_mihomo_controller_artifact
@@ -85,8 +85,8 @@
 - name: Assert controller-cached pinned Mihomo artifact checksum
   ansible.builtin.assert:
     that:
-      - household_vpn_mihomo_controller_artifact.stat.checksum == household_vpn_config.mihomo.sha256
-    fail_msg: "Controller-cached Mihomo artifact checksum does not match pinned SHA256."
+      - household_vpn_mihomo_controller_artifact.stat.checksum == household_vpn_config.mihomo.sha512
+    fail_msg: "Controller-cached Mihomo artifact checksum does not match pinned SHA512."
   when:
     - household_vpn_mihomo_controller_artifact.stat.exists | default(false)
 
@@ -108,7 +108,7 @@
     owner: root
     group: root
     mode: "0644"
-    checksum: "sha256:{{ household_vpn_config.mihomo.sha256 }}"
+    checksum: "sha512:{{ household_vpn_config.mihomo.sha512 }}"
     timeout: "{{ household_vpn_mihomo_download_timeout }}"
   register: household_vpn_mihomo_download_from_url
   when:
@@ -166,7 +166,7 @@
 - name: Check controller-cached VPN subscription payload
   ansible.builtin.stat:
     path: "{{ household_vpn_mihomo_subscription_controller_artifact_path }}"
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   delegate_to: localhost
   become: false
   register: household_vpn_subscription_controller_artifact
@@ -176,7 +176,7 @@
 - name: Assert controller-cached VPN subscription payload checksum
   ansible.builtin.assert:
     that:
-      - household_vpn_subscription_controller_artifact.stat.checksum == household_vpn_mihomo_subscription_sha256
+      - household_vpn_subscription_controller_artifact.stat.checksum == household_vpn_mihomo_subscription_sha512
     fail_msg: "Controller-cached VPN subscription payload checksum does not match private config."
   no_log: true
   when:

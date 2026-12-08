@@ -84,7 +84,7 @@ class RetainedData(unittest.TestCase):
         self.assertEqual((destination / 'file').stat().st_ino, (destination / 'hardlink').stat().st_ino)
         self.assertTrue(receipt['copy_verified'])
         self.assertFalse(receipt['adoption_accepted'])
-        self.assertEqual(receipt['request_sha256'], d.digest(self.request))
+        self.assertEqual(receipt['request_sha512'], d.digest(self.request))
         self.assertFalse((self.target / '.klokast-copy-pending').exists())
         with self.assertRaisesRegex(d.CopyError, 'unknown or partial'):
             self.copy()

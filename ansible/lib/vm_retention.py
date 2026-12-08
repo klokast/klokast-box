@@ -10,25 +10,25 @@ from vm_storage_inventory import NAME, catalog_index
 
 
 def validate_source(source):
-    fields = {'schema_version', 'kind', 'source', 'instance_sha256', 'engine_commit',
-              'private_commit', 'inputs', 'projection', 'projection_sha256', 'adoption_authorized'}
+    fields = {'schema_version', 'kind', 'source', 'instance_sha512', 'engine_commit',
+              'private_commit', 'inputs', 'projection', 'projection_sha512', 'adoption_authorized'}
     if (not isinstance(source, dict) or set(source) != fields or type(source['schema_version']) is not int
             or source['schema_version'] != 1 or source['kind'] != 'klokast.vm-retention-source.v1'
             or source['source'] != 'instance' or source['adoption_authorized'] is not False):
         raise UpdateError('retention source is not the closed read-only Instance result')
-    for field, length in (('instance_sha256', 64), ('engine_commit', 40), ('projection_sha256', 64)):
+    for field, length in (('instance_sha512', 128), ('engine_commit', 40), ('projection_sha512', 128)):
         if not isinstance(source[field], str) or not re.fullmatch('[0-9a-f]{' + str(length) + '}', source[field]):
             raise UpdateError('retention source provenance is incomplete')
     inputs = source['inputs']
     if (not isinstance(inputs, list) or len(inputs) != 1
-            or any(not isinstance(v, dict) or set(v) != {'path', 'sha256'}
+            or any(not isinstance(v, dict) or set(v) != {'path', 'sha512'}
                    or not isinstance(v['path'], str)
-                   or not isinstance(v['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', v['sha256']) for v in inputs)
+                   or not isinstance(v['sha512'], str) or not re.fullmatch('[0-9a-f]{128}', v['sha512']) for v in inputs)
             or sorted(v['path'] for v in inputs) != ['klokast-instance.json']):
         raise UpdateError('retention source must bind the Instance document')
     projection = source['projection']
     if (not isinstance(projection, dict) or set(projection) != {'boxes', 'datasets'}
-            or digest(projection) != source['projection_sha256']):
+            or digest(projection) != source['projection_sha512']):
         raise UpdateError('retention projection checksum or contract differs')
     boxes, datasets = projection['boxes'], projection['datasets']
     if (not isinstance(boxes, list) or not boxes
@@ -55,8 +55,8 @@ def report(source, discovery, catalogs, implementation_commit, now):
     catalog_datasets = {(c['app'], dataset): (c['role'], entry['volumes'])
                         for c in catalogs for dataset, entry in c['datasets'].items()}
     result = {'kind': 'klokast.vm-retention-report.v1', 'generated_at': timestamp(now),
-              'source': source, 'catalog_sha256': digest(catalogs), 'implementation_commit': implementation_commit,
-              'discovery_sha256': digest(discovery), 'adoption_ready': False, 'datasets': [], 'findings': []}
+              'source': source, 'catalog_sha512': digest(catalogs), 'implementation_commit': implementation_commit,
+              'discovery_sha512': digest(discovery), 'adoption_ready': False, 'datasets': [], 'findings': []}
 
     def add(code, message, scope='installation'):
         result['findings'].append(findings(code, message, 'critical', scope))
@@ -92,7 +92,7 @@ def report(source, discovery, catalogs, implementation_commit, now):
             assessment = host.get('storage_assessment')
             if (host['target'].get('runtime') != 'running' or not isinstance(assessment, dict)
                     or assessment.get('kind') != 'klokast.vm-storage-assessment.v1'
-                    or assessment.get('catalog_sha256') != result['catalog_sha256']
+                    or assessment.get('catalog_sha512') != result['catalog_sha512']
                     or not isinstance(assessment.get('volumes'), list)
                     or not isinstance(assessment.get('findings'), list)):
                 add('retention.storage-unknown', 'Fresh running-VM storage assessment with matching catalog evidence is required.', scope)

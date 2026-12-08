@@ -213,7 +213,7 @@ class RetainedState(unittest.TestCase):
         with (root/'etc/group').open('a') as stream:stream.write('wheel:x:10:root\n')
         s.write(root,'etc/shadow',b'root:!:0:0:99999:7:::\n')
         config=fixture.configuration()
-        s.write(root,'etc/klokast-template.json',json.dumps({'profile':'router-alpine-v3','inputs_sha256':config['inputs_sha256']}).encode())
+        s.write(root,'etc/klokast-template.json',json.dumps({'profile':'router-alpine-v3','inputs_sha512':config['inputs_sha512']}).encode())
         packages='\n\n'.join('P:'+name+'\nV:'+version for name,version in config['packages'].items())+'\n'
         s.write(root,'lib/apk/db/installed',packages.encode())
         for service in fixture.router_personalize.SERVICES:

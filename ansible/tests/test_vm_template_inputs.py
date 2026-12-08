@@ -67,10 +67,10 @@ class InputsTests(unittest.TestCase):
                             tar_member(".PKGINFO", b"pkgname = example\npkgver = 1-r0\narch = x86_64\n") +
                             tar_member("usr/bin/example", b"payload"))
         manifest = {"kind": v.KIND, "engine_commit": "a" * 40, "profile": "shared-alpine-v1",
-                    "profile_sha256": "b" * 64, "branch": "v3.23", "architecture": "x86_64",
+                    "profile_sha512": "b" * 128, "branch": "v3.23", "architecture": "x86_64",
                     "world": ["example"], "repositories": [v.ORIGIN + "/v3.23/" + n for n in ("main", "community")],
-                    "keys": {"example.pub": v.sha256(root / "keys/example.pub")},
-                    "indexes": {"APKINDEX." + n + ".tar.gz": "c" * 64 for n in ("1111", "2222")},
+                    "keys": {"example.pub": v.sha512(root / "keys/example.pub")},
+                    "indexes": {"APKINDEX." + n + ".tar.gz": "c" * 128 for n in ("1111", "2222")},
                     "packages": [v.read_package(package)]}
         self.seal(root, manifest)
         return manifest
@@ -109,7 +109,7 @@ class InputsTests(unittest.TestCase):
             cache.mkdir(parents=True)
             for name in manifest['indexes']:
                 (cache / name).write_bytes(b'original index')
-                manifest['indexes'][name] = v.sha256(cache / name)
+                manifest['indexes'][name] = v.sha512(cache / name)
             self.seal(root, manifest)
             output = root / 'capsule.tar'
             dom0_images.capsule(root, output, manifest)
@@ -131,7 +131,7 @@ class InputsTests(unittest.TestCase):
             cache.mkdir(parents=True)
             for name in manifest['indexes']:
                 (cache / name).write_bytes(b'index')
-                manifest['indexes'][name] = v.sha256(cache / name)
+                manifest['indexes'][name] = v.sha512(cache / name)
             self.seal(root, manifest)
             output = root / 'capsule.tar'
             dom0_images.capsule(root, output, manifest)
@@ -157,8 +157,8 @@ class InputsTests(unittest.TestCase):
                 v.verify_inputs(root, manifest, expected_profile='router-alpine-v2')
 
     def seal(self, root, manifest):
-        manifest.pop("inputs_sha256", None)
-        manifest["inputs_sha256"] = digest(manifest)
+        manifest.pop("inputs_sha512", None)
+        manifest["inputs_sha512"] = digest(manifest)
         (root / "inputs.json").write_text(json.dumps(manifest))
 
     def test_concatenated_package_and_capsule_are_exact(self):
@@ -168,7 +168,7 @@ class InputsTests(unittest.TestCase):
             v.verify_inputs(root, manifest)
             capsule = root / "capsule.tar"
             result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__))
-            self.assertEqual(result["sha256"], v.sha256(capsule))
+            self.assertEqual(result["sha512"], v.sha512(capsule))
             with tarfile.open(capsule) as archive:
                 self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_dmz_personalize.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_app_compatibility.py", "static_site_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
 
@@ -219,7 +219,7 @@ class InputsTests(unittest.TestCase):
             manifest = self.fixture(root)
             name = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
             (root / "keys/example.pub").rename(root / "keys" / name)
-            manifest["keys"] = {name: v.sha256(root / "keys" / name)}
+            manifest["keys"] = {name: v.sha512(root / "keys" / name)}
             self.seal(root, manifest)
             v.verify_inputs(root, manifest)
 
@@ -356,7 +356,7 @@ class InputsTests(unittest.TestCase):
             (inputs / "vm_app_compatibility.py").write_text("# component validator\n")
             (inputs / "static_site_test.py").write_text("# component adapter\n")
             manifest = {"repositories": [], "packages": [{"name": "example", "version": "1"}], "world": ["example"],
-                        "engine_commit": "a" * 40, "profile": "shared-alpine-v1", "inputs_sha256": "b" * 64}
+                        "engine_commit": "a" * 40, "profile": "shared-alpine-v1", "inputs_sha512": "b" * 128}
             with patch.object(guest, "ROOT", root), patch.object(guest, "INPUT", inputs), \
                     patch.object(guest, "install_tailscale") as tailscale:
                 guest.baseline(manifest)
@@ -374,10 +374,10 @@ class InputsTests(unittest.TestCase):
         service = inputs / 'components/tailscale-openrc'
         service.write_bytes(router_tailscale.COMMON_OPENRC.read_bytes())
         return {'kind': 'klokast.router-tailscale-input.v1', 'version': '1.102.4',
-                'file': 'components/' + package.name, 'bytes': package.stat().st_size, 'sha256': v.sha256(package),
-                'openrc_file': 'components/tailscale-openrc', 'openrc_sha256': v.sha256(service),
-                **router_tailscale.inspect_archive(package, '1.102.4'), 'metadata_sha256': 'c' * 64,
-                'verifier_source_tree': 'd' * 40, 'verifier_sha256': 'e' * 64, 'signature_verified': True}
+                'file': 'components/' + package.name, 'bytes': package.stat().st_size, 'sha512': v.sha512(package),
+                'openrc_file': 'components/tailscale-openrc', 'openrc_sha512': v.sha512(service),
+                **router_tailscale.inspect_archive(package, '1.102.4'), 'metadata_sha512': 'c' * 128,
+                'verifier_source_tree': 'd' * 40, 'verifier_sha512': 'e' * 128, 'signature_verified': True}
 
     def test_guest_installs_upstream_tailscale_at_the_alpine_package_paths(self):
         guest = module("vm_tailscale_guest", REPO / "ansible/roles/vm-template-builder/files/vm-template-build-guest")
@@ -404,7 +404,7 @@ class InputsTests(unittest.TestCase):
                 # A second installation must not replace an existing binary.
                 with self.assertRaisesRegex(RuntimeError, 'target exists'):
                     guest.install_tailscale(manifest)
-                changed = dict(manifest, tailscale=dict(manifest['tailscale'], sha256='0' * 64))
+                changed = dict(manifest, tailscale=dict(manifest['tailscale'], sha512='0' * 64))
                 with self.assertRaisesRegex(RuntimeError, 'checksum differs'):
                     guest.install_tailscale(changed)
                 with self.assertRaisesRegex(RuntimeError, 'APK-owned'):
@@ -518,7 +518,7 @@ class HostBoundaryTests(unittest.TestCase):
 
     def test_build_configuration_has_only_operation_disks_and_no_network(self):
         work = Path("/mnt/dom0_data/klokast-vm-templates/staging/" + "a" * 24)
-        request = {"operation_id": "a" * 24, "inputs_sha256": "b" * 64, "capsule": {"sha256": "c" * 64, "bytes": 10240}}
+        request = {"operation_id": "a" * 24, "inputs_sha512": "b" * 128, "capsule": {"sha512": "c" * 128, "bytes": 10240}}
         loops = {name: "/dev/loop" + str(i) for i, name in enumerate(("input", *self.host.SLOTS))}
         config = self.host.configuration(work, "vm-build-" + "a" * 24, "test-uuid", request, loops)
         self.assertIn("vif = []", config)
@@ -532,34 +532,34 @@ class HostBoundaryTests(unittest.TestCase):
         selection = {'kind': 'klokast.vm-app-test-input.v1', 'app': 'static-site-web',
                      'image_ref': 'ghcr.io/static-web-server/static-web-server@sha256:' + 'a' * 64,
                      'manifest_sha256': 'a' * 64, 'image_id': 'b' * 64,
-                     'archive': {'sha256': 'c' * 64, 'bytes': 100},
-                     'config_sha256': 'd' * 64, 'adapter_sha256': 'e' * 64}
+                     'archive': {'sha512': 'c' * 128, 'bytes': 100},
+                     'config_sha512': 'd' * 128, 'adapter_sha512': 'e' * 128}
         for mode in ('valid', 'missing', 'changed', 'normal-failed', 'normal-input-changed',
                      'profile-failed', 'profile-receipt-changed', 'stage-source-changed'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 work = Path(temporary)
                 for name in ('root.slot', 'kernel.slot', 'initramfs.slot', 'app-test.tar'):
                     (work / name).write_bytes(b'opaque bytes')
-                request = {'operation_id': 'a' * 24, 'inputs_sha256': 'b' * 64,
-                           'app_test': {'selection': selection, 'capsule': {'sha256': 'f' * 64, 'bytes': 100}}}
+                request = {'operation_id': 'a' * 24, 'inputs_sha512': 'b' * 128,
+                           'app_test': {'selection': selection, 'capsule': {'sha512': 'f' * 128, 'bytes': 100}}}
                 build = {'kernel_release': 'test-kernel', 'packages': {'linux-virt': '1-r0', 'podman': '2-r0'},
                          'artifacts': {name: {'bytes': 12} for name in ('kernel', 'initramfs')}}
                 def boot(work, name, identity, config, request, **kwargs):
                     text = config.read_text()
                     self.assertIn('vif = []', text)
                     self.assertIn('phy:/dev/loop4,xvde,r', text)
-                    self.assertIn('klokast_app_capsule=' + 'f' * 64, text)
+                    self.assertIn('klokast_app_capsule=' + 'f' * 128, text)
                     if name.startswith(('vm-personalize-', 'vm-profile-')):
                         self.assertIn('phy:/dev/loop6,xvdf,r', text)
                         self.assertEqual(kwargs['timeout'], 300)
                         prepared = {'kind': 'klokast.vm-template-personalize-stage.v1', 'success': True,
-                                    'operation_id': request['operation_id'], 'inputs_sha256': request['inputs_sha256'],
-                                    'production_data_used': False, 'request_sha256': '1' * 64, 'receipt_sha256': '2' * 64,
-                                    'source_root_sha256': hashlib.sha256(b'opaque bytes').hexdigest()}
+                                    'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
+                                    'production_data_used': False, 'request_sha512': '1' * 128, 'receipt_sha512': '2' * 128,
+                                    'source_root_sha512': hashlib.sha512(b'opaque bytes').hexdigest()}
                         if name.startswith('vm-personalize-'):
                             self.assertIn('phy:/dev/loop5,xvdd,w', text)
                             self.assertIn('klokast_personalize_stage=1', text)
-                            if mode == 'stage-source-changed': prepared['source_root_sha256'] = '0' * 64
+                            if mode == 'stage-source-changed': prepared['source_root_sha512'] = '0' * 128
                             (work / 'test-result.slot').write_text(json.dumps(prepared))
                         else:
                             self.assertIn('phy:/dev/loop5,xvda,w', text)
@@ -568,7 +568,7 @@ class HostBoundaryTests(unittest.TestCase):
                                        'kernel_release': 'test-kernel', 'success': mode != 'profile-failed',
                                        'tests': dict.fromkeys(('personalized_boot', 'configuration', 'retained_mount',
                                            'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'), True)}
-                            if mode == 'profile-receipt-changed': profile['receipt_sha256'] = '0' * 64
+                            if mode == 'profile-receipt-changed': profile['receipt_sha512'] = '0' * 128
                             (work / 'test-result.slot').write_text(json.dumps(profile))
                         return
                     if name.startswith('vm-openrc-'):
@@ -577,15 +577,15 @@ class HostBoundaryTests(unittest.TestCase):
                         self.assertEqual(kwargs['timeout'], 300)
                         self.assertEqual((work / 'test-result.slot').read_bytes().strip(b'\0'), b'')
                         normal = {'kind': 'klokast.vm-template-openrc-test.v1', 'success': mode != 'normal-failed',
-                                  'operation_id': request['operation_id'], 'inputs_sha256': request['inputs_sha256'],
+                                  'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
                                   'kernel_release': 'test-kernel', 'tests': dict.fromkeys(('openrc_boot', 'cgroup_v2',
                                       'kernel_modules', 'tailscale_offline', 'default_rootless_podman'), True)}
-                        if mode == 'normal-input-changed': normal['inputs_sha256'] = '0' * 64
+                        if mode == 'normal-input-changed': normal['inputs_sha512'] = '0' * 128
                         (work / 'test-result.slot').write_text(json.dumps(normal))
                         return
                     self.assertEqual(kwargs['timeout'], 600)
                     result = {'kind': 'klokast.vm-template-test-result.v1', 'success': True,
-                              'operation_id': request['operation_id'], 'inputs_sha256': request['inputs_sha256'],
+                              'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
                               'kernel_release': 'test-kernel',
                               'tests': {k: True for k in ('boot', 'kernel_modules', 'tailscale_offline',
                                         'rootless_podman', 'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization')}}
@@ -665,12 +665,12 @@ class HostBoundaryTests(unittest.TestCase):
             root = Path(temporary)
             (root / "result.slot").write_text(json.dumps({"success": True, "kind": "klokast.vm-template-build-result.v1"}))
             with self.assertRaisesRegex(RuntimeError, "matching result"):
-                self.host.read_result(root, {"operation_id": "a" * 24, "inputs_sha256": "b" * 64})
+                self.host.read_result(root, {"operation_id": "a" * 24, "inputs_sha512": "b" * 128})
 
     def test_completion_signal_requires_whole_result_and_exact_operation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            request = {"operation_id": "a" * 24, "inputs_sha256": "b" * 64}
+            request = {"operation_id": "a" * 24, "inputs_sha512": "b" * 128}
             result = {"kind": "klokast.vm-template-build-result.v1", "success": True, **request}
             for data, ready in ((b"\0" * 1024, False), (b'{"kind":', False),
                                 (json.dumps({**result, "operation_id": "c" * 24}).encode(), False),
@@ -683,8 +683,8 @@ class HostBoundaryTests(unittest.TestCase):
             root = Path(temporary)
             for name in self.host.INPUTS:
                 (root / name).write_bytes(b'staged input')
-            request = {"operation_id": "a" * 24, "inputs_sha256": "b" * 64,
-                       "capsule": {"sha256": "c" * 64, "bytes": 10240}, "box": "boxa"}
+            request = {"operation_id": "a" * 24, "inputs_sha512": "b" * 128,
+                       "capsule": {"sha512": "c" * 128, "bytes": 10240}, "box": "boxa"}
             slots = {name: 4096 for name in self.host.SLOTS}
             with patch.object(self.host, "BASE", root / "artifacts"), patch.object(self.host, "SLOTS", slots), \
                     patch.object(self.host, "domain", return_value=None), \
@@ -705,8 +705,8 @@ class HostBoundaryTests(unittest.TestCase):
         for prefix in ('vm-openrc-', 'vm-personalize-', 'vm-profile-'):
             with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                request = {'operation_id': 'a' * 24, 'inputs_sha256': 'b' * 64,
-                           'capsule': {'sha256': 'c' * 64, 'bytes': 10240}, 'box': 'boxa'}
+                request = {'operation_id': 'a' * 24, 'inputs_sha512': 'b' * 128,
+                           'capsule': {'sha512': 'c' * 128, 'bytes': 10240}, 'box': 'boxa'}
                 (root / 'capsule.tar').write_bytes(b'staged input')
                 running = []
                 def failed(*args):

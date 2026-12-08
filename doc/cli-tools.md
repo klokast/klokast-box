@@ -37,7 +37,7 @@ supported commands. Execution authority follows
 | `klokast plan` | trusted local host | Validates Instance desired state and shows an advisory preview. Optional observations check runtime health. The preview does not apply changes or create execution authority. See [Instance desired state](klokast-instance-specification.md). |
 | `klokast doctor` | trusted local host | Compares the Instance with one Observation v2 document and reports health findings. It changes no state. |
 | `klokast inventory` | controller | Prints, as JSON, the Ansible host graph that the Instance declares. `platform-inventory` and controller replacement read it. |
-| `klokast registry` | controller | Prints, as JSON, the resource registry that the Instance declares, with its SHA-256 and scopes. `platform-source` and `platform-registry` read it. |
+| `klokast registry` | controller | Prints, as JSON, the resource registry that the Instance declares, with its SHA-512 and scopes. `platform-source` and `platform-registry` read it. |
 
 ## VM inspection and template tests
 

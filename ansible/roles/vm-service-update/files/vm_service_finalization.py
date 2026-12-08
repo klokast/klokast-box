@@ -52,7 +52,7 @@ def release_slots(work):
 
 def finalizer_result(work, state, digest):
     result = read_slot(work / 'result.slot')
-    if result.get('inputs_sha256') != digest or result.get('operation_id') != state['operation_id']:
+    if result.get('inputs_sha512') != digest or result.get('operation_id') != state['operation_id']:
         raise RuntimeError('service finalizer result belongs to other inputs or another operation')
     if result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not True:
         raise RuntimeError('service finalizer failed: ' + str(result.get('error') or 'it recorded no error')[:1000] +
@@ -62,7 +62,7 @@ def finalizer_result(work, state, digest):
         if result.get('router_state') != request['router_state']:
             raise RuntimeError('router finalizer did not verify its retained-state contract')
         t.store(work / 'router-state-ready.json', {
-            'operation_id': state['operation_id'], 'request_sha256': t.digest(request),
+            'operation_id': state['operation_id'], 'request_sha512': t.digest(request),
             'contract': request['router_state'], 'ready': True})
     if state['role'] in ('ops','air'):
         expected = {'kind':'klokast.infrastructure-storage.v1','box':state['box'],
@@ -76,13 +76,13 @@ def finalizer_result(work, state, digest):
 def resume_finalizer(work, state):
     saved = state.get('finalizer')
     if not saved: return False
-    if checksum(work / 'finalize.cfg') != saved['config_sha256']:
+    if checksum(work / 'finalize.cfg') != saved['config_sha512']:
         raise RuntimeError('recorded service finalizer configuration changed')
     if not resume_guest(work,saved['name'],saved['uuid'],
-            {'operation_id':state['operation_id'],'inputs_sha256':saved['inputs_sha256']},
+            {'operation_id':state['operation_id'],'inputs_sha512':saved['inputs_sha512']},
             kind='klokast.infrastructure-finalize.v1',timeout=1800):return False
     release_slots(work)
-    finalizer_result(work,state,saved['inputs_sha256'])
+    finalizer_result(work,state,saved['inputs_sha512'])
     return True
 
 
@@ -106,7 +106,7 @@ def finalize(work, state):
     for key in ('bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_service'):
         if not router and not infrastructure and key in config: value[key] = config[key]
     if 'vpn_creation' in config:
-        value['vpn_machine_id_sha256']=config['before']['identity']['machine_id']
+        value['vpn_machine_id_sha512']=config['before']['identity']['machine_id']
     if vpn:
         # The finalizer reads the gateway record on this data LV; dom0 never reads it.
         value['vpn_storage'] = {'uuid': state['data_uuid'], 'initialize': state['initialize_data']}
@@ -126,8 +126,8 @@ def finalize(work, state):
         value[role+'_creation'] = dict(config[role+'_creation'], data_uuid=state['data_uuid'])
         value[role+'_storage'] = {'uuid':state['data_uuid'],'initialize':state['initialize_data'],
                                 'persistent_before':bool(config['before'].get('persistent_storage'))}
-        value[role+'_machine_id_sha256'] = config['before']['identity']['machine_id']
-    content = json.dumps(value, sort_keys=True).encode(); digest = hashlib.sha256(content).hexdigest()
+        value[role+'_machine_id_sha512'] = config['before']['identity']['machine_id']
+    content = json.dumps(value, sort_keys=True).encode(); digest = hashlib.sha512(content).hexdigest()
     if len(content) >= MIB:
         raise RuntimeError('frozen service configuration exceeds its finalization slot')
     loops = {}; name = 'finalize-service-' + state['operation_id']; identity = str(uuid.uuid4())
@@ -148,9 +148,9 @@ def finalize(work, state):
                'on_reboot': 'destroy', 'on_crash': 'destroy'}
         if clean or vpn: cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
         t.atomic(work / 'finalize.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in cfg.items()) + '\n').encode())
-        state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha256':digest,'config_sha256':checksum(work/'finalize.cfg')}
+        state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha512':digest,'config_sha512':checksum(work/'finalize.cfg')}
         write(work / 'service.json',state)
-        boot_guest(work, name, identity, work / 'finalize.cfg', {'operation_id': state['operation_id'], 'inputs_sha256': digest},
+        boot_guest(work, name, identity, work / 'finalize.cfg', {'operation_id': state['operation_id'], 'inputs_sha512': digest},
                    kind='klokast.infrastructure-finalize.v1', timeout=1800)
         finalizer_result(work, state, digest)
     finally:

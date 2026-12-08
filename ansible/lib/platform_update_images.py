@@ -33,7 +33,7 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
             if preserve_qualified:
                 values['cleanup_preserve_qualified'] = True
             if plan_hash:
-                values['cleanup_plan_sha256'] = plan_hash
+                values['cleanup_plan_sha512'] = plan_hash
             write(arguments, values)
             with log_path.open('a') as log:
                 command(['ansible-playbook', '-vv', '-i', inventory or result / 'inventory/hosts.json',
@@ -44,11 +44,11 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
                 raise UpdateError('template cleanup returned an invalid result object')
             if action == 'plan':
                 if (record.get('box') != box or record.get('current') != operation or
-                        record.get('plan_sha256') != digest({k: v for k, v in record.items() if k != 'plan_sha256'})):
+                        record.get('plan_sha512') != digest({k: v for k, v in record.items() if k != 'plan_sha512'})):
                     raise UpdateError('template cleanup plan differs from the qualified build')
-                plan_hash = record['plan_sha256']
+                plan_hash = record['plan_sha512']
                 proposal = record
-            elif (record.get('plan_sha256') != plan_hash or record.get('current') != operation or
+            elif (record.get('plan_sha512') != plan_hash or record.get('current') != operation or
                   type(record.get('complete')) is not bool or
                   record.get('retired_candidates') != [v['operation_id'] for v in proposal['removals'] if v['retire_candidate']]):
                 raise UpdateError('template cleanup result differs from its plan')
@@ -100,8 +100,8 @@ def cleanup_images(box, profile, keep, dry_run=False, preserve_qualified=False):
 
 def template_versions(inputs):
     """Compare installed upstream versions, without source or index identities."""
-    recipe = inputs.get('profile_sha256')
-    return (inputs['branch'], inputs.get('codex'), inputs.get('claude'), {k:inputs.get('tailscale',{}).get(k) for k in ('version','sha256','openrc_sha256')}, recipe, {row['name']: (row['architecture'], row['version'])
+    recipe = inputs.get('profile_sha512')
+    return (inputs['branch'], inputs.get('codex'), inputs.get('claude'), {k:inputs.get('tailscale',{}).get(k) for k in ('version','sha512','openrc_sha512')}, recipe, {row['name']: (row['architecture'], row['version'])
                                for row in inputs['packages']})
 
 
@@ -129,14 +129,14 @@ def saved_image(directory, box, profile, architecture):
             request.get('operation_id') != operation or candidate.get('box') != box or
             candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or
-            request.get('inputs_sha256') != frozen['inputs_sha256'] or
+            request.get('inputs_sha512') != frozen['inputs_sha512'] or
             release != no_application_release(frozen, candidate, boot.get('openrc_test', {}),
                                                boot.get('personalized_test', {}),
                                                legacy=release.get('kind') == LEGACY_RELEASE_KIND) or
             outcome.get('operation_id') != operation or outcome.get('accepted') is not False or
-            outcome.get('inputs_sha256') != frozen['inputs_sha256'] or
+            outcome.get('inputs_sha512') != frozen['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts'] or
-            outcome.get('release_evidence_sha256') != release['release_sha256']):
+            outcome.get('release_evidence_sha512') != release['release_sha512']):
         raise UpdateError('saved image differs from its qualification evidence')
     for name, expected in (
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
@@ -231,7 +231,7 @@ def reusable_template(box, inputs, result):
             raise UpdateError('saved image verification is uncertain; inspect ' + str(result / 'verify.log'))
         print('platform-update: saved image is ' + verification['reason'] + '; build a new image', file=sys.stderr)
         return None
-    if (verification.get('candidate_sha256') != digest(candidate) or
+    if (verification.get('candidate_sha512') != digest(candidate) or
             verification.get('artifacts') != candidate['artifacts']):
         raise UpdateError('saved image bytes or metadata differ from controller evidence')
     return {**outcome, 'state': 'candidate-reused', 'result_directory': str(result),
@@ -314,11 +314,11 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         print('platform-update: check local image prerequisites on ' + box + '; operation ' + operation, file=sys.stderr)
         image_preflight(box, operation, result)
         work.mkdir(mode=0o700)
-        branch, metadata_sha256 = mirror_stable_branch(profile['architecture'])
+        branch, metadata_sha512 = mirror_stable_branch(profile['architecture'])
         observed = now()
         print("platform-update: freeze template inputs for " + branch + "; operation " + operation, file=sys.stderr)
         write(result / 'selection.json', {'branch': branch, 'branch_delay_days': 0,
-              'observed_at': timestamp(observed), 'metadata_sha256': metadata_sha256,
+              'observed_at': timestamp(observed), 'metadata_sha512': metadata_sha512,
               'profile': profile['profile'], 'architecture': profile['architecture']})
         app_test = None
         if test_app:
@@ -355,14 +355,14 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         boot = vm_template_inputs.bootstrap(work / "inputs", work / "boot", job, expected_profile=profile_name,
                                             tools=vm_template_inputs.BUILDER)
         request = {"kind": "klokast.vm-template-build-request.v1", "box": box,
-                   "operation_id": operation, "inputs_sha256": inputs["inputs_sha256"],
+                   "operation_id": operation, "inputs_sha512": inputs["inputs_sha512"],
                    "capsule": capsule, "bootstrap": boot}
         if app_test:
             request['app_test'] = app_test
         write(work / "request.json", request)
         write(result / "request.json", request)
         if inputs_only:
-            return {"operation_id": operation, "inputs_sha256": inputs["inputs_sha256"],
+            return {"operation_id": operation, "inputs_sha512": inputs["inputs_sha512"],
                     "state": "inputs-prepared", "accepted": False, "result_directory": str(result),
                     'branch': branch, 'profile': inputs['profile'], 'architecture': inputs['architecture'],
                     'package_manifest': str(result / 'inputs.json'), 'cleanup': {'status': 'not-run'}}
@@ -384,7 +384,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         packages = {v['name'] for v in inputs['packages']}
         base_tests = dict.fromkeys(image_tests(("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel", "retained_data_copy", "retained_data_stage", "retained_identity", "retained_partition", "personalization"), packages), True)
         if (candidate.get('box') != box or candidate.get('operation_id') != operation or
-                candidate.get('inputs_sha256') != inputs['inputs_sha256'] or
+                candidate.get('inputs_sha512') != inputs['inputs_sha512'] or
                 lifecycle.get('stage') != 'cleaned' or test_lifecycle.get('stage') != 'cleaned'):
             raise UpdateError('candidate target or native cleanup evidence differs')
         boot_test = candidate.get("boot_test", {})
@@ -398,25 +398,25 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         if profile_name != 'router-alpine-v3' and (candidate.get("kind") != "klokast.vm-template-candidate.v1" or candidate.get("accepted") is not False or
                 candidate.get("success") is not True or candidate.get("box") != box or
                 candidate.get("validation") != "base-boot-tested" or candidate.get("operation_id") != operation or
-                candidate.get("inputs_sha256") != inputs["inputs_sha256"] or
+                candidate.get("inputs_sha512") != inputs["inputs_sha512"] or
                 candidate.get("packages") != {v["name"]: v["version"] for v in inputs["packages"]} or
                 boot_test.get("kind") != "klokast.vm-template-test-result.v1" or boot_test.get("success") is not True or
-                boot_test.get("operation_id") != operation or boot_test.get("inputs_sha256") != inputs["inputs_sha256"] or
+                boot_test.get("operation_id") != operation or boot_test.get("inputs_sha512") != inputs["inputs_sha512"] or
                 boot_test.get("tests") != base_tests or boot_test.get("kernel_release") != candidate.get("kernel_release") or
-                boot_test.get("tested_root_sha256") != candidate.get("artifacts", {}).get("root", {}).get("sha256") or
+                boot_test.get("tested_root_sha512") != candidate.get("artifacts", {}).get("root", {}).get("sha512") or
                 normal.get('kind') != 'klokast.vm-template-openrc-test.v1' or normal.get('success') is not True or
-                normal.get('operation_id') != operation or normal.get('inputs_sha256') != inputs['inputs_sha256'] or
+                normal.get('operation_id') != operation or normal.get('inputs_sha512') != inputs['inputs_sha512'] or
                 normal.get('kernel_release') != candidate.get('kernel_release') or normal.get('tests') != normal_tests or
                 personalized.get('kind') != 'klokast.vm-template-personalized-test.v1' or personalized.get('success') is not True or
-                personalized.get('operation_id') != operation or personalized.get('inputs_sha256') != inputs['inputs_sha256'] or
+                personalized.get('operation_id') != operation or personalized.get('inputs_sha512') != inputs['inputs_sha512'] or
                 personalized.get('kernel_release') != candidate.get('kernel_release') or personalized.get('tests') != personalized_tests or
                 personalized.get('production_data_used') is not False or
                 personalization.get('kind') != 'klokast.vm-template-personalize-stage.v1' or personalization.get('success') is not True or
-                personalization.get('operation_id') != operation or personalization.get('inputs_sha256') != inputs['inputs_sha256'] or
-                personalization.get('source_root_sha256') != candidate.get('artifacts', {}).get('root', {}).get('sha256') or
+                personalization.get('operation_id') != operation or personalization.get('inputs_sha512') != inputs['inputs_sha512'] or
+                personalization.get('source_root_sha512') != candidate.get('artifacts', {}).get('root', {}).get('sha512') or
                 personalization.get('production_data_used') is not False or
-                any(not isinstance(personalized.get(k), str) or not re.fullmatch('[0-9a-f]{64}', personalized[k]) or
-                    personalized[k] != personalization.get(k) for k in ('request_sha256', 'receipt_sha256')) or
+                any(not isinstance(personalized.get(k), str) or not re.fullmatch('[0-9a-f]{128}', personalized[k]) or
+                    personalized[k] != personalization.get(k) for k in ('request_sha512', 'receipt_sha512')) or
                 lifecycle.get("stage") != "cleaned" or lifecycle.get("domain") != "vm-build-" + operation or
                 test_lifecycle.get('openrc_domain') != 'vm-openrc-' + operation or
                 test_lifecycle.get('personalize_domain') != 'vm-personalize-' + operation or
@@ -434,7 +434,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
             release_evidence = no_application_release(inputs, candidate, normal, personalized,
                                                       require_vpn_service=True, require_infrastructure_storage=True)
             write(result / 'release-evidence.json', release_evidence)
-        outcome = {"operation_id": operation, "inputs_sha256": inputs["inputs_sha256"], "state": "candidate-built",
+        outcome = {"operation_id": operation, "inputs_sha512": inputs["inputs_sha512"], "state": "candidate-built",
                 "accepted": False, "result_directory": str(result), "artifacts": candidate["artifacts"],
                 'branch': branch, 'profile': inputs['profile'], 'architecture': inputs['architecture'],
                 'package_manifest': str(result / 'inputs.json'),
@@ -442,7 +442,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
                 'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {}),
                 "application_test": boot_test.get("application_test"),
-                "release_evidence_sha256": release_evidence['release_sha256'] if release_evidence else None}
+                "release_evidence_sha512": release_evidence['release_sha512'] if release_evidence else None}
         outcome['cleanup'] = {'status': 'not-run'}
         # Diagnostic application tests never select or retire the normal image.
         if not app_test:

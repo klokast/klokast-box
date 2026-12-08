@@ -59,13 +59,6 @@ EXCEPTIONS = {
     # doc/cryptography.md#enforcement: the live probes send these offers, which
     # the server must refuse.
     'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},
-    # Upstream digest formats: the GitHub release asset digest of Codex and
-    # the published checksum of a public controller tool.
-    # Labels: Xen MAC addresses, cache file names and a sort order.
-    'SHA-256 digest': {'ansible/lib/codex_artifact.py', 'ansible/roles/ops-controller/tasks/public-tool-download.yml',
-                       'ansible/inventory-policy/group_vars/vm_dom0.yml', 'ansible/execution-inventory/group_vars/vm_dom0.yml',
-                       'ansible/lib/routing_profile.py', 'ansible/roles/vpn-egress-runtime/files/vpn-egress-relays',
-                       'klokast-dev/lib/air.py'},
 }
 
 # doc/cryptography.md#remaining. Each phase removes its entries; the list can
@@ -85,86 +78,6 @@ KNOWN_VIOLATIONS = {
         'klokast-ops/ansible/roles/vultr-coder-guest/tasks/main.yml', 'klokast-ops/secret-authority/bin/ksa-air-git',
         'klokast-ops/secret-authority/bin/ksa-instance-key', 'klokast-ops/terraform/vultr-ops/20-manual-credentials.md',
         'klokast-ops/terraform/vultr-ops/tests/vultr_ops.tftest.hcl', 'klokast-ops/terraform/vultr-ops/variables.tf',
-    },
-    # Phase 3, SHA-512 digests. Each step removes the files that it changes.
-    'SHA-256 digest': {
-        'ansible/bin/compare-instance-input-absence',
-        'ansible/bin/development-migration-check',
-        'ansible/lib/claude_artifact.py',
-        'ansible/lib/consumer_absence_commands.py',
-        'ansible/lib/consumer_absence_dispatch.py',
-        'ansible/lib/infrastructure_images.py',
-        'ansible/lib/klokast_instance.py',
-        'ansible/lib/legacy_vm_retirement.py',
-        'ansible/lib/ops_replacement.py',
-        'ansible/lib/ops_replacement_inputs.py',
-        'ansible/lib/platform_inventory.py',
-        'ansible/lib/platform_resource_compiler.py',
-        'ansible/lib/platform_resource_model.py',
-        'ansible/lib/platform_source.py',
-        'ansible/lib/platform_update_metadata.py',
-        'ansible/lib/platform_updates.py',
-        'ansible/lib/platform_vpn_egress.py',
-        'ansible/lib/router_candidate.py',
-        'ansible/lib/router_initial_contact.py',
-        'ansible/lib/router_overlay_ipv6.py',
-        'ansible/lib/router_personalize.py',
-        'ansible/lib/router_state.py',
-        'ansible/lib/router_tailscale.py',
-        'ansible/lib/router_template_inputs.py',
-        'ansible/lib/tailscale_distsign.py',
-        'ansible/lib/vm_app_compatibility.py',
-        'ansible/lib/vm_configuration_identity.py',
-        'ansible/lib/vm_control_probe.py',
-        'ansible/lib/vm_infrastructure_source.py',
-        'ansible/lib/vm_router_updates.py',
-        'ansible/lib/vm_service_probe.py',
-        'ansible/lib/vm_supervised_probe.py',
-        'ansible/lib/vm_template_inputs.py',
-        'ansible/lib/vpn_egress_provisioning.py',
-        'ansible/lib/vpn_routing_assignment.py',
-        'ansible/lib/xen_build_runtime.py',
-        'ansible/playbooks/65-ops-replace.yml',
-        'ansible/playbooks/69-vpn-egress-verify.yml',
-        'ansible/playbooks/74-dom0-image-reuse.yml',
-        'ansible/roles/airunner-migration/files/airunner-migrate',
-        'ansible/roles/dom0-image-builder/files/dom0-build-guest',
-        'ansible/roles/dom0-update/files/dom0_update.py',
-        'ansible/roles/infrastructure-guest/files/infrastructure-guest-dom0',
-        'ansible/roles/infrastructure-guest/files/ops-controller-replacement',
-        'ansible/roles/infrastructure-guest/files/ops-replacement-fixture-guest',
-        'ansible/roles/router-alpine-rootfs/files/router-template-guest',
-        'ansible/roles/shared-xen-guests/tasks/apply-one.yml',
-        'ansible/roles/vm-bootstrap-access-retire/files/retire-bootstrap-access',
-        'ansible/roles/vm-bootstrap-access-retire/tasks/main.yml',
-        'ansible/roles/vm-personalize/files/vm_personalize.py',
-        'ansible/roles/vm-retained-data/files/retained_data.py',
-        'ansible/roles/vm-service-update/files/vm_service_engine.py',
-        'ansible/roles/vm-service-update/files/vm_service_finalization.py',
-        'ansible/roles/vm-template-builder/files/vm-infrastructure-finalize',
-        'ansible/roles/vm-template-builder/files/vm-service-finalize',
-        'ansible/roles/vm-template-builder/files/vm-template-build-dom0',
-        'ansible/roles/vm-template-builder/files/vm-template-build-guest',
-        'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
-        'ansible/roles/vm-template-builder/files/vm_controller_state.py',
-        'ansible/roles/vm-template-builder/files/vm_dmz_personalize.py',
-        'ansible/roles/vm-template-builder/files/vm_guest_identity.py',
-        'ansible/roles/vm-template-builder/files/vm_infrastructure_storage.py',
-        'ansible/roles/vm-template-builder/files/vm_router_state.py',
-        'ansible/roles/vm-template-builder/files/vm_vpn_reconstruct.py',
-        'ansible/roles/vm-template-cleanup/files/vm-template-cleanup',
-        'ansible/roles/vm-update-inventory/files/collect-vm-update-facts',
-        'ansible/roles/vm-update-recovery/files/vm-update-recovery-test',
-        'ansible/roles/vm-update-recovery/files/vm_update_engine.py',
-        'ansible/roles/vm-update-recovery/files/vm_update_native.py',
-        'apps/household-vpn/ansible/roles/household-vpn-runtime/files/household-vpn-refresh',
-        'apps/household-vpn/ansible/roles/household-vpn-runtime/tasks/main.yml',
-        'apps/music/ansible/roles/music-backend-removal/files/music-data-inventory.py',
-        'apps/static-site/ansible/roles/static-site-runtime/files/vm_compatibility.py',
-        'apps/torrent/ansible/roles/torrent-runtime/files/torrent-vpn-refresh',
-        'apps/torrent/ansible/roles/torrent-runtime/tasks/main.yml',
-        'klokast-dev/lib/platform_client.py',
-        'klokast-ops/secret-authority/bin/freebox-ipv6-broker',
     },
 }
 
@@ -287,6 +200,10 @@ class ForbiddenNames(unittest.TestCase):
         hits = {name: set() for name in FORBIDDEN}
         for path, text in tracked_text_files():
             for name, pattern in FORBIDDEN.items():
+                if name == 'SHA-256 digest':
+                    # doc/cryptography.md#exceptions: a line that uses an upstream
+                    # digest format or a label carries a marker comment.
+                    text = re.sub(r'^.*SHA-256 (?:label|upstream).*$', '', text, flags=re.MULTILINE)
                 if re.search(pattern, text, re.MULTILINE):
                     hits[name].add(path)
         for name in FORBIDDEN:

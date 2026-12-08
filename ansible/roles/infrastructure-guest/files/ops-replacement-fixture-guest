@@ -28,7 +28,7 @@ def main():
         raise RuntimeError('fixture must have no network interfaces')
     with open('/dev/xvda', 'rb') as stream: request = json.loads(stream.read(65536).split(b'\0', 1)[0])
     result = dict(kind='klokast.ops-replacement-fixture.v1', operation_id=request['operation_id'],
-                  inputs_sha256=request['inputs_sha256'], success=False)
+                  inputs_sha512=request['inputs_sha512'], success=False)
     root = Path('/mnt/fixture'); root.mkdir(parents=True)
     inventory_link = root / ('var/lib/klokast/updates/discovery/builds/' + 'a' * 24 + '/inventory/group_vars')
     inventory_target = '/home/smith/src/klokast/klokast-box/ansible/inventory-policy/group_vars'
@@ -103,7 +103,7 @@ def main():
             write(path, request['next'] + '\n', 1002, 1002)
             # Keep synthetic identity state out of the native Tailscale daemon.
             (root / 'etc/runlevels/default/tailscale').unlink(missing_ok=True)
-        result['identity_sha256'] = hashlib.sha256((root / 'etc/ssh/ssh_host_ed25519_key').read_bytes()).hexdigest()
+        result['identity_sha512'] = hashlib.sha512((root / 'etc/ssh/ssh_host_ed25519_key').read_bytes()).hexdigest()
         run(['umount', root]); mounted = False; os.sync()
         result['success'] = True
     except Exception as error:

@@ -42,10 +42,10 @@ def load_private(path):
     return data
 
 
-def sha256_path(path):
+def sha512_path(path):
     if not path.exists():
         return ""
-    digest = hashlib.sha256()
+    digest = hashlib.sha512()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
@@ -95,8 +95,8 @@ def main():
     config_path = pathlib.Path(args.config)
     private = load_private(private_path)
     before = {
-        "subscription": sha256_path(subscription_path),
-        "config": sha256_path(config_path),
+        "subscription": sha512_path(subscription_path),
+        "config": sha512_path(config_path),
     }
     if args.use_existing_subscription:
         if not subscription_path.exists():
@@ -126,8 +126,8 @@ def main():
     os.chown(config_path, 0, 0)
     os.chmod(config_path, 0o640)
     after = {
-        "subscription": sha256_path(subscription_path),
-        "config": sha256_path(config_path),
+        "subscription": sha512_path(subscription_path),
+        "config": sha512_path(config_path),
     }
     changed = before != after
     if changed and not args.no_restart:

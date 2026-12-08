@@ -34,7 +34,7 @@ def upstream_binary(root, relative):
 
 
 def checksum(path):
-    digest = hashlib.sha256()
+    digest = hashlib.sha512()
     with path.open('rb') as stream:
         for block in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(block)
@@ -45,7 +45,7 @@ def validate(request):
     if (not isinstance(request, dict) or request.get('kind') != 'klokast.router-candidate-job.v1' or
             request.get('mode') not in ('initial-install', 'replacement')):
         raise ValueError('router candidate requires an exact box, lifecycle mode, engine, and input identity')
-    fields = {'kind', 'mode', 'box', 'role', 'operation_id', 'engine_commit', 'inputs_sha256',
+    fields = {'kind', 'mode', 'box', 'role', 'operation_id', 'engine_commit', 'inputs_sha512',
               'kernel_release', 'personalization', 'runtime_packages'}
     if request['mode'] == 'initial-install':
         if 'first_contact' not in request:
@@ -56,7 +56,7 @@ def validate(request):
             request['role'] != 'router' or not matches('[a-z0-9][a-z0-9-]{0,30}', request['box']) or
             not matches('[0-9a-f]{24}', request['operation_id']) or
             not matches('[0-9a-f]{40}', request['engine_commit']) or
-            not matches('[0-9a-f]{64}', request['inputs_sha256']) or
+            not matches('[0-9a-f]{128}', request['inputs_sha512']) or
             not matches('[A-Za-z0-9_.+-]{1,128}', request['kernel_release'])):
         raise ValueError('router candidate requires an exact box, lifecycle mode, engine, and input identity')
     if 'first_contact' in request:
@@ -75,7 +75,7 @@ def validate(request):
             raise ValueError('initial router candidate requires one bounded first-contact key and backend address')
     value = request['personalization']
     personalize.validate(value)
-    if any(value[key] != request[key] for key in ('box', 'role', 'inputs_sha256')):
+    if any(value[key] != request[key] for key in ('box', 'role', 'inputs_sha512')):
         raise ValueError('router candidate personalization differs from its lifecycle request')
     if not isinstance(request['runtime_packages'], dict):
         raise ValueError('router candidate lacks a qualified runtime package manifest')
@@ -93,8 +93,8 @@ def validate(request):
 def manifest(root, request):
     path = personalize.regular(root, 'etc/klokast-router-inputs.json')
     value = json.loads(path.read_text())
-    if (not isinstance(value, dict) or value.get('inputs_sha256') != request['inputs_sha256'] or
-            personalize.digest({k:v for k,v in value.items() if k != 'inputs_sha256'}) != request['inputs_sha256'] or
+    if (not isinstance(value, dict) or value.get('inputs_sha512') != request['inputs_sha512'] or
+            personalize.digest({k:v for k,v in value.items() if k != 'inputs_sha512'}) != request['inputs_sha512'] or
             value.get('engine_commit') != request['engine_commit'] or value.get('profile') != 'router-alpine-v2' or
             {p['name']:p['version'] for p in value.get('packages',[])} != request['personalization']['packages']):
         raise ValueError('router candidate clone has another engine or frozen package input identity')
@@ -167,11 +167,11 @@ def verify(root, request):
     for name, relative in (('tailscale', 'usr/local/bin/tailscale'),
                            ('tailscaled', 'usr/local/sbin/tailscaled')):
         path = upstream_binary(root, relative)
-        if checksum(path) != component[name + '_sha256']:
+        if checksum(path) != component[name + '_sha512']:
             raise ValueError('router candidate upstream Tailscale binary differs: ' + name)
     service = personalize.regular(root, 'etc/init.d/tailscale')
     if (stat.S_IMODE(service.stat().st_mode) != 0o755 or
-            checksum(service) != component['openrc_sha256']):
+            checksum(service) != component['openrc_sha512']):
         raise ValueError('router candidate upstream Tailscale service differs')
     temporary_access = 'first_contact' in request
     expected = request['personalization']['packages'] if temporary_access else request['runtime_packages']
@@ -199,7 +199,7 @@ def verify(root, request):
         info = path.stat()
         if path.read_text() != content or stat.S_IMODE(info.st_mode) != modes[name] or info.st_gid != os.getegid():
             raise ValueError('router candidate configuration bytes or metadata differ: ' + name)
-        hashes[name] = hashlib.sha256(content.encode()).hexdigest()
+        hashes[name] = hashlib.sha512(content.encode()).hexdigest()
     level = personalize.directory(root, 'etc/runlevels/default')
     if {p.name:os.readlink(p) if p.is_symlink() else None for p in level.iterdir()} != {
             name:'/etc/init.d/'+name for name in personalize.SERVICES}:
@@ -213,13 +213,13 @@ def verify(root, request):
             if path.exists() or path.is_symlink():
                 raise ValueError('router replacement candidate still has a first-contact server')
     evidence = {'kind':'klokast.router-candidate-files.v1', 'box':request['box'], 'role':'router', 'mode':request['mode'],
-            'operation_id':request['operation_id'], 'inputs_sha256':request['inputs_sha256'],
+            'operation_id':request['operation_id'], 'inputs_sha512':request['inputs_sha512'],
             'engine_commit':request['engine_commit'], 'packages':expected, 'accounts':accounts(root),
-            'tailscale':{key:component[key] for key in ('version', 'sha256', 'tailscale_sha256',
-                                                       'tailscaled_sha256', 'openrc_sha256')},
+            'tailscale':{key:component[key] for key in ('version', 'sha512', 'tailscale_sha512',
+                                                       'tailscaled_sha512', 'openrc_sha512')},
             'configuration_files':hashes, 'identity_absent':True, 'replacement_authorized':False}
     if 'overlay_ipv6' in request['personalization']:
-        evidence['overlay_source_sha256'] = request['personalization']['overlay_ipv6']['source']['source_sha256']
+        evidence['overlay_source_sha512'] = request['personalization']['overlay_ipv6']['source']['source_sha512']
     return evidence
 
 

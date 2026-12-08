@@ -161,7 +161,7 @@ sys.exit(int(os.environ.get("KLOKAST_TEST_EXIT", "0")))
 
     def test_invalid_application_names_do_not_execute(self):
         for name in ('../sample-tool', '/bin/sh', 'sample/tool', 'Sample', '.',
-                     'x;touch injected', 'a' * 64):
+                     'x;touch injected', 'a' * 128):
             with self.subTest(name=name):
                 self.rejected(self.run_kk('app', name, 'command'), 'invalid application name')
 

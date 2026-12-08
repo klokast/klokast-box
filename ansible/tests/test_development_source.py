@@ -46,19 +46,19 @@ class SourceTests(unittest.TestCase):
 
             with patch.object(source, 'REPO', root), patch.object(source, 'as_controller', side_effect=git):
                 first = source.implementation()
-                expected = hashlib.sha256()
+                expected = hashlib.sha512()
                 for name, kind, data in (('dangling.py', b'link\0', b'absent.py'),
                                           ('link.py', b'link\0', b'target.py'),
                                           ('target.py', b'file\0', b'first\n')):
-                    expected.update(name.encode() + b'\0' + kind + hashlib.sha256(data).digest())
+                    expected.update(name.encode() + b'\0' + kind + hashlib.sha512(data).digest())
                 self.assertEqual(first, {'commit': 'a' * 40, 'dirty': True,
-                                         'source_sha256': expected.hexdigest()})
+                                         'source_sha512': expected.hexdigest()})
                 target.write_text('second\n')
-                changed_file = source.implementation()['source_sha256']
-                self.assertNotEqual(first['source_sha256'], changed_file)
+                changed_file = source.implementation()['source_sha512']
+                self.assertNotEqual(first['source_sha512'], changed_file)
                 link.unlink()
                 link.symlink_to('absent.py')
-                self.assertNotEqual(changed_file, source.implementation()['source_sha256'])
+                self.assertNotEqual(changed_file, source.implementation()['source_sha512'])
 
     def test_duplicate_desired_fields_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -83,11 +83,11 @@ class SourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'klokast-instance.json'
             path.write_text('{"boxes":{}}')
-            sha = __import__('hashlib').sha256(path.read_bytes()).hexdigest()
+            sha = __import__('hashlib').sha512(path.read_bytes()).hexdigest()
             def render(*args):
                 path.write_text('{"boxes":{"other":{}}}')
                 return json.dumps({'valid':True, 'kind':'klokast.registry.v1',
-                                   'inputs':[{'path':'klokast-instance.json','sha256':sha}]})
+                                   'inputs':[{'path':'klokast-instance.json','sha512':sha}]})
             with patch.object(source,'INSTANCE',Path(directory)), patch.object(source,'require_controller'), patch.object(source,'as_controller',side_effect=render):
                 with self.assertRaisesRegex(source.SourceError,'changed during rendering'):source.snapshot()
 
@@ -96,9 +96,9 @@ class SourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'klokast-instance.json'
             path.write_text(json.dumps(authority_fixture.instance(('boxb', 'boxc'), boxes=('boxa', 'boxb', 'boxc'))))
-            sha = __import__('hashlib').sha256(path.read_bytes()).hexdigest()
+            sha = __import__('hashlib').sha512(path.read_bytes()).hexdigest()
             rendered = json.dumps({'valid': True, 'kind': 'klokast.registry.v1',
-                                   'inputs': [{'path': 'klokast-instance.json', 'sha256': sha}]})
+                                   'inputs': [{'path': 'klokast-instance.json', 'sha512': sha}]})
             # The guard read another Instance: boxa and boxb were the controllers.
             status = authority_fixture.status('boxa', authority_fixture.instance(('boxa', 'boxb'), boxes=('boxa', 'boxb', 'boxc')))
             with patch.object(source, 'INSTANCE', Path(directory)), \
@@ -149,7 +149,7 @@ class SourceTests(unittest.TestCase):
     def test_controllers_projection_is_the_calculated_authority(self):
         import authority_fixture
         view = authority_fixture.view('site-a', authority_fixture.instance(('site-a',), boxes=('site-a',)),
-                                      instance_sha256='a' * 64, implementation={'commit': 'b' * 40})
+                                      instance_sha512='a' * 128, implementation={'commit': 'b' * 40})
         result = source.controllers(view)
         self.assertEqual((result['schema_version'], result['source']), (2, 'instance'))
         self.assertEqual(result['controllers']['guardians'], {'site-a': None})
@@ -160,9 +160,9 @@ class SourceTests(unittest.TestCase):
             path = Path(directory) / 'klokast-instance.json'
             instance = authority_fixture.instance(('boxa', 'boxb'), boxes=('boxa', 'boxb', 'boxc'), platform_owner='boxb')
             path.write_text(json.dumps(instance))
-            sha = __import__('hashlib').sha256(path.read_bytes()).hexdigest()
+            sha = __import__('hashlib').sha512(path.read_bytes()).hexdigest()
             rendered = json.dumps({'valid': True, 'kind': 'klokast.registry.v1',
-                                   'inputs': [{'path': 'klokast-instance.json', 'sha256': sha}]})
+                                   'inputs': [{'path': 'klokast-instance.json', 'sha512': sha}]})
             for local in ('boxa', 'boxb'):
                 with self.subTest(local=local), patch.object(source, 'INSTANCE', Path(directory)), \
                         patch.object(source, 'require_controller', return_value=authority_fixture.status(local, instance)), \

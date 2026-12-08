@@ -60,7 +60,7 @@ class RunnerImageTests(unittest.TestCase):
                 return original(path)+(b'\n# changed\n' if path.name==relative else b'')
             with self.subTest(relative=relative),patch.object(Path,'read_bytes',read):
                 altered=infrastructure_images.qualify_profile(profile,repo=ROOT)
-                self.assertNotEqual(altered['recipe_sha256'],qualified['recipe_sha256'])
+                self.assertNotEqual(altered['recipe_sha512'],qualified['recipe_sha512'])
         # mosh pulls in the SSH client; freeze() requires it in the closure.
         self.assertNotIn('openssh',profile['packages'])
         self.assertFalse({'build-base','nodejs','npm','py3-pip','wget','zsh'}&set(profile['packages']))
@@ -90,7 +90,7 @@ class RunnerImageTests(unittest.TestCase):
             with patch.object(module,'Path',side_effect=lambda p:root/str(p).lstrip('/')), \
                     patch.object(module,'put',side_effect=lambda p,c,mode=0o644:self.put(root,p,c)), \
                     patch.object(module,'account'),patch.object(module,'run') as run:
-                module.finalize(value,'a'*64)
+                module.finalize(value,'a'*128)
             self.assertFalse((root/'home/neo/.ssh/authorized_keys').exists())
             # The rendered runner files replace the generic DNS hook.
             for name,content in value['runner_files'].items():
@@ -115,7 +115,7 @@ class RunnerImageTests(unittest.TestCase):
                 with patch.object(module,'Path',side_effect=lambda p:root/str(p).lstrip('/')), \
                         patch.object(module,'put',side_effect=lambda p,c,mode=0o644:self.put(root,p,c)), \
                         patch.object(module,'account'),patch.object(module,'run') as run:
-                    module.finalize(value,'a'*64)
+                    module.finalize(value,'a'*128)
                 commands=[c.args[0] for c in run.call_args_list]
                 self.assertFalse((root/'home/neo/.ssh/authorized_keys').exists())
                 self.assertFalse((root/'etc/ssh/sshd_config.d').exists())

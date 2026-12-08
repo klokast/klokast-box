@@ -10,7 +10,7 @@
   vars:
     legacy_vm_apply: false
     legacy_vm_lv_uuid: ''
-    legacy_vm_config_sha256: ''
+    legacy_vm_config_sha512: ''
   pre_tasks:
     - name: Require the owner of the box
       ansible.builtin.command:
@@ -48,7 +48,7 @@
           - legacy_vm_name is match('^[a-z0-9]+(?:-[a-z0-9]+)*$')
           - legacy_vm_apply | type_debug == 'bool'
           - legacy_vm_lv_uuid is string
-          - legacy_vm_config_sha256 is match('^([a-f0-9]{64})?$')
+          - legacy_vm_config_sha512 is match('^([a-f0-9]{128})?$')
           - not ((legacy_vm_registry.stdout | from_json).registry.apps.get(legacy_vm_app, {}).get('enabled', false))
         fail_msg: >-
           Legacy VM retirement requires one development box, valid names, a
@@ -62,7 +62,7 @@
       environment:
         LEGACY_VM_REQUEST: >-
           {{ {'app': legacy_vm_app, 'name': legacy_vm_name, 'lv_uuid': legacy_vm_lv_uuid,
-              'config_sha256': legacy_vm_config_sha256,
+              'config_sha512': legacy_vm_config_sha512,
               'apply': legacy_vm_apply and not ansible_check_mode} | to_json }}
       become: true
       become_method: doas

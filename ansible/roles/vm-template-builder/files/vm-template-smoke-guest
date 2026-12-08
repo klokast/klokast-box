@@ -41,7 +41,7 @@ def environment(openrc=False):
             interfaces != {"lo"}):
         raise RuntimeError("template test requires an isolated networkless Xen guest")
     if (not re.fullmatch(r"[0-9a-f]{24}", args.get("klokast_test", "")) or
-            not re.fullmatch(r"[0-9a-f]{64}", args.get("klokast_inputs", ""))):
+            not re.fullmatch(r"[0-9a-f]{128}", args.get("klokast_inputs", ""))):
         raise RuntimeError("template test requires its exact boot assignment")
     if openrc and (os.getpid() == 1 or args.get('klokast_openrc') != '1' or
                    Path('/proc/1/comm').read_text().strip() != 'init'):
@@ -116,7 +116,7 @@ def native_runner_test():
         run(['su', '-s', '/bin/sh', 'template-test', '-c',
              "cd /home/template-test && test \"$(/usr/local/bin/claude --version)\" = " +
              shlex.quote(record['version'].rsplit('-r', 1)[0] + ' (Claude Code)')])
-        result.update(claude_version=record['version'], claude_sha256=record['sha256'])
+        result.update(claude_version=record['version'], claude_sha512=record['sha512'])
     for path in ('/root/.codex', '/root/.claude', '/home/agent', '/etc/machine-id'):
         if Path(path).exists():
             raise RuntimeError('generic runner image contains a runtime identity')
@@ -204,11 +204,11 @@ def finish(result):
 def openrc_test():
     args = environment(openrc=True)
     result = {'kind': 'klokast.vm-template-openrc-test.v1', 'operation_id': args['klokast_test'],
-              'inputs_sha256': args['klokast_inputs'], 'success': False, 'tests': {}}
+              'inputs_sha512': args['klokast_inputs'], 'success': False, 'tests': {}}
     try:
         marker = json.loads(Path('/etc/klokast-template.json').read_text())
         kernel = os.uname().release
-        if marker['inputs_sha256'] != args['klokast_inputs'] or not (Path('/lib/modules') / kernel).is_dir():
+        if marker['inputs_sha512'] != args['klokast_inputs'] or not (Path('/lib/modules') / kernel).is_dir():
             raise RuntimeError('normal boot root, kernel, modules, and assignment disagree')
         result['kernel_release'] = kernel
         if args.get('klokast_service_reboot') == '1':
@@ -242,7 +242,7 @@ def personalized_test():
     if args.get('klokast_personalized') != '1':
         raise RuntimeError('personalized boot requires its explicit test assignment')
     result = {'kind': 'klokast.vm-template-personalized-test.v1', 'operation_id': args['klokast_test'],
-              'inputs_sha256': args['klokast_inputs'], 'success': False, 'tests': {}}
+              'inputs_sha512': args['klokast_inputs'], 'success': False, 'tests': {}}
     try:
         import vm_personalize_test
         result.update(vm_personalize_test.verify_boot(run, args['klokast_test'], args['klokast_inputs']))
@@ -265,7 +265,7 @@ def personalized_test():
 def main():
     args = environment()  # No result writes outside the dedicated test guest.
     result = {"kind": "klokast.vm-template-test-result.v1", "operation_id": args["klokast_test"],
-              "inputs_sha256": args["klokast_inputs"], "success": False, "tests": {}}
+              "inputs_sha512": args["klokast_inputs"], "success": False, "tests": {}}
     try:
         run(["mount", "-o", "remount,rw", "/"])
         Path("/run").mkdir(exist_ok=True)
@@ -275,17 +275,17 @@ def main():
             run(["mount", "-t", "cgroup2", "cgroup2", "/sys/fs/cgroup"])
         if args.get('klokast_personalize_stage') == '1':
             result['kind'] = 'klokast.vm-template-personalize-stage.v1'
-            if not re.fullmatch('[0-9a-f]{64}', args.get('klokast_root_sha256', '')):
+            if not re.fullmatch('[0-9a-f]{128}', args.get('klokast_root_sha512', '')):
                 raise RuntimeError('personalization stage requires the sealed root checksum')
             device_test(initialize=True)
             import vm_personalize_test
             result.update(vm_personalize_test.prepare_boot(run, args['klokast_test'], args['klokast_inputs'],
-                                                           args['klokast_root_sha256']))
+                                                           args['klokast_root_sha512']))
             result['success'] = True
             finish(result)
         marker = json.loads(Path("/etc/klokast-template.json").read_text())
         kernel = os.uname().release
-        if marker["inputs_sha256"] != args["klokast_inputs"] or not (Path("/lib/modules") / kernel).is_dir():
+        if marker["inputs_sha512"] != args["klokast_inputs"] or not (Path("/lib/modules") / kernel).is_dir():
             raise RuntimeError("booted root, kernel, modules, and input assignment disagree")
         result["kernel_release"] = kernel
         result["tests"].update(boot=True, kernel_modules=True)
@@ -337,7 +337,7 @@ def main():
                 raise RuntimeError('application test input must be read-only at the Xen boundary')
             directory = Path('/home/template-test/app-test')
             selection = unpack(device, directory,
-                               {'sha256': args.get('klokast_app_capsule'), 'bytes': int(args.get('klokast_app_bytes', '0'))},
+                               {'sha512': args.get('klokast_app_capsule'), 'bytes': int(args.get('klokast_app_bytes', '0'))},
                                Path(static_site_test.__file__))
             result['application_test'] = static_site_test.test(run, directory, selection)
         if marker['profile'] == 'vpn-egress-alpine-v1':

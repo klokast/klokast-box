@@ -37,12 +37,12 @@ def unique(pairs):
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+    return hashlib.sha512(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                     separators=(',', ':')).encode()).hexdigest()
 
 
 def checksum(path):
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(MIB), b''):
             value.update(chunk)
@@ -70,7 +70,7 @@ def guard():
             if key in args:
                 raise RuntimeError('duplicate router boot parameter')
             args[key] = value
-    for key, pattern in (('klokast_inputs', '[0-9a-f]{64}'), ('klokast_operation', '[0-9a-f]{24}')):
+    for key, pattern in (('klokast_inputs', '[0-9a-f]{128}'), ('klokast_operation', '[0-9a-f]{24}')):
         if not re.fullmatch(pattern, args.get(key, '')):
             raise RuntimeError('router template boot identity is missing')
     if args.get('klokast_router_test') not in (None, '1'):
@@ -88,7 +88,7 @@ def block(path, readonly):
 def unpack(args, device='/dev/xvda'):
     block(Path(device), True)
     size = int(args.get('klokast_capsule_bytes', '0'))
-    if not 0 < size <= 2049 * MIB or not re.fullmatch('[0-9a-f]{64}', args.get('klokast_capsule', '')):
+    if not 0 < size <= 2049 * MIB or not re.fullmatch('[0-9a-f]{128}', args.get('klokast_capsule', '')):
         raise RuntimeError('router capsule identity is missing or too large')
     capsule = Path('/run/router-input.tar')
     with Path(device).open('rb') as source, capsule.open('xb') as target:
@@ -117,8 +117,8 @@ def unpack(args, device='/dev/xvda'):
     manifest = json.loads((INPUT / 'inputs.json').read_text(), object_pairs_hook=unique)
     if (manifest.get('kind') != 'klokast.vm-template-inputs.v1' or
             manifest.get('profile') != 'router-alpine-v2' or manifest.get('architecture') != 'x86_64' or
-            manifest.get('inputs_sha256') != args['klokast_inputs'] or
-            digest({k: v for k, v in manifest.items() if k != 'inputs_sha256'}) != args['klokast_inputs']):
+            manifest.get('inputs_sha512') != args['klokast_inputs'] or
+            digest({k: v for k, v in manifest.items() if k != 'inputs_sha512'}) != args['klokast_inputs']):
         raise RuntimeError('router inputs differ from the build assignment')
     expected = {'inputs.json', 'guest.py', 'router_personalize.py', 'router_service_probe.py', 'router_finalize.py', 'personalization.json'}
     for p in manifest['packages']:
@@ -127,7 +127,7 @@ def unpack(args, device='/dev/xvda'):
                 p['file'] != 'packages/' + p['name'] + '-' + p['version'] + '.apk'):
             raise RuntimeError('invalid router package identity')
         path = INPUT / p['file']
-        if path.stat().st_size != p['bytes'] or checksum(path) != p['sha256']:
+        if path.stat().st_size != p['bytes'] or checksum(path) != p['sha512']:
             raise RuntimeError('router package bytes changed')
         expected.add(p['file'])
     for name, value in manifest['keys'].items():
@@ -140,12 +140,12 @@ def unpack(args, device='/dev/xvda'):
         raise RuntimeError('router upstream Tailscale input is missing')
     archive_path = INPUT / component['file']
     if (archive_path.stat().st_size != component.get('bytes') or
-            checksum(archive_path) != component.get('sha256')):
+            checksum(archive_path) != component.get('sha512')):
         raise RuntimeError('router upstream Tailscale archive bytes changed')
     expected.add(component['file'])
     if (component.get('openrc_file') != 'components/tailscale-openrc' or
-            not re.fullmatch('[0-9a-f]{64}', str(component.get('openrc_sha256'))) or
-            checksum(INPUT / component['openrc_file']) != component['openrc_sha256']):
+            not re.fullmatch('[0-9a-f]{128}', str(component.get('openrc_sha512'))) or
+            checksum(INPUT / component['openrc_file']) != component['openrc_sha512']):
         raise RuntimeError('router upstream Tailscale OpenRC service changed')
     expected.add(component['openrc_file'])
     if expected != {m.name for m in members}:
@@ -325,13 +325,13 @@ def install_tailscale(root, manifest):
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() or target.is_symlink():
                 raise RuntimeError('upstream Tailscale target already exists')
-            value = hashlib.sha256(b'\x7fELF')
+            value = hashlib.sha512(b'\x7fELF')
             with target.open('xb') as output:
                 output.write(b'\x7fELF')
                 for chunk in iter(lambda: stream.read(MIB), b''):
                     value.update(chunk)
                     output.write(chunk)
-            if value.hexdigest() != component[name + '_sha256']:
+            if value.hexdigest() != component[name + '_sha512']:
                 raise RuntimeError('signed Tailscale binary hash differs from frozen inputs')
             target.chmod(0o755)
     run(['chroot', root, 'addgroup', '-S', 'tailscale'])
@@ -350,9 +350,9 @@ def verify_tailscale(root, manifest):
                            ('tailscaled', 'usr/local/sbin/tailscaled')):
         path = root / relative
         if (path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o022 or
-                checksum(path) != component[name + '_sha256']):
+                checksum(path) != component[name + '_sha512']):
             raise RuntimeError('router upstream Tailscale binary changed: ' + name)
-    if checksum(root / 'etc/init.d/tailscale') != component['openrc_sha256']:
+    if checksum(root / 'etc/init.d/tailscale') != component['openrc_sha512']:
         raise RuntimeError('router upstream Tailscale OpenRC service changed')
 
 
@@ -405,7 +405,7 @@ def export(path, device, maximum):
     with path.open('rb') as source, device.open('r+b', buffering=0) as target:
         shutil.copyfileobj(source, target)
         os.fsync(target.fileno())
-    return {'sha256': checksum(path), 'bytes': path.stat().st_size}
+    return {'sha512': checksum(path), 'bytes': path.stat().st_size}
 
 
 def build(args):
@@ -459,7 +459,7 @@ def test_boot(args):
     block(Path('/dev/xvda'), False)
     root = Path('/')
     manifest = json.loads(Path('/etc/klokast-router-inputs.json').read_text(), object_pairs_hook=unique)
-    if manifest['inputs_sha256'] != args['klokast_inputs']:
+    if manifest['inputs_sha512'] != args['klokast_inputs']:
         raise RuntimeError('test disk has a different input identity')
     if args.get('klokast_router_personalize') == '1':
         verify_generic(root, manifest)
@@ -541,7 +541,7 @@ def main():
     block(RESULT, False)
     result = {'kind': 'klokast.router-template-test.v1' if args.get('klokast_router_test') else
               'klokast.router-template-build.v1', 'success': False,
-              'operation_id': args['klokast_operation'], 'inputs_sha256': args['klokast_inputs']}
+              'operation_id': args['klokast_operation'], 'inputs_sha512': args['klokast_inputs']}
     try:
         result.update(test_boot(args) if args.get('klokast_router_test') else build(args), success=True)
     except Exception as error:

@@ -66,4 +66,4 @@ node_xen_guest_specs:
       - bridge: "{{ platform_control_zones.ops.bridge }}"
         mac: "00:16:3e:{{ node_xen_mac_octet }}:60:01"
       - bridge: br-wan
-        mac: "02:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[0:2] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[2:4] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[4:6] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[6:8] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[8:10] }}"
+        mac: "02:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[0:2] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[2:4] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[4:6] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[6:8] }}:{{ ((node_name ~ '-ops-uplink') | hash('sha256'))[8:10] }}"  # SHA-256 label

@@ -126,11 +126,11 @@ class RoutingAssignmentSelection(unittest.TestCase):
         import vpn_routing_assignment as assignment
         op='a'*24
         request={'box':'boxa','role':'vpn-egress'}
-        digest=hashlib.sha256(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+        digest=hashlib.sha512(json.dumps(request,sort_keys=True,separators=(',',':')).encode()).hexdigest()
         base=assignment.BASE/'assignment.json'
         work=assignment.TRANSACTIONS/'operations'/op
         documents={base:{'kind':'klokast.infrastructure-assignment.v1','box':'boxa','role':'vpn-egress','stage':'ready','uuid':'old','routing_profile':CN},
-                   assignment.TRANSACTIONS/'active/vpn-egress.json':{'operation_id':op,'request_sha256':digest},
+                   assignment.TRANSACTIONS/'active/vpn-egress.json':{'operation_id':op,'request_sha512':digest},
                    work/'request.json':request,
                    work/'service.json':{'kind':'klokast.vm-service-update.v1','operation_id':op,'box':'boxa','role':'vpn-egress','old_uuid':'old','new_uuid':'new','requested_configuration':{'routing_profile':FR,'before':{'routing_profile':CN}}}}
         for stage, expected in [('armed',CN),('stopped',FR),('booted',FR),('complete',FR),('recovered',CN)]:

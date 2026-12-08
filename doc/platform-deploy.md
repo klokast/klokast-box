@@ -308,12 +308,12 @@ For a legacy controller without an Instance read key, run
 key once, then repeat convergence to create the independent checkout. A legacy
 read key already held by that same controller can be preserved during replacement.
 
-Legacy adoption requires an exact reviewed LV UUID and the SHA-256 of
+Legacy adoption requires an exact reviewed LV UUID and the SHA-512 of
 `/etc/xen/ops.cfg`:
 
 ```sh
 ansible/bin/provision-ops-vm --box BOX --adopt-existing \
-  --expected-lv-uuid LV_UUID --expected-config-sha256 CONFIG_SHA256
+  --expected-lv-uuid LV_UUID --expected-config-sha512 CONFIG_SHA512
 ```
 
 The wrapper starts a bounded controller job and returns its private log path.

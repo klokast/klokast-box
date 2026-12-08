@@ -20,9 +20,9 @@ def source():
     projection = {'boxes': ['boxa', 'boxb'], 'datasets': [
         {'app': 'music', 'dataset': 'library', 'box': 'boxa', 'retention': 'preserve', 'desired_state': 'absent'}]}
     return {'schema_version': 1, 'kind': 'klokast.vm-retention-source.v1', 'source': 'instance',
-            'instance_sha256': 'a' * 64, 'engine_commit': 'b' * 40, 'private_commit': 'c' * 40,
-            'inputs': [{'path': name, 'sha256': 'd' * 64} for name in ('klokast-instance.json',)],
-            'projection': projection, 'projection_sha256': digest(projection), 'adoption_authorized': False}
+            'instance_sha512': 'a' * 128, 'engine_commit': 'b' * 40, 'private_commit': 'c' * 40,
+            'inputs': [{'path': name, 'sha512': 'd' * 128} for name in ('klokast-instance.json',)],
+            'projection': projection, 'projection_sha512': digest(projection), 'adoption_authorized': False}
 
 
 def discovery():
@@ -58,7 +58,7 @@ class RetentionReportTests(unittest.TestCase):
                 intent['projection']['datasets'] = []
             else:
                 intent['projection']['datasets'][0]['box'] = 'boxb'
-            intent['projection_sha256'] = digest(intent['projection'])
+            intent['projection_sha512'] = digest(intent['projection'])
             result = self.report(intent)
             self.assertIn('retention.volume-undeclared', self.codes(result))
             self.assertFalse(result['adoption_ready'])
@@ -123,7 +123,7 @@ class RetentionReportTests(unittest.TestCase):
             elif mode == 'missing':
                 del observed['hosts'][0]['storage_assessment']
             else:
-                observed['hosts'][0]['storage_assessment']['catalog_sha256'] = 'e' * 64
+                observed['hosts'][0]['storage_assessment']['catalog_sha512'] = 'e' * 128
             result = self.report(observed=observed)
             self.assertEqual(result['datasets'][0]['status'], 'unknown')
             self.assertIn('retention.storage-unknown', self.codes(result))
@@ -145,7 +145,7 @@ class RetentionReportTests(unittest.TestCase):
             lambda v: v.update(schema_version=True),
             lambda v: v.update(command='copy'),
             lambda v: v.update(inputs=[]),
-            lambda v: v.update(projection_sha256='0' * 64),
+            lambda v: v.update(projection_sha512='0' * 128),
             lambda v: v['projection']['datasets'].append(v['projection']['datasets'][0]),
             lambda v: v['projection']['datasets'][0].update(retention='delete'),
         ):

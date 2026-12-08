@@ -52,11 +52,11 @@ def add_field(digest, value):
 
 def inventory_volume(user, volume):
     mountpoint = volume_mountpoint(user, volume)
-    digest = hashlib.sha256()
+    digest = hashlib.sha512()
     add_field(digest, volume)
     if mountpoint is None:
         add_field(digest, "absent")
-        return {"name": volume, "present": False, "files": 0, "bytes": 0, "sha256": digest.hexdigest()}
+        return {"name": volume, "present": False, "files": 0, "bytes": 0, "sha512": digest.hexdigest()}
 
     files = 0
     total_bytes = 0
@@ -93,7 +93,7 @@ def inventory_volume(user, volume):
         "present": True,
         "files": files,
         "bytes": total_bytes,
-        "sha256": digest.hexdigest(),
+        "sha512": digest.hexdigest(),
     }
 
 
@@ -103,10 +103,10 @@ def main():
     parser.add_argument("--volume", action="append", required=True)
     args = parser.parse_args()
     volumes = [inventory_volume(args.podman_user, value) for value in args.volume]
-    combined = hashlib.sha256()
+    combined = hashlib.sha512()
     for value in volumes:
         combined.update(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-    print(json.dumps({"volumes": volumes, "sha256": combined.hexdigest()}, sort_keys=True))
+    print(json.dumps({"volumes": volumes, "sha512": combined.hexdigest()}, sort_keys=True))
 
 
 if __name__ == "__main__":

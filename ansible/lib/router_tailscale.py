@@ -17,7 +17,7 @@ from platform_updates import UpdateError
 METADATA = 'https://pkgs.tailscale.com/stable/?mode=json'
 VERIFIER_SOURCE = 'ansible/lib/tailscale_distsign.py'
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
-HASH = re.compile(r'[0-9a-f]{64}')
+HASH = re.compile(r'[0-9a-f]{128}')
 SOURCE_TREE = re.compile(r'[0-9a-f]{40}')
 MAX_METADATA = 64 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
@@ -37,8 +37,8 @@ def unique(pairs):
     return result
 
 
-def sha256(path):
-    value = hashlib.sha256()
+def sha512(path):
+    value = hashlib.sha512()
     with Path(path).open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             value.update(chunk)
@@ -61,7 +61,7 @@ def select(raw):
             version != tarball_version or not isinstance(tarballs, dict) or
             tarballs.get('amd64') != 'tailscale_' + version + '_amd64.tgz'):
         raise UpdateError('latest upstream stable Tailscale has no matching Linux amd64 archive')
-    return version, tarballs['amd64'], hashlib.sha256(raw).hexdigest()
+    return version, tarballs['amd64'], hashlib.sha512(raw).hexdigest()
 
 
 def fetch_metadata():
@@ -99,7 +99,7 @@ def verifier_identity(repo, verifier=None):
     if not SOURCE_TREE.fullmatch(committed) or running != committed:
         raise UpdateError('the Tailscale signature verifier ' + str(verifier) + ' differs from ' +
                           VERIFIER_SOURCE + ' at HEAD of ' + str(repo) + '; commit it or install the committed modules')
-    return committed, sha256(verifier)
+    return committed, sha512(verifier)
 
 
 def inspect_archive(path, version):
@@ -134,10 +134,10 @@ def inspect_archive(path, version):
                     stream = archive.extractfile(member)
                     if stream is None or stream.read(4) != b'\x7fELF':
                         raise UpdateError('signed Tailscale archive has a non-ELF binary')
-                    value = hashlib.sha256(b'\x7fELF')
+                    value = hashlib.sha512(b'\x7fELF')
                     for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                         value.update(chunk)
-                    binaries[member.name.rsplit('/', 1)[1] + '_sha256'] = value.hexdigest()
+                    binaries[member.name.rsplit('/', 1)[1] + '_sha512'] = value.hexdigest()
     except (OSError, tarfile.TarError) as error:
         raise UpdateError('signed Tailscale archive cannot be inspected') from error
     return binaries
@@ -149,11 +149,11 @@ def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
     directory = Path(directory)
     if not directory.is_dir() or directory.is_symlink():
         raise UpdateError('Tailscale source requires a new template input directory')
-    tree, verifier_sha256 = verifier_identity(repo)
-    version, archive_name, metadata_sha256 = metadata or fetch_metadata()
+    tree, verifier_sha512 = verifier_identity(repo)
+    version, archive_name, metadata_sha512 = metadata or fetch_metadata()
     if (not isinstance(version, str) or not VERSION.fullmatch(version) or
             archive_name != 'tailscale_' + version + '_amd64.tgz' or
-            not isinstance(metadata_sha256, str) or not HASH.fullmatch(metadata_sha256)):
+            not isinstance(metadata_sha512, str) or not HASH.fullmatch(metadata_sha512)):
         raise UpdateError('Tailscale stable selection has an invalid identity')
     components = directory / 'components'
     try:
@@ -174,25 +174,25 @@ def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
     service.write_bytes(openrc.read_bytes())
     return {'kind': 'klokast.router-tailscale-input.v1', 'version': version,
             'file': 'components/' + archive_name, 'bytes': proof['bytes'],
-            'sha256': proof['sha256'], 'openrc_file': OPENRC_FILE,
-            'openrc_sha256': sha256(service), **binaries, 'metadata_sha256': metadata_sha256,
-            'verifier_source_tree': tree, 'verifier_sha256': verifier_sha256,
+            'sha512': proof['sha512'], 'openrc_file': OPENRC_FILE,
+            'openrc_sha512': sha512(service), **binaries, 'metadata_sha512': metadata_sha512,
+            'verifier_source_tree': tree, 'verifier_sha512': verifier_sha512,
             'signature_verified': True}
 
 
 def validate(value):
     if (not isinstance(value, dict) or set(value) != {
-            'kind', 'version', 'file', 'bytes', 'sha256', 'tailscale_sha256',
-            'tailscaled_sha256', 'metadata_sha256', 'verifier_source_tree',
-            'verifier_sha256', 'signature_verified', 'openrc_file', 'openrc_sha256'} or
+            'kind', 'version', 'file', 'bytes', 'sha512', 'tailscale_sha512',
+            'tailscaled_sha512', 'metadata_sha512', 'verifier_source_tree',
+            'verifier_sha512', 'signature_verified', 'openrc_file', 'openrc_sha512'} or
             value['kind'] != 'klokast.router-tailscale-input.v1' or
             not isinstance(value['version'], str) or not VERSION.fullmatch(value['version']) or
             value['file'] != 'components/tailscale_' + value['version'] + '_amd64.tgz' or
             value['openrc_file'] != OPENRC_FILE or
             type(value['bytes']) is not int or not 0 < value['bytes'] <= MAX_ARCHIVE or
             any(not isinstance(value[k], str) or not HASH.fullmatch(value[k]) for k in (
-                'sha256', 'tailscale_sha256', 'tailscaled_sha256', 'metadata_sha256',
-                'verifier_sha256', 'openrc_sha256')) or
+                'sha512', 'tailscale_sha512', 'tailscaled_sha512', 'metadata_sha512',
+                'verifier_sha512', 'openrc_sha512')) or
             not isinstance(value['verifier_source_tree'], str) or
             not SOURCE_TREE.fullmatch(value['verifier_source_tree']) or
             value['signature_verified'] is not True):
@@ -209,8 +209,8 @@ def verify(directory, value):
     if (components.is_symlink() or not components.is_dir() or
             {p.name for p in components.iterdir()} != {path.name, service.name} or
             path.is_symlink() or not path.is_file() or path.stat().st_size != value['bytes'] or
-            sha256(path) != value['sha256'] or
-            service.is_symlink() or not service.is_file() or sha256(service) != value['openrc_sha256'] or
-            inspect_archive(path, value['version']) != {k: value[k] for k in ('tailscale_sha256', 'tailscaled_sha256')}):
+            sha512(path) != value['sha512'] or
+            service.is_symlink() or not service.is_file() or sha512(service) != value['openrc_sha512'] or
+            inspect_archive(path, value['version']) != {k: value[k] for k in ('tailscale_sha512', 'tailscaled_sha512')}):
         raise UpdateError('frozen Tailscale archive or binary hashes changed')
     return value

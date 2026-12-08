@@ -388,7 +388,7 @@ def appliance_image(target, output):
     try:
         record, value = json.loads(installed.removeprefix('installed\n')), json.loads(result)
         if (record['state'] != 'installed' or record['hostname'] != target or value['success'] is not True or
-                value['operation_id'] != record['operation_id'] or value['inputs_sha256'] != record['image']):
+                value['operation_id'] != record['operation_id'] or value['inputs_sha512'] != record['image']):
             raise ValueError()
         packages = value.get('runtime_packages') or value['packages']
         rows = [{'name': name, 'version': version} for name, version in sorted(packages.items())]

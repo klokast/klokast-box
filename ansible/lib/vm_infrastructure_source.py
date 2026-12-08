@@ -5,7 +5,7 @@ import hashlib
 
 def recovered_service(engine, box, role, assignment):
     """Resolve the accepted source of a recovered attempt without reseeding it."""
-    if assignment.get('profile') is None and assignment.get('release_sha256') is None:
+    if assignment.get('profile') is None and assignment.get('release_sha512') is None:
         return None  # Recovery before first migration has no accepted service.
     if assignment.get('profile') != role+'-alpine-v1':
         raise RuntimeError('recovered infrastructure source has another image profile')
@@ -19,11 +19,11 @@ def recovered_service(engine, box, role, assignment):
                 record.get('box') != box or record.get('role') != role or
                 request.get('box') != box or request.get('role') != role or
                 record.get('operation_id') != work.name or request.get('operation_id') != work.name or
-                journal.get('stage') != 'complete' or journal.get('request_sha256') != engine.t.digest(request) or
+                journal.get('stage') != 'complete' or journal.get('request_sha512') != engine.t.digest(request) or
                 record.get('reboot_verification',{}).get('status') != 'complete' or
                 request.get('new_uuid') != assignment['vm_uuid'] or
                 record.get('new_disks') != assignment['disks'] or request.get('new_disks') != assignment['disks'] or
-                request.get('release_sha256') != assignment['release_sha256'] or
+                request.get('release_sha512') != assignment['release_sha512'] or
                 request.get('image_profile') != assignment['profile']):
             raise RuntimeError('recovered infrastructure source differs from its accepted service evidence')
         matches.append(record)
@@ -47,7 +47,7 @@ def source(engine, box, role):
     work = Path(assignment.get('work', str(base)))
     config = work / (role + '.cfg')
     boot = engine.checksum(config)
-    if assignment.get('boot_sha256', boot) != boot:
+    if assignment.get('boot_sha512', boot) != boot:
         raise RuntimeError('protected infrastructure boot checksum differs')
     if engine.t.secure(engine.t.XEN / (role + '.cfg')).read_bytes() != engine.t.secure(config).read_bytes():
         raise RuntimeError('installed infrastructure boot file differs from its assignment')
@@ -65,8 +65,8 @@ def source(engine, box, role):
         disks[data['path']] = engine.owned(data['path'], {'uuid': data['lv_uuid'], 'bytes': data['bytes']}, data['tag'])
     parsed, paths = engine.t.configuration(config.read_text(), role, assignment['uuid'])
     if set(paths) != set(disks): raise RuntimeError('infrastructure disks differ from the protected assignment')
-    return {'assignment_sha256': engine.t.digest(assignment), 'uuid': assignment['uuid'],
-            'disks': disks, 'boot_sha256': boot,
+    return {'assignment_sha512': engine.t.digest(assignment), 'uuid': assignment['uuid'],
+            'disks': disks, 'boot_sha512': boot,
             'data_uuid': data['filesystem_uuid'] if data else None}
 
 
@@ -75,7 +75,7 @@ def require(engine, box, role, config, old_uuid, disks, boot):
     if expected is not None:
         if not config.get('migrate_root_data') or source(engine, box, role) != expected:
             raise RuntimeError('infrastructure migration source changed or was not selected explicitly')
-        if expected['uuid'] != old_uuid or expected['disks'] != disks or expected['boot_sha256'] != boot:
+        if expected['uuid'] != old_uuid or expected['disks'] != disks or expected['boot_sha512'] != boot:
             raise RuntimeError('infrastructure migration no longer selects its assigned disks and boot file')
     else:
         with engine.t.current_assignment(role, lock_held=True) as tx:
@@ -83,7 +83,7 @@ def require(engine, box, role, config, old_uuid, disks, boot):
             holder, side = (tx.published() or (tx, None)) if stage in ('complete', 'recovered', 'failed') else (tx, None)
             if (side is None or holder.request[side + '_uuid'] != old_uuid or
                     holder.request[side + '_disks'] != disks or
-                    hashlib.sha256(holder.assignment_content(side)).hexdigest() != boot):
+                    hashlib.sha512(holder.assignment_content(side)).hexdigest() != boot):
                 raise RuntimeError('infrastructure replacement requires its complete, recovered or failed common assignment')
     if len(disks) == 2 and config['before']['retained_uuid'] is None:
         raise RuntimeError('infrastructure data attachment has no verified filesystem identity')

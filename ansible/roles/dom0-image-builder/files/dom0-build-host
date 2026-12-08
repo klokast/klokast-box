@@ -20,18 +20,18 @@ SLOTS = {'scratch': 8192 * MIB, 'bundle': 2048 * MIB, 'result': MIB}
 def validate(work, box, operation):
     safe_file(work / 'request.json', MIB)
     request = json.loads((work / 'request.json').read_text())
-    if (set(request) != {'kind', 'box', 'operation_id', 'inputs_sha256', 'capsule', 'bootstrap'} or
+    if (set(request) != {'kind', 'box', 'operation_id', 'inputs_sha512', 'capsule', 'bootstrap'} or
             request['kind'] != 'klokast.dom0-build-request.v1' or
             request['box'] != box or request['operation_id'] != operation or
-            not re.fullmatch('[0-9a-f]{64}', request['inputs_sha256'])):
+            not re.fullmatch('[0-9a-f]{128}', request['inputs_sha512'])):
         raise RuntimeError('invalid dom0 build request')
     for name, record, maximum in (
             ('capsule.tar', request['capsule'], 2049 * MIB),
             ('bootstrap-kernel', request['bootstrap']['kernel'], 32 * MIB),
             ('bootstrap-initramfs', request['bootstrap']['initramfs'], 1024 * MIB)):
         safe_file(work / name, maximum)
-        if (set(record) != {'bytes', 'sha256'} or type(record['bytes']) is not int or
-                (work / name).stat().st_size != record['bytes'] or checksum(work / name) != record['sha256']):
+        if (set(record) != {'bytes', 'sha512'} or type(record['bytes']) is not int or
+                (work / name).stat().st_size != record['bytes'] or checksum(work / name) != record['sha512']):
             raise RuntimeError('dom0 build input bytes differ')
     return request
 
@@ -63,8 +63,8 @@ def execute(work, request):
         disks = [f'phy:{loops[slot]},xvd{letter},{"r" if slot == "input" else "w"}'
                  for slot, letter in zip(backing, 'abcd')]
         extra = ('console=hvc0 panic=1 klokast_operation=' + request['operation_id'] +
-                 ' klokast_inputs=' + request['inputs_sha256'] +
-                 ' klokast_capsule=' + request['capsule']['sha256'] +
+                 ' klokast_inputs=' + request['inputs_sha512'] +
+                 ' klokast_capsule=' + request['capsule']['sha512'] +
                  ' klokast_capsule_bytes=' + str(request['capsule']['bytes']))
         config.write_text(f'name = {name!r}\nuuid = {identity!r}\ntype = "pvh"\nmemory = 2048\n'
                           f'vcpus = 2\nkernel = {str(work / "bootstrap-kernel")!r}\n'
@@ -75,11 +75,11 @@ def execute(work, request):
         result = read_slot(work / 'result.slot')
         if (result.get('kind') != 'klokast.dom0-build-result.v1' or result.get('success') is not True or
                 result.get('operation_id') != request['operation_id'] or
-                result.get('inputs_sha256') != request['inputs_sha256']):
+                result.get('inputs_sha512') != request['inputs_sha512']):
             raise RuntimeError('dom0 build failed; inspect its console and result.slot')
         item = result['bundle']
         if (type(item.get('bytes')) is not int or not 0 < item['bytes'] <= SLOTS['bundle'] or
-                checksum(work / 'bundle.slot', item['bytes']) != item.get('sha256')):
+                checksum(work / 'bundle.slot', item['bytes']) != item.get('sha512')):
             raise RuntimeError('dom0 bundle output differs from its result')
         for slot, device in list(loops.items()):
             detach_loop(backing[slot], device)

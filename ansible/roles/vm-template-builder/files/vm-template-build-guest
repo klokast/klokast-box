@@ -38,8 +38,8 @@ def run(argv, timeout=900):
     return result.stdout.strip()
 
 
-def sha256(path):
-    value = hashlib.sha256()
+def sha512(path):
+    value = hashlib.sha512()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             value.update(chunk)
@@ -66,7 +66,7 @@ def parameters():
         raise RuntimeError("template builder must have no network interface")
     args = dict(item.split("=", 1) for item in Path("/proc/cmdline").read_text().split() if "=" in item)
     for key in ("klokast_inputs", "klokast_capsule"):
-        if not re.fullmatch(r"[0-9a-f]{64}", args.get(key, "")):
+        if not re.fullmatch(r"[0-9a-f]{128}", args.get(key, "")):
             raise RuntimeError("builder boot parameters lack an input identity")
     if not re.fullmatch(r"[0-9a-f]{24}", args.get("klokast_operation", "")):
         raise RuntimeError("builder operation identity is invalid")
@@ -94,7 +94,7 @@ def unpack(args):
     if not 0 < size <= 2148532224:
         raise RuntimeError("input capsule exceeds its size bound")
     capsule = Path("/run/input.tar")
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     with Path("/dev/xvda").open("rb") as source, capsule.open("xb") as output:
         remaining = size
         while remaining:
@@ -115,16 +115,16 @@ def unpack(args):
         archive.extractall(INPUT, filter="data")
     capsule.unlink()
     manifest = json.loads((INPUT / "inputs.json").read_text())
-    content = {k: v for k, v in manifest.items() if k != "inputs_sha256"}
-    calculated = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
-    if calculated != args["klokast_inputs"] or manifest["inputs_sha256"] != calculated:
+    content = {k: v for k, v in manifest.items() if k != "inputs_sha512"}
+    calculated = hashlib.sha512(json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    if calculated != args["klokast_inputs"] or manifest["inputs_sha512"] != calculated:
         raise RuntimeError("frozen input manifest differs from the boot assignment")
     for item in manifest["packages"]:
         path = INPUT / item["file"]
-        if not path.is_file() or path.stat().st_size != item["bytes"] or sha256(path) != item["sha256"]:
+        if not path.is_file() or path.stat().st_size != item["bytes"] or sha512(path) != item["sha512"]:
             raise RuntimeError("frozen package checksum differs")
     for name, expected in manifest["keys"].items():
-        if sha256(INPUT / "keys" / name) != expected:
+        if sha512(INPUT / "keys" / name) != expected:
             raise RuntimeError("frozen package signing key differs")
     return manifest
 
@@ -222,7 +222,7 @@ def baseline(manifest):
         raise RuntimeError("generic template unexpectedly contains Tailscale state")
     put("etc/klokast-template.json", json.dumps({"kind": "klokast.vm-template-marker.v1",
         "engine_commit": manifest["engine_commit"], "profile": manifest["profile"],
-        "inputs_sha256": manifest["inputs_sha256"]}, sort_keys=True) + "\n")
+        "inputs_sha512": manifest["inputs_sha512"]}, sort_keys=True) + "\n")
 
 
 def install_tailscale(manifest):
@@ -237,8 +237,8 @@ def install_tailscale(manifest):
     if (not re.fullmatch(r'components/tailscale_[0-9]+\.[0-9]+\.[0-9]+_amd64\.tgz', record['file']) or
             record['openrc_file'] != 'components/tailscale-openrc' or
             package.is_symlink() or package.stat().st_size != record['bytes'] or
-            sha256(package) != record['sha256'] or service.is_symlink() or
-            sha256(service) != record['openrc_sha256']):
+            sha512(package) != record['sha512'] or service.is_symlink() or
+            sha512(service) != record['openrc_sha512']):
         raise RuntimeError('upstream Tailscale checksum differs from frozen inputs')
     prefix = 'tailscale_' + record['version'] + '_amd64/'
     targets = {prefix + 'tailscale': ROOT / 'usr/bin/tailscale', prefix + 'tailscaled': ROOT / 'usr/sbin/tailscaled'}
@@ -254,7 +254,7 @@ def install_tailscale(manifest):
             with archive.extractfile(member) as source, target.open('xb') as output:
                 shutil.copyfileobj(source, output)
             target.chmod(0o755)
-            if sha256(target) != record[target.name + '_sha256']:
+            if sha512(target) != record[target.name + '_sha512']:
                 raise RuntimeError('signed Tailscale binary hash differs from frozen inputs')
     if targets:
         raise RuntimeError('signed Tailscale archive lacks a binary')
@@ -274,7 +274,8 @@ def install_tailscale(manifest):
 def install_codex(record):
     package = INPUT / 'codex-package.tar.gz'
     if (record.get('file') != package.name or package.is_symlink() or
-            package.stat().st_size != record['bytes'] or sha256(package) != record['sha256']):
+            package.stat().st_size != record['bytes'] or
+            hashlib.sha256(package.read_bytes()).hexdigest() != record['sha256']):  # SHA-256 upstream: GitHub asset digest
         raise RuntimeError('native Codex package checksum differs from frozen inputs')
     destination = ROOT / 'opt/codex'
     destination.mkdir(parents=True)
@@ -302,7 +303,7 @@ def install_claude(record):
     # index. Extract only the binary; the Alpine package database is unchanged.
     package = INPUT / record['file']
     if (not re.fullmatch(r'claude/claude-code-[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+\.apk', record['file']) or
-            package.is_symlink() or package.stat().st_size != record['bytes'] or sha256(package) != record['sha256']):
+            package.is_symlink() or package.stat().st_size != record['bytes'] or sha512(package) != record['sha512']):
         raise RuntimeError('Claude Code package checksum differs from frozen inputs')
     destination = ROOT / 'opt/claude/bin/claude'
     destination.parent.mkdir(parents=True)
@@ -341,7 +342,7 @@ def export_file(path, device, maximum):
     with path.open("rb") as source, device.open("wb", buffering=0) as target:
         shutil.copyfileobj(source, target)
         os.fsync(target.fileno())
-    return {"bytes": size, "sha256": sha256(path)}
+    return {"bytes": size, "sha512": sha512(path)}
 
 
 def remove_package_tool(database):
@@ -422,7 +423,7 @@ def main():
     except Exception as error:
         result["error"] = type(error).__name__ + ": " + str(error)[:1000]
         print(result["error"], flush=True)
-    result.update(operation_id=args.get("klokast_operation"), inputs_sha256=args.get("klokast_inputs"))
+    result.update(operation_id=args.get("klokast_operation"), inputs_sha512=args.get("klokast_inputs"))
     data = (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
     if len(data) > 1024 * 1024:
         raise RuntimeError("build result exceeds the fixed result slot")

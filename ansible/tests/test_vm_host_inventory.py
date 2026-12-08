@@ -164,11 +164,11 @@ class HostInventory(unittest.TestCase):
                     b'\nnameserver 100.100.100.100\nsearch tail6c4921.ts.net\n')
         with patch.object(self.m, 'stable_regular_bytes', return_value=expected):
             receipt = self.m.tailscale_resolver(status)
-        self.assertEqual(receipt['expected_sha256'], receipt['observed_sha256'])
+        self.assertEqual(receipt['expected_sha512'], receipt['observed_sha512'])
         self.assertNotIn('tail6c4921.ts.net', json.dumps(receipt))
         with patch.object(self.m, 'stable_regular_bytes', return_value=expected + b'extra'):
             changed = self.m.tailscale_resolver(status)
-        self.assertNotEqual(changed['expected_sha256'], changed['observed_sha256'])
+        self.assertNotEqual(changed['expected_sha512'], changed['observed_sha512'])
         self.assertIsNone(self.m.tailscale_resolver({'BackendState': 'Stopped',
                                                      'MagicDNSSuffix': status['MagicDNSSuffix']}))
 
@@ -178,7 +178,7 @@ class HostInventory(unittest.TestCase):
                                     b'net/tun root:netdev 0666\nnet/tun[0-9]*')
         with patch.object(self.m, 'stable_regular_bytes', return_value=observed):
             receipt = self.m.mdev_tun_override()
-        self.assertEqual(receipt['baseline_sha256'], hashlib.sha256(baseline).hexdigest())
+        self.assertEqual(receipt['baseline_sha512'], hashlib.sha512(baseline).hexdigest())
         for changed in (observed + b'net/tun root:netdev 0666\n',
                         b'net/tun root:netdev 0666\n' + baseline,
                         baseline):
@@ -191,7 +191,7 @@ class HostInventory(unittest.TestCase):
                                  ('klogd', 'neo', 'tailscale')).encode() + b'\n'
         with patch.object(self.m, 'stable_regular_bytes', return_value=base_passwd + extra_passwd):
             receipt = self.m.legacy_account_file('passwd')
-        self.assertEqual(receipt['baseline_sha256'], hashlib.sha256(base_passwd).hexdigest())
+        self.assertEqual(receipt['baseline_sha512'], hashlib.sha512(base_passwd).hexdigest())
         self.assertEqual(receipt['added_accounts'], ['klogd', 'neo', 'tailscale'])
         base_group = b'wheel:x:10:root\nwww-data:x:82:\n'
         changed_group = b'wheel:x:10:root,neo\nwww-data:x:82:nginx\n'
@@ -199,7 +199,7 @@ class HostInventory(unittest.TestCase):
                                 ('klogd', 'neo', 'tailscale', 'cloudflared', 'nginx')).encode() + b'\n'
         with patch.object(self.m, 'stable_regular_bytes', return_value=changed_group + extra_group):
             receipt = self.m.legacy_account_file('group')
-        self.assertEqual(receipt['baseline_sha256'], hashlib.sha256(base_group).hexdigest())
+        self.assertEqual(receipt['baseline_sha512'], hashlib.sha512(base_group).hexdigest())
         with patch.object(self.m, 'stable_regular_bytes', return_value=
                           changed_group.replace(b'root,neo', b'root,other') + extra_group):
             self.assertIsNone(self.m.legacy_account_file('group'))
@@ -216,7 +216,7 @@ class HostInventory(unittest.TestCase):
             receipt = self.m.legacy_shadow_file()
         self.assertEqual(receipt['added_accounts'], ['klogd', 'neo', 'tailscale'])
         self.assertNotIn(neo_hash, json.dumps(receipt))
-        self.assertEqual(receipt['baseline_sha256'], hashlib.sha256(
+        self.assertEqual(receipt['baseline_sha512'], hashlib.sha512(
             ':'.join(['root', '', '', '0', '', '', '', '', '']).encode() + b'\n').hexdigest())
         with patch.object(self.m, 'stable_regular_bytes',
                           return_value=content.replace(b'klogd:!:', b'klogd:$6$unsafe:')):
@@ -226,7 +226,7 @@ class HostInventory(unittest.TestCase):
         (self.root / 'srv/data/alias').symlink_to(self.root / 'proc')
         value = self.collect()
         rows = {v['path']: v for v in value['unowned_paths']}
-        self.assertIn('link_sha256', rows['/srv/data/alias'])
+        self.assertIn('link_sha512', rows['/srv/data/alias'])
         self.assertNotIn('/srv/data/alias/must-not-read', rows)
 
     def test_nginx_default_copy_requires_an_owned_source_and_exact_safe_bytes(self):
@@ -287,8 +287,8 @@ class HostInventory(unittest.TestCase):
             self.assertTrue(result['complete']); self.assertTrue(result['stable'])
             self.assertEqual(result['path'], path)
             target.write_bytes(b'other collector')
-            self.assertNotEqual(self.m.collect_inspection_artifact(self.root, owner)['sha256'],
-                                result['sha256'])
+            self.assertNotEqual(self.m.collect_inspection_artifact(self.root, owner)['sha512'],
+                                result['sha512'])
             target.unlink()
             target.symlink_to('/tmp/other')
             self.assertFalse(self.m.collect_inspection_artifact(self.root, owner)['complete'])
@@ -343,14 +343,14 @@ class HostInventory(unittest.TestCase):
     def test_deep_inventory_rejects_forged_scope_and_missing_parent(self):
         original = self.collect()
         for change in (lambda v: v.update(data_accounted=True),
-                       lambda v: v.update(roots=[]), lambda v: v.update(metadata_sha256='f' * 64),
+                       lambda v: v.update(roots=[]), lambda v: v.update(metadata_sha512='f' * 128),
                        lambda v: v['entries'].pop(0), lambda v: v['excluded'].clear(),
                        lambda v: v['entries'][0].update(path='/outside/other'),
                        lambda v: v['entries'][0].update(contents='SECRET')):
             tree = copy.deepcopy(original['unowned_tree']); change(tree)
             # Recomputing a public hash cannot grant scope or repair coverage.
-            if tree['metadata_sha256'] != 'f' * 64:
-                tree['metadata_sha256'] = storage.digest({k: tree[k] for k in ('roots', 'entries', 'excluded')})
+            if tree['metadata_sha512'] != 'f' * 128:
+                tree['metadata_sha512'] = storage.digest({k: tree[k] for k in ('roots', 'entries', 'excluded')})
             with self.assertRaises(storage.UpdateError):
                 storage.checked_unowned_tree(tree, original['delegated_roots'])
 
@@ -510,7 +510,7 @@ class HostInventory(unittest.TestCase):
                        lambda v: v['accounts'].append(v['accounts'][0]),
                        lambda v: v['accounts'][0].update(uid=True),
                        lambda v: v['unowned_paths'].append({'path': '/srv/data', 'mode': -1, 'uid': 1, 'gid': 1}),
-                       lambda v: v['maintenance_files'].append({'path': '/etc/../secret', 'sha256': 'a' * 64}),
+                       lambda v: v['maintenance_files'].append({'path': '/etc/../secret', 'sha512': 'a' * 128}),
                        lambda v: v['delegated_roots'].append({'path': '/extra', 'reason': 'disposable'})):
             value = copy.deepcopy(original); change(value)
             result = storage.assess_host_data({'host_inventory': value}, 'boxa-bak')
@@ -624,7 +624,7 @@ class HostInventory(unittest.TestCase):
         marker.symlink_to('/etc/init.d/sample')
         before = self.service_snapshot()
         marker.unlink(); marker.symlink_to('/etc/init.d/other')
-        self.assertNotEqual(before['markers_sha256'], self.service_snapshot()['markers_sha256'])
+        self.assertNotEqual(before['markers_sha512'], self.service_snapshot()['markers_sha512'])
 
     def test_service_limits_and_unsafe_names_refuse_inventory(self):
         with self.assertRaisesRegex(ValueError, 'time or entry limit'):
@@ -642,7 +642,7 @@ class HostInventory(unittest.TestCase):
                        lambda v: v['services'][0].update(runlevels=[]),
                        lambda v: v['services'][0].update(markers=['healthy']),
                        lambda v: v['services'][0].update(markers=[True]),
-                       lambda v: v.update(markers_sha256=None)):
+                       lambda v: v.update(markers_sha512=None)):
             value = copy.deepcopy(original); change(value['native_services'])
             result = storage.assess_host_data({'host_inventory': value}, 'boxa-iot')
             self.assertIn('host.services-unknown', {v['code'] for v in result['findings']})

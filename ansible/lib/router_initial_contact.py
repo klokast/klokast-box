@@ -20,7 +20,7 @@ def native_error(result):
 
 
 def digest_bytes(value):
-    return hashlib.sha256(value).hexdigest()
+    return hashlib.sha512(value).hexdigest()
 
 
 def backend_interface(content):
@@ -47,7 +47,7 @@ def backend_interface(content):
 def host_public_keys(first):
     """Validate bounded public key lines for native OpenSSH host verification."""
     keys = first.get('host_key_public') if isinstance(first, dict) else None
-    hashes = first.get('host_key_public_sha256') if isinstance(first, dict) else None
+    hashes = first.get('host_key_public_sha512') if isinstance(first, dict) else None
     if (not isinstance(keys, dict) or not keys or not set(keys) <= {'rsa', 'ecdsa', 'ed25519'} or
             not isinstance(hashes, dict) or set(hashes) != set(keys)):
         raise ValueError('router first-contact evidence lacks its exact public host keys')
@@ -213,7 +213,7 @@ def _validate_public_key(root, key):
             stream.flush()
             os.fsync(stream.fileno())
         checked = subprocess.run(['chroot', str(root), '/usr/bin/ssh-keygen', '-lf',
-                                  '/etc/ssh/' + path.name, '-E', 'sha256'],
+                                  '/etc/ssh/' + path.name, '-E', 'sha512'],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
         if checked.returncode:
             raise ValueError('router first-contact key is not a valid SSH public key: ' + native_error(checked))
@@ -231,7 +231,7 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
         raise ValueError('router first-contact job or approved key is invalid')
     personalize.validate(personalization)
     if any(personalization.get(name) != job.get(name)
-           for name in ('box', 'role', 'inputs_sha256')):
+           for name in ('box', 'role', 'inputs_sha512')):
         raise ValueError('router first-contact personalization differs from its approved job')
     approved_interfaces = personalization['files'].get('etc/network/interfaces')
     if not isinstance(approved_interfaces, str):
@@ -320,17 +320,17 @@ def seed(root, *, job, key, personalization, backend_address, backend_prefix):
     if {path.name for path in ssh_directory.glob('ssh_host_*')} != expected_files:
         raise ValueError('router first-contact created an undeclared SSH host identity')
     evidence = {'kind':'klokast.router-first-contact.v2',
-            'authorized_key_sha256':digest_bytes(key_bytes),
-            'interfaces_sha256':digest_bytes(interfaces.encode()),
-            'firewall_sha256':digest_bytes(temporary_firewall.encode()),
-            'sshd_config_sha256':digest_bytes(sshd_config.encode()),
-            'host_key_public_sha256':host_keys, 'host_key_public':public_keys}
+            'authorized_key_sha512':digest_bytes(key_bytes),
+            'interfaces_sha512':digest_bytes(interfaces.encode()),
+            'firewall_sha512':digest_bytes(temporary_firewall.encode()),
+            'sshd_config_sha512':digest_bytes(sshd_config.encode()),
+            'host_key_public_sha512':host_keys, 'host_key_public':public_keys}
     host_public_keys(evidence)
     return evidence
 
 
 def retire(root, *, manifest, personalization, runtime_packages, accounts,
-           enrolled_state_sha256, first_contact, backend_address, backend_prefix,
+           enrolled_state_sha512, first_contact, backend_address, backend_prefix,
            backend_source_address):
     """Remove only the recorded bootstrap key and restore approved runtime config."""
     personalize.environment()
@@ -338,32 +338,32 @@ def retire(root, *, manifest, personalization, runtime_packages, accounts,
     personalize.validate(personalization)
     if not isinstance(first_contact, dict):
         raise ValueError('router first-contact retirement evidence is incomplete')
-    fields = {'kind','authorized_key_sha256','interfaces_sha256','firewall_sha256',
-              'sshd_config_sha256','host_key_public_sha256','host_key_public'}
-    hashes = (('authorized_key_sha256', first_contact.get('authorized_key_sha256')),
-              ('interfaces_sha256', first_contact.get('interfaces_sha256')),
-              ('firewall_sha256', first_contact.get('firewall_sha256')),
-              ('sshd_config_sha256', first_contact.get('sshd_config_sha256')))
+    fields = {'kind','authorized_key_sha512','interfaces_sha512','firewall_sha512',
+              'sshd_config_sha512','host_key_public_sha512','host_key_public'}
+    hashes = (('authorized_key_sha512', first_contact.get('authorized_key_sha512')),
+              ('interfaces_sha512', first_contact.get('interfaces_sha512')),
+              ('firewall_sha512', first_contact.get('firewall_sha512')),
+              ('sshd_config_sha512', first_contact.get('sshd_config_sha512')))
     if (set(first_contact) != fields or
             first_contact.get('kind') != 'klokast.router-first-contact.v2' or
-            any(not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value) for _, value in hashes) or
-            personalization['inputs_sha256'] != manifest.get('inputs_sha256') or
+            any(not isinstance(value, str) or not re.fullmatch('[0-9a-f]{128}', value) for _, value in hashes) or
+            personalization['inputs_sha512'] != manifest.get('inputs_sha512') or
             not isinstance(runtime_packages, dict)):
         raise ValueError('router first-contact retirement evidence is incomplete')
     host_public_keys(first_contact)
-    host_keys = first_contact['host_key_public_sha256']
+    host_keys = first_contact['host_key_public_sha512']
     if (not isinstance(host_keys, dict) or not host_keys or
             not set(host_keys) <= {'rsa','ecdsa','ed25519'} or
-            any(not isinstance(value, str) or not re.fullmatch('[0-9a-f]{64}', value)
+            any(not isinstance(value, str) or not re.fullmatch('[0-9a-f]{128}', value)
                 for value in host_keys.values())):
         raise ValueError('router first-contact SSH host-key evidence is invalid')
     expected_interfaces = first_contact_interfaces(backend_address, backend_prefix)
     expected_firewall = first_contact_firewall(personalization['files']['etc/nftables.nft'],
         backend_source_address, backend_address, backend_prefix)
     expected_sshd = first_contact_sshd_config(backend_address)
-    if (digest_bytes(expected_interfaces.encode()) != first_contact['interfaces_sha256'] or
-            digest_bytes(expected_firewall.encode()) != first_contact['firewall_sha256'] or
-            digest_bytes(expected_sshd.encode()) != first_contact['sshd_config_sha256']):
+    if (digest_bytes(expected_interfaces.encode()) != first_contact['interfaces_sha512'] or
+            digest_bytes(expected_firewall.encode()) != first_contact['firewall_sha512'] or
+            digest_bytes(expected_sshd.encode()) != first_contact['sshd_config_sha512']):
         raise ValueError('router first-contact cleanup inputs differ from the recorded access state')
 
     # Verify every source before removing any access path or replacing config.
@@ -387,7 +387,7 @@ def retire(root, *, manifest, personalization, runtime_packages, accounts,
         entries = list(ssh_directory.iterdir())
         if key_present:
             key = regular(root, 'root/.ssh/authorized_keys')
-            if digest_bytes(key.read_bytes()) != first_contact['authorized_key_sha256']:
+            if digest_bytes(key.read_bytes()) != first_contact['authorized_key_sha512']:
                 raise ValueError('router first-contact key differs from the recorded enrollment')
         if any(path.name != 'authorized_keys' for path in entries):
             raise ValueError('router root SSH directory contains undeclared files')
@@ -407,7 +407,7 @@ def retire(root, *, manifest, personalization, runtime_packages, accounts,
         raise ValueError('router first-contact SSH configuration parent is absent')
     if config_present:
         current = personalize.regular(root, 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf')
-        if (digest_bytes(current.read_bytes()) != first_contact['sshd_config_sha256'] or
+        if (digest_bytes(current.read_bytes()) != first_contact['sshd_config_sha512'] or
                 current.read_text() != expected_sshd):
             raise ValueError('router first-contact SSH configuration changed before retirement')
     interfaces_path = personalize.regular(root, 'etc/network/interfaces')
@@ -417,9 +417,9 @@ def retire(root, *, manifest, personalization, runtime_packages, accounts,
     if firewall_path.read_text() not in (expected_firewall, personalization['files']['etc/nftables.nft']):
         raise ValueError('router first-contact firewall changed before retirement')
 
-    if (not re.fullmatch('[0-9a-f]{64}', enrolled_state_sha256 or '') or
+    if (not re.fullmatch('[0-9a-f]{128}', enrolled_state_sha512 or '') or
             not isinstance(accounts, dict) or
-            personalize.digest(router_state.evidence(router_state.enrolled_snapshot(root, **accounts))) != enrolled_state_sha256):
+            personalize.digest(router_state.evidence(router_state.enrolled_snapshot(root, **accounts))) != enrolled_state_sha512):
         raise ValueError('router first-contact enrolled identity differs from its recorded state')
 
     if key_present:
@@ -431,7 +431,7 @@ def retire(root, *, manifest, personalization, runtime_packages, accounts,
     personalize.put(root, 'etc/network/interfaces', personalization['files']['etc/network/interfaces'], 0o644)
     personalize.put(root, 'etc/nftables.nft', personalization['files']['etc/nftables.nft'], 0o644)
     result = router_finalize.finalize(root, manifest, enrolled_accounts=accounts,
-        runtime_packages=runtime_packages, enrolled_state_sha256=enrolled_state_sha256)
+        runtime_packages=runtime_packages, enrolled_state_sha512=enrolled_state_sha512)
     if ssh_directory is not None and ssh_directory.exists() and not any(ssh_directory.iterdir()):
         ssh_directory.rmdir()
     return result

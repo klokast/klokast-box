@@ -83,7 +83,7 @@ def host_tree(root, owned, mounts, graph_root, deadline):
     delegated = [{'path': p, 'reason': 'mount'} for p in sorted(mount_paths)]
     if graph_root and graph_root not in mount_paths:
         delegated.append({'path': graph_root, 'reason': 'podman-store'})
-    topology = hashlib.sha256()
+    topology = hashlib.sha512()
     while pending:
         if time.monotonic() >= deadline or count >= 100000 or len(rows) >= 8192:
             raise HostInventoryError('host metadata exceeds its time or entry limit')
@@ -94,7 +94,7 @@ def host_tree(root, owned, mounts, graph_root, deadline):
         info = current.lstat()
         row = {'path': path, 'mode': info.st_mode, 'uid': info.st_uid, 'gid': info.st_gid}
         if stat.S_ISLNK(info.st_mode):
-            row['link_sha256'] = hashlib.sha256(os.fsencode(os.readlink(current))).hexdigest()
+            row['link_sha512'] = hashlib.sha512(os.fsencode(os.readlink(current))).hexdigest()
         topology.update(json.dumps(row, sort_keys=True).encode() + b'\n')
         count += 1
         if path in mount_paths or path == graph_root:
@@ -117,7 +117,7 @@ def host_tree(root, owned, mounts, graph_root, deadline):
                         raise HostInventoryError('host directory exceeds its entry limit')
             pending.extend(sorted(selected, reverse=True))
     return {'unowned_paths': sorted(rows, key=lambda v: v['path']), 'delegated_roots': sorted(delegated, key=lambda v: v['path']),
-            'entries': count, 'topology_sha256': topology.hexdigest()}
+            'entries': count, 'topology_sha512': topology.hexdigest()}
 
 
 def unowned_tree(root, delegated, mounts, graph_root, deadline, limit=8192):
@@ -152,7 +152,7 @@ def unowned_tree(root, delegated, mounts, graph_root, deadline, limit=8192):
         row = {'path': path, 'mode': info.st_mode, 'uid': info.st_uid, 'gid': info.st_gid,
                'bytes': info.st_size, 'inode': info.st_ino, 'links': info.st_nlink, 'mtime_ns': info.st_mtime_ns}
         if stat.S_ISLNK(info.st_mode):
-            row['link_sha256'] = hashlib.sha256(os.fsencode(os.readlink(name, dir_fd=parent))).hexdigest()
+            row['link_sha512'] = hashlib.sha512(os.fsencode(os.readlink(name, dir_fd=parent))).hexdigest()
         output_bytes += len(json.dumps(row)) + 2
         if output_bytes > 4 * 1024 * 1024:
             raise HostInventoryError('unowned directory metadata exceeds its output limit')
@@ -205,7 +205,7 @@ def collect_unowned(root, delegated, mounts, graph_root, deadline):
         first = unowned_tree(root, delegated, mounts, graph_root, min(deadline, time.monotonic() + 8))
         second = unowned_tree(root, delegated, mounts, graph_root, min(deadline, time.monotonic() + 8))
         result.update(first, complete=True, stable=first == second)
-        result['metadata_sha256'] = hashlib.sha256(json.dumps(first, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        result['metadata_sha512'] = hashlib.sha512(json.dumps(first, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     except HostInventoryError as error:
         result['error'] = str(error)
     except (OSError, ValueError, UnicodeError):
@@ -251,9 +251,9 @@ def maintenance_files(root, deadline, mounts=()):
                             content = stream.read(1024 * 1024 + 1)
                         if len(content) > 1024 * 1024:
                             raise HostInventoryError('maintenance file exceeds its size limit')
-                        result.append({'path': name, 'sha256': hashlib.sha256(content).hexdigest()})
+                        result.append({'path': name, 'sha512': hashlib.sha512(content).hexdigest()})
                     elif stat.S_ISLNK(info.st_mode):
-                        result.append({'path': name, 'link_sha256': hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()})
+                        result.append({'path': name, 'link_sha512': hashlib.sha512(os.fsencode(os.readlink(path))).hexdigest()})
                     else:
                         raise HostInventoryError('maintenance inventory contains an unsupported file')
     return sorted(result, key=lambda v: v['path'])
@@ -266,7 +266,7 @@ def native_services(root, maintenance, deadline):
     marker does not prove stopped, and a started marker does not prove healthy.
     Anchor directory traversal on descriptors and never follow marker links.
     """
-    services, topology, count = {}, hashlib.sha256(), 0
+    services, topology, count = {}, hashlib.sha512(), 0
     states = ('started', 'starting', 'stopping', 'inactive', 'wasinactive', 'hotplugged', 'failed')
 
     def row(name):
@@ -283,7 +283,7 @@ def native_services(root, maintenance, deadline):
         if len(parts) == 4 and parts[1:3] == ['etc', 'init.d'] and not parts[3].endswith('.sh'):
             row(parts[3])['script'] = {k: v for k, v in item.items() if k != 'path'}
         elif parts[1:3] == ['etc', 'runlevels']:
-            if (len(parts) != 5 or 'link_sha256' not in item or
+            if (len(parts) != 5 or 'link_sha512' not in item or
                     not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}', parts[3])):
                 raise HostInventoryError('native service runlevel is unsupported')
             row(parts[4])['runlevels'].append(parts[3])
@@ -339,7 +339,7 @@ def native_services(root, maintenance, deadline):
         item['markers'] = sorted(set(item['markers']))
     return {'kind': 'klokast.vm-native-services.v1', 'health_verified': False,
             'services': sorted(services.values(), key=lambda v: v['name']),
-            'markers_sha256': topology.hexdigest()}
+            'markers_sha512': topology.hexdigest()}
 
 
 def no_application_process_role(row, argv):
@@ -472,10 +472,10 @@ def package_audit_rows(content):
     return sorted(rows, key=lambda v: v['path'])
 
 
-def collect_package_audit(database_sha256, root=Path('/')):
+def collect_package_audit(database_sha512, root=Path('/')):
     """Native read-only comparison with the local DB, not signed source proof."""
     result = {'kind': 'klokast.vm-package-audit.v1', 'complete': False, 'stable': False,
-              'database_sha256': database_sha256, 'protected_paths': 'none',
+              'database_sha512': database_sha512, 'protected_paths': 'none',
               'check_permissions': True, 'differences': [], 'adoption_authorized': False}
     if root != Path('/'):
         return result  # Never inspect the runner when unit tests use a fixture root.
@@ -483,7 +483,7 @@ def collect_package_audit(database_sha256, root=Path('/')):
         command = ['/sbin/apk', 'audit', '--system', '--check-permissions', '--protected-paths', '/dev/null']
         def database_matches():
             value = text('/lib/apk/db/installed')
-            return bool(value) and hashlib.sha256(value.encode()).hexdigest() == database_sha256
+            return bool(value) and hashlib.sha512(value.encode()).hexdigest() == database_sha512
         if not database_matches():
             return result
         before = capture(command)
@@ -527,7 +527,7 @@ def collect_runtime_directories(before, after):
     record = {'kind': 'klokast.vm-runtime-directories.v1',
               'complete': len(before) == len(RUNTIME_DIRECTORY_PATHS),
               'stable': bool(before) and before == after, 'entries': before}
-    record['evidence_sha256'] = hashlib.sha256(json.dumps(
+    record['evidence_sha512'] = hashlib.sha512(json.dumps(
         record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return record
 
@@ -621,7 +621,7 @@ def rootful_table_counts(content, deadline, graph=ROOTFUL_GRAPH):
 def collect_rootful_store(root, mounts):
     result = {'kind': 'klokast.vm-rootful-store.v1', 'graph_root': ROOTFUL_GRAPH,
               'complete': False, 'stable': False, 'present': None, 'entries': 0,
-              'metadata_sha256': None, 'database': None, 'adoption_authorized': False,
+              'metadata_sha512': None, 'database': None, 'adoption_authorized': False,
               'custom_store_coverage': False, 'error': None}
     try:
         if not mounts:
@@ -629,7 +629,7 @@ def collect_rootful_store(root, mounts):
         deadline = time.monotonic() + 10
         before = rootful_metadata(root, mounts, deadline)
         rows = before['entries']
-        result.update(present=bool(rows), entries=len(rows), metadata_sha256=hashlib.sha256(
+        result.update(present=bool(rows), entries=len(rows), metadata_sha512=hashlib.sha512(
             json.dumps(before, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
         paths = {v['path'] for v in rows}
         candidates = [p for p in ('db.sql', 'libpod/db.sql') if ROOTFUL_GRAPH + '/' + p in paths]
@@ -641,7 +641,7 @@ def collect_rootful_store(root, mounts):
             counts = rootful_table_counts(content, min(deadline, time.monotonic() + 2))
             if content != rootful_database_bytes(root, relative):
                 raise HostInventoryError('rootful Podman database changed during inspection')
-            result['database'] = {'path': relative, 'sha256': hashlib.sha256(content).hexdigest(), 'table_rows': counts}
+            result['database'] = {'path': relative, 'sha512': hashlib.sha512(content).hexdigest(), 'table_rows': counts}
         after = rootful_metadata(root, mounts, deadline)
         result.update(complete=True, stable=before == after)
     except (HostInventoryError, OSError, ValueError, ImportError, AttributeError) as error:
@@ -658,7 +658,7 @@ def collect_no_application_store(root, mounts, owner, graph='/home/neo/.local/sh
     Any file outside the exact empty-store layout remains unresolved.
     """
     result = {'kind': 'klokast.vm-empty-store.v1', 'graph_root': graph, 'complete': False,
-              'stable': False, 'empty': False, 'metadata': None, 'database_sha256': None,
+              'stable': False, 'empty': False, 'metadata': None, 'database_sha512': None,
               'unresolved_paths': [], 'adoption_authorized': False, 'error': None}
     directories = {'', 'libpod', 'overlay', 'overlay/l', 'overlay/tempdirs',
                    'overlay-containers', 'overlay-images', 'overlay-layers',
@@ -704,7 +704,7 @@ def collect_no_application_store(root, mounts, owner, graph='/home/neo/.local/sh
                     accepted = all(count == (1 if key == 'DBConfig' else 0) for key, count in counts.items())
                     contents[relative] = content
                     databases.append(relative)
-                    result['database_sha256'] = hashlib.sha256(content).hexdigest()
+                    result['database_sha512'] = hashlib.sha512(content).hexdigest()
                 elif relative in native_locks and relative != 'storage.lock' and row['bytes'] == 0:
                     # A newly created store can have an empty per-index lock.
                     accepted = True
@@ -735,7 +735,7 @@ def collect_no_application_store(root, mounts, owner, graph='/home/neo/.local/sh
     except (HostInventoryError, OSError, ValueError, ImportError, AttributeError) as error:
         result['error'] = (str(error) if isinstance(error, HostInventoryError) else
                            'rootless store metadata or native SQLite inspection is unavailable')
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
 
@@ -796,7 +796,7 @@ def collect_boot_files(root, mounts):
                                 info.st_mode & 0o022 or info.st_dev != os.fstat(descriptor).st_dev or
                                 not 0 < info.st_size <= 128 * 1024 * 1024):
                             raise HostInventoryError('boot artifact type, ownership, or size is unsafe')
-                        total = 0; checksum = hashlib.sha256()
+                        total = 0; checksum = hashlib.sha512()
                         while chunk := os.read(fd, 1024 * 1024):
                             total += len(chunk)
                             if total > info.st_size or time.monotonic() >= deadline:
@@ -815,7 +815,7 @@ def collect_boot_files(root, mounts):
                           stable=before == snapshot() and hashes == artifacts())
     except (HostInventoryError, OSError, ValueError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'boot filesystem inspection is unavailable or unsafe'
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
 
@@ -825,7 +825,7 @@ def collect_nginx_default_copy(root, owned, mounts):
     target = '/etc/nginx/http.d/default.conf'
     result = {'kind': 'klokast.vm-nginx-default-copy.v1', 'source': source,
               'target': target, 'complete': False, 'stable': False, 'present': False,
-              'source_owned': False, 'source_sha256': None, 'target_sha256': None,
+              'source_owned': False, 'source_sha512': None, 'target_sha512': None,
               'matching': False, 'error_log_empty': False,
               'adoption_authorized': False, 'error': None}
     try:
@@ -833,7 +833,7 @@ def collect_nginx_default_copy(root, owned, mounts):
             (root / target[1:]).lstat()
         except FileNotFoundError:
             result.update(complete=True, stable=True)
-            return {**result, 'evidence_sha256': hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
+            return {**result, 'evidence_sha512': hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
         result['present'] = True
         if (source not in owned or target in owned or
                 any(m['path'] != '/' and any(p == m['path'] or p.startswith(m['path'] + '/')
@@ -871,12 +871,12 @@ def collect_nginx_default_copy(root, owned, mounts):
                          after.st_gid, after.st_nlink, after.st_size, after.st_mtime_ns,
                          after.st_ctime_ns)):
                     raise HostInventoryError('Nginx default copy changed during inspection')
-                return hashlib.sha256(content).hexdigest(), identity
+                return hashlib.sha512(content).hexdigest(), identity
             return open_file(path, inspect)
         first = (read(source), read(target))
         second = (read(source), read(target))
         result.update(complete=True, stable=first == second,
-                      source_sha256=first[0][0], target_sha256=first[1][0],
+                      source_sha512=first[0][0], target_sha512=first[1][0],
                       matching=first == second and first[0][0] == first[1][0])
         log = '/var/log/nginx/error.log'
         if log not in owned and not any(m['path'] != '/' and
@@ -898,7 +898,7 @@ def collect_nginx_default_copy(root, owned, mounts):
                                          not log_first[2] & 0o022)
     except (HostInventoryError, OSError, ValueError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'Nginx default copy cannot be inspected safely'
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
 
@@ -936,7 +936,7 @@ def collect_legacy_firmware(root, mounts):
                             before.st_nlink != 1 or before.st_mode & 0o022 or
                             not 0 < before.st_size <= 16 * 1024 * 1024):
                         raise HostInventoryError('legacy firmware has unsafe metadata')
-                    digest = hashlib.sha256()
+                    digest = hashlib.sha512()
                     size = 0
                     while size <= 16 * 1024 * 1024:
                         block = os.read(descriptor, 65536)
@@ -952,13 +952,13 @@ def collect_legacy_firmware(root, mounts):
                         raise HostInventoryError('legacy firmware changed during inspection')
                     files.append({'path': path, 'mode': before.st_mode, 'uid': before.st_uid,
                                   'gid': before.st_gid, 'links': before.st_nlink,
-                                  'bytes': before.st_size, 'sha256': digest.hexdigest()})
+                                  'bytes': before.st_size, 'sha512': digest.hexdigest()})
             return files
         first, second = measure(), measure()
         result.update(complete=True, stable=first == second, files=first)
     except (HostInventoryError, OSError, ValueError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'legacy firmware cannot be inspected safely'
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
 
@@ -968,7 +968,7 @@ def collect_inspection_artifact(root, owner):
     result = {'kind': 'klokast.vm-inspection-artifact.v1', 'path': path,
               'pid': os.getpid(), 'complete': False, 'stable': False,
               'mode': None, 'uid': None, 'gid': None, 'links': None,
-              'bytes': None, 'sha256': None, 'adoption_authorized': False,
+              'bytes': None, 'sha512': None, 'adoption_authorized': False,
               'error': None}
     try:
         if not re.fullmatch(r'/tmp/ansible-tmp-[0-9]+(?:\.[0-9]+)?-[0-9]+-[0-9]+/collect-vm-update-facts', path):
@@ -1002,12 +1002,12 @@ def collect_inspection_artifact(root, owner):
                     raise HostInventoryError('collector staging file changed during inspection')
                 return {'mode': before.st_mode, 'uid': before.st_uid, 'gid': before.st_gid,
                         'links': before.st_nlink, 'bytes': before.st_size,
-                        'sha256': hashlib.sha256(content).hexdigest()}
+                        'sha512': hashlib.sha512(content).hexdigest()}
         first, second = read(), read()
         result.update(first, complete=True, stable=first == second)
     except (HostInventoryError, OSError, ValueError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'collector staging file cannot be inspected safely'
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
 
@@ -1017,7 +1017,7 @@ def collect_host(storage, root=Path('/')):
               'package_integrity_verified': False, 'data_accounted': False}
     try:
         database = text(root / 'lib/apk/db/installed')
-        result['package_database_sha256'] = hashlib.sha256(database.encode()).hexdigest()
+        result['package_database_sha512'] = hashlib.sha512(database.encode()).hexdigest()
         owned = package_paths(database)
         mounts = mount_inventory()
         if (not mounts or len(mounts) > 4096 or any(not isinstance(m.get('path'), str) or
@@ -1051,7 +1051,7 @@ def collect_host(storage, root=Path('/')):
             result['unowned_tree'] = collect_unowned(root, before['delegated_roots'], mounts, graph, deadline)
             if mounts != mount_inventory():
                 result['unowned_tree']['stable'] = False
-        result['package_audit'] = collect_package_audit(result['package_database_sha256'], root)
+        result['package_audit'] = collect_package_audit(result['package_database_sha512'], root)
         result['runtime_directories'] = collect_runtime_directories(
             runtime_before, runtime_directory_metadata(root))
         if result['stable']:
@@ -1071,13 +1071,13 @@ def collect_host(storage, root=Path('/')):
                 result['rootful_store']['stable'] = False
                 if 'rootful_empty_store' in result:
                     result['rootful_empty_store'].update(stable=False, empty=False)
-                    result['rootful_empty_store']['evidence_sha256'] = hashlib.sha256(json.dumps(
-                        {k: v for k, v in result['rootful_empty_store'].items() if k != 'evidence_sha256'},
+                    result['rootful_empty_store']['evidence_sha512'] = hashlib.sha512(json.dumps(
+                        {k: v for k, v in result['rootful_empty_store'].items() if k != 'evidence_sha512'},
                         sort_keys=True, separators=(',', ':')).encode()).hexdigest()
                 if 'no_application_store' in result:
                     result['no_application_store'].update(stable=False, empty=False)
-                    result['no_application_store']['evidence_sha256'] = hashlib.sha256(json.dumps(
-                        {k: v for k, v in result['no_application_store'].items() if k != 'evidence_sha256'},
+                    result['no_application_store']['evidence_sha512'] = hashlib.sha512(json.dumps(
+                        {k: v for k, v in result['no_application_store'].items() if k != 'evidence_sha512'},
                         sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     except HostInventoryError as error:
         result['error'] = str(error)
@@ -1160,11 +1160,11 @@ def machine_identity_files(status, root=Path('/')):
             result['entries'][name] = {'mode': before.st_mode, 'uid': before.st_uid,
                                        'gid': before.st_gid, 'links': before.st_nlink,
                                        'bytes': before.st_size,
-                                       'sha256': hashlib.sha256(content).hexdigest()}
+                                       'sha512': hashlib.sha512(content).hexdigest()}
         result.update(complete=True, stable=True)
     except (HostInventoryError, OSError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'machine identity file inspection failed'
-    result['evidence_sha256'] = hashlib.sha256(json.dumps(
+    result['evidence_sha512'] = hashlib.sha512(json.dumps(
         result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
@@ -1180,7 +1180,7 @@ def apk_world(path="/etc/apk/world"):
                 any(not re.fullmatch(r'[a-z0-9][a-z0-9+_.-]*(?:=[0-9][A-Za-z0-9._-]*)?',
                                          line) for line in lines)):
             return None
-        return {'kind': 'klokast.vm-apk-world.v1', 'sha256': hashlib.sha256(content).hexdigest(),
+        return {'kind': 'klokast.vm-apk-world.v1', 'sha512': hashlib.sha512(content).hexdigest(),
                 'requests': lines}
     except UnicodeError:
         return None
@@ -1204,9 +1204,9 @@ def tailscale_resolver(status, path="/etc/resolv.conf"):
                 'nameserver 100.100.100.100\n'
                 'search ' + suffix + '\n').encode()
     return {'kind': 'klokast.vm-tailscale-resolver.v1',
-            'suffix_sha256': hashlib.sha256(suffix.encode()).hexdigest(),
-            'expected_sha256': hashlib.sha256(expected).hexdigest(),
-            'observed_sha256': hashlib.sha256(content).hexdigest()}
+            'suffix_sha512': hashlib.sha512(suffix.encode()).hexdigest(),
+            'expected_sha512': hashlib.sha512(expected).hexdigest(),
+            'observed_sha512': hashlib.sha512(content).hexdigest()}
 
 
 def mdev_tun_override(path="/etc/mdev.conf"):
@@ -1221,8 +1221,8 @@ def mdev_tun_override(path="/etc/mdev.conf"):
         return None
     baseline = before + after
     return {'kind': 'klokast.vm-mdev-tun-override.v1',
-            'observed_sha256': hashlib.sha256(content).hexdigest(),
-            'baseline_sha256': hashlib.sha256(baseline).hexdigest()}
+            'observed_sha512': hashlib.sha512(content).hexdigest(),
+            'baseline_sha512': hashlib.sha512(baseline).hexdigest()}
 
 
 LEGACY_ADDED_PASSWD = {
@@ -1281,8 +1281,8 @@ def legacy_account_file(name, path=None):
         return None
     baseline = ('\n'.join(base) + '\n').encode()
     return {'kind': 'klokast.vm-legacy-account-file.v1', 'file': name,
-            'observed_sha256': hashlib.sha256(content).hexdigest(),
-            'baseline_sha256': hashlib.sha256(baseline).hexdigest(),
+            'observed_sha512': hashlib.sha512(content).hexdigest(),
+            'baseline_sha512': hashlib.sha512(baseline).hexdigest(),
             'added_accounts': sorted(additions)}
 
 
@@ -1310,7 +1310,7 @@ def legacy_shadow_file(path="/etc/shadow"):
             if row[0] == 'neo':
                 if not re.fullmatch(r'\$6\$(?:rounds=[0-9]{1,9}\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}', row[1]):
                     return None
-                neo_digest = hashlib.sha256(row[1].encode()).hexdigest()
+                neo_digest = hashlib.sha512(row[1].encode()).hexdigest()
             added.append(row[0])
             continue
         if row[0] == 'root':
@@ -1327,9 +1327,9 @@ def legacy_shadow_file(path="/etc/shadow"):
         return None
     baseline = ('\n'.join(base) + '\n').encode()
     return {'kind': 'klokast.vm-legacy-shadow.v1',
-            'observed_sha256': hashlib.sha256(content).hexdigest(),
-            'baseline_sha256': hashlib.sha256(baseline).hexdigest(),
-            'added_accounts': sorted(additions), 'neo_hash_sha256': neo_digest}
+            'observed_sha512': hashlib.sha512(content).hexdigest(),
+            'baseline_sha512': hashlib.sha512(baseline).hexdigest(),
+            'added_accounts': sorted(additions), 'neo_hash_sha512': neo_digest}
 
 
 def read_json_command(argv):
@@ -1389,7 +1389,7 @@ def source_mounts(expected, kind, read_mountinfo=None, stat_path=None):
         result.update(complete=True, stable=before == read_mountinfo(), devices=selected)
     except (HostInventoryError, OSError, ValueError, IndexError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'source mount inspection failed'
-    result['evidence_sha256'] = hashlib.sha256(
+    result['evidence_sha512'] = hashlib.sha512(
         json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
@@ -1454,7 +1454,7 @@ def accepted_file_hashes(root=Path('/')):
                         before.st_nlink != 1 or before.st_uid != 0 or before.st_gid not in groups or
                         before.st_mode & 0o022 or not 0 <= before.st_size <= 1024 * 1024):
                     raise HostInventoryError('recipe file has unsafe type, ownership, mode, or size: ' + relative)
-                checksum, total = hashlib.sha256(), 0
+                checksum, total = hashlib.sha512(), 0
                 while chunk := os.read(fd, 65536):
                     total += len(chunk)
                     if total > before.st_size or time.monotonic() > deadline:
@@ -1466,12 +1466,12 @@ def accepted_file_hashes(root=Path('/')):
                 if (total != before.st_size or identity(before) != identity(os.fstat(fd)) or
                         identity(before) != identity(os.stat(parts[-1], dir_fd=parent, follow_symlinks=False))):
                     raise HostInventoryError('recipe file changed during collection')
-                result['files']['/' + relative] = {'sha256': checksum.hexdigest(),
+                result['files']['/' + relative] = {'sha512': checksum.hexdigest(),
                     'mode': stat.S_IMODE(before.st_mode), 'uid': before.st_uid, 'gid': before.st_gid}
         result.update(complete=True, stable=True)
     except (HostInventoryError, OSError, ValueError) as error:
         result['error'] = str(error) if isinstance(error, HostInventoryError) else 'accepted recipe files are missing or unsafe'
-    result['evidence_sha256'] = hashlib.sha256(
+    result['evidence_sha512'] = hashlib.sha512(
         json.dumps(result, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return result
 
@@ -1572,7 +1572,7 @@ def main():
                  "/etc/mdev.conf", "/etc/passwd", "/etc/group", "/etc/shadow",
                  "/etc/subuid", "/etc/subgid", "/etc/containers/storage.conf", "/etc/containers/registries.conf"):
         value = text(name, 1024 * 1024)
-        configs[name] = hashlib.sha256(value.encode()).hexdigest() if value else None
+        configs[name] = hashlib.sha512(value.encode()).hexdigest() if value else None
     database = "\n\n".join("\n".join(line for line in block.splitlines() if line[:2] in ("P:", "V:", "o:", "A:"))
                             for block in text("/lib/apk/db/installed").split("\n\n"))
     fact = {
@@ -1584,7 +1584,7 @@ def main():
         "other_packages": capture(["dpkg-query", "-W", "-f=${Package}\t${Version}\n"])["stdout"] if release.get("id") in ("debian", "ubuntu") else "",
         "tailscale": {"running_version": status.get("Version"), "backend_state": status.get("BackendState"),
                       "client_version": capture(["tailscale", "version"])["stdout"].splitlines()[:1]},
-        "configuration": {"status": "unknown", "sha256": configs},
+        "configuration": {"status": "unknown", "sha512": configs},
         "apk_world": apk_world(),
         "tailscale_resolver": tailscale_resolver(status),
         "mdev_tun_override": mdev_tun_override(),

@@ -38,7 +38,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
+    return hashlib.sha512(canonical(value)).hexdigest()
 
 
 def unique_fields(pairs):
@@ -269,7 +269,7 @@ def tree(root, deadline):
             raise CopyError('retained-data tree contains a device, socket, or FIFO')
         record = {'path': relative, 'mode': mode, 'uid': info.st_uid, 'gid': info.st_gid,
                   'mtime_ns': info.st_mtime_ns,
-                  'xattrs': {k: hashlib.sha256(os.getxattr(path, k, follow_symlinks=False)).hexdigest()
+                  'xattrs': {k: hashlib.sha512(os.getxattr(path, k, follow_symlinks=False)).hexdigest()
                              for k in sorted(os.listxattr(path, follow_symlinks=False))}}
         if stat.S_ISDIR(mode):
             pending.extend(sorted(path.iterdir(), reverse=True))
@@ -283,12 +283,12 @@ def tree(root, deadline):
             group['count'] += 1
             record['hardlink'] = group['first']
             record['bytes'] = info.st_size
-            value = hashlib.sha256()
+            value = hashlib.sha512()
             with path.open('rb') as stream:
                 while chunk := stream.read(1024 * 1024):
                     remaining(deadline)
                     value.update(chunk)
-            record['sha256'] = value.hexdigest()
+            record['sha512'] = value.hexdigest()
             if group['count'] == 1:
                 space += ((info.st_size + 4095) // 4096) * 4096
         result.append(record)
@@ -296,7 +296,7 @@ def tree(root, deadline):
             raise CopyError('retained-data tree exceeds its entry limit')
     if any(group['count'] != group['expected'] for group in links.values()):
         raise CopyError('retained-data hardlink extends outside its mapping')
-    return {'sha256': digest(result), 'entries': len(result), 'required_bytes': space}
+    return {'sha512': digest(result), 'entries': len(result), 'required_bytes': space}
 
 
 def copy(request, deadline):
@@ -324,7 +324,7 @@ def copy(request, deadline):
     # marker and all partial data for inspection, never deletion or reuse.
     claim = TARGET / '.klokast-copy-pending'
     with claim.open('xb') as stream:
-        stream.write(canonical({'operation_id': request['operation_id'], 'request_sha256': digest(request)}))
+        stream.write(canonical({'operation_id': request['operation_id'], 'request_sha512': digest(request)}))
         stream.flush()
         os.fsync(stream.fileno())
     for entry in request['entries']:
@@ -342,7 +342,7 @@ def copy(request, deadline):
     # outer VM deadline if storage stops responding to a kernel syscall.
     run(['sync', '-f', str(TARGET)], deadline)
     receipt = {'kind': 'klokast.vm-retained-copy-result.v1', 'operation_id': request['operation_id'],
-               'request_sha256': digest(request), 'source_uuid': request['source_uuid'],
+               'request_sha512': digest(request), 'source_uuid': request['source_uuid'],
                'destination_uuid': request['destination_uuid'], 'runtime': request['runtime'],
                'entries': measured, 'copy_verified': True, 'adoption_accepted': False}
     with (TARGET / '.klokast-copy-result.json').open('xb') as stream:
@@ -500,15 +500,15 @@ def stage(request, deadline):
             capacity.f_favail < 32 + sum(v['entries'] for v in measured.values())):
         raise CopyError('staging destination has insufficient bytes or inodes')
     pending = TARGET / '.klokast-stage-pending'
-    create_record(pending, {'request_sha256': digest(request)})
+    create_record(pending, {'request_sha512': digest(request)})
     for entry in request['entries']:
         sync_entry(entry, deadline)
     if measure_entries(request, deadline, TARGET) != measured or measure_entries(request, deadline) != measured:
         raise CopyError('staged retained-data integrity verification failed')
     staged_environment(request, deadline)
-    result = {'kind': staged_kind(request, 'stage'), 'request_sha256': digest(request),
+    result = {'kind': staged_kind(request, 'stage'), 'request_sha512': digest(request),
               'entries': measured, 'adoption_accepted': False}
-    result['receipt_sha256'] = digest(result)
+    result['receipt_sha512'] = digest(result)
     create_record(TARGET / '.klokast-stage-result.json', result)
     run(['sync', '-f', str(TARGET)], deadline)
     pending.unlink()
@@ -537,25 +537,25 @@ def allocation(root, deadline):
     return allocated, largest
 
 
-def finalize(request, stage_receipt_sha256, deadline):
+def finalize(request, stage_receipt_sha512, deadline):
     """One final sync from a stopped source, never an arbitrary retry.
 
     The caller must bind the stage receipt and prove writer shutdown and disk
     attachment exclusivity. A failed final sync poisons this destination.
     """
     staged_environment(request, deadline)
-    if not isinstance(stage_receipt_sha256, str) or not re.fullmatch('[0-9a-f]{64}', stage_receipt_sha256):
+    if not isinstance(stage_receipt_sha512, str) or not re.fullmatch('[0-9a-f]{128}', stage_receipt_sha512):
         raise CopyError('final sync requires the exact stage receipt checksum')
     allowed = {v['key'] for v in request['entries']} | {'.klokast-stage-result.json'}
     if any(p.name not in allowed and not empty_lost_found(p) for p in TARGET.iterdir()):
         raise CopyError('final-sync destination contains unknown or partial data')
     staged = read_record(TARGET / '.klokast-stage-result.json')
     if (not isinstance(staged, dict) or set(staged) !=
-            {'kind', 'request_sha256', 'entries', 'adoption_accepted', 'receipt_sha256'} or
+            {'kind', 'request_sha512', 'entries', 'adoption_accepted', 'receipt_sha512'} or
             staged['kind'] != staged_kind(request, 'stage') or
-            staged['adoption_accepted'] is not False or staged['request_sha256'] != digest(request) or
-            staged['receipt_sha256'] != stage_receipt_sha256 or
-            digest({k: v for k, v in staged.items() if k != 'receipt_sha256'}) != stage_receipt_sha256):
+            staged['adoption_accepted'] is not False or staged['request_sha512'] != digest(request) or
+            staged['receipt_sha512'] != stage_receipt_sha512 or
+            digest({k: v for k, v in staged.items() if k != 'receipt_sha512'}) != stage_receipt_sha512):
         raise CopyError('stage receipt does not match this exact operation and mapping')
     if measure_entries(request, deadline, TARGET) != staged['entries']:
         raise CopyError('staged destination changed before final sync')
@@ -568,7 +568,7 @@ def finalize(request, stage_receipt_sha256, deadline):
     if capacity.f_bavail * capacity.f_frsize < RESERVE + growth + scratch or capacity.f_favail < 32 + inode_growth:
         raise CopyError('final-sync destination has insufficient bytes or inodes')
     pending = TARGET / '.klokast-final-pending'
-    create_record(pending, {'request_sha256': digest(request), 'stage_receipt_sha256': stage_receipt_sha256})
+    create_record(pending, {'request_sha512': digest(request), 'stage_receipt_sha512': stage_receipt_sha512})
     for entry in request['entries']:
         sync_entry(entry, deadline, final=True)
     if measure_entries(request, deadline, TARGET) != measured or measure_entries(request, deadline) != measured:
@@ -576,10 +576,10 @@ def finalize(request, stage_receipt_sha256, deadline):
     staged_environment(request, deadline)
     create_record(TARGET / '.klokast-retained-identity.json',
                   {'kind': 'klokast.vm-retained-identity.v1', 'runtime': request['runtime']})
-    result = {'kind': staged_kind(request, 'final'), 'request_sha256': digest(request),
-              'stage_receipt_sha256': stage_receipt_sha256, 'entries': measured,
+    result = {'kind': staged_kind(request, 'final'), 'request_sha512': digest(request),
+              'stage_receipt_sha512': stage_receipt_sha512, 'entries': measured,
               'copy_verified': True, 'adoption_accepted': False}
-    result['receipt_sha256'] = digest(result)
+    result['receipt_sha512'] = digest(result)
     create_record(TARGET / '.klokast-final-result.json', result)
     run(['sync', '-f', str(TARGET)], deadline)
     pending.unlink()

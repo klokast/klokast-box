@@ -75,7 +75,7 @@ def main(argv=None):
         snapshot = source.snapshot()
         projection = snapshot['rendered']['projection']
         view = dict(source='instance', registry_path=str(source.INSTANCE/'klokast-instance.json'),
-                    registry_sha256=projection['registry_sha256'], registry=projection['registry'])
+                    registry_sha512=projection['registry_sha512'], registry=projection['registry'])
         if view.get('source') != 'instance':
             raise RuntimeError('VPN gateway requires current validated Instance state')
         topology = model.load_topology(repo_root=REPO)
@@ -91,7 +91,7 @@ def main(argv=None):
         view['installed_routing_profiles'] = vpn_routing_runtime.installed_profiles(view['registry'])
         view['installed_air_bootstrap'] = vpn_routing_runtime.installed_air_bootstrap(view['registry'])
         variables_ = provisioning.variables(args.box, config, topology, selected)
-        variables_['vpn_egress_intent_sha256'] = source.snapshot()['instance_sha256']
+        variables_['vpn_egress_intent_sha512'] = source.snapshot()['instance_sha512']
         status = {'box': args.box, 'declared': enabled,
                   'installed_routing_profile': selected if assignment['state'] != 'absent' else None,
                   'desired_routing_profile': config['routing_profile'],
@@ -152,7 +152,7 @@ def main(argv=None):
                 if args.action=='deploy' and assignment['state']=='absent':
                     operation=infrastructure_images.prepare_image(args.box,'vpn-egress-alpine-v1',repo=REPO)
                     values=provisioning.prepare_configuration(args.box,config,topology,selected)
-                    values['vpn_egress_intent_sha256']=snapshot['instance_sha256']
+                    values['vpn_egress_intent_sha512']=snapshot['instance_sha512']
                     work,creation=provisioning.freeze_creation(args.box,operation,values,view,
                         provisioning.creation_config(args.box,topology,selected),repo=REPO)
                     print(json.dumps(provisioning.create_frozen(args.box,work,creation)))

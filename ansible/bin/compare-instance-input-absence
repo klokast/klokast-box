@@ -66,8 +66,8 @@ def compare(inventory, registry, output, control_plane, tailnet):
     its box; see doc/architecture.md#authority.
     """
     projection = registry['projection']
-    digest = lambda v: hashlib.sha256(canonical(v).encode()).hexdigest()
-    if digest(inventory['inventory']) != inventory['inventory_sha256'] or registry.get('valid') is not True:
+    digest = lambda v: hashlib.sha512(canonical(v).encode()).hexdigest()
+    if digest(inventory['inventory']) != inventory['inventory_sha512'] or registry.get('valid') is not True:
         raise ValueError('review projections are invalid')
     controllers = control_plane.get('controllers') or []
     boxes = [value.get('box_id') for value in controllers]
@@ -149,7 +149,7 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
                 if completed.returncode: raise ValueError(label+' failed in isolated view; inspect private logs')
                 value=json.loads(completed.stdout) if json_output else completed.stdout.strip()
                 if isinstance(value,dict):
-                    value.pop('registry_path',None);value.pop('registry_sha256',None)
+                    value.pop('registry_path',None);value.pop('registry_sha512',None)
                 return stable_consumer(value, root)
             graph=invoke(['ansible-inventory','-i',dynamic,'--list'],'inventory')
             consumers={'inventory':normalized_inventory(graph,inventory['inventory']['_meta']['hostvars']),
@@ -195,9 +195,9 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
     if settings_results[0] != settings_results[1]:
         raise ValueError('effective settings projection differs with legacy inputs absent')
     return {'schema_version':1,'kind':'klokast.instance-input-absence.v1','equal':True,
-            'consumers':sorted(results[0]),'effective_settings_sha256':digest(settings_results[0]),
+            'consumers':sorted(results[0]),'effective_settings_sha512':digest(settings_results[0]),
             'command_matrix_contract': CONTRACT,
-            'command_matrix_sha256': digest(results[0]['controller-commands']),
+            'command_matrix_sha512': digest(results[0]['controller-commands']),
             'temporary_views_removed':True,'source_reader':'instance-projection-fixture','live_execution_authority':False}
 
 

@@ -21,7 +21,7 @@ class StorageTests(unittest.TestCase):
         self.old=self.root/'old';self.old.mkdir()
         self.value={'box':'boxa','role':'air','accounts':{'neo':[1000,1000],'agent':[1004,1004]},
                     'filesystem_uuid':'11111111-2222-3333-4444-555555555555',
-                    'operation':'a'*24,'machine_id':'b'*64,'migrate':True}
+                    'operation':'a'*24,'machine_id':'b'*128,'migrate':True}
         for name,value in (('DATA',self.data),):
             p=patch.object(storage,name,value);p.start();self.addCleanup(p.stop)
         p=patch.object(storage.os,'chown');p.start();self.addCleanup(p.stop)
@@ -48,7 +48,7 @@ class StorageTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'interrupted'):storage.seed(self.old,self.value)
         self.transfer.side_effect=original
         with self.assertRaisesRegex(RuntimeError,'another unfinished'):
-            storage.seed(self.old,dict(self.value,operation='c'*24,machine_id='d'*64))
+            storage.seed(self.old,dict(self.value,operation='c'*24,machine_id='d'*128))
         storage.seed(self.old,self.value)
         self.assertFalse((self.data/'.infrastructure-migration.json').exists())
 

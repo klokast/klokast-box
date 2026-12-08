@@ -32,7 +32,7 @@ ROLLBACK_ROOT = Path("/var/lib/klokast/freebox-ipv6/rollback")
 AUDIT_LOG = Path("/var/log/klokast/freebox-ipv6.jsonl")
 CONTROLLER_GUARD = Path("/usr/local/sbin/klokast-controller-guard")
 MAX_RESPONSE = 1024 * 1024
-DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+DIGEST_RE = re.compile(r"^[0-9a-f]{128}$")
 ROLLBACK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{12,128}$")
 UID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
@@ -45,8 +45,8 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def sha256_bytes(value):
-    return hashlib.sha256(value).hexdigest()
+def sha512_bytes(value):
+    return hashlib.sha512(value).hexdigest()
 
 
 def unique_object(pairs):
@@ -344,8 +344,8 @@ def load_recorded_state():
     if not STATE.exists():
         return None
     value = decode_json(read_regular(STATE, mode=0o600), "recorded Freebox delegation")
-    expected = {"schema_version", "kind", "gateway_id_sha256", "api_version", "slot", "prefix", "next_hop"}
-    if set(value) != expected or value.get("schema_version") != 1 or value.get("kind") != "klokast.freebox-ops-delegation.v1" or not DIGEST_RE.fullmatch(value.get("gateway_id_sha256", "")) or not isinstance(value.get("slot"), int) or not 1 <= value["slot"] <= 7:
+    expected = {"schema_version", "kind", "gateway_id_sha512", "api_version", "slot", "prefix", "next_hop"}
+    if set(value) != expected or value.get("schema_version") != 1 or value.get("kind") != "klokast.freebox-ops-delegation.v1" or not DIGEST_RE.fullmatch(value.get("gateway_id_sha512", "")) or not isinstance(value.get("slot"), int) or not 1 <= value["slot"] <= 7:
         raise BrokerError("recorded Freebox delegation has an unknown shape")
     return value
 
@@ -362,13 +362,13 @@ def validate_next_hop(value):
 
 def select_slot(document, discovery, next_hop):
     next_hop = validate_next_hop(next_hop)
-    gateway_hash = sha256_bytes(discovery["uid"].encode("utf-8"))
+    gateway_hash = sha512_bytes(discovery["uid"].encode("utf-8"))
     recorded = load_recorded_state()
     matches = [index for index, item in enumerate(document["delegations"]) if item["next_hop"] == next_hop]
     if len(matches) > 1:
         raise BrokerError("router next hop occupies more than one Freebox delegation slot")
     if recorded is not None:
-        if recorded["gateway_id_sha256"] != gateway_hash or recorded["api_version"] != discovery["api_version"] or recorded["next_hop"] != next_hop:
+        if recorded["gateway_id_sha512"] != gateway_hash or recorded["api_version"] != discovery["api_version"] or recorded["next_hop"] != next_hop:
             raise BrokerError("recorded Freebox gateway or next hop drifted")
         slot = recorded["slot"]
         item = document["delegations"][slot]
@@ -395,14 +395,14 @@ def inspect_gateway(session, discovery, next_hop):
     return document, {
         "schema_version": 1,
         "kind": "klokast.freebox-ops-delegation-inspection.v1",
-        "gateway_id_sha256": gateway_hash,
+        "gateway_id_sha512": gateway_hash,
         "api_version": discovery["api_version"],
         "ipv6_enabled": document["ipv6_enabled"],
         "slot": slot,
         "prefix": prefix,
         "next_hop": next_hop,
         "configured": document["delegations"][slot]["next_hop"] == next_hop,
-        "delegation_document_sha256": sha256_bytes(canonical(document).encode("utf-8")),
+        "delegation_document_sha512": sha512_bytes(canonical(document).encode("utf-8")),
     }
 
 
@@ -410,7 +410,7 @@ def append_audit(event, inspection, **fields):
     ensure_root_dir(AUDIT_LOG.parent, 0o750)
     record = {
         "ts": now_utc(), "event": event,
-        "gateway_id_sha256": inspection["gateway_id_sha256"],
+        "gateway_id_sha512": inspection["gateway_id_sha512"],
         "api_version": inspection["api_version"],
         "slot": inspection["slot"], "prefix": inspection["prefix"],
         **fields,
@@ -433,7 +433,7 @@ def configure(args, session, discovery):
     require_selection(args, inspection)
     if not document["ipv6_enabled"]:
         raise BrokerError("Freebox IPv6 is disabled")
-    if args.expected_preimage_sha256 != inspection["delegation_document_sha256"]:
+    if args.expected_preimage_sha512 != inspection["delegation_document_sha512"]:
         raise BrokerError("Freebox delegation document changed after approval")
     if args.check:
         return {**inspection, "result": "check", "changed": False}
@@ -444,7 +444,7 @@ def configure(args, session, discovery):
     rollback.mkdir(mode=0o700)
     preimage = (canonical(document) + "\n").encode("utf-8")
     write_exclusive(rollback / "delegation-preimage.json", preimage)
-    write_exclusive(rollback / "preimage.sha256", (inspection["delegation_document_sha256"] + "\n").encode("ascii"))
+    write_exclusive(rollback / "preimage.sha512", (inspection["delegation_document_sha512"] + "\n").encode("ascii"))
     candidate = [dict(item) for item in document["delegations"]]
     candidate[args.slot]["next_hop"] = inspection["next_hop"]
     updated = validate_delegation_document(session.request("PUT", "/connection/ipv6/config/", {"delegations": candidate}))
@@ -453,7 +453,7 @@ def configure(args, session, discovery):
     require_preserved_firewall_state(document, updated, "Freebox delegation configuration")
     state = {
         "schema_version": 1, "kind": "klokast.freebox-ops-delegation.v1",
-        "gateway_id_sha256": inspection["gateway_id_sha256"],
+        "gateway_id_sha512": inspection["gateway_id_sha512"],
         "api_version": inspection["api_version"], "slot": args.slot,
         "prefix": inspection["prefix"], "next_hop": inspection["next_hop"],
     }
@@ -462,7 +462,7 @@ def configure(args, session, discovery):
     except Exception as state_error:
         session.request("PUT", "/connection/ipv6/config/", {"delegations": document["delegations"]})
         raise BrokerError("Freebox state recording failed and the delegation was restored") from state_error
-    append_audit("freebox.ops-delegation.configured", inspection, rollback_id_sha256=sha256_bytes(args.rollback_id.encode("utf-8")))
+    append_audit("freebox.ops-delegation.configured", inspection, rollback_id_sha512=sha512_bytes(args.rollback_id.encode("utf-8")))
     return {**inspection, "result": "configured", "changed": not inspection["configured"]}
 
 
@@ -485,8 +485,8 @@ def restore(args, session, discovery):
     if not required.issubset(preimage) or not set(preimage).issubset(allowed):
         raise BrokerError("Freebox delegation preimage has an unknown shape")
     preimage = validate_delegation_document({"success": True, "result": preimage})
-    preimage_hash = sha256_bytes(canonical(preimage).encode("utf-8"))
-    if args.expected_preimage_sha256 != preimage_hash or read_regular(rollback / "preimage.sha256", 66, mode=0o600) != (preimage_hash + "\n").encode("ascii"):
+    preimage_hash = sha512_bytes(canonical(preimage).encode("utf-8"))
+    if args.expected_preimage_sha512 != preimage_hash or read_regular(rollback / "preimage.sha512", 130, mode=0o600) != (preimage_hash + "\n").encode("ascii"):
         raise BrokerError("Freebox delegation preimage hash does not match")
     _current, inspection = inspect_gateway(session, discovery, args.next_hop)
     require_selection(args, inspection)
@@ -496,8 +496,8 @@ def restore(args, session, discovery):
     require_preserved_firewall_state(preimage, restored, "Freebox delegation restoration")
     if "ipv6ll" in preimage and "ipv6ll" in restored and restored["ipv6ll"] != preimage["ipv6ll"]:
         raise BrokerError("Freebox delegation restoration changed the link-local identity")
-    append_audit("freebox.ops-delegation.restored", inspection, rollback_id_sha256=sha256_bytes(args.rollback_id.encode("utf-8")))
-    return {**inspection, "result": "restored", "restored_document_sha256": preimage_hash}
+    append_audit("freebox.ops-delegation.restored", inspection, rollback_id_sha512=sha512_bytes(args.rollback_id.encode("utf-8")))
+    return {**inspection, "result": "restored", "restored_document_sha512": preimage_hash}
 
 
 def parse_args(argv=None):
@@ -511,7 +511,7 @@ def parse_args(argv=None):
         command.add_argument("--prefix", required=True)
         command.add_argument("--next-hop", required=True)
         if name in {"configure-ops-delegation", "restore"}:
-            command.add_argument("--expected-preimage-sha256", required=True)
+            command.add_argument("--expected-preimage-sha512", required=True)
             command.add_argument("--rollback-id", required=True)
         if name == "configure-ops-delegation":
             command.add_argument("--check", action="store_true")

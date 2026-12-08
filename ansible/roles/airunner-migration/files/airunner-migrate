@@ -41,7 +41,7 @@ def remote(box, program, *args, agent=False):
 
 
 INSPECT = '''import hashlib,json,os,pathlib,stat,sys
-root=pathlib.Path(sys.argv[1]); digest=hashlib.sha256(); files=0; size=0; seen=set()
+root=pathlib.Path(sys.argv[1]); digest=hashlib.sha512(); files=0; size=0; seen=set()
 if root.is_symlink(): raise SystemExit('migration destination must not be a symlink')
 if root.exists():
  for parent,dirs,names in os.walk(root,followlinks=False):
@@ -237,7 +237,7 @@ db.close()
 ''', agent=True)
             proof = json.loads(remote(box, '''import json,pathlib
 value=json.loads(pathlib.Path('/etc/klokast-infrastructure.json').read_text())
-print(json.dumps({'uuid':pathlib.Path('/sys/hypervisor/uuid').read_text().strip(),'config_sha256':value['config_sha256'],'test_only':True,'fresh':True}))
+print(json.dumps({'uuid':pathlib.Path('/sys/hypervisor/uuid').read_text().strip(),'config_sha512':value['config_sha512'],'test_only':True,'fresh':True}))
 '''))
             state['retirement_proof'] = proof; save(path, state)
             return proof

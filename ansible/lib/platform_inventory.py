@@ -16,7 +16,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return hashlib.sha512(canonical(value).encode()).hexdigest()
 
 
 def static_inventory(graph):
@@ -118,5 +118,5 @@ def compare_inventories(old, effective, projection):
         raise ValueError("effective inventory differs: host variables=" + ",".join(hosts) + "; group membership=" + str(group_difference).lower())
     return {"schema_version": 1, "kind": "klokast.inventory-comparison.v1", "equal": True,
             "hosts": sorted(selected), "excluded_legacy_hosts": sorted(set(old["_meta"]["hostvars"]) - selected),
-            "old_inventory_sha256": digest(old_value), "effective_inventory_sha256": digest(effective_value),
-            "inventory_projection_sha256": digest(projection), "policy_groups": list(POLICY_GROUPS)}
+            "old_inventory_sha512": digest(old_value), "effective_inventory_sha512": digest(effective_value),
+            "inventory_projection_sha512": digest(projection), "policy_groups": list(POLICY_GROUPS)}

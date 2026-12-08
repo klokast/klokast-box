@@ -15,14 +15,14 @@ def run(argv):
 def sha(path):
     p = P(path)
     if p.is_symlink() or not p.is_file(): raise RuntimeError('required regular guest file is absent: ' + path)
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    return hashlib.sha512(p.read_bytes()).hexdigest()
 def packages():
     values = {}
     for block in P('/lib/apk/db/installed').read_text().strip().split('\n\n'):
         fields = {line[0]:line[2:] for line in block.splitlines() if line.startswith(('P:', 'V:'))}
         if set(fields) != {'P','V'} or fields['P'] in values: raise RuntimeError('ambiguous installed package manifest')
         values[fields['P']] = fields['V']
-    return hashlib.sha256(json.dumps(values,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(values,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 repair = globals().get('REPAIR', False)
 role = 'vpn-egress' if os.uname().nodename.endswith('-vpn-egress') else os.uname().nodename.rsplit('-', 1)[1]
 status = json.loads(run(['tailscale', 'status', '--json']))
@@ -65,7 +65,7 @@ mounts = [line.split() for line in P('/proc/mounts').read_text().splitlines() if
 retained = run(['blkid','-s','UUID','-o','value',mounts[0][0]]).strip() if mounts else None
 if mounts and (len(mounts) != 1 or mounts[0][2] != 'ext4'): raise RuntimeError('unsupported retained data mount')
 marker = P('/etc/klokast-service-state.json')
-value = {'identity':identity,'kernel':os.uname().release,'packages_sha256':None if repair else packages(),'boot_id':P('/proc/sys/kernel/random/boot_id').read_text().strip(),
+value = {'identity':identity,'kernel':os.uname().release,'packages_sha512':None if repair else packages(),'boot_id':P('/proc/sys/kernel/random/boot_id').read_text().strip(),
          'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),'root_partition':'3' if root.endswith('3') else '',
          'source_files':files,'accounts':accounts,'retained_uuid':retained,
          'kernel_modules':P('/lib/modules/'+os.uname().release).is_dir(),'online':tail['Online'],
@@ -83,7 +83,7 @@ if role == 'vpn-egress':
         raise RuntimeError('VPN account group, home or shell differs; configure the gateway before replacement')
     value['service_group'] = service_group
     binary = P('/usr/local/bin/mihomo')
-    value['mihomo_sha256'] = sha(str(binary)) if binary.is_file() and not binary.is_symlink() else None
+    value['mihomo_sha512'] = sha(str(binary)) if binary.is_file() and not binary.is_symlink() else None
     if not repair:
         import yaml
         cfg=yaml.safe_load(P('/etc/vpn-egress/config.yml').read_text())
@@ -218,7 +218,7 @@ def verify(before, after, state, *, unfinished=True):
     if 'routing_profile' in config and after.get('routing_profile') != config['routing_profile']:
         raise RuntimeError('replacement VPN profile differs from its frozen inputs')
     expected = config['image_evidence']
-    if after['kernel'] != expected['kernel_release'] or after['packages_sha256'] != expected['packages_sha256']:
+    if after['kernel'] != expected['kernel_release'] or after['packages_sha512'] != expected['packages_sha512']:
         raise RuntimeError('service kernel or installed packages differ from its qualified image')
     if not all(after[k] for k in ('kernel_modules','online','firewall','service')):
         raise RuntimeError('replacement service is unhealthy')

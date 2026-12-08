@@ -70,19 +70,19 @@ def provision(box, *, repo, role='dmz', dry_run=False, lock_held=False, image=No
         if creation:
             public=creation['configuration']
             pointer=public.get(role+'_inputs',{})
-            if set(pointer)!={'input_snapshot','inputs_sha256'}:raise RuntimeError('incomplete shared guest creation has no frozen input pointer')
+            if set(pointer)!={'input_snapshot','inputs_sha512'}:raise RuntimeError('incomplete shared guest creation has no frozen input pointer')
             token=pointer['input_snapshot']
             if not re.fullmatch('[0-9a-f]{24}',token):raise RuntimeError('invalid shared guest creation snapshot')
             work=updates.ROOT/token
             if work.is_symlink() or not work.is_dir() or work.stat().st_mode & 0o077:
                 raise RuntimeError('shared guest creation snapshot is absent or not private')
             manifest=json.loads((work/'manifest.json').read_text())
-            if inputs.checksum(manifest)!=pointer['inputs_sha256']:raise RuntimeError('shared guest creation input checksum differs')
+            if inputs.checksum(manifest)!=pointer['inputs_sha512']:raise RuntimeError('shared guest creation input checksum differs')
             variables=manifest['variables'];config=variables['service_configuration']
             if config['box']!=box or config['role']!=role or variables['infrastructure_config']!={k:v for k,v in public.items() if k!=role+'_inputs'}:
                 raise RuntimeError('shared guest creation configuration differs from recorded inputs')
-            image=creation['operation_id'];checksum=pointer['inputs_sha256']
-            work,variables=inputs.recover({'requested_configuration':config,'image':image,'inputs_sha256':checksum},
+            image=creation['operation_id'];checksum=pointer['inputs_sha512']
+            work,variables=inputs.recover({'requested_configuration':config,'image':image,'inputs_sha512':checksum},
                 configuration_key='service_configuration',image_key='service_image',root=updates.ROOT)
         else:
             revision=inputs.revision(repo,True)
@@ -92,7 +92,7 @@ def provision(box, *, repo, role='dmz', dry_run=False, lock_held=False, image=No
                 image=selected['operation_id']
             receipt=images.local_action(box,'shared-alpine-v1',revision,'image-receipt',image)
             recipe=json.loads((repo/'ansible/update-profiles/shared-alpine-v1.json').read_text())
-            if receipt['files']['inputs.json']['profile_sha256'] != updates.digest(images.qualify_profile(recipe,repo=repo)):
+            if receipt['files']['inputs.json']['profile_sha512'] != updates.digest(images.qualify_profile(recipe,repo=repo)):
                 raise RuntimeError('shared guest creation requires qualification with the current guest recipe')
             public,values=configuration(box,repo=repo,role=role);public['data_uuid']=str(uuid.uuid4())
             release=receipt['files']['release-evidence.json']
@@ -100,8 +100,8 @@ def provision(box, *, repo, role='dmz', dry_run=False, lock_held=False, image=No
             wanted,components=configuration_identity.describe(box,role,repo=repo)
             config={role+'_initial':True,'box':box,'role':role,'image':image,'engine_commit':revision,
                     'instance_commit':inputs.revision(inputs.INSTANCE,True),role+'_creation':public,
-                    'configuration_sha256':wanted,'configuration_components':components,
-                    'image_evidence':{'kernel_release':release['kernel_release'],'packages_sha256':updates.digest(release['packages'])}}
+                    'configuration_sha512':wanted,'configuration_components':components,
+                    'image_evidence':{'kernel_release':release['kernel_release'],'packages_sha512':updates.digest(release['packages'])}}
             variables={'service_configuration':config,'service_image':image,'service_receipt':receipt,
                        'infrastructure_config':public,role+'_runtime':values}
             work,checksum=inputs.freeze(repo,variables,configuration_key='service_configuration',root=updates.ROOT)
@@ -117,7 +117,7 @@ def finish_creation(box, work, variables, checksum):
     repo=work/'public';config=variables['service_configuration'];image=variables['service_image']
     role=config['role']
     if role not in ROLES or config['box']!=box:raise RuntimeError('initial shared guest inputs select another target')
-    public=dict(variables['infrastructure_config'],**{role+'_inputs':{'input_snapshot':config['input_snapshot'],'inputs_sha256':checksum}})
+    public=dict(variables['infrastructure_config'],**{role+'_inputs':{'input_snapshot':config['input_snapshot'],'inputs_sha512':checksum}})
     if updates.authority(box,role)!='running':raise RuntimeError('shared guest intent changed before initial creation')
     transport.ansible('69-dmz-provision.yml',box+'-dom0,'+box+'-'+role,
         dict(variables[role+'_runtime'],infrastructure_box=box,infrastructure_role=role,

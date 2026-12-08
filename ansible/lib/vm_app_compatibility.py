@@ -32,29 +32,31 @@ def unique(pairs):
 
 
 def checksum(path):
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     with Path(path).open('rb') as stream:
         for chunk in iter(lambda: stream.read(MIB), b''):
             value.update(chunk)
     return value.hexdigest()
 
 
-def hash_value(value):
-    return isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+def hash_value(value, length=128):
+    """An OCI digest has 64 hex digits (SHA-256, upstream); a Platform digest has 128 (SHA-512)."""
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{%d}' % length, value) is not None
 
 
 def blob(value, maximum):
-    if (not isinstance(value, dict) or set(value) != {'sha256', 'bytes'} or
-            not hash_value(value['sha256']) or type(value['bytes']) is not int or
+    if (not isinstance(value, dict) or set(value) != {'sha512', 'bytes'} or
+            not hash_value(value['sha512']) or type(value['bytes']) is not int or
             not 0 < value['bytes'] <= maximum):
         raise RuntimeError('invalid application test artifact identity')
 
 
 def validate(selection):
     if (not isinstance(selection, dict) or set(selection) !=
-            {'kind', 'app', 'image_ref', 'manifest_sha256', 'image_id', 'archive', 'config_sha256', 'adapter_sha256'} or
+            {'kind', 'app', 'image_ref', 'manifest_sha256', 'image_id', 'archive', 'config_sha512', 'adapter_sha512'} or
             selection['kind'] != 'klokast.vm-app-test-input.v1' or selection['app'] != 'static-site-web' or
-            any(not hash_value(selection[key]) for key in ('manifest_sha256', 'image_id', 'config_sha256', 'adapter_sha256')) or
+            any(not hash_value(selection[key], 64) for key in ('manifest_sha256', 'image_id')) or
+            any(not hash_value(selection[key]) for key in ('config_sha512', 'adapter_sha512')) or
             selection['image_ref'] != 'ghcr.io/static-web-server/static-web-server@sha256:' + selection['manifest_sha256']):
         raise RuntimeError('invalid fixed application test selection')
     blob(selection['archive'], MAX_ARCHIVE)
@@ -107,7 +109,7 @@ def prepare(repo, work):
     if archive.is_symlink() or not archive.is_file() or not 0 < archive.stat().st_size <= MAX_ARCHIVE:
         raise RuntimeError('application image archive exceeds the component test size limit')
     raw = invoke(['skopeo', 'inspect', '--raw', 'oci-archive:' + str(archive)])
-    if hashlib.sha256(raw).hexdigest() != digest[7:]:
+    if hashlib.sha256(raw).hexdigest() != digest[7:]:  # SHA-256 upstream: OCI manifest digest
         raise RuntimeError('staged OCI manifest differs from the catalog digest')
     manifest = json.loads(raw, object_pairs_hook=unique)
     config_digest = manifest.get('config', {}).get('digest', '')
@@ -123,15 +125,15 @@ def prepare(repo, work):
     adapter = app / 'ansible/roles/static-site-runtime/files/vm_compatibility.py'
     selection = {'kind': 'klokast.vm-app-test-input.v1', 'app': 'static-site-web',
                  'image_ref': reference, 'manifest_sha256': digest[7:], 'image_id': config_digest[7:],
-                 'archive': {'sha256': checksum(archive), 'bytes': archive.stat().st_size},
-                 'config_sha256': hashlib.sha256(config_bytes).hexdigest(), 'adapter_sha256': checksum(adapter)}
+                 'archive': {'sha512': checksum(archive), 'bytes': archive.stat().st_size},
+                 'config_sha512': hashlib.sha512(config_bytes).hexdigest(), 'adapter_sha512': checksum(adapter)}
     validate(selection)
     (work / 'request.json').write_bytes(canonical(selection))
     output = work.parent / 'app-test.tar'
     with tarfile.open(output, 'x', format=tarfile.USTAR_FORMAT) as target:
         for name in ('request.json', 'config.toml', 'image.oci'):
             target.add(work / name, arcname=name, recursive=False)
-    result = {'selection': selection, 'capsule': {'sha256': checksum(output), 'bytes': output.stat().st_size}}
+    result = {'selection': selection, 'capsule': {'sha512': checksum(output), 'bytes': output.stat().st_size}}
     validate_request(result)
     return result
 
@@ -141,7 +143,7 @@ def unpack(device, destination, expected, adapter):
     blob(expected, MAX_CAPSULE)
     destination.mkdir(mode=0o755)
     capsule = destination / 'input.tar'
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     remaining = expected['bytes']
     with device.open('rb') as source, capsule.open('xb') as target:
         while remaining:
@@ -151,7 +153,7 @@ def unpack(device, destination, expected, adapter):
             remaining -= len(chunk)
             value.update(chunk)
             target.write(chunk)
-    if value.hexdigest() != expected['sha256']:
+    if value.hexdigest() != expected['sha512']:
         raise RuntimeError('application capsule checksum differs')
     limits = {'request.json': 65536, 'config.toml': 65536, 'image.oci': MAX_ARCHIVE}
     seen = set()
@@ -168,10 +170,10 @@ def unpack(device, destination, expected, adapter):
         raise RuntimeError('application capsule is incomplete')
     selection = json.loads((destination / 'request.json').read_bytes(), object_pairs_hook=unique)
     validate(selection)
-    if (checksum(destination / 'image.oci') != selection['archive']['sha256'] or
+    if (checksum(destination / 'image.oci') != selection['archive']['sha512'] or
             (destination / 'image.oci').stat().st_size != selection['archive']['bytes'] or
-            checksum(destination / 'config.toml') != selection['config_sha256'] or
-            checksum(adapter) != selection['adapter_sha256']):
+            checksum(destination / 'config.toml') != selection['config_sha512'] or
+            checksum(adapter) != selection['adapter_sha512']):
         raise RuntimeError('application image, configuration, or installed adapter differs')
     capsule.unlink()
     return selection

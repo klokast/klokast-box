@@ -41,7 +41,7 @@ def verify(directory, record):
     path = Path(directory) / record['file']
     if path.is_symlink() or not path.is_file() or path.stat().st_size != record['bytes']:
         raise UpdateError('Codex artifact is absent or changed size')
-    digest = hashlib.sha256()
+    digest = hashlib.sha256()  # SHA-256 upstream: GitHub asset digest
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             digest.update(chunk)

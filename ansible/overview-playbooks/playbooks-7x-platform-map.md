@@ -207,8 +207,8 @@ declaration uses, and its exclusive storage, on a development deployment:
 
 Run it from the owner of the box with the execution inventory. Set
 `legacy_vm_box`, `legacy_vm_app` and `legacy_vm_name`. The default reports the
-plan, with the disk UUID and the configuration SHA-256. To delete, run it
-again with `legacy_vm_lv_uuid` and `legacy_vm_config_sha256` from that plan
+plan, with the disk UUID and the configuration SHA-512. To delete, run it
+again with `legacy_vm_lv_uuid` and `legacy_vm_config_sha512` from that plan
 (an empty value when there is no configuration) and the Boolean
 `legacy_vm_apply: true`. It persists dom0 after the deletion. This is data
 deletion; it does not create a backup.

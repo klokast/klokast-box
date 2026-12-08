@@ -460,7 +460,7 @@ class BoxAccessTest(ResourceTestCase):
     def test_box_access_router_vars_contain_only_selected_router_inputs(self):
         compiled = {
             "compiler_version": model.COMPILER_VERSION,
-            "registry_sha256": "a" * 64,
+            "registry_sha512": "a" * 128,
             "managed_iot_devices": [],
             "box_configs": {
                 "boxa": {

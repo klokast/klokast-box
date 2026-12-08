@@ -87,14 +87,14 @@ class RetirementTest(unittest.TestCase):
         dom0 = self.torrent()
         proposal, before = MOD.plan('torrent', 'torrent')
         self.assertEqual(proposal['disk'], {'path': '/dev/vg0/lv_torrent_torrent', 'lv_uuid': 'TORRENT'})
-        self.assertEqual(len(proposal['config_sha256']), 64)
+        self.assertEqual(len(proposal['config_sha512']), 128)
         self.assertEqual(sorted(Path(p).name for p in proposal['files']),
                          ['torrent-initramfs', 'torrent-kernel', 'torrent.json'])
-        for uuid, checksum in (('OTHER', proposal['config_sha256']), ('TORRENT', 'f' * 64)):
+        for uuid, checksum in (('OTHER', proposal['config_sha512']), ('TORRENT', 'f' * 128)):
             with self.subTest(uuid=uuid), self.assertRaises(MOD.Refused):
-                MOD.apply({'lv_uuid': uuid, 'config_sha256': checksum}, proposal, before)
+                MOD.apply({'lv_uuid': uuid, 'config_sha512': checksum}, proposal, before)
         self.assertNotIn('lvremove', [argv[0] for argv in dom0.commands])
-        MOD.apply({'lv_uuid': 'TORRENT', 'config_sha256': proposal['config_sha256']}, proposal, before)
+        MOD.apply({'lv_uuid': 'TORRENT', 'config_sha512': proposal['config_sha512']}, proposal, before)
         self.assertEqual([argv[0] for argv in dom0.commands if argv[0].startswith('lv') and argv[0] != 'lvs'],
                          ['lvchange', 'lvremove'])
         self.assertEqual(list(dom0.lvs), ['/dev/vg0/vmupd_dmz_root'])
@@ -127,7 +127,7 @@ class RetirementTest(unittest.TestCase):
     def test_the_template_has_no_configuration_and_removes_its_installer_inputs(self):
         dom0 = self.dom0(lvs={'/dev/vg0/lv_podman_template': volume('TEMPLATE')})
         images = self.root / 'data/xen_images'
-        for name in (MOD.TEMPLATE_ISO, MOD.TEMPLATE_ISO + '.sha256', 'vmlinuz-virt', 'initramfs-virt', 'modloop-virt'):
+        for name in (MOD.TEMPLATE_ISO, MOD.TEMPLATE_ISO + '.sha512', 'vmlinuz-virt', 'initramfs-virt', 'modloop-virt'):
             (images / name).write_bytes(b'input')
         (images / MOD.TEMPLATE_LINK).symlink_to(images / MOD.TEMPLATE_ISO)
         (images / MOD.TEMPLATE_PACKAGES / 'x86_64').mkdir(parents=True)
@@ -136,7 +136,7 @@ class RetirementTest(unittest.TestCase):
         proposal, before = MOD.plan('podman', 'template')
         self.assertIsNone(proposal['config'])
         self.assertEqual(len(proposal['files']), 7)
-        MOD.apply({'lv_uuid': 'TEMPLATE', 'config_sha256': ''}, proposal, before)
+        MOD.apply({'lv_uuid': 'TEMPLATE', 'config_sha512': ''}, proposal, before)
         self.assertEqual(sorted(path.name for path in images.iterdir()), ['torrent-kernel'])
         self.assertEqual(dom0.lvs, {})
 

@@ -24,7 +24,7 @@
       {{
         {
           "approved_commit": platform_resources_approved_commit | default(""),
-          "registry_sha256": platform_resources_registry_sha256 | default(""),
+          "registry_sha512": platform_resources_registry_sha512 | default(""),
           "compiler": "platform-resources",
           "compiler_version": platform_resources_compiler_version | default(1),
           "inventory_hostname": inventory_hostname

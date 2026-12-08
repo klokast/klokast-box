@@ -39,7 +39,7 @@ def test(run, operation, role):
     (state/'state-link').symlink_to('state.db');os.link(payload,state/'state-hardlink')
     filesystem=str(uuid.uuid4())
     value={'box':'boxa','role':role,'accounts':accounts,'filesystem_uuid':filesystem,
-           'operation':operation,'machine_id':'a'*64,'migrate':True}
+           'operation':operation,'machine_id':'a'*128,'migrate':True}
     previous_data,previous_device=storage.DATA,storage.DEVICE
     storage.DATA,storage.DEVICE=data,'/dev/xvdd'
     mounted=False
@@ -78,7 +78,7 @@ def test(run, operation, role):
             finally:storage.copy_state=original
         interrupt(value)
         other='f'*24 if operation!='f'*24 else 'e'*24
-        try:storage.seed(source,dict(value,operation=other,machine_id='0'*64))
+        try:storage.seed(source,dict(value,operation=other,machine_id='0'*128))
         except RuntimeError:pass
         else:raise RuntimeError('migration accepted the partial copy of another source')
         # An abandoned partial copy of the same source restarts under the new operation.
@@ -92,7 +92,7 @@ def test(run, operation, role):
             raise RuntimeError('controller workspace operation record was not retained')
         copied=data/'state'/relative
         target=copied/'state.db'
-        if (hashlib.sha256(target.read_bytes()).digest()!=hashlib.sha256(payload.read_bytes()).digest() or
+        if (hashlib.sha512(target.read_bytes()).digest()!=hashlib.sha512(payload.read_bytes()).digest() or
                 (target.stat().st_uid,target.stat().st_gid,target.stat().st_mode&0o777)!=(2001,2002,0o600) or
                 os.readlink(copied/'state-link')!='state.db' or not target.samefile(copied/'state-hardlink')):
             raise RuntimeError('infrastructure state content or metadata changed')

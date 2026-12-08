@@ -83,7 +83,7 @@ def worker(request):
     recovered, variables = inputs.recover(request['record'], configuration_key='service_configuration', image_key='service_image', root=service.ROOT)
     if recovered != work:
         raise RuntimeError('verification repair selected a different frozen snapshot')
-    options = dict(repo=work/'public', inventory=work/'inventory/hosts.json', operation=request['operation'], checksum=request['record']['inputs_sha256'])
+    options = dict(repo=work/'public', inventory=work/'inventory/hosts.json', operation=request['operation'], checksum=request['record']['inputs_sha512'])
     observed = service.step(request['box'], 'router', 'status', **options)
     record = eligible(observed, request['box'], request['operation'], inputs.revision(inputs.INSTANCE))
     config = variables['service_configuration']

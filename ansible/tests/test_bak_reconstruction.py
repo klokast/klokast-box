@@ -44,7 +44,7 @@ class BAKInputs(unittest.TestCase):
             'agent_uid': 1004, 'agent_gid': 1004,
             'data_uuid': '11111111-1111-4111-8111-111111111111',
         }
-        self.value.update(bak_creation=self.public, bak_machine_id_sha256=None,
+        self.value.update(bak_creation=self.public, bak_machine_id_sha512=None,
                           bak_storage={'uuid': self.public['data_uuid'],
                                        'initialize': True, 'persistent_before': False})
 
@@ -52,7 +52,7 @@ class BAKInputs(unittest.TestCase):
         self.assertEqual(self.m.validate(self.value), self.value)
         infrastructure = shared.load('bak_config', shared.ROOT /
             'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py')
-        pointer = {'input_snapshot': 'a' * 24, 'inputs_sha256': 'b' * 64}
+        pointer = {'input_snapshot': 'a' * 24, 'inputs_sha512': 'b' * 128}
         infrastructure.validate(dict(self.public, bak_inputs=pointer))
         for changes in ({'bridge': 'br-dmz'}, {'dmz_inputs': pointer}, {'iot_inputs': pointer}):
             with self.subTest(changes=changes), self.assertRaises(RuntimeError):
@@ -75,7 +75,7 @@ class BAKUpdateDecisions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
             work = Path(directory)
             (work/'build.lock').touch()
-            receipt = {'files': {'inputs.json': {'profile_sha256': updates.digest({})},
+            receipt = {'files': {'inputs.json': {'profile_sha512': updates.digest({})},
                                 'release-evidence.json': {'kernel_release': 'test', 'packages': {}}}}
             stack.enter_context(patch.object(updates.images, 'local_action', return_value=receipt))
             stack.enter_context(patch.object(updates.images, 'qualify_profile', return_value={}))
@@ -88,7 +88,7 @@ class BAKUpdateDecisions(unittest.TestCase):
             stack.enter_context(patch.object(updates.routing_profile, 'validate', side_effect=lambda value: value))
             stack.enter_context(patch.object(dmz_provisioning, 'configuration', return_value=(
                 {'box': 'boxa', 'role': 'bak'}, {'shared_guest_role': 'bak'})))
-            freeze = stack.enter_context(patch.object(updates.inputs, 'freeze', return_value=(work, 'f'*64)))
+            freeze = stack.enter_context(patch.object(updates.inputs, 'freeze', return_value=(work, 'f'*128)))
             finish = stack.enter_context(patch.object(updates, 'finish_frozen', return_value={'state': 'complete'}))
             yield freeze, finish
 

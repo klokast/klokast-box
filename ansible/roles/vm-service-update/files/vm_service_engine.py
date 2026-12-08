@@ -31,8 +31,8 @@ def read(path):
 def image(box, operation, receipt):
     value = read(receipt)
     if (value.get('kind') != 'klokast.vm-image-receipt.v1' or value.get('box') != box or
-            value.get('operation_id') != operation or value.get('receipt_sha256') !=
-            t.digest({k: v for k, v in value.items() if k != 'receipt_sha256'})):
+            value.get('operation_id') != operation or value.get('receipt_sha512') !=
+            t.digest({k: v for k, v in value.items() if k != 'receipt_sha512'})):
         raise RuntimeError('service image receipt identity differs')
     vm_local_images.validate(box, operation, value['files'])
     candidate = read(IMAGES / operation / 'candidate.json')
@@ -41,7 +41,7 @@ def image(box, operation, receipt):
     for name, item in candidate['artifacts'].items():
         if name not in ('root', 'kernel', 'initramfs'): raise RuntimeError('unexpected service image artifact')
         path = IMAGES / operation / name; safe_file(path, 5 * 1024 * MIB)
-        if checksum(path) != item['sha256'] or path.stat().st_size != item['bytes']:
+        if checksum(path) != item['sha512'] or path.stat().st_size != item['bytes']:
             raise RuntimeError('service image artifact differs: ' + name)
     return value
 
@@ -124,12 +124,12 @@ def require_memory():
         raise RuntimeError('insufficient free Xen memory for the isolated service copy')
 
 
-def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
+def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
     work = t.BASE / 'operations' / operation
     record_path = work / 'service.json'
     if record_path.exists():
         state = read(record_path)
-        if (state['box'] != box or state['role'] != role or state['inputs_sha256'] != inputs_sha256 or
+        if (state['box'] != box or state['role'] != role or state['inputs_sha512'] != inputs_sha512 or
                 state['requested_configuration'] != read(config_path)):
             raise RuntimeError('service operation inputs differ from its frozen configuration')
     else:
@@ -172,7 +172,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         router = role == 'router'
         infrastructure = role in roles.INFRASTRUCTURE
         if infrastructure:
-            vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, hashlib.sha256(old_content).hexdigest())
+            vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, hashlib.sha512(old_content).hexdigest())
         if router:
             t.router_contract(config.get('router_state'), box)
             if len(disks) != 2 or config.get('router_source') is not None:
@@ -204,7 +204,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         t.atomic(work / 'old.cfg', old_content)
         shutil.copyfile(receipt_path, work / 'receipt.json'); (work / 'receipt.json').chmod(0o600)
         state = {'kind': 'klokast.vm-service-update.v1', 'operation_id': operation, 'box': box, 'role': role,
-                 'image': config['image'], 'requested_configuration': config, 'inputs_sha256': inputs_sha256,
+                 'image': config['image'], 'requested_configuration': config, 'inputs_sha512': inputs_sha512,
                  'old_uuid': old_uuid, 'new_uuid': str(uuid.uuid4()), 'old_disks': old_disks,
                  'new_disks': {}, 'stage': 'allocated', 'reboot_verification': {'status': 'required'},
                  **({'fenced_source': True} if fenced else {})}
@@ -246,7 +246,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
         run(['dd','if=/dev/zero','of='+root,'bs=1M','count='+str(size//MIB),'conv=fsync'],timeout=900)
         run(['dd', 'if=' + str(IMAGES / state['image'] / 'root'), 'of=' + root, 'bs=4M', 'conv=fsync'], timeout=900)
         artifact = receipt['files']['candidate.json']['artifacts']['root']
-        if checksum(Path(root), artifact['bytes']) != artifact['sha256']:
+        if checksum(Path(root), artifact['bytes']) != artifact['sha512']:
             raise RuntimeError('cloned service root differs from the qualified image')
         if (clean or router or infrastructure or vpn) and state['initialize_data']:
             run(['dd','if=/dev/zero','of='+state['data_lv'],'bs=1M','count='+str(data_bytes//MIB),'conv=fsync'],timeout=1800)
@@ -257,22 +257,22 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha256):
                    extra='console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw')
         if 'vpn_creation' in config or clean:
             public = config[role+'_creation'] if clean else config['vpn_creation']
-            mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))
+            mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))  # SHA-256 label
             new.update(name=role, type='pvh', memory=4096 if clean else 1024, maxmem=4096 if clean else 1024, vcpus=2, vif=['bridge='+public['bridge']+',mac='+mac])
             new.pop('cpus', None)
         new['vif'] = t.network_interfaces(role, box, new.get('vif'))
         t.atomic(work / 'new.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in new.items()) + '\n').encode())
         request = {'kind': t.SERVICE_KIND, 'operation_id': operation, 'box': box, 'role': role,
-                   'engine_commit': state['requested_configuration']['engine_commit'], 'policy_sha256': state['inputs_sha256'],
+                   'engine_commit': state['requested_configuration']['engine_commit'], 'policy_sha512': state['inputs_sha512'],
                    'old_uuid': state['old_uuid'], 'new_uuid': state['new_uuid'], 'autostart': True,
                    'old_disks': state['old_disks'], 'new_disks': state['new_disks'],
-                   'release_sha256': receipt['files']['release-evidence.json']['release_sha256'],
+                   'release_sha512': receipt['files']['release-evidence.json']['release_sha512'],
                    'image_profile': receipt['files']['inputs.json']['profile'],
                    # The box has no Tailnet path while its gateway is down: dom0 returns an
                    # unaccepted gateway candidate at this deadline; see doc/vpn-egress.md.
                    'replacement_seconds': 1200 if vpn else 3600, 'recovery_seconds': 300}
         for side, cfg in (('old', old), ('new', new)):
-            request[side + '_config_sha256'] = checksum(work / (side + '.cfg'))
+            request[side + '_config_sha512'] = checksum(work / (side + '.cfg'))
             request[side + '_artifacts'] = {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
         if clean or router or infrastructure or vpn:
             request.update(kind=t.RETAINED_KIND,retained_disks={state['data_lv']:state['new_disks'][state['data_lv']]})
@@ -289,7 +289,7 @@ def generation(path, record):
     config = record['requested_configuration']
     receipt = read(path)['files'] if path and path.exists() else {}
     return {'image': record['image'], 'commit': config.get('engine_commit'),
-            'configuration': config.get('configuration_sha256'), 'components': config.get('configuration_components'),
+            'configuration': config.get('configuration_sha512'), 'components': config.get('configuration_components'),
             'packages': update_history.packages(receipt.get('release-evidence.json', {}).get('packages'),
                                                 receipt.get('inputs.json', {}))}
 

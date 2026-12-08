@@ -55,13 +55,13 @@ def validate(box, operation, files):
                                       legacy=release.get('kind') == LEGACY_RELEASE_KIND)
     if (request.get('kind') != 'klokast.vm-template-build-request.v1' or
             request.get('box') != box or request.get('operation_id') != operation or 'app_test' in request or
-            request.get('inputs_sha256') != inputs['inputs_sha256'] or
+            request.get('inputs_sha512') != inputs['inputs_sha512'] or
             candidate.get('box') != box or candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or release != expected or
             outcome.get('operation_id') != operation or outcome.get('state') != 'candidate-built' or
-            outcome.get('accepted') is not False or outcome.get('inputs_sha256') != inputs['inputs_sha256'] or
+            outcome.get('accepted') is not False or outcome.get('inputs_sha512') != inputs['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts'] or
-            outcome.get('release_evidence_sha256') != release['release_sha256'] or
+            outcome.get('release_evidence_sha512') != release['release_sha512'] or
             selection.get('profile') != inputs['profile'] or selection.get('branch') != inputs['branch'] or
             selection.get('architecture') != inputs['architecture']):
         raise UpdateError('image receipt differs from its box, request, or qualification')
@@ -94,14 +94,14 @@ def export_receipt(builds, box, operation):
     files = {name: read_file(directory / name) for name in FILES}
     validate(box, operation, files)
     result = {'kind': 'klokast.vm-image-receipt.v1', 'box': box, 'operation_id': operation, 'files': files}
-    result['receipt_sha256'] = digest(result)
+    result['receipt_sha512'] = digest(result)
     return result
 
 
 def import_receipt(builds, box, receipt):
-    if (set(receipt) != {'kind', 'box', 'operation_id', 'files', 'receipt_sha256'} or
+    if (set(receipt) != {'kind', 'box', 'operation_id', 'files', 'receipt_sha512'} or
             receipt['kind'] != 'klokast.vm-image-receipt.v1' or receipt['box'] != box or
-            receipt['receipt_sha256'] != digest({k: v for k, v in receipt.items() if k != 'receipt_sha256'})):
+            receipt['receipt_sha512'] != digest({k: v for k, v in receipt.items() if k != 'receipt_sha512'})):
         raise UpdateError('image receipt envelope or checksum is invalid')
     operation, files = receipt['operation_id'], receipt['files']
     validate(box, operation, files)

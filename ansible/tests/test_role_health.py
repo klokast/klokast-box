@@ -71,7 +71,7 @@ class Runner(unittest.TestCase):
 
 OPERATION='8fddb1f889560300d38c842f';IMAGE='4a59'*16
 INSTALLED=json.dumps({'hostname':'k002-exit','image':IMAGE,'operation_id':OPERATION,'state':'installed'})
-RESULT={'success':True,'operation_id':OPERATION,'inputs_sha256':IMAGE,'packages':{'busybox':'1.37.0-r30','python3':'3.14.10-r2'}}
+RESULT={'success':True,'operation_id':OPERATION,'inputs_sha512':IMAGE,'packages':{'busybox':'1.37.0-r30','python3':'3.14.10-r2'}}
 RECORD='installed\n'+INSTALLED+'\nbuilt\n1763192562\nresult\n'+json.dumps(RESULT)+'\n'
 
 

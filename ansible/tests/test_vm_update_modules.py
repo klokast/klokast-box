@@ -107,7 +107,7 @@ class ModuleContracts(unittest.TestCase):
             (poison/'vm_service_updates.py').write_text('raise RuntimeError("current checkout imported")\n')
             with patch.dict(os.environ, {'PYTHONPATH': str(poison)}):
                 result = updates.finish_frozen('boxa', 'vpn-egress', work,
-                    {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*64)
+                    {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*128)
             self.assertEqual(result['module'], str(public/'ansible/lib/vm_service_updates.py'))
 
     def test_command_help_and_retired_contracts(self):

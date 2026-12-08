@@ -72,7 +72,7 @@ class DistsignTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             proof = self.download(server, directory)
             self.assertEqual(proof, {'archive': NAME, 'bytes': len(server.archive),
-                                     'sha256': hashlib.sha256(server.archive).hexdigest()})
+                                     'sha512': hashlib.sha512(server.archive).hexdigest()})
             self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), [NAME])
             self.assertEqual((Path(directory) / NAME).read_bytes(), server.archive)
             self.assertEqual((Path(directory) / NAME).stat().st_mode & 0o777, 0o600)
@@ -143,8 +143,9 @@ class DistsignTests(unittest.TestCase):
     def test_pinned_roots_are_the_upstream_ed25519_keys(self):
         keys = [base64.b64decode(root, validate=True) for root in distsign.ROOTS]
         self.assertEqual([len(key) for key in keys], [32, 32])
-        self.assertEqual(hashlib.sha256(b''.join(keys)).hexdigest(),
-                         'abe3b944ac4f674c7876d090a0b7e47ca416d5829bcdf22a06d00d0406ed129a')
+        self.assertEqual(hashlib.sha512(b''.join(keys)).hexdigest(),
+                         'b52c3da1a54f6db7398319245668c2a6c57e448668504753a4bb5f9ccb6516ad'
+                         '26599dba17054fe10ea32a80b068ff6641bb598acfdb332d7c437a935d4d57cb')
 
 
 if __name__ == '__main__':

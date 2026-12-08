@@ -55,7 +55,7 @@ class RootfulStore(unittest.TestCase):
         self.assertFalse(value['adoption_authorized']); self.assertFalse(value['custom_store_coverage'])
         self.assertEqual(value['database']['table_rows']['ContainerConfig'], 1)
         self.assertEqual(value['database']['table_rows']['VolumeConfig'], 1)
-        self.assertEqual(value['database']['sha256'], hashlib.sha256(before).hexdigest())
+        self.assertEqual(value['database']['sha512'], hashlib.sha512(before).hexdigest())
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(self.graph.iterdir()), [path])
         self.assertNotIn('PRIVATE', json.dumps(value)); self.assertNotIn('SECRET', json.dumps(value))

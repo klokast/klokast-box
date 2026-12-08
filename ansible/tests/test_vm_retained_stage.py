@@ -45,7 +45,7 @@ class RetainedStage(unittest.TestCase):
         return self.receipt
 
     def finalize(self):
-        return d.finalize(self.request, self.receipt['receipt_sha256'], self.deadline)
+        return d.finalize(self.request, self.receipt['receipt_sha512'], self.deadline)
 
     def test_final_sync_copies_same_size_timestamp_changes_deletions_links_and_metadata(self):
         path = self.library / 'file'
@@ -84,7 +84,7 @@ class RetainedStage(unittest.TestCase):
                 self.finalize()
         self.request = original
         with self.assertRaisesRegex(d.CopyError, 'exact operation'):
-            d.finalize(self.request, '0' * 64, self.deadline)
+            d.finalize(self.request, '0' * 128, self.deadline)
         self.assertFalse((self.target / '.klokast-final-pending').exists())
 
     def test_unknown_files_and_changed_staging_are_never_overwritten(self):
@@ -129,7 +129,7 @@ class RetainedStage(unittest.TestCase):
         with patch.object(d, 'SOURCE', self.target), patch.object(d, 'TARGET', next_target), \
                 patch.object(d, 'runtime_identity', side_effect=AssertionError('retained disk has no /etc')):
             staged = d.stage(request, self.deadline)
-            final = d.finalize(request, staged['receipt_sha256'], self.deadline)
+            final = d.finalize(request, staged['receipt_sha512'], self.deadline)
         self.assertEqual(final['entries']['library'], before)
         self.assertEqual(d.tree(next_target / 'library', self.deadline), before)
 

@@ -36,8 +36,8 @@ def persist_lvm_metadata():
 
 def fixture(work, boot, disk, image, request):
     directory = work / ('fixture-' + uuid.uuid4().hex[:12]); directory.mkdir(mode=0o700)
-    request = dict(request, operation_id=uuid.uuid4().hex[:24], inputs_sha256='0' * 64)
-    request['inputs_sha256'] = __import__('hashlib').sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+    request = dict(request, operation_id=uuid.uuid4().hex[:24], inputs_sha512='0' * 128)
+    request['inputs_sha512'] = __import__('hashlib').sha512(json.dumps(request, sort_keys=True).encode()).hexdigest()
     mappings = {}
     name = None
     try:
@@ -59,7 +59,7 @@ def fixture(work, boot, disk, image, request):
         boot_guest(directory, name, identity, cfg, request, kind='klokast.ops-replacement-fixture.v1', timeout=900)
         result = read_slot(directory / 'result.slot')
         if (result.get('success') is not True or result.get('operation_id') != request['operation_id'] or
-                result.get('inputs_sha256') != request['inputs_sha256']):
+                result.get('inputs_sha512') != request['inputs_sha512']):
             raise RuntimeError('native fixture failed: ' + result.get('error', 'no matching result'))
         write(directory / 'result.json', result)
         return result
@@ -166,7 +166,7 @@ def qualify(box, image, receipt, boot, public_key, next_image, next_receipt):
         expected = 'generation-zero' if generation == 1 else 'generation-one-new-write'
         proof = fixture(work, boot, Path(state['root_lv']), m.IMAGES / image / 'root',
                         dict(base, action='inspect', partition='', expected=expected, next=expected))
-        if proof['identity_sha256'] != seed['identity_sha256']: raise RuntimeError('SSH machine identity changed')
+        if proof['identity_sha512'] != seed['identity_sha512']: raise RuntimeError('SSH machine identity changed')
         m.replace(box, operation=state['operation_id'], action='resume'); time.sleep(15)
         m.replace(box, operation=state['operation_id'], action='accept')
         before = domain(m.GUEST)['domid']

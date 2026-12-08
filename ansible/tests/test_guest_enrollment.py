@@ -20,7 +20,7 @@ class GuestTests(unittest.TestCase):
     def setUp(self):
         self.module = load('enrollment_guest_test', GUEST)
         self.request = dict(kind=self.module.KIND, attempt_id=ATTEMPT, vm_uuid=UUID,
-                            config_sha256='f'*64, hostname='boxa-air', tags=['tag:airunner'], auth_key=KEY)
+                            config_sha512='f'*128, hostname='boxa-air', tags=['tag:airunner'], auth_key=KEY)
         self.running = {'BackendState': 'Running', 'Self': {'ID': 'n123TEST', 'HostName': 'boxa-air', 'Tags': ['tag:airunner']}}
 
     def test_registration_key_is_only_stdin_and_never_forces_reauthentication(self):
@@ -73,7 +73,7 @@ class GuestTests(unittest.TestCase):
     def tree(self, root):
         files={'proc/cmdline':'klokast_enrollment='+ATTEMPT,
                'sys/hypervisor/uuid':UUID, 'sys/class/block/xvdg/ro':'1', 'sys/class/block/xvdh/ro':'0',
-               'etc/klokast-infrastructure.json':json.dumps({'config_sha256':'f'*64,'configuration':{'role':'air','box':'boxa'}}),
+               'etc/klokast-infrastructure.json':json.dumps({'config_sha512':'f'*128,'configuration':{'role':'air','box':'boxa'}}),
                'dev/xvdg':json.dumps(self.request), 'dev/xvdh':''}
         for name, content in files.items():
             p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(content)
@@ -103,7 +103,7 @@ class GuestTests(unittest.TestCase):
             root=Path(temporary);self.tree(root)
             with patch.object(self.module,'Path',side_effect=lambda p:root/str(p).lstrip('/')):
                 self.assertEqual(self.module.validate(self.request,ATTEMPT),self.request)
-                for field,value in (('vm_uuid','other'),('hostname','other-air'),('tags',['tag:ops']),('config_sha256','0'*64),('auth_key','bad')):
+                for field,value in (('vm_uuid','other'),('hostname','other-air'),('tags',['tag:ops']),('config_sha512','0'*128),('auth_key','bad')):
                     with self.subTest(field=field), self.assertRaises(RuntimeError):
                         self.module.validate(dict(self.request,**{field:value}),ATTEMPT)
 
@@ -115,7 +115,7 @@ class GuestTests(unittest.TestCase):
             with self.subTest(role=role),tempfile.TemporaryDirectory() as temporary:
                 root=Path(temporary);self.tree(root)
                 (root/'etc/klokast-infrastructure.json').write_text(json.dumps(
-                    {'config_sha256':'f'*64,'configuration':{'role':role,'box':'boxa'}}))
+                    {'config_sha512':'f'*128,'configuration':{'role':role,'box':'boxa'}}))
                 request=dict(self.request,hostname='boxa-'+role,tags=tags)
                 with patch.object(self.module,'Path',side_effect=lambda p:root/str(p).lstrip('/')):
                     self.assertEqual(self.module.validate(request,ATTEMPT),request)
@@ -129,7 +129,7 @@ class TransportTests(unittest.TestCase):
         self.module=load('enrollment_host_test',HOST)
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name);self.work=self.root/'work';self.work.mkdir()
-        self.state={'stage':'prepared','box':'boxa','uuid':UUID,'config_sha256':'f'*64}
+        self.state={'stage':'prepared','box':'boxa','uuid':UUID,'config_sha512':'f'*128}
         self.current=None;self.loops={};self.attached=set();self.calls=[];self.result_status='enrolled'
         for name,value in (('RUNTIME',self.root/'run'),('safe_directory',lambda *_:None),('safe_file',lambda *_:None),
                            ('domain',lambda *_:self.current),('run',self.native_run),
@@ -152,7 +152,7 @@ class TransportTests(unittest.TestCase):
                 return SimpleNamespace(stdout='')
             self.attached={'input','result'}
             request=json.loads((self.module.directory(self.state)/'input.slot').read_bytes().split(b'\0')[0])
-            result={k:request[k] for k in ('kind','attempt_id','vm_uuid','config_sha256')}
+            result={k:request[k] for k in ('kind','attempt_id','vm_uuid','config_sha512')}
             result.update(status=self.result_status)
             if self.result_status=='enrolled':result.update(device_id='n123TEST',hostname='boxa-'+self.state.get('role','air'),tags=self.module.TAGS[self.state.get('role','air')])
             (self.module.directory(self.state)/'result.slot').write_bytes(json.dumps(result).encode()+b'\0')
@@ -179,7 +179,7 @@ class TransportTests(unittest.TestCase):
             with self.subTest(role=role):
                 self.current=None
                 self.state={'stage':'prepared','box':'boxa','role':role,
-                            'uuid':UUID,'config_sha256':'f'*64}
+                            'uuid':UUID,'config_sha512':'f'*128}
                 with patch.object(self.module,'domain',return_value=None) as domain:
                     self.assertEqual(self.module.status(self.work,self.state),'key-required')
                     domain.assert_called_once_with(role)

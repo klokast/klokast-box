@@ -35,7 +35,7 @@ torrent_mihomo_private_config_path: "{{ torrent_mihomo_private_root }}/private.y
 torrent_mihomo_renderer_path: /usr/local/libexec/torrent-vpn-render
 torrent_mihomo_refresh_path: /usr/local/sbin/torrent-vpn-refresh
 torrent_mihomo_subscription_controller_artifact_path: "{{ (torrent_vpn_config.subscription | default({})).controller_artifact_path | default('') }}"
-torrent_mihomo_subscription_sha256: "{{ (torrent_vpn_config.subscription | default({})).sha256 | default('') }}"
+torrent_mihomo_subscription_sha512: "{{ (torrent_vpn_config.subscription | default({})).sha512 | default('') }}"
 torrent_mihomo_selector_name: "{{ (torrent_vpn_config.selector | default({})).name | default('KLOKAST-TORRENT-VPN') }}"
 
 torrent_nftables_path: /etc/nftables.nft

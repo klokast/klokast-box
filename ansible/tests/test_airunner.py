@@ -60,13 +60,13 @@ class RunnerTests(unittest.TestCase):
         verify.assert_not_called()
 
     def test_network_passes_matching_compiler_metadata_to_verification(self):
-        compiled = {'registry_sha256': 'a' * 64, 'compiler_version': 7}
+        compiled = {'registry_sha512': 'a' * 128, 'compiler_version': 7}
         with patch.object(self.cli.compiler, 'compile_registry', return_value=compiled), \
                 patch.object(self.cli, 'ansible') as ansible:
             self.cli.network('boxa', self.view)
         variables = ansible.call_args.args[2]
         self.assertEqual(json.loads(variables['platform_resources_desired_json']), compiled)
-        self.assertEqual(variables['platform_resources_registry_sha256'], compiled['registry_sha256'])
+        self.assertEqual(variables['platform_resources_registry_sha512'], compiled['registry_sha512'])
         self.assertEqual(variables['platform_resources_compiler_version'], compiled['compiler_version'])
 
     def test_success_uses_only_permanent_network_policy(self):

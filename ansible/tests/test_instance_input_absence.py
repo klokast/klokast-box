@@ -154,9 +154,9 @@ class InputAbsenceTest(unittest.TestCase):
         module=importlib.util.module_from_spec(spec);loader.exec_module(module)
         graph={'all':{'children':['ops']},'ops':{'hosts':['boxa-ops','boxb-ops']},
                '_meta':{'hostvars':{box+'-ops':{'node_name':box,'ansible_memtotal_mb':123} for box in ('boxa','boxb')}}}
-        digest=lambda v:hashlib.sha256(module.canonical(v).encode()).hexdigest()
-        inventory={'inventory':graph,'inventory_sha256':digest(graph),'boxes':['boxa','boxb'],'airunners':['boxa-ops-airunner'],'scopes':['execution_inventory']}
-        registry={'valid':True,'engine':{'commit':'a'*40},'projection':{'registry':value,'registry_sha256':digest(value)}}
+        digest=lambda v:hashlib.sha512(module.canonical(v).encode()).hexdigest()
+        inventory={'inventory':graph,'inventory_sha512':digest(graph),'boxes':['boxa','boxb'],'airunners':['boxa-ops-airunner'],'scopes':['execution_inventory']}
+        registry={'valid':True,'engine':{'commit':'a'*40},'projection':{'registry':value,'registry_sha512':digest(value)}}
         tailnet = {'magicdns_suffix': 'example.ts.net', 'groups': [
             {'name': 'operators', 'members': ['operator@example.test']},
             {'name': 'family', 'members': ['operator@example.test']}]}

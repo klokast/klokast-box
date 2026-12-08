@@ -58,7 +58,7 @@ def main(argv=None):
                 raise source.SourceError('Instance has local edits; commit them before sync')
             source.command(['git', '-C', source.INSTANCE, 'pull', '--ff-only'])
         view = source.snapshot()
-        print(json.dumps({'valid': True, 'instance_sha256': view['instance_sha256'],
+        print(json.dumps({'valid': True, 'instance_sha512': view['instance_sha512'],
                           'implementation': view['implementation']}, sort_keys=True))
         return 0
     except (source.SourceError, OSError, ValueError, KeyError) as error:

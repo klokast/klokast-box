@@ -20,7 +20,7 @@ SERVICE_KINDS = {SERVICE_KIND, RETAINED_KIND}
 ROLES = {'bak', 'dmz', 'iot', 'vpn-egress', 'router', 'ops', 'air'}
 ROUTER_PROFILE = 'router-alpine-v3'  # Reserved: public preparation remains gated.
 POST_BOOT = {'starting', 'booted', 'tested', 'accepted', 'complete'}
-HEX = re.compile(r'[0-9a-f]{64}')
+HEX = re.compile(r'[0-9a-f]{128}')
 LV = re.compile(r'/dev/[A-Za-z0-9_+.-]+/[A-Za-z0-9_+.-]+')
 PRE_ACCEPT = {'armed', 'stopping', 'stopped', 'starting', 'booted', 'tested', 'recovering'}
 TERMINAL = {'adopted', 'accepted', 'complete', 'recovered', 'recovery-failed', 'failed'}
@@ -40,7 +40,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return hashlib.sha512(canonical(value).encode()).hexdigest()
 
 
 def unique(pairs):
@@ -189,11 +189,11 @@ class Native:
         for parent in path.parents:
             secure(parent, True)
         secure(path, limit=512 * 1024 * 1024)
-        result, size = hashlib.sha256(), 0
+        result, size = hashlib.sha512(), 0
         with path.open('rb') as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b''):
                 result.update(block); size += len(block)
-        return {'sha256': result.hexdigest(), 'bytes': size}
+        return {'sha512': result.hexdigest(), 'bytes': size}
 
     def inventory(self):
         records = json.loads(command(['xl', 'list', '-l']), object_pairs_hook=unique)

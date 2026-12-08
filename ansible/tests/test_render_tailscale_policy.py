@@ -25,8 +25,9 @@ LOADER.exec_module(MODULE)
 class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
-            hashlib.sha256(TEMPLATE.read_bytes()).hexdigest(),
-            "16c3aba74da0c9c9d831383f05c6bc46dc192bc395d19155d92f03a176a8c59a",
+            hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
+            "f27d64e34c13b1de484c3648c754601a765c3ab2539414d64ede86c19259558d"
+            "abe6af5392aa7cad09737c492ef4c3d67b0be7e0d84b1b370f25462a76e409c1",
         )
 
     def deployment(self, root):

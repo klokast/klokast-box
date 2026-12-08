@@ -53,23 +53,23 @@ class RetirementTests(unittest.TestCase):
         other.write_bytes(b'keep')
         before = self.preview()
         self.assertEqual(before['status'], 'present')
-        result = self.retire(before['state_sha256'])
+        result = self.retire(before['state_sha512'])
         self.assertTrue(result['removed'])
         self.assertTrue(all(not path.exists() for path in self.paths))
         self.assertEqual(other.read_bytes(), b'keep')
         clean = self.preview()
         self.assertEqual(clean['status'], 'absent')
-        self.assertFalse(self.retire(clean['state_sha256'])['removed'])
+        self.assertFalse(self.retire(clean['state_sha512'])['removed'])
 
     def test_changed_key_or_unexpected_key_blocks_cleanup(self):
         before = self.preview()
         self.paths[1].write_bytes(self.old + b'\n' + b'ssh-ed25519 AAAAextra unknown\n')
         with self.assertRaisesRegex(ValueError, 'unapproved'):
-            self.retire(before['state_sha256'])
+            self.retire(before['state_sha512'])
         self.assertTrue(all(path.exists() for path in self.paths))
         self.paths[1].write_bytes(self.old + b'\n')
         with self.assertRaisesRegex(ValueError, 'changed after'):
-            self.retire(before['state_sha256'])
+            self.retire(before['state_sha512'])
         self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_modified_policy_link_and_live_sshd_block_cleanup(self):
@@ -91,7 +91,7 @@ class RetirementTests(unittest.TestCase):
         service.parent.mkdir(parents=True, exist_ok=True)
         service.write_bytes(b'old service')
         with self.assertRaisesRegex(ValueError, 'OpenSSH still'):
-            self.retire(before['state_sha256'])
+            self.retire(before['state_sha512'])
         self.assertTrue(all(path.exists() for path in self.paths))
 
     def test_port_22_listener_blocks_cleanup(self):
@@ -100,7 +100,7 @@ class RetirementTests(unittest.TestCase):
         table.parent.mkdir(parents=True)
         table.write_text('sl local_address rem_address st\n0: 00000000:0016 00000000:0000 0A\n')
         with self.assertRaisesRegex(ValueError, 'port 22 listener'):
-            self.retire(before['state_sha256'])
+            self.retire(before['state_sha512'])
         self.assertTrue(all(path.exists() for path in self.paths))
 
 

@@ -30,10 +30,10 @@ lC8lrqE7zJY66UK9Z1daA8jrdDi6migNjHFrXfT3V4QvMthCIO05q05SS3x2G3Zp
 IgmI+CePUPB1pDf+lhPkU1MCAwEAAQ==
 -----END PUBLIC KEY-----
 '''
-KEY_SHA256 = '395759c1f7449ef4cdef305a42e820f3c766d6090d142634ebdb049f113168b6'
+KEY_SHA512 = '1ce0f160bae82c11144a9169e6d75c3a1212527125a6b91e00404c438c7644812a6fb3edf61c53c93c259b1173d890670d8f50e3b58adfa31e238e08fd246e79'
 VERSION = re.compile(r'([0-9]+)\.([0-9]+)\.([0-9]+)-r[0-9]+')
 MAX_BYTES = 512 * 1024 * 1024
-FIELDS = {'version', 'repository', 'file', 'bytes', 'sha256', 'index_sha256'}
+FIELDS = {'version', 'repository', 'file', 'bytes', 'sha512', 'index_sha512'}
 
 
 def version(value):
@@ -44,8 +44,8 @@ def version(value):
     return tuple(map(int, match.groups()))
 
 
-def sha256(path):
-    value = hashlib.sha256()
+def sha512(path):
+    value = hashlib.sha512()
     with Path(path).open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             value.update(chunk)
@@ -56,7 +56,7 @@ class Resolver:
     """A fresh APK root that trusts only the pinned Claude Code index key."""
 
     def __enter__(self):
-        if hashlib.sha256(KEY).hexdigest() != KEY_SHA256:
+        if hashlib.sha512(KEY).hexdigest() != KEY_SHA512:
             raise UpdateError('pinned Claude Code signing key differs')
         self.temporary = tempfile.TemporaryDirectory(prefix='claude-apk-')
         root = Path(self.temporary.name)
@@ -132,8 +132,8 @@ def resolve(directory):
             identity['architecture'] != 'x86_64' or not 0 < identity['bytes'] <= MAX_BYTES):
         raise UpdateError('Claude Code package identity differs from its signed index')
     record = {'version': selected, 'repository': REPOSITORY, 'file': 'claude/' + package.name,
-              'bytes': identity['bytes'], 'sha256': identity['sha256'],
-              'index_sha256': sha256(output / 'APKINDEX.tar.gz')}
+              'bytes': identity['bytes'], 'sha512': identity['sha512'],
+              'index_sha512': sha512(output / 'APKINDEX.tar.gz')}
     verify(directory, record)
     return record
 
@@ -147,8 +147,8 @@ def verify(directory, record):
             not isinstance(record.get('version'), str) or not VERSION.fullmatch(record['version']) or
             record.get('repository') != REPOSITORY or
             record.get('file') != 'claude/claude-code-' + record['version'] + '.apk' or
-            not all(isinstance(record.get(k), str) and re.fullmatch(r'[0-9a-f]{64}', record[k])
-                    for k in ('sha256', 'index_sha256')) or
+            not all(isinstance(record.get(k), str) and re.fullmatch(r'[0-9a-f]{128}', record[k])
+                    for k in ('sha512', 'index_sha512')) or
             type(record.get('bytes')) is not int or not 0 < record['bytes'] <= MAX_BYTES):
         raise UpdateError('Claude Code artifact record is invalid')
     directory = Path(directory)
@@ -158,9 +158,9 @@ def verify(directory, record):
         raise UpdateError('Claude Code artifact set changed')
     if any((directory / v).is_symlink() or not (directory / v).is_file() for v in files(record)):
         raise UpdateError('Claude Code artifact is absent or unsafe')
-    if (directory / record['file']).stat().st_size != record['bytes'] or sha256(directory / record['file']) != record['sha256']:
+    if (directory / record['file']).stat().st_size != record['bytes'] or sha512(directory / record['file']) != record['sha512']:
         raise UpdateError('Claude Code package checksum failed')
-    if sha256(output / 'APKINDEX.tar.gz') != record['index_sha256']:
+    if sha512(output / 'APKINDEX.tar.gz') != record['index_sha512']:
         raise UpdateError('Claude Code signed index changed')
     if (output / KEY_NAME).read_bytes() != KEY:
         raise UpdateError('Claude Code signing key differs from the pinned key')

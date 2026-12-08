@@ -83,7 +83,7 @@ def preference(instance, boxes):
         if len(homes) == 1 and country in homes:
             return 0, 'in ' + country + ', the country of the LLM providers'
         return 1, 'supported by the LLM providers' if clients else 'no LLM client is declared'
-    rank = {box: (place(box)[0], hashlib.sha256((suffix + '\0' + box).encode()).hexdigest()) for box in boxes}
+    rank = {box: (place(box)[0], hashlib.sha256((suffix + '\0' + box).encode()).hexdigest()) for box in boxes}  # SHA-256 label
     ordered_boxes = sorted(boxes, key=rank.__getitem__)
     return ordered_boxes, {box: place(box)[1] for box in boxes}
 

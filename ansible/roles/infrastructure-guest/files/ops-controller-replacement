@@ -38,7 +38,7 @@ def read(path):
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def config_values(path):
@@ -78,10 +78,10 @@ def require_boot(state):
     for name in ('kernel', 'initramfs'):
         safe_file(work / name, 256 * MIB)
         expected = state['artifacts'][name]
-        if checksum(work / name) != expected['sha256'] or (work / name).stat().st_size != expected['bytes']:
+        if checksum(work / name) != expected['sha512'] or (work / name).stat().st_size != expected['bytes']:
             raise RuntimeError('recorded controller boot artifact changed; preserve both generations')
     safe_file(work / 'ops.cfg', MIB)
-    if checksum(work / 'ops.cfg') != state['boot_sha256']:
+    if checksum(work / 'ops.cfg') != state['boot_sha512']:
         raise RuntimeError('recorded controller boot configuration changed')
 
 
@@ -123,7 +123,7 @@ def adopt(box, expected_lv, expected_config):
     uuid.UUID(identity)
     if path.exists():
         state = read(path)
-        if state.get('lv_uuid') == expected_lv and state.get('legacy_config_sha256') == expected_config:
+        if state.get('lv_uuid') == expected_lv and state.get('legacy_config_sha512') == expected_config:
             require_disk(state); require_live(state)
             return {'changed': False, 'state': state}
         raise RuntimeError('an assignment already exists; do not replace adoption evidence')
@@ -136,15 +136,15 @@ def adopt(box, expected_lv, expected_config):
             raise RuntimeError('legacy boot artifact path is not the established ops path')
         safe_file(source, 256 * MIB)
         shutil.copyfile(source, work / name); (work / name).chmod(0o600)
-        artifacts[name] = {'sha256': checksum(work / name), 'bytes': (work / name).stat().st_size}
+        artifacts[name] = {'sha512': checksum(work / name), 'bytes': (work / name).stat().st_size}
     retained = dict(values, uuid=identity, kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'))
     (work / 'ops.cfg').write_text(''.join(key + ' = ' + repr(value) + '\n' for key, value in retained.items()))
     (work / 'ops.cfg').chmod(0o600)
     state = {'kind': 'klokast.infrastructure-assignment.v1', 'box': box, 'role': 'ops',
              'stage': 'ready', 'origin': 'legacy-adoption', 'root_lv': str(LEGACY_DISK),
              'root_partition': '3', 'lv_uuid': expected_lv, 'uuid': identity,
-             'legacy_config_sha256': expected_config, 'work': str(work), 'artifacts': artifacts,
-             'boot_sha256': checksum(work / 'ops.cfg')}
+             'legacy_config_sha512': expected_config, 'work': str(work), 'artifacts': artifacts,
+             'boot_sha512': checksum(work / 'ops.cfg')}
     require_live(state)
     write(path, state)
     return {'changed': True, 'state': state}
@@ -155,8 +155,8 @@ def qualified(box, operation, receipt):
     # protected candidate and every artifact with that same receipt before stop.
     value = read(receipt)
     if (value.get('kind') != 'klokast.vm-image-receipt.v1' or value.get('box') != box or
-            value.get('operation_id') != operation or value.get('receipt_sha256') !=
-            digest({k: v for k, v in value.items() if k != 'receipt_sha256'})):
+            value.get('operation_id') != operation or value.get('receipt_sha512') !=
+            digest({k: v for k, v in value.items() if k != 'receipt_sha512'})):
         raise RuntimeError('image receipt identity or checksum differs')
     files = value['files']
     import vm_local_images
@@ -175,7 +175,7 @@ def qualified(box, operation, receipt):
     for name in ('root', 'kernel', 'initramfs'):
         item = candidate['artifacts'][name]
         safe_file(image / name, 5 * 1024 * MIB)
-        if checksum(image / name) != item['sha256'] or (image / name).stat().st_size != item['bytes']:
+        if checksum(image / name) != item['sha512'] or (image / name).stat().st_size != item['bytes']:
             raise RuntimeError('controller image artifact checksum differs: ' + name)
     return candidate
 
@@ -235,7 +235,7 @@ def finalize(work, state):
         path = work / (name + '.slot')
         for device in loop_devices(path): detach_loop(path, device)
     content = json.dumps(state['configuration'], sort_keys=True, separators=(',', ':')).encode()
-    request = {'operation_id': state['operation_id'], 'inputs_sha256': hashlib.sha256(content).hexdigest()}
+    request = {'operation_id': state['operation_id'], 'inputs_sha512': hashlib.sha512(content).hexdigest()}
     loops = {}
     try:
         for name in ('config', 'result'):
@@ -245,7 +245,7 @@ def finalize(work, state):
                 stream.truncate(MIB); stream.flush(); os.fsync(stream.fileno())
             path.chmod(0o600)
             loops[name] = attach_loop(path, readonly=name == 'config')
-        guest = dict(state, config_sha256=request['inputs_sha256'], bridge='br-ops')
+        guest = dict(state, config_sha512=request['inputs_sha512'], bridge='br-ops')
         cfg = work / 'finalize.cfg'
         cfg.write_text(infra.configuration(work, 'ops', guest, bootstrap=True, loops=loops))
         cfg.chmod(0o600)
@@ -255,7 +255,7 @@ def finalize(work, state):
                    kind='klokast.infrastructure-finalize.v1', timeout=1200)
         result = read_slot(work / 'result.slot')
         if (result.get('success') is not True or result.get('operation_id') != request['operation_id'] or
-                result.get('inputs_sha256') != request['inputs_sha256'] or
+                result.get('inputs_sha512') != request['inputs_sha512'] or
                 result.get('preservation', {}).get('complete') is not True):
             raise RuntimeError('isolated controller state preservation failed; retain both disks and inspect protected evidence')
         write(work / 'preservation.json', result)
@@ -264,7 +264,7 @@ def finalize(work, state):
             for name, device in loops.items(): detach_loop(work / (name + '.slot'), device)
 
 
-def replace(box, image_id=None, config_path=None, receipt=None, operation=None, action='replace', inputs_sha256=None, one_step=False):
+def replace(box, image_id=None, config_path=None, receipt=None, operation=None, action='replace', inputs_sha512=None, one_step=False):
     require_legacy_owner()
     assignment = BASE / 'assignment.json'
     pending = BASE / 'replacement.json'
@@ -299,7 +299,7 @@ def replace(box, image_id=None, config_path=None, receipt=None, operation=None, 
         if configuration.get('box') != box or configuration.get('role') != 'ops':
             raise RuntimeError('replacement configuration differs from controller target')
         state = {'kind': 'klokast.ops-replacement.v1', 'box': box, 'role': 'ops', 'operation_id': op,
-                 'stage': 'allocated', 'inputs_sha256': inputs_sha256, 'reboot_verification': {'status': 'required'} if inputs_sha256 else {}, 'image': image_id, 'uuid': str(uuid.uuid4()),
+                 'stage': 'allocated', 'inputs_sha512': inputs_sha512, 'reboot_verification': {'status': 'required'} if inputs_sha512 else {}, 'image': image_id, 'uuid': str(uuid.uuid4()),
                  'lv_tag': 'klokast-ops-' + op, 'root_lv': '/dev/vg0/ops_' + op,
                  'root_partition': '', 'work': str(work), 'artifacts': candidate['artifacts'],
                  'requested_configuration': configuration, 'previous': old,
@@ -386,7 +386,7 @@ def replace(box, image_id=None, config_path=None, receipt=None, operation=None, 
     if state['stage'] == 'finalized':
         cfg = work / 'ops.cfg'
         cfg.write_text(infra.configuration(work, 'ops', dict(state, bridge='br-ops'))); cfg.chmod(0o600)
-        state['boot_sha256'] = checksum(cfg)
+        state['boot_sha512'] = checksum(cfg)
         # Write before any normal boot. An uncertain boot is a private-write
         # boundary, even if no domain is visible after a controller disconnect.
         state['stage'] = 'boot-requested'; write(pending, state)
@@ -459,7 +459,7 @@ def main():
     parser.add_argument('--box', required=True)
     parser.add_argument('--action', choices=('adopt', 'replace', 'resume', 'rollback', 'accept', 'converged', 'reboot-start', 'reboot-complete', 'data-attach', 'data-ready'), required=True)
     parser.add_argument('--one-step', action='store_true')
-    parser.add_argument('--inputs-sha256')
+    parser.add_argument('--inputs-sha512')
     parser.add_argument('--dry-run-plan', action='store_true')
     parser.add_argument('--image')
     parser.add_argument('--config', type=Path)
@@ -467,7 +467,7 @@ def main():
     parser.add_argument('--operation')
     parser.add_argument('--data-gib', type=int, default=1)
     parser.add_argument('--expected-lv-uuid')
-    parser.add_argument('--expected-config-sha256')
+    parser.add_argument('--expected-config-sha512')
     args = parser.parse_args()
     if (os.geteuid() != 0 or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box) or
             socket.gethostname().split('.')[0] != args.box + '-dom0'):
@@ -484,9 +484,9 @@ def main():
         if args.action in ('data-attach', 'data-ready'):
             import ops_data, sys
             if not (BASE / 'assignment.json').exists():
-                if not args.expected_lv_uuid or not args.expected_config_sha256 or args.dry_run_plan:
+                if not args.expected_lv_uuid or not args.expected_config_sha512 or args.dry_run_plan:
                     raise RuntimeError('record the existing controller with reviewed LV UUID and boot checksum before data setup')
-                adopt(args.box, args.expected_lv_uuid, args.expected_config_sha256)
+                adopt(args.box, args.expected_lv_uuid, args.expected_config_sha512)
             print(json.dumps(ops_data.attach(sys.modules[__name__], args.box,
                 complete=args.action == 'data-ready', evidence=args.config, dry_run=args.dry_run_plan, size_gib=args.data_gib)))
             return
@@ -496,8 +496,8 @@ def main():
         if args.action == 'converged':
             print(json.dumps(record_convergence(args.box, args.config)))
             return
-        result = (adopt(args.box, args.expected_lv_uuid, args.expected_config_sha256) if args.action == 'adopt' else
-                  replace(args.box, args.image, args.config, args.receipt, args.operation, args.action, args.inputs_sha256, args.one_step))
+        result = (adopt(args.box, args.expected_lv_uuid, args.expected_config_sha512) if args.action == 'adopt' else
+                  replace(args.box, args.image, args.config, args.receipt, args.operation, args.action, args.inputs_sha512, args.one_step))
     print(json.dumps(result, sort_keys=True))
 
 

@@ -18,7 +18,7 @@ class Retirement(unittest.TestCase):
         self.volumes={};self.calls=[];self.foreign=set();self.live=set()
         def read(path):return json.loads(path.read_text())
         def store(path,value):path.write_text(json.dumps(value,sort_keys=True))
-        def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+        def sha(path):return hashlib.sha512(path.read_bytes()).hexdigest()
         def owned(path,expected=None,tag=None):
             row=self.volumes[path]
             if path in self.foreign or (expected and row['identity']!=expected) or (tag and row['tag']!=tag):
@@ -32,7 +32,7 @@ class Retirement(unittest.TestCase):
             if argv[0]=='lvremove':self.volumes.pop(argv[-1]);return SimpleNamespace(stdout='')
             return SimpleNamespace(stdout='')
         self.t=SimpleNamespace(BASE=self.base,XEN=self.base/'xen',digest=digest,
-            HEX=__import__('re').compile('[0-9a-f]{64}'),secure=lambda path,*args,**kw:path,store=store,syncdir=lambda p:None)
+            HEX=__import__('re').compile('[0-9a-f]{128}'),secure=lambda path,*args,**kw:path,store=store,syncdir=lambda p:None)
         self.m=SimpleNamespace(t=self.t,read=read,owned=owned,checksum=sha,run=run,MIB=1024**2)
         previous={'uuid':'initial','disks':{'/dev/vg0/lv_vpn-egress':{'uuid':'initial-lv','bytes':4096}}}
         self.records=[]
@@ -44,7 +44,7 @@ class Retirement(unittest.TestCase):
                     'old_uuid':previous['uuid'],'old_disks':previous['disks'],'new_uuid':char+'-uuid','new_disks':{root:identity},
                     'reboot_verification':{'status':'complete'}}
             for name in ('kernel','initramfs','new.cfg'):(work/name).write_text(char+name)
-            request=dict(record,new_config_sha256=sha(work/'new.cfg'),new_artifacts={str(work/name):{'sha256':sha(work/name)} for name in ('kernel','initramfs')})
+            request=dict(record,new_config_sha512=sha(work/'new.cfg'),new_artifacts={str(work/name):{'sha512':sha(work/name)} for name in ('kernel','initramfs')})
             store(work/'service.json',record);store(work/'request.json',request);store(work/'journal.json',{'stage':'complete'})
             self.records.append((work,record));previous={'uuid':record['new_uuid'],'disks':record['new_disks']}
         self.assignment={'stage':'complete','operation_id':'c'*24,'configuration_drift':False,'autostart_drift':False,'runtime':'running'}
@@ -175,7 +175,7 @@ class Retirement(unittest.TestCase):
             if path.name=='retired.json':raise RuntimeError('lost publication reply')
         with patch.object(self.t,'store',side_effect=publish),self.assertRaisesRegex(RuntimeError,'publication'):
             retirement.retire(self.m,'boxa')
-        self.assertEqual(retirement.retire(self.m,'boxa')['plan_sha256'],proposed['plan_sha256'])
+        self.assertEqual(retirement.retire(self.m,'boxa')['plan_sha512'],proposed['plan_sha512'])
 
     def original_infrastructure(self, role='ops', *, adopted=False):
         work,record=self.records[0]
@@ -187,17 +187,17 @@ class Retirement(unittest.TestCase):
         for name in ('kernel','initramfs',role+'.cfg'):(original/name).write_text(name)
         assignment={'stage':'ready','role':role,'uuid':'initial',
             'lv_uuid':'initial-lv','root_lv':root,'lv_tag':'original-'+role,
-            'artifacts':{name:{'sha256':self.m.checksum(original/name)} for name in ('kernel','initramfs')}}
+            'artifacts':{name:{'sha512':self.m.checksum(original/name)} for name in ('kernel','initramfs')}}
         if adopted:
             self.volumes[root]['tag']=''
             assignment.pop('lv_tag')
-            assignment.update(origin='legacy-adoption',legacy_config_sha256='f'*64)
+            assignment.update(origin='legacy-adoption',legacy_config_sha512='f'*128)
         self.t.store(original/'assignment.json',assignment)
         record.update(role=role,old_disks={root:self.volumes[root]['identity'],data:identity})
         record['new_disks'][data]=identity
         request=self.m.read(work/'request.json')
         request.update(role=role,old_disks=record['old_disks'],new_disks=record['new_disks'],
-            retained_disks={data:identity},old_config_sha256=self.m.checksum(original/(role+'.cfg')))
+            retained_disks={data:identity},old_config_sha512=self.m.checksum(original/(role+'.cfg')))
         self.t.store(work/'service.json',record);self.t.store(work/'request.json',request)
         self.m.status=lambda *args,**kwargs:{'assignment':dict(self.assignment),'pending':[],'installed':record}
         return root,data,identity,record,original
@@ -219,10 +219,10 @@ class Retirement(unittest.TestCase):
     def test_recovered_controller_source_uses_its_original_boot_file_evidence(self):
         root,data,identity,_,original=self.original_infrastructure()
         record=self.m.read(original/'assignment.json')
-        record['boot_sha256']=self.m.checksum(original/'ops.cfg')
+        record['boot_sha512']=self.m.checksum(original/'ops.cfg')
         self.t.store(original/'assignment.json',record)
         work,_=self.records[0]
-        request=self.m.read(work/'request.json');request['old_config_sha256']='f'*64
+        request=self.m.read(work/'request.json');request['old_config_sha512']='f'*128
         self.t.store(work/'request.json',request)
         result=retirement.retire(self.m,'boxa',role='ops')
         self.assertEqual(result['removed_disks'],[root])
@@ -230,7 +230,7 @@ class Retirement(unittest.TestCase):
 
     def test_controller_saved_boot_file_must_match_its_own_record(self):
         root,_,_,_,original=self.original_infrastructure()
-        record=self.m.read(original/'assignment.json');record['boot_sha256']='f'*64
+        record=self.m.read(original/'assignment.json');record['boot_sha512']='f'*128
         self.t.store(original/'assignment.json',record)
         result=retirement.retire(self.m,'boxa',role='ops')
         self.assertEqual(result['removed_disks'],[])
@@ -336,8 +336,8 @@ class Retirement(unittest.TestCase):
                 'stage':'abandoned','reboot_verification':{'status':'required'}}
         for name in ('kernel','initramfs','new.cfg'):(work/name).write_text('d'+name)
         sha=self.m.checksum
-        request=dict(record,retained_disks={data:stored},new_config_sha256=sha(work/'new.cfg'),
-                     new_artifacts={str(work/name):{'sha256':sha(work/name)} for name in ('kernel','initramfs')})
+        request=dict(record,retained_disks={data:stored},new_config_sha512=sha(work/'new.cfg'),
+                     new_artifacts={str(work/name):{'sha512':sha(work/name)} for name in ('kernel','initramfs')})
         self.t.store(work/'service.json',record);self.t.store(work/'request.json',request)
         self.t.store(work/'journal.json',{'stage':'recovered','returned_from':'tested'})
         return work,record,root,data,stored
@@ -401,7 +401,7 @@ class Retirement(unittest.TestCase):
     def test_recovery_record_change_stops_saved_controller_cleanup(self):
         work,record,_,data,_=self.abandoned_infrastructure()
         proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        saved=self.base/'retirement-ops'/proposal['plan_sha256'];saved.mkdir()
+        saved=self.base/'retirement-ops'/proposal['plan_sha512'];saved.mkdir()
         self.t.store(saved/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
         self.t.store(work/'journal.json',{'stage':'booted'})
         with self.assertRaisesRegex(RuntimeError,'audit record changed'):
@@ -422,7 +422,7 @@ class Retirement(unittest.TestCase):
     def test_adopted_controller_tag_change_stops_saved_plan_replay(self):
         root,_,_,_,_=self.original_infrastructure(adopted=True)
         proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        work=self.base/'retirement-ops'/proposal['plan_sha256'];work.mkdir()
+        work=self.base/'retirement-ops'/proposal['plan_sha512'];work.mkdir()
         self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
         self.volumes[root]['tag']='different-owner'
         with self.assertRaisesRegex(RuntimeError,'adoption evidence'):
@@ -458,7 +458,7 @@ class Retirement(unittest.TestCase):
 
     def test_current_assignment_change_stops_saved_plan_replay(self):
         proposal=retirement.retire(self.m,'boxa',True)
-        work=self.base/'retirement'/proposal['plan_sha256'];work.mkdir();self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
+        work=self.base/'retirement'/proposal['plan_sha512'];work.mkdir();self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
         self.assignment['operation_id']='different'
         with self.assertRaisesRegex(RuntimeError,'assignment changed'):retirement.retire(self.m,'boxa')
 

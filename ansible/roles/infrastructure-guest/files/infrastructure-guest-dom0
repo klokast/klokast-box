@@ -65,7 +65,7 @@ def configuration(work, role, state, bootstrap=False, loops=None):
     disks = ['phy:' + state.get('root_lv', '/dev/vg0/lv_' + role) + ',xvda,w']
     extra = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw'
     vifs = ['bridge=' + state['bridge']]
-    mac = '02:' + ':'.join(hashlib.sha256((state['box'] + '-' + role).encode()).hexdigest()[i:i+2] for i in range(0, 10, 2))
+    mac = '02:' + ':'.join(hashlib.sha256((state['box'] + '-' + role).encode()).hexdigest()[i:i+2] for i in range(0, 10, 2))  # SHA-256 label
     vifs[0] += ',mac=' + mac
     uplink = state.get('configuration', {}).get('uplink')
     if role == 'ops' and uplink:
@@ -73,7 +73,7 @@ def configuration(work, role, state, bootstrap=False, loops=None):
     if bootstrap:
         disks += ['phy:' + loops['config'] + ',xvdb,r', 'phy:' + loops['result'] + ',xvdc,w']
         extra += (' init=/usr/local/libexec/klokast-infrastructure-finalize klokast_operation=' + state['operation_id'] +
-                  ' klokast_inputs=' + state['config_sha256'])
+                  ' klokast_inputs=' + state['config_sha512'])
         vifs = []
         if state.get('previous'):
             disks.append('phy:' + state['previous']['root_lv'] + ',xvdd,r')
@@ -98,7 +98,7 @@ def provision(box, role, operation, config_path):
     config = json.loads(content)
     if config.get('role') != role or config.get('box') != box:
         raise RuntimeError('infrastructure configuration differs from selected target')
-    digest = hashlib.sha256(content).hexdigest()
+    digest = hashlib.sha512(content).hexdigest()
     work = BASE / role
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     safe_directory(BASE); safe_directory(work)
@@ -129,7 +129,7 @@ def provision(box, role, operation, config_path):
             if state.get('stage', '').startswith(('retir', 'erasing')):
                 raise RuntimeError('runner retirement is recorded; preserve the retained assignment and reconcile')
             if (state.get('kind') != 'klokast.infrastructure-assignment.v1' or state.get('box') != box or
-                    state.get('role') != role or (state.get('config_sha256') != digest and not (
+                    state.get('role') != role or (state.get('config_sha512') != digest and not (
                         state.get('stage') == 'ready' and
                         {k:v for k,v in state.get('configuration', {}).items() if k not in ('public_key','bootstrap_source')} ==
                         {k:v for k,v in config.items() if k not in ('public_key','bootstrap_source')}))):
@@ -153,7 +153,7 @@ def provision(box, role, operation, config_path):
                     raise RuntimeError('initial shared guest retained data ownership changed')
             if state['stage'] == 'ready':
                 for name in ('kernel', 'initramfs'):
-                    if checksum(work / name) != state['artifacts'][name]['sha256']:
+                    if checksum(work / name) != state['artifacts'][name]['sha512']:
                         raise RuntimeError('infrastructure boot artifact changed')
                 if not current:
                     run(['xl', 'create', work / (role + '.cfg')])
@@ -179,7 +179,7 @@ def provision(box, role, operation, config_path):
         for name in ('root', 'kernel', 'initramfs'):
             record = candidate['artifacts'][name]
             safe_file(image / name, 5 * 1024 * MIB)
-            if (image / name).stat().st_size != record['bytes'] or checksum(image / name) != record['sha256']:
+            if (image / name).stat().st_size != record['bytes'] or checksum(image / name) != record['sha512']:
                 raise RuntimeError('qualified infrastructure image checksum differs: ' + name)
         size = {'air': 50, 'ops': 100, 'vpn-egress': 8, 'bak': 8, 'dmz': 8, 'iot': 8}[role] * 1024 * MIB
         if state is None:
@@ -187,7 +187,7 @@ def provision(box, role, operation, config_path):
             if role in ('bak','dmz','iot') and lv_info(Path('/dev/vg0/lv_'+role+'_data')) is not None:
                 raise RuntimeError('unowned shared guest data volume already exists; refusing initial creation')
             state = {'kind': 'klokast.infrastructure-assignment.v1', 'box': box, 'role': role, 'operation_id': operation,
-                     'config_sha256': digest, 'configuration': config, 'bridge': config['bridge'], 'uuid': str(uuid.uuid4()), 'lv_tag': 'klokast-' + role + '-' + operation,
+                     'config_sha512': digest, 'configuration': config, 'bridge': config['bridge'], 'uuid': str(uuid.uuid4()), 'lv_tag': 'klokast-' + role + '-' + operation,
                      'stage': 'allocated', 'artifacts': candidate['artifacts']}
             if role in ('bak','dmz','iot'):
                 state.update(data_lv='/dev/vg0/lv_'+role+'_data',data_uuid=config['data_uuid'],
@@ -219,10 +219,10 @@ def provision(box, role, operation, config_path):
                 shutil.copyfile(image / name, work / name)
                 (work / name).chmod(0o600)
             state['stage'] = 'copied'; write(assignment, state)
-        request = {'operation_id': operation, 'inputs_sha256': digest}
+        request = {'operation_id': operation, 'inputs_sha512': digest}
         resumed=False
-        if role in ('bak','dmz','iot') and state.get('finalizer_sha256'):
-            if checksum(work/'finalize.cfg')!=state['finalizer_sha256']:
+        if role in ('bak','dmz','iot') and state.get('finalizer_sha512'):
+            if checksum(work/'finalize.cfg')!=state['finalizer_sha512']:
                 raise RuntimeError('recorded initial shared guest finalizer configuration changed')
             resumed=resume_guest(work,'finalize-'+role,state['uuid'],request,
                 kind='klokast.infrastructure-finalize.v1',timeout=600)
@@ -242,7 +242,7 @@ def provision(box, role, operation, config_path):
                 cfg = work / 'finalize.cfg'
                 cfg.write_text(configuration(work, role, state, bootstrap=True, loops=loops))
                 if role in ('bak','dmz','iot'):
-                    state['finalizer_sha256']=checksum(cfg);write(assignment,state)
+                    state['finalizer_sha512']=checksum(cfg);write(assignment,state)
                 # Keep the preceding console on retry, without losing failure evidence.
                 console = work / ('finalize-' + role + '.log')
                 if console.exists(): console.rename(console.with_suffix('.' + uuid.uuid4().hex + '.log'))
@@ -252,7 +252,7 @@ def provision(box, role, operation, config_path):
                 if domain('finalize-' + role) is None:
                     for name, device in loops.items(): detach_loop(work / (name + '.slot'), device)
         result = read_slot(work / 'result.slot')
-        if (result.get('success') is not True or result.get('operation_id') != operation or result.get('inputs_sha256') != digest):
+        if (result.get('success') is not True or result.get('operation_id') != operation or result.get('inputs_sha512') != digest):
             raise RuntimeError('guest finalization failed: ' + result.get('error', 'missing completion evidence'))
         cfg = work / (role + '.cfg')
         cfg.write_text(configuration(work, role, state)); cfg.chmod(0o600)
@@ -285,7 +285,7 @@ def archive_failed(box):
         result = read_slot(work / 'result.slot')
         if (result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not False or
                 result.get('operation_id') != state['operation_id'] or
-                result.get('inputs_sha256') != state['config_sha256']):
+                result.get('inputs_sha512') != state['config_sha512']):
             raise RuntimeError('failed finalization evidence is absent or differs; preserve the disk')
         identity = uuid.UUID(state['uuid']).hex
         archive = BASE / ('failed-air-' + identity)
@@ -337,7 +337,7 @@ def retire_failed(box):
             result = read_slot(work / 'result.slot')
             if (result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not False or
                     result.get('operation_id') != state['operation_id'] or
-                    result.get('inputs_sha256') != state['config_sha256']):
+                    result.get('inputs_sha512') != state['config_sha512']):
                 raise RuntimeError('failed runner archive lacks matching failure evidence; preserve its disk')
             info = lv_info(lv)
             if info is None and state['stage'] in ('erasing-failed', 'retired-failed'):
@@ -374,14 +374,14 @@ def retire(box, proof=None):
         lv = Path('/dev/vg0/lv_air')
         info = lv_info(lv)
         if state['stage'] == 'retired-test-only' and not current and info is None:
-            if not proof or proof.get('uuid') != state['uuid'] or proof.get('config_sha256') != state['config_sha256'] or proof.get('test_only') is not True:
+            if not proof or proof.get('uuid') != state['uuid'] or proof.get('config_sha512') != state['config_sha512'] or proof.get('test_only') is not True:
                 raise RuntimeError('test-only retirement requires its recorded proof')
             return {'changed': retire_failed(box), 'state': state}
         erased = info is None and state['stage'] == 'erasing-test-only' and not current
         if not erased and (info is None or state.get('lv_uuid') != info['lv_uuid'] or state['lv_tag'] not in info['lv_tags'].split(',')):
             raise RuntimeError('runner LV identity differs; preserve all resources')
         if proof:
-            if (proof.get('uuid') != state['uuid'] or proof.get('config_sha256') != state['config_sha256'] or
+            if (proof.get('uuid') != state['uuid'] or proof.get('config_sha512') != state['config_sha512'] or
                     proof.get('test_only') is not True or (current and proof.get('fresh') is not True)):
                 raise RuntimeError('test-only retirement proof differs from the assigned VM')
             if not current and state['stage'] not in ('retiring-test-only', 'erasing-test-only', 'retired-test-only'):
@@ -519,7 +519,7 @@ def enrollment(box, action, key='', role='air'):
         current = domain(role)
         if current: require_identity(current, state['uuid'])
         for name in ('kernel', 'initramfs'):
-            if checksum(work / name) != state['artifacts'][name]['sha256']:
+            if checksum(work / name) != state['artifacts'][name]['sha512']:
                 raise RuntimeError('enrollment boot artifact changed')
         import infrastructure_enrollment as transport
         if action == 'status':

@@ -156,7 +156,7 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
     if env is None:
         env = prepare(view, registry, inventory, control_plane, tailnet)
     def private_snapshot():
-        return {str(p.relative_to(view / 'private')): (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mode & 0o777)
+        return {str(p.relative_to(view / 'private')): (hashlib.sha512(p.read_bytes()).hexdigest(), p.stat().st_mode & 0o777)
                 for p in (view / 'private').rglob('*') if p.is_file()}
     from concurrent.futures import ThreadPoolExecutor
     private_before = private_snapshot()
@@ -169,7 +169,7 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
     owners = guard(view).authority(json.loads((view / 'private/instance/klokast-instance.json').read_text()))['owners']
 
     def invoke(label, command, expected='success', box=None):
-        trace = traces / (hashlib.sha256(label.encode()).hexdigest() + '.jsonl')
+        trace = traces / (hashlib.sha512(label.encode()).hexdigest() + '.jsonl')
         trace.write_text('')
         command_env = dict(env, KLOKAST_ABSENCE_TRACE=str(trace))
         if box is not None:
@@ -273,7 +273,7 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
     alternate.unlink()
     invoke('tailnet/render', [view / 'ansible/bin/render-tailscale-policy', '--instance',
            view / 'private/instance/klokast-instance.json', '--output', view / 'policy.hujson'])
-    records['tailnet/render']['policy_sha256'] = hashlib.sha256((view / 'policy.hujson').read_bytes()).hexdigest()
+    records['tailnet/render']['policy_sha512'] = hashlib.sha512((view / 'policy.hujson').read_bytes()).hexdigest()
     if private_snapshot() != private_before:
         raise ValueError('controller command changed private input bytes, modes, or file set')
     return dict(contract=CONTRACT, commands=records,

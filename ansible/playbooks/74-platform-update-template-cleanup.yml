@@ -15,7 +15,7 @@
           - cleanup_result_dir == '/var/lib/klokast/updates/discovery/builds/' ~ (cleanup_observation_id | default(cleanup_current))
           - cleanup_action | default('plan') == 'verify' or cleanup_observation_id | default(cleanup_current) == cleanup_current
           - inventory_hostname == cleanup_box ~ '-dom0'
-          - cleanup_action | default('plan') != 'apply' or cleanup_plan_sha256 | default('') is match('^[0-9a-f]{64}$')
+          - cleanup_action | default('plan') != 'apply' or cleanup_plan_sha512 | default('') is match('^[0-9a-f]{128}$')
 
     - name: Check same-box controller authority
       ansible.builtin.command:
@@ -90,7 +90,7 @@
 
     - name: Verify saved image bytes or compute or apply the checked cleanup plan
       ansible.builtin.command:
-        argv: "{{ ['/usr/bin/timeout', '1800', '/usr/bin/python3', '/mnt/dom0_data/klokast-vm-templates/cleanup-helper.py', cleanup_action | default('plan'), '--box', cleanup_box, '--current', cleanup_current] + (['--preserve-qualified'] if cleanup_preserve_qualified | default(false) | bool else []) + (['--plan-sha256', cleanup_plan_sha256] if cleanup_action | default('plan') == 'apply' else []) }}"
+        argv: "{{ ['/usr/bin/timeout', '1800', '/usr/bin/python3', '/mnt/dom0_data/klokast-vm-templates/cleanup-helper.py', cleanup_action | default('plan'), '--box', cleanup_box, '--current', cleanup_current] + (['--preserve-qualified'] if cleanup_preserve_qualified | default(false) | bool else []) + (['--plan-sha512', cleanup_plan_sha512] if cleanup_action | default('plan') == 'apply' else []) }}"
       register: cleanup_result
       changed_when: cleanup_action | default('plan') == 'apply'
       when: cleanup_action | default('plan') != 'verify' or cleanup_base.stat.exists

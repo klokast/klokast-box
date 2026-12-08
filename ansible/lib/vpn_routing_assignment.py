@@ -51,7 +51,7 @@ def selection(box):
     work = TRANSACTIONS / 'operations' / op
     request = read(work / 'request.json')
     import hashlib
-    if hashlib.sha256(json.dumps(request, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest() != pointer_value.get('request_sha256'):
+    if hashlib.sha512(json.dumps(request, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest() != pointer_value.get('request_sha512'):
         raise RuntimeError('VPN operation pointer differs from its protected request')
     if request.get('box') != box or request.get('role') != 'vpn-egress':
         raise RuntimeError('VPN operation belongs to another VM')
@@ -106,7 +106,7 @@ def air_bootstrap(box):
             raise RuntimeError('runner input slot is not bounded')
         raw=path.read_bytes().split(b'\0',1)[0]
         import hashlib
-        if hashlib.sha256(raw).hexdigest()!=state['config_sha256']:
+        if hashlib.sha512(raw).hexdigest()!=state['config_sha512']:
             raise RuntimeError('runner input slot differs from its assignment')
         config=json.loads(raw)
     # Missing DNS is the historical v1 finalizer's fixed default, not current policy.

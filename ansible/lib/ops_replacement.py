@@ -25,7 +25,7 @@ def require_controller_recipe(receipt):
     from infrastructure_images import qualify_profile
     from platform_updates import digest
     profile = json.loads((REPO / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
-    if receipt['files']['inputs.json'].get('profile_sha256') != digest(qualify_profile(profile, repo=REPO)):
+    if receipt['files']['inputs.json'].get('profile_sha512') != digest(qualify_profile(profile, repo=REPO)):
         raise RuntimeError('selected controller image uses a different guest recipe; select a compatible qualified image')
 
 
@@ -76,7 +76,7 @@ def execute(args, *, lock_held=False):
                      'ops_replace_verify_reboot': args.verify_reboot,
                      'ops_replace_operation': args.resume or args.rollback or '',
                      'ops_replace_expected_lv_uuid': args.expected_lv_uuid or '',
-                     'ops_replace_expected_config_sha256': args.expected_config_sha256 or ''}
+                     'ops_replace_expected_config_sha512': args.expected_config_sha512 or ''}
         if args.action == 'replace':
             import platform_source
             instance_revision = command(['git', '-C', platform_source.INSTANCE, 'rev-parse', 'HEAD']).strip()
@@ -90,7 +90,7 @@ def execute(args, *, lock_held=False):
 files={'machine_id':'/etc/machine-id','ssh_host_key':'/etc/ssh/ssh_host_ed25519_key.pub',
        'instance_read_key':'/home/smith/.ssh/github-klokast-instance.pub',
        'recovery_keys':'/home/smith/.ssh/authorized_keys'}
-identity={name:hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() if pathlib.Path(path).is_file() else None for name,path in files.items()}
+identity={name:hashlib.sha512(pathlib.Path(path).read_bytes()).hexdigest() if pathlib.Path(path).is_file() else None for name,path in files.items()}
 assert all(identity[name] is not None for name in files if name != 'machine_id'), 'required controller identity is absent'
 identity['tailscale_id']=json.loads(subprocess.check_output(['tailscale','status','--json']))['Self']['ID']
 print(json.dumps({'accounts':{n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] for n in ('smith','minion')},'identity':identity}))
@@ -120,12 +120,12 @@ print(json.dumps({'accounts':{n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] 
                 work, frozen = inputs.recover(pending)
                 frozen.update({key: variables[key] for key in ('ops_replace_action', 'ops_replace_operation',
                                'ops_replace_guardian_box', 'ops_replace_verify_reboot')})
-                frozen['ops_replace_inputs_sha256'] = pending['inputs_sha256']
+                frozen['ops_replace_inputs_sha512'] = pending['inputs_sha512']
                 variables = frozen
                 execution_repo, inventory = work / 'public', work / 'inventory/hosts.json'
             elif args.action == 'replace' and observed['assignment.json'].get('image') != args.image:
                 work, checksum = inputs.freeze(REPO, variables)
-                variables['ops_replace_inputs_sha256'] = checksum
+                variables['ops_replace_inputs_sha512'] = checksum
                 execution_repo, inventory = work / 'public', work / 'inventory/hosts.json'
             authority(args.box)
         with tempfile.TemporaryDirectory(prefix='ops-replacement-') as temporary:
@@ -196,7 +196,7 @@ def main(argv=None):
     parser.add_argument('--verify-reboot', action='store_true',
                         help='with --resume, reboot an accepted replacement and verify its preserved identity')
     parser.add_argument('--expected-lv-uuid')
-    parser.add_argument('--expected-config-sha256')
+    parser.add_argument('--expected-config-sha512')
     parser.add_argument('--dry-run-plan', action='store_true')
     parser.add_argument('--controller-job', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -209,9 +209,9 @@ def main(argv=None):
     if args.verify_reboot and not args.resume:
         parser.error('--verify-reboot requires --resume of an accepted replacement operation')
     if args.adopt_existing:
-        if not args.expected_lv_uuid or not re.fullmatch('[0-9a-f]{64}', args.expected_config_sha256 or ''):
-            parser.error('adoption requires --expected-lv-uuid and --expected-config-sha256 from reviewed live inspection')
-    elif args.expected_lv_uuid or args.expected_config_sha256:
+        if not args.expected_lv_uuid or not re.fullmatch('[0-9a-f]{128}', args.expected_config_sha512 or ''):
+            parser.error('adoption requires --expected-lv-uuid and --expected-config-sha512 from reviewed live inspection')
+    elif args.expected_lv_uuid or args.expected_config_sha512:
         parser.error('exact legacy identity inputs are only valid for adoption')
     args.action = 'qualify' if args.qualify_replacement else ('replace' if args.replace_existing else ('resume' if args.resume else ('rollback' if args.rollback else 'adopt')))
     if args.dry_run_plan:

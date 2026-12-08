@@ -110,7 +110,7 @@ def scan(refresh=True):
             raise UpdateError("another discovery operation holds the installation lock") from error
         started = now()
         report = {"kind": REPORT_KIND, "generated_at": timestamp(started), "hosts": [], "findings": [],
-                  "source_controller": socket.gethostname(), "profile_sha256": digest(load(PROFILE)),
+                  "source_controller": socket.gethostname(), "profile_sha512": digest(load(PROFILE)),
                   "implementation_commit": command(["git", "-C", REPO, "rev-parse", "HEAD"]).strip(),
                   "complete": False}
         # Invalidate the prior report before any remote or metadata work starts.
@@ -172,7 +172,7 @@ def scan(refresh=True):
                     report["hosts"].append(result)
                 # Keep raw official evidence separate from the concise report.
                 write(STATE / "metadata.json", metadata)
-                report["metadata_sha256"] = digest(metadata)
+                report["metadata_sha512"] = digest(metadata)
                 report["complete"] = True
             except (UpdateError, KeyError, ValueError, TypeError) as error:
                 report["findings"].append(findings("discovery.failed", str(error), "critical"))
@@ -219,10 +219,10 @@ def dom0_assignment_status(box, role):
     except (ValueError, TypeError) as error:
         raise UpdateError('protected dom0 assignment reader returned invalid JSON') from error
     basic = {'kind', 'role', 'managed'}
-    common = {'operation_id', 'request_sha256', 'stage', 'selection',
-              'release_sha256', 'engine_commit', 'profile'}
+    common = {'operation_id', 'request_sha512', 'stage', 'selection',
+              'release_sha512', 'engine_commit', 'profile'}
     selected = {'vm_uuid', 'boot_configuration', 'disks', 'artifacts', 'autostart',
-                'runtime', 'configuration_sha256', 'configuration_drift',
+                'runtime', 'configuration_sha512', 'configuration_drift',
                 'autostart_drift'}
     if (not isinstance(result, dict) or result.get('kind') != 'klokast.vm-boot-assignment.v1' or
             result.get('role') != role or type(result.get('managed')) is not bool):
@@ -242,14 +242,14 @@ def dom0_assignment_status(box, role):
             set(result) != basic | common | (selected if choice != 'pending' else set()) or
             not isinstance(result.get('operation_id'), str) or
             not re.fullmatch(r'[0-9a-f]{24}', result['operation_id']) or
-            not isinstance(result.get('request_sha256'), str) or
-            not re.fullmatch(r'[0-9a-f]{64}', result['request_sha256']) or
+            not isinstance(result.get('request_sha512'), str) or
+            not re.fullmatch(r'[0-9a-f]{128}', result['request_sha512']) or
             not isinstance(result.get('engine_commit'), str) or
             not re.fullmatch(r'[0-9a-f]{40}', result['engine_commit']) or
-            (result.get('release_sha256') is not None and
-             (not isinstance(result['release_sha256'], str) or
-              not re.fullmatch(r'[0-9a-f]{64}', result['release_sha256']))) or
-            (result.get('profile') is None) != (result.get('release_sha256') is None) or
+            (result.get('release_sha512') is not None and
+             (not isinstance(result['release_sha512'], str) or
+              not re.fullmatch(r'[0-9a-f]{128}', result['release_sha512']))) or
+            (result.get('profile') is None) != (result.get('release_sha512') is None) or
             (result.get('profile') is not None and result.get('profile') != 'shared-alpine-v1')):
         raise UpdateError('protected dom0 assignment has an invalid contract')
     if choice != 'pending':
@@ -258,8 +258,8 @@ def dom0_assignment_status(box, role):
                  result['runtime'] not in {'running', 'stopped'}) or
                 type(result['configuration_drift']) is not bool or
                 type(result['autostart_drift']) is not bool or
-                not isinstance(result['configuration_sha256'], str) or
-                not re.fullmatch(r'[0-9a-f]{64}', result['configuration_sha256']) or
+                not isinstance(result['configuration_sha512'], str) or
+                not re.fullmatch(r'[0-9a-f]{128}', result['configuration_sha512']) or
                 not isinstance(result['disks'], dict) or
                 not isinstance(result['artifacts'], dict) or
                 not isinstance(result['boot_configuration'], dict)):
@@ -283,7 +283,7 @@ def assignment_summary():
         if not entry['managed']:
             problems.append(findings('assignment.unmanaged', 'Selected VM has no accepted disk assignment.',
                                      'critical', host))
-        elif entry['stage'] != 'complete' or entry['release_sha256'] is None:
+        elif entry['stage'] != 'complete' or entry['release_sha512'] is None:
             problems.append(findings('assignment.incomplete', 'Selected VM has no completed accepted release.',
                                      'critical', host))
         elif (entry['configuration_drift'] or entry['autostart_drift'] or
@@ -295,14 +295,14 @@ def assignment_summary():
 
 def accepted_release(assignment):
     """A protected dom0 assignment supplies the digest, never discovery state."""
-    wanted = assignment['release_sha256']
-    if not isinstance(wanted, str) or not re.fullmatch(r'[0-9a-f]{64}', wanted):
+    wanted = assignment['release_sha512']
+    if not isinstance(wanted, str) or not re.fullmatch(r'[0-9a-f]{128}', wanted):
         raise UpdateError('accepted assignment has no release identity')
     for path in sorted((STATE / 'builds').glob('*/release-evidence.json')):
         release = load(path)
-        if release.get('release_sha256') != wanted:
+        if release.get('release_sha512') != wanted:
             continue
-        if digest({k: v for k, v in release.items() if k != 'release_sha256'}) != wanted:
+        if digest({k: v for k, v in release.items() if k != 'release_sha512'}) != wanted:
             raise UpdateError('accepted release evidence checksum differs')
         inputs = load(path.with_name('inputs.json'))
         candidate = load(path.with_name('candidate.json'))
@@ -336,14 +336,14 @@ def verify_accepted():
             import vm_service_probe
             service = vm_service_updates.step(box,role,'status')['installed']
             if service:
-                if service['requested_configuration']['image_evidence'] != {'kernel_release':release['kernel_release'],'packages_sha256':digest(release['packages'])}:
+                if service['requested_configuration']['image_evidence'] != {'kernel_release':release['kernel_release'],'packages_sha512':digest(release['packages'])}:
                     raise UpdateError('service image evidence differs from its accepted release')
                 actual = vm_service_probe.probe(box,role)
                 checks = vm_service_probe.verify(service['requested_configuration']['before'],actual,service,unfinished=False)
             else:
                 actual = vm_supervised_probe.probe(host)
                 checks = {
-                    'packages': actual['packages_sha256'] == digest(release['packages']),
+                    'packages': actual['packages_sha512'] == digest(release['packages']),
                     'kernel': actual['kernel'] == release['kernel_release'] and actual['modules_present'] is True,
                     'boot_assignment': actual['xen_uuid'] == assignment['vm_uuid'],
                     'management': actual['hostname'] == host and actual['tailscale_online'] is True,

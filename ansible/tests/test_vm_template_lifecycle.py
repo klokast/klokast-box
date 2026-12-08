@@ -73,15 +73,15 @@ class LatestTemplateTests(unittest.TestCase):
                 self.assertTrue(callable(options.pop('component_resolver')))
                 self.assertEqual(options, {'expected_profile': profile['profile'], 'apk_network_timeout': 10, 'cache_root': root})
                 if profile['profile'] in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
-                    self.assertRegex(profile['recipe_sha256'], '^[0-9a-f]{64}$')
+                    self.assertRegex(profile['recipe_sha512'], '^[0-9a-f]{128}$')
                 version = str(frozen.call_count)
-                return {'inputs_sha256': version * 64, 'profile': profile['profile'],
+                return {'inputs_sha512': version * 64, 'profile': profile['profile'],
                         'architecture': profile['architecture'], 'branch': selected,
                         'packages': [{'name': 'podman', 'version': version}]}
             with patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \
                     patch.object(cli.platform_source, 'require_local_image'), patch.object(cli, 'image_preflight'), patch.object(cli, 'command', return_value='a' * 40), \
                     patch.object(cli, 'now', return_value=NOW), \
-                    patch.object(cli, 'mirror_stable_branch', return_value=('v3.24', 'b' * 64)) as fetch, \
+                    patch.object(cli, 'mirror_stable_branch', return_value=('v3.24', 'b' * 128)) as fetch, \
                     patch.object(cli.vm_template_inputs, 'freeze_local', side_effect=freeze) as frozen, \
                     patch.object(cli.vm_template_inputs, 'capsule', return_value={}), \
                     patch.object(cli.vm_template_inputs, 'bootstrap', return_value={}), \
@@ -93,7 +93,7 @@ class LatestTemplateTests(unittest.TestCase):
                 self.assertEqual(fetch.call_count, 2)
                 self.assertEqual(frozen.call_count, 2)
                 self.assertEqual(first['branch'], 'v3.24')
-                self.assertNotEqual(first['inputs_sha256'], second['inputs_sha256'])
+                self.assertNotEqual(first['inputs_sha512'], second['inputs_sha512'])
                 for name in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
                     self.assertEqual(cli.prepare('boxa', inputs_only=True, profile_name=name)['profile'], name)
                 cleanup.assert_not_called()
@@ -107,7 +107,7 @@ class LatestTemplateTests(unittest.TestCase):
                 with self.subTest(stage=stage), \
                         patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \
                         patch.object(cli.platform_source, 'require_local_image'), patch.object(cli, 'image_preflight'), patch.object(cli, 'command', return_value='a' * 40) as command, \
-                        patch.object(cli, 'mirror_stable_branch', return_value=('v3.24', 'b' * 64),
+                        patch.object(cli, 'mirror_stable_branch', return_value=('v3.24', 'b' * 128),
                                      side_effect=UpdateError('download failed') if stage == 'metadata' else None), \
                         patch.object(cli.vm_template_inputs, 'freeze_local', side_effect=UpdateError('signature failed')), \
                         patch.object(cli, 'reusable_template') as reuse, \
@@ -141,19 +141,19 @@ class TemplateReuseTests(unittest.TestCase):
         self.result = self.root / 'builds' / self.new; self.result.mkdir()
         self.inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40,
             'profile': 'shared-alpine-v1', 'architecture': 'x86_64', 'branch': 'v3.24',
-            'indexes': {'main': 'c' * 64, 'community': 'd' * 64},
+            'indexes': {'main': 'c' * 128, 'community': 'd' * 128},
             'packages': [{'name': name, 'version': '1-r0', 'architecture': 'x86_64', 'origin': name,
-                          'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha256': 'e' * 64}
+                          'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha512': 'e' * 128}
                          for name in ('alpine-base', 'linux-virt', 'openssl', 'podman', 'tailscale')]}
         self.seal(self.inputs)
-        component = {'operation_id': self.old, 'inputs_sha256': self.inputs['inputs_sha256'],
+        component = {'operation_id': self.old, 'inputs_sha512': self.inputs['inputs_sha512'],
                      'success': True, 'kernel_release': 'test-kernel'}
         self.candidate = {'kind': 'klokast.vm-template-candidate.v1', 'box': 'boxa',
-            'operation_id': self.old, 'inputs_sha256': self.inputs['inputs_sha256'],
+            'operation_id': self.old, 'inputs_sha512': self.inputs['inputs_sha512'],
             'success': True, 'accepted': False, 'validation': 'base-boot-tested',
             'kernel_release': 'test-kernel', 'modules_release': 'test-kernel',
             'tests': dict.fromkeys(BASE_BUILD_TESTS, True),
-            'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
+            'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
             'boot_test': {**component, 'tests': dict.fromkeys(BASE_BOOT_TESTS, True),
                 'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)},
                 'personalized_test': {**component, 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)}}}
@@ -161,25 +161,25 @@ class TemplateReuseTests(unittest.TestCase):
         release = no_application_release(self.inputs, self.candidate, boot['openrc_test'],
                                           boot['personalized_test'])
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
-            'inputs_sha256': self.inputs['inputs_sha256'], 'artifacts': self.candidate['artifacts'],
-            'release_evidence_sha256': release['release_sha256'],
+            'inputs_sha512': self.inputs['inputs_sha512'], 'artifacts': self.candidate['artifacts'],
+            'release_evidence_sha512': release['release_sha512'],
             'cleanup': {'status': 'deferred', 'complete': False, 'error': 'protected records'}}
         records = {'selection.json': {'observed_at': '2026-10-07T10:00:00Z'},
             'inputs.json': self.inputs, 'candidate.json': self.candidate,
             'release-evidence.json': release, 'build-result.json': self.outcome,
             'request.json': {'kind': 'klokast.vm-template-build-request.v1', 'box': 'boxa',
-                            'operation_id': self.old, 'inputs_sha256': self.inputs['inputs_sha256']},
+                            'operation_id': self.old, 'inputs_sha512': self.inputs['inputs_sha512']},
             'lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-build-' + self.old},
             'test-lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-test-' + self.old,
                 'openrc_domain': 'vm-openrc-' + self.old, 'personalize_domain': 'vm-personalize-' + self.old,
                 'profile_domain': 'vm-profile-' + self.old}}
         for name, value in records.items(): self.cli.write(self.directory / name, value)
         self.verification = {'box': 'boxa', 'current': self.old, 'verified': True,
-            'candidate_sha256': digest(self.candidate), 'artifacts': self.candidate['artifacts']}
+            'candidate_sha512': digest(self.candidate), 'artifacts': self.candidate['artifacts']}
 
     def seal(self, inputs):
-        inputs.pop('inputs_sha256', None)
-        inputs['inputs_sha256'] = digest(inputs)
+        inputs.pop('inputs_sha512', None)
+        inputs['inputs_sha512'] = digest(inputs)
 
     def verify_command(self, argv, **kwargs):
         if argv[0] == 'git': return 'b' * 40
@@ -197,14 +197,14 @@ class TemplateReuseTests(unittest.TestCase):
 
     def test_unrelated_code_indexes_and_same_version_package_bytes_do_not_rebuild(self):
         fresh = copy.deepcopy(self.inputs)
-        fresh.update(engine_commit='b' * 40, indexes={'new-main': 'f' * 64, 'new-community': 'e' * 64})
-        fresh['packages'][0]['sha256'] = 'f' * 64
+        fresh.update(engine_commit='b' * 40, indexes={'new-main': 'f' * 128, 'new-community': 'e' * 128})
+        fresh['packages'][0]['sha512'] = 'f' * 128
         fresh['packages'].reverse()
         self.seal(fresh)
         result, command = self.reuse(fresh)
         self.assertEqual(result['state'], 'candidate-reused')
         self.assertEqual(result['operation_id'], self.old)
-        self.assertEqual(result['inputs_sha256'], self.inputs['inputs_sha256'])
+        self.assertEqual(result['inputs_sha512'], self.inputs['inputs_sha512'])
         self.assertEqual(result['result_directory'], str(self.result))
         self.assertEqual(result['image_result_directory'], str(self.directory))
         self.assertEqual(result['cleanup']['status'], 'not-run')
@@ -212,7 +212,7 @@ class TemplateReuseTests(unittest.TestCase):
         command.assert_called_once()
 
     def test_shared_guest_recipe_change_requires_new_qualification(self):
-        fresh = dict(self.inputs, profile_sha256='f' * 64)
+        fresh = dict(self.inputs, profile_sha512='f' * 128)
         self.seal(fresh)
         result, command = self.reuse(fresh)
         self.assertIsNone(result)
@@ -234,7 +234,7 @@ class TemplateReuseTests(unittest.TestCase):
     def test_runner_reuse_requires_current_codex_artifact_and_sandbox_evidence(self):
         self.inputs.update(profile='air-alpine-v1', codex={'version': '1.2.3', 'sha256': 'f' * 64})
         self.seal(self.inputs)
-        self.candidate['inputs_sha256'] = self.inputs['inputs_sha256']
+        self.candidate['inputs_sha512'] = self.inputs['inputs_sha512']
         self.candidate['boot_test']['native_tools'] = {
             'codex_version': '1.2.3', 'codex_sha256': 'f' * 64, 'sandbox': True, 'native_tools': True}
         boot = self.candidate['boot_test']
@@ -242,14 +242,14 @@ class TemplateReuseTests(unittest.TestCase):
                                          boot['personalized_test'])
         for name, value in {'inputs.json': self.inputs, 'candidate.json': self.candidate,
                             'release-evidence.json': release,
-                            'build-result.json': {**self.outcome, 'inputs_sha256': self.inputs['inputs_sha256'],
-                                                 'release_evidence_sha256': release['release_sha256']},
+                            'build-result.json': {**self.outcome, 'inputs_sha512': self.inputs['inputs_sha512'],
+                                                 'release_evidence_sha512': release['release_sha512']},
                             'request.json': {**self.cli.load(self.directory / 'request.json'),
-                                             'inputs_sha256': self.inputs['inputs_sha256']}}.items():
+                                             'inputs_sha512': self.inputs['inputs_sha512']}}.items():
             self.cli.write(self.directory / name, value)
-        self.verification['candidate_sha256'] = digest(self.candidate)
+        self.verification['candidate_sha512'] = digest(self.candidate)
         self.assertEqual(self.reuse()[0]['state'], 'candidate-reused')
-        for change in ({'version': '1.2.4'}, {'sha256': '0' * 64}):
+        for change in ({'version': '1.2.4'}, {'sha512': '0' * 128}):
             fresh = copy.deepcopy(self.inputs)
             fresh['codex'].update(change)
             self.seal(fresh)
@@ -262,7 +262,7 @@ class TemplateReuseTests(unittest.TestCase):
         for name, change in (
                 ('request.json', {'box': 'boxb'}), ('request.json', {'app_test': {}}),
                 ('inputs.json', {'profile': 'router-alpine-v2'}), ('inputs.json', {'architecture': 'aarch64'}),
-                ('release-evidence.json', {'release_sha256': '0' * 64}),
+                ('release-evidence.json', {'release_sha512': '0' * 128}),
                 ('test-lifecycle.json', {'stage': 'allocated'}), ('candidate.json', {'success': False})):
             path = self.directory / name; original = self.cli.load(path)
             self.cli.write(path, {**original, **change})
@@ -284,7 +284,7 @@ class TemplateReuseTests(unittest.TestCase):
             self.cli.reusable_template('boxa', self.inputs, self.result)
 
     def test_changed_dom0_metadata_cannot_claim_matching_image(self):
-        self.verification['candidate_sha256'] = '0' * 64
+        self.verification['candidate_sha512'] = '0' * 128
         with self.assertRaises(UpdateError): self.reuse()
 
     def test_latest_qualified_build_uses_recorded_time_and_not_directory_name(self):
@@ -301,13 +301,13 @@ class TemplateReuseTests(unittest.TestCase):
                                           boot['personalized_test'])
         self.cli.write(older / 'release-evidence.json', release)
         self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name,
-                                                   'release_evidence_sha256': release['release_sha256']})
+                                                   'release_evidence_sha512': release['release_sha512']})
         self.cli.write(older / 'selection.json', {'observed_at': '2026-10-06T10:00:00Z'})
         result, _command = self.reuse()
         self.assertEqual(result['operation_id'], self.old)
         self.cli.write(older / 'selection.json', {'observed_at': '2026-10-07T11:00:00Z'})
         self.old = older.name
-        self.verification.update(current=self.old, candidate_sha256=digest(candidate))
+        self.verification.update(current=self.old, candidate_sha512=digest(candidate))
         self.assertEqual(self.reuse()[0]['operation_id'], older.name)
 
     def test_cleanup_removes_only_old_incomplete_builds_that_dom0_does_not_hold(self):
@@ -348,7 +348,7 @@ class TemplateReuseTests(unittest.TestCase):
         self.cli.write(self.directory / 'candidate.json', candidate)
         self.cli.write(self.directory / 'release-evidence.json', release)
         self.cli.write(self.directory / 'build-result.json',
-                       {**self.outcome, 'release_evidence_sha256': release['release_sha256']})
+                       {**self.outcome, 'release_evidence_sha512': release['release_sha512']})
         lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
         self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle, 'restore_domain': 'vm-restore-' + self.old})
         self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'shared-alpine-v1', 'x86_64'))
@@ -368,7 +368,7 @@ class TemplateReuseTests(unittest.TestCase):
                 patch.object(self.cli.platform_source, 'require_local_image'), patch.object(self.cli, 'image_preflight'), \
                 patch.object(self.cli.secrets, 'token_hex', return_value=self.new), \
                 patch.object(self.cli, 'command', side_effect=self.verify_command) as command, \
-                patch.object(self.cli, 'mirror_stable_branch', return_value=('v3.24', 'e' * 64)) as fetch, \
+                patch.object(self.cli, 'mirror_stable_branch', return_value=('v3.24', 'e' * 128)) as fetch, \
                 patch.object(self.cli.vm_template_inputs, 'freeze_local', return_value=self.inputs) as freeze, \
                 patch.object(self.cli.vm_template_inputs, 'capsule') as capsule, \
                 patch.object(self.cli.vm_template_inputs, 'bootstrap') as bootstrap, \
@@ -398,10 +398,10 @@ class ControllerCleanupTests(unittest.TestCase):
                 action = args['cleanup_action']
                 if action == 'plan':
                     value = {'box': 'boxa', 'current': operation, 'removals': [], 'references': ['b' * 24]}
-                    value['plan_sha256'] = digest(value)
+                    value['plan_sha512'] = digest(value)
                 else:
                     value = {'complete': True, 'current': operation,
-                             'plan_sha256': args['cleanup_plan_sha256'], 'retired_candidates': []}
+                             'plan_sha512': args['cleanup_plan_sha512'], 'retired_candidates': []}
                 (root / ('cleanup-' + action + '.json')).write_text(json.dumps(value))
             with patch.object(cli, 'command', side_effect=command):
                 result = cli.cleanup_template('boxa', operation, root)
@@ -417,7 +417,7 @@ class ControllerCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             value = {'box': 'boxa', 'current': 'b' * 24, 'removals': []}
-            value['plan_sha256'] = digest(value)
+            value['plan_sha512'] = digest(value)
             (root / 'cleanup-plan.json').write_text(json.dumps(value))
             with patch.object(cli, 'command') as command:
                 result = cli.cleanup_template('boxa', operation, root)

@@ -21,10 +21,10 @@
       - reconcile-assignment
       - --role
       - "{{ platform_shared_guest_role }}"
-      - --request-sha256
-      - "{{ platform_shared_guest_assignments[platform_shared_guest_role].request_sha256 }}"
-      - --intent-sha256
-      - "{{ platform_resources_desired_json | hash('sha256') }}"
+      - --request-sha512
+      - "{{ platform_shared_guest_assignments[platform_shared_guest_role].request_sha512 }}"
+      - --intent-sha512
+      - "{{ platform_resources_desired_json | hash('sha512') }}"
       - --runtime-state
       - "{{ platform_shared_guest_runtime_state }}"
   register: platform_shared_guest_reconcile

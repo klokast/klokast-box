@@ -44,7 +44,7 @@ def network(box, view, *, repo, inventory=None):
     hosts = ','.join(name + suffix for name in sorted(boxes) for suffix in ('-router', '-ops'))
     ansible('69-air-network.yml', hosts, {
         'platform_resources_desired_json': json.dumps(compiled),
-        'platform_resources_registry_sha256': compiled['registry_sha256'],
+        'platform_resources_registry_sha512': compiled['registry_sha512'],
         'platform_resources_compiler_version': compiled['compiler_version'],
         'airunner_controller_hostname': socket.gethostname().split('.')[0]}, repo=repo, inventory=inventory)
 
@@ -73,10 +73,10 @@ def private_config(subscription_ref='openclaw-vpn', *, offline=False):
         raise RuntimeError('the pinned Mihomo archive is not cached in ' + str(archive) + '; ' + OFFLINE_HINT)
     if not archive.exists():
         data = download(value['mihomo']['download_url'], 64 * 1024 * 1024)
-        if hashlib.sha256(data).hexdigest() != value['mihomo']['sha256']:
+        if hashlib.sha512(data).hexdigest() != value['mihomo']['sha512']:
             raise RuntimeError('VPN binary checksum differs from the pinned private artifact')
         atomic_artifact(archive, data)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != value['mihomo']['sha256']:
+    if hashlib.sha512(archive.read_bytes()).hexdigest() != value['mihomo']['sha512']:
         raise RuntimeError('VPN binary cache failed checksum verification')
     with gzip.open(archive, 'rb') as stream:
         binary = stream.read(128 * 1024 * 1024 + 1)
@@ -261,7 +261,7 @@ def domain_list(profile, *, offline=False):
     url = routing_profile.validate(profile)['domain-list-url']
     if url is None:
         return None
-    path = CACHE / ('domain-list-' + hashlib.sha256(url.encode()).hexdigest() + '.yaml')
+    path = CACHE / ('domain-list-' + hashlib.sha256(url.encode()).hexdigest() + '.yaml')  # SHA-256 label
     if offline:
         if path.is_symlink() or not path.is_file():
             raise RuntimeError('no validated copy of the selected domain list in ' + str(path) + '; ' + OFFLINE_HINT)
@@ -340,8 +340,8 @@ def replacement_service(values, *, repo):
     render = lambda path: environment.from_string((roles / path).read_text()).render(**context)
     config = values['vpn_egress_config']
     return {'config': json.dumps(vpn.public_config(config), ensure_ascii=False),
-            'config_sha256': vpn.config_digest(config),
-            'mihomo_sha256': hashlib.sha256(Path(values['vpn_egress_binary']).read_bytes()).hexdigest(),
+            'config_sha512': vpn.config_digest(config),
+            'mihomo_sha512': hashlib.sha512(Path(values['vpn_egress_binary']).read_bytes()).hexdigest(),
             'files': {'etc/init.d/vpn-egress': render('vpn-egress-runtime/templates/mihomo.openrc.j2'),
                       'etc/nftables.nft': render('vpn-egress-runtime/templates/nftables.nft.j2'),
                       'etc/klokast/dns-filter.nft': render('vm-dns/templates/dns-filter.nft.j2'),
@@ -377,7 +377,7 @@ def freeze_creation(box, image, values, view, public, *, repo):
     variables={'service_configuration':meta,'service_image':image,'vpn_runtime':values,
                'vpn_network':view,'infrastructure_config':public}
     work,checksum=inputs.freeze(repo,variables,configuration_key='service_configuration',root=updates.ROOT)
-    return work,dict(public,vpn_inputs={'input_snapshot':meta['input_snapshot'],'inputs_sha256':checksum})
+    return work,dict(public,vpn_inputs={'input_snapshot':meta['input_snapshot'],'inputs_sha512':checksum})
 
 
 def recover_creation(public, *, image=None):
@@ -385,8 +385,8 @@ def recover_creation(public, *, image=None):
     import vm_service_updates as updates
     import re
     pointer=public.get('vpn_inputs',{})
-    token=pointer.get('input_snapshot','');checksum=pointer.get('inputs_sha256','')
-    if set(pointer)!={'input_snapshot','inputs_sha256'} or not re.fullmatch('[0-9a-f]{24}',token) or not re.fullmatch('[0-9a-f]{64}',checksum):
+    token=pointer.get('input_snapshot','');checksum=pointer.get('inputs_sha512','')
+    if set(pointer)!={'input_snapshot','inputs_sha512'} or not re.fullmatch('[0-9a-f]{24}',token) or not re.fullmatch('[0-9a-f]{128}',checksum):
         raise RuntimeError('VPN creation has no verified frozen input assignment')
     work=updates.ROOT/token
     if work.is_symlink() or not work.is_dir() or work.stat().st_mode & 0o077:
@@ -399,7 +399,7 @@ def recover_creation(public, *, image=None):
         raise RuntimeError('VPN creation image differs from its protected assignment')
     if variables['infrastructure_config']!={k:v for k,v in public.items() if k!='vpn_inputs'}:
         raise RuntimeError('VPN creation configuration differs from its frozen inputs')
-    record={'requested_configuration':variables['service_configuration'],'image':variables['service_image'],'inputs_sha256':checksum}
+    record={'requested_configuration':variables['service_configuration'],'image':variables['service_image'],'inputs_sha512':checksum}
     return inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=updates.ROOT)
 
 
@@ -451,7 +451,7 @@ def configuration_signature(box, config, topology, *, repo):
     private=PRIVATE.with_name(reference+'.yml')
     def protected_hash(path):
         if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:return None
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return hashlib.sha512(path.read_bytes()).hexdigest()
     files=('ansible/lib/platform_vpn_egress.py','ansible/lib/routing_profile.py','ansible/lib/vpn_egress_provisioning.py',
            'ansible/roles/vpn-egress-runtime/tasks/main.yml','ansible/roles/vpn-egress-runtime/templates/mihomo.openrc.j2',
            'ansible/roles/vpn-egress-runtime/files/vpn-egress-relays',
@@ -460,4 +460,4 @@ def configuration_signature(box, config, topology, *, repo):
     return digest({'profile':config['routing_profile'],
         'allocation':topology['vpn_egress'],'reference':reference,
         'private_record':protected_hash(private),
-        'recipe':{name:hashlib.sha256((repo/name).read_bytes()).hexdigest() for name in files}})
+        'recipe':{name:hashlib.sha512((repo/name).read_bytes()).hexdigest() for name in files}})

@@ -48,7 +48,7 @@ contains the binaries, OpenRC service, and module request. Boot selection
 places the service and module request in the persisted overlay and removes
 Tailscale from APK world. The binaries stay out of the overlay: `lbu status`
 unpacks the overlay three times into the RAM-backed `/tmp`, which cannot hold
-them. The protected image policy records their SHA-256 values. At boot, the
+them. The protected image policy records their SHA-512 values. At boot, the
 `klokast-dom0-tailscale` one-shot copies them from the accepted generation,
 checks them, and runs before `tailscale`. Selection includes this one-shot
 explicitly, because `lbu` saves only symlinks below `/etc/init.d`. After the

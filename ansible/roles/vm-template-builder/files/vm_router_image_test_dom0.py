@@ -46,7 +46,7 @@ def exercise(work, request, build):
             normal = stage not in ('seed','migrate','attach')
             extra = ('console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw init='+
                 ('/sbin/init' if normal else '/usr/local/libexec/vm_router_image_test.py')+
-                ' klokast_operation='+operation+' klokast_inputs='+request['inputs_sha256']+
+                ' klokast_operation='+operation+' klokast_inputs='+request['inputs_sha512']+
                 ' klokast_router_fixture=1 klokast_router_test=1 klokast_router_personalize=1 klokast_router_stage='+stage)
             value = {'name':name,'uuid':identity,'type':'pvh','memory':2048,'maxmem':2048,'vcpus':2,
                 'kernel':str(work/'kernel.slot'),'ramdisk':str(work/'initramfs.slot'),'extra':extra,
@@ -88,8 +88,8 @@ def exercise(work, request, build):
                     for s in ('missing','substitute'))):
             raise RuntimeError('router native replacement, reboot, or refusal evidence is incomplete')
         return {'kind':'klokast.vm-template-test-result.v1','success':True,'operation_id':operation,
-            'inputs_sha256':request['inputs_sha256'],'kernel_release':build['kernel_release'],
-            'tested_root_sha256':checksum(work/'root.slot'),'router_qualification':proofs,
+            'inputs_sha512':request['inputs_sha512'],'kernel_release':build['kernel_release'],
+            'tested_root_sha512':checksum(work/'root.slot'),'router_qualification':proofs,
             'tests':dict.fromkeys(('boot','kernel_modules','native_services','retained_migration',
                 'retained_reattachment','exclusive_attachment','openrc_boot','reboot','missing_data_refused',
                 'substituted_data_refused','identity','leases','numeric_ownership'),True)}

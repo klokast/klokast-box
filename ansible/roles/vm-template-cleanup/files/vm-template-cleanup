@@ -26,7 +26,7 @@ UPDATES = Path('/mnt/dom0_data/klokast-vm-updates')
 TRIALS = Path('/mnt/dom0_data/klokast-vm-recovery-tests')
 OP = re.compile('[0-9a-f]{24}')
 BOX = re.compile('[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?')
-HASH = re.compile('[0-9a-f]{64}')
+HASH = re.compile('[0-9a-f]{128}')
 
 
 class Refused(RuntimeError):
@@ -42,7 +42,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
+    return hashlib.sha512(canonical(value)).hexdigest()
 
 
 def safe(path, directory=False, maximum=2 * 1024**3):
@@ -143,8 +143,8 @@ def service_retired(work, record):
                     [root] if (record.get('role') in ('bak','dmz','iot','router','ops','air') or 'retained_disks' in request)
                     and root in record['new_disks'] else list(record['new_disks']))
     if (proof.get('kind') != expected_kind or record.get('role') not in ('vpn-egress','bak','dmz','iot','router','ops','air') or
-            proof.get('record_sha256') != digest(record) or proof.get('request_sha256') != (digest(request) if request else None) or
-            not HASH.fullmatch(proof.get('plan_sha256','')) or expected_roots != [proof.get('root_lv')]):
+            proof.get('record_sha512') != digest(record) or proof.get('request_sha512') != (digest(request) if request else None) or
+            not HASH.fullmatch(proof.get('plan_sha512','')) or expected_roots != [proof.get('root_lv')]):
         raise Refused('retired service proof differs; preserve image references')
     disk=Path(proof['root_lv'])
     if disk.exists() or disk.is_symlink():raise Refused('retired service LV name exists again; preserve images')
@@ -153,13 +153,13 @@ def service_retired(work, record):
         # Each service role retires an abandoned or failed candidate with this audit copy.
         journal=read(work/'journal.json') if request and (work/'journal.json').exists() else {}
         if (not request or not (record.get('stage') == 'abandoned' or journal.get('stage') == 'failed') or
-                set(audit) != {'new.cfg'} or audit['new.cfg']['sha256'] != request.get('new_config_sha256') or
+                set(audit) != {'new.cfg'} or audit['new.cfg']['sha512'] != request.get('new_config_sha512') or
                 'new.cfg' in proof.get('files',{})):
             raise Refused('retired candidate audit configuration differs from its request')
-        if journal.get('stage') not in ('recovered', 'failed') or journal.get('request_sha256') != digest(request):
+        if journal.get('stage') not in ('recovered', 'failed') or journal.get('request_sha512') != digest(request):
             raise Refused('retired candidate lacks matching recovery evidence')
         path=work/'new.cfg';info=safe(path,maximum=1024*1024)
-        if info.st_size != audit['new.cfg']['bytes'] or hashlib.sha256(path.read_bytes()).hexdigest() != audit['new.cfg']['sha256']:
+        if info.st_size != audit['new.cfg']['bytes'] or hashlib.sha512(path.read_bytes()).hexdigest() != audit['new.cfg']['sha512']:
             raise Refused('retired candidate audit configuration changed')
     for name in ('kernel','initramfs','new.cfg','bak.cfg','dmz.cfg','iot.cfg','vpn-egress.cfg','router.cfg','ops.cfg','air.cfg'):
         if name in audit:continue
@@ -176,7 +176,7 @@ def failed_source(operation):
     for _ in range(64):
         work = UPDATES / 'operations' / operation
         request, journal = read(work / 'request.json'), read(work / 'journal.json')
-        if journal.get('stage') != 'failed' or journal.get('request_sha256') != digest(request):
+        if journal.get('stage') != 'failed' or journal.get('request_sha512') != digest(request):
             raise Refused('a failed operation names a predecessor that did not fail; preserve images')
         if not journal.get('old_fenced'):
             return request
@@ -207,7 +207,7 @@ def recovery_references():
         request, journal = read(work / 'request.json'), read(work / 'journal.json')
         if (request.get('operation_id') != work.name or request.get('kind') not in
                 {'klokast.vm-adoption.v1', 'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', 'klokast.vm-switch.v4', 'klokast.vm-switch.v5'} or
-                journal.get('request_sha256') != digest(request) or
+                journal.get('request_sha512') != digest(request) or
                 journal.get('stage') not in ('adopted', 'complete', 'recovered', 'failed') or
                 journal.get('old_shutdown_pending') is True):
             raise Refused('pending or invalid VM transaction; preserve templates')
@@ -242,7 +242,7 @@ def recovery_references():
         if value.get('operation_id') in retired_requests - recovered_retirements:
             raise Refused('current VM assignment selects a retired generation; preserve images')
         request = requests.get(value.get('operation_id'))
-        if (request is None or value.get('request_sha256') != digest(request) or
+        if (request is None or value.get('request_sha512') != digest(request) or
                 path.name != request.get('role', '') + '.json'):
             raise Refused('active VM assignment differs from its retained transaction')
         if value['operation_id'] in recovered_retirements:
@@ -255,7 +255,7 @@ def recovery_references():
                      if source.get('role') == request['role'] and source.get('box') == request.get('box') and
                      source.get('new_uuid') == request.get('old_uuid') and request.get('old_uuid') and
                      all(source.get('new_'+field) == request.get('old_'+field) for field in ('disks','artifacts')) and
-                     source.get('release_sha256') == previous.get('release_sha256') and
+                     source.get('release_sha512') == previous.get('release_sha512') and
                      source.get('image_profile') == previous.get('profile') == request['role']+'-alpine-v1']
             if len(matches) != 1:
                 raise Refused('retired recovered candidate lacks one accepted source; preserve images')
@@ -297,7 +297,7 @@ def controller_qualification_references():
         if cleanup.exists():
             cleaned = read(cleanup)
             if (cleaned.get('kind') == 'klokast.ops-qualification-cleanup.v1' and
-                    cleaned.get('complete') is True and cleaned.get('request_sha256') == digest(request)):
+                    cleaned.get('complete') is True and cleaned.get('request_sha512') == digest(request)):
                 continue
         evidence = work / 'result.json'
         if evidence.exists():
@@ -379,14 +379,14 @@ def references():
 
 
 def checked_file(path, expected):
-    if (not isinstance(expected, dict) or set(expected) != {'sha256', 'bytes'} or
-            not isinstance(expected['sha256'], str) or not HASH.fullmatch(expected['sha256']) or
+    if (not isinstance(expected, dict) or set(expected) != {'sha512', 'bytes'} or
+            not isinstance(expected['sha512'], str) or not HASH.fullmatch(expected['sha512']) or
             type(expected['bytes']) is not int or not 0 < expected['bytes'] <= 8 * 1024**3):
         raise Refused('artifact checksum or size is invalid')
     info = safe(path, maximum=8 * 1024**3)
     if info.st_size != expected['bytes']:
         raise Damaged('artifact size differs from its recorded build')
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             value.update(chunk)
@@ -394,7 +394,7 @@ def checked_file(path, expected):
     if ((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) !=
             (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
         raise Refused('artifact changed during inspection')
-    if value.hexdigest() != expected['sha256']:
+    if value.hexdigest() != expected['sha512']:
         raise Damaged('artifact changed since its recorded build')
     return dict(expected, path=str(path.relative_to(BASE)), allocated_bytes=info.st_blocks * 512)
 
@@ -423,15 +423,15 @@ def verify(box, current):
         return {**result, 'reason': 'missing'}
     except Damaged:
         return {**result, 'reason': 'damaged'}
-    return {**result, 'verified': True, 'candidate_sha256': digest(candidate),
+    return {**result, 'verified': True, 'candidate_sha512': digest(candidate),
             'artifacts': candidate['artifacts']}
 
 
 def input_scope(work, request):
     value = read(work / 'inputs.json')
     if (value.get('kind') != 'klokast.vm-template-inputs.v1' or
-            value.get('inputs_sha256') != request['inputs_sha256'] or
-            value['inputs_sha256'] != digest({k: v for k, v in value.items() if k != 'inputs_sha256'}) or
+            value.get('inputs_sha512') != request['inputs_sha512'] or
+            value['inputs_sha512'] != digest({k: v for k, v in value.items() if k != 'inputs_sha512'}) or
             not isinstance(value.get('profile'), str) or
             not re.fullmatch('[a-z0-9][a-z0-9-]{0,63}', value['profile']) or
             not isinstance(value.get('architecture'), str) or
@@ -477,7 +477,7 @@ def failed_builds(box, referenced):
             files = [checked_file(work / name, expected) for name, expected in build_inputs(request).items()
                      if (work / name).exists() or (work / name).is_symlink()]
             if files:
-                removals.append({'operation_id': operation, 'request_sha256': digest(request), 'files': files})
+                removals.append({'operation_id': operation, 'request_sha512': digest(request), 'files': files})
         except (Refused, OSError, ValueError, KeyError, TypeError) as error:
             unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
     return removals, unknown
@@ -486,13 +486,13 @@ def failed_builds(box, referenced):
 def require_qualification(candidate):
     release = read(candidate['work'] / 'release-evidence.json')
     if ('app_test' in candidate['request'] or release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
-            release.get('inputs_sha256') != candidate['request']['inputs_sha256'] or
+            release.get('inputs_sha512') != candidate['request']['inputs_sha512'] or
             release.get('profile') != candidate['scope'][0] or
             release.get('architecture') != candidate['scope'][1] or
             release.get('artifacts') != candidate['record']['artifacts'] or
-            not isinstance(release.get('component_sha256'), dict) or
-            release.get('component_sha256', {}).get('candidate') != digest(candidate['record']) or
-            release.get('release_sha256') != digest({k: v for k, v in release.items() if k != 'release_sha256'})):
+            not isinstance(release.get('component_sha512'), dict) or
+            release.get('component_sha512', {}).get('candidate') != digest(candidate['record']) or
+            release.get('release_sha512') != digest({k: v for k, v in release.items() if k != 'release_sha512'})):
         raise Refused('candidate has no matching controller qualification')
 
 
@@ -523,7 +523,7 @@ def plan(box, current, referenced, preserve_qualified=False):
                     record.get('success') is not True or record.get('validation') != 'base-boot-tested' or
                     not isinstance(origin, str) or not BOX.fullmatch(origin) or record.get('operation_id') != operation or
                     request.get('kind') != 'klokast.vm-template-build-request.v1' or request.get('box') != origin or
-                    request.get('operation_id') != operation or record.get('inputs_sha256') != request.get('inputs_sha256') or
+                    request.get('operation_id') != operation or record.get('inputs_sha512') != request.get('inputs_sha512') or
                     record != read(work / 'candidate.json') or
                     lifecycle.get('stage') != 'cleaned' or lifecycle.get('domain') != 'vm-build-' + operation or
                     test.get('stage') != 'cleaned' or test.get('domain') != 'vm-test-' + operation or
@@ -577,7 +577,7 @@ def plan(box, current, referenced, preserve_qualified=False):
                 if path.exists() or path.is_symlink():
                     files.append(checked_file(path, expected))
             if files:
-                removals.append({'operation_id': operation, 'candidate_sha256': digest(record),
+                removals.append({'operation_id': operation, 'candidate_sha512': digest(record),
                                  'retire_candidate': operation not in kept, 'files': files})
         except (Refused, OSError, ValueError, KeyError, TypeError) as error:
             unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
@@ -588,7 +588,7 @@ def plan(box, current, referenced, preserve_qualified=False):
               'kept_candidates': sorted(kept & known), 'references': sorted(referenced),
               'unknown_unchanged': unknown, 'removals': removals, 'failed_builds': failed,
               'allocated_bytes': sum(v['allocated_bytes'] for op in removals + failed for v in op['files'])}
-    result['plan_sha256'] = digest(result)
+    result['plan_sha512'] = digest(result)
     return result
 
 
@@ -606,7 +606,7 @@ def pending_plan(box, current):
     if not pending: return None
     proposal = read(pending[0])
     if (proposal.get('box') != box or proposal.get('current') != current or
-            proposal.get('plan_sha256') != digest({k: v for k, v in proposal.items() if k != 'plan_sha256'})):
+            proposal.get('plan_sha512') != digest({k: v for k, v in proposal.items() if k != 'plan_sha512'})):
         raise Refused('resume image cleanup with its recorded box and --keep-image')
     return proposal
 
@@ -617,13 +617,13 @@ def remove_files(item):
         if not path.is_relative_to(BASE) or '..' in path.parts:
             raise Refused('planned cleanup path leaves image storage')
         if path.exists() or path.is_symlink():
-            if checked_file(path, {k: entry[k] for k in ('sha256', 'bytes')}) != entry:
+            if checked_file(path, {k: entry[k] for k in ('sha512', 'bytes')}) != entry:
                 raise Refused('artifact metadata changed before removal')
             path.unlink(); syncdir(path.parent)
 
 
 def apply(proposal, expected):
-    if proposal['plan_sha256'] != expected:
+    if proposal['plan_sha512'] != expected:
         raise Refused('cleanup plan changed; inspect the new plan before retrying')
     referenced = references()
     if any(item['operation_id'] in referenced for item in proposal['removals'] + proposal['failed_builds']):
@@ -638,7 +638,7 @@ def apply(proposal, expected):
         candidate = BASE / 'candidates' / operation
         saved = directory / (operation + '-candidate.json')
         record = read(candidate / 'candidate.json') if (candidate / 'candidate.json').exists() else read(saved)
-        if digest(record) != item['candidate_sha256']:
+        if digest(record) != item['candidate_sha512']:
             raise Refused('candidate metadata changed before removal')
         save_once(saved, record)
         remove_files(item)
@@ -650,10 +650,10 @@ def apply(proposal, expected):
     for item in proposal['failed_builds']:
         candidate = BASE / 'candidates' / item['operation_id']
         if (candidate.exists() or candidate.is_symlink() or
-                digest(read(BASE / 'staging' / item['operation_id'] / 'request.json')) != item['request_sha256']):
+                digest(read(BASE / 'staging' / item['operation_id'] / 'request.json')) != item['request_sha512']):
             raise Refused('failed build changed before removal: ' + item['operation_id'])
         remove_files(item)
-    result = {'complete': not proposal['unknown_unchanged'], 'plan_sha256': expected,
+    result = {'complete': not proposal['unknown_unchanged'], 'plan_sha512': expected,
               'current': proposal['current'], 'kept_candidates': proposal['kept_candidates'],
               'unknown_unchanged': proposal['unknown_unchanged'],
               'retired_candidates': [v['operation_id'] for v in proposal['removals'] if v['retire_candidate']],
@@ -683,14 +683,14 @@ def main():
     parser.add_argument('action', choices=('plan', 'apply', 'verify', 'preflight'))
     parser.add_argument('--box', required=True)
     parser.add_argument('--current', required=True)
-    parser.add_argument('--plan-sha256')
+    parser.add_argument('--plan-sha512')
     parser.add_argument('--preserve-qualified', action='store_true')
     args = parser.parse_args()
     if (os.geteuid() != 0 or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box) or
             socket.gethostname().split('.')[0] != args.box + '-dom0' or
             'control_d' not in Path('/proc/xen/capabilities').read_text()):
         raise Refused('run setup cleanup as root on the selected dom0')
-    if (args.action == 'apply') != bool(args.plan_sha256) or (args.plan_sha256 and not HASH.fullmatch(args.plan_sha256)):
+    if (args.action == 'apply') != bool(args.plan_sha512) or (args.plan_sha512 and not HASH.fullmatch(args.plan_sha512)):
         raise Refused('apply requires the exact inspected plan checksum')
     os.umask(0o077)
     command(['/bin/mountpoint', '-q', '/mnt/dom0_data'])
@@ -716,7 +716,7 @@ def main():
                 print(canonical(proposal).decode())
             else:
                 (BASE / 'cleanup').mkdir(mode=0o700, exist_ok=True); safe(BASE / 'cleanup', True)
-                print(canonical(apply(proposal, args.plan_sha256)).decode())
+                print(canonical(apply(proposal, args.plan_sha512)).decode())
     finally:
         os.close(descriptor)
 

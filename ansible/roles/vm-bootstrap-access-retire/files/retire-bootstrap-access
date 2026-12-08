@@ -15,7 +15,7 @@ PATHS = ('/root/.ssh/authorized_keys', '/home/neo/.ssh/authorized_keys',
 
 
 def digest(value):
-    return hashlib.sha256(value).hexdigest()
+    return hashlib.sha512(value).hexdigest()
 
 
 def canonical(value):
@@ -41,14 +41,14 @@ def read_exact(path, uid, mode):
         os.close(descriptor)
     if len(data) != info.st_size:
         raise ValueError('bootstrap access changed during inspection')
-    return {'sha256': digest(data), 'bytes': len(data), 'uid': uid, 'gid': uid,
+    return {'sha512': digest(data), 'bytes': len(data), 'uid': uid, 'gid': uid,
             'mode': mode}, data
 
 
 def inspect(host, address, admin_key_sha, root=Path('/'), root_uid=0, neo_uid=1000):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}-(?:dmz|iot)', host):
         raise ValueError('expected one DMZ or IoT guest')
-    if not re.fullmatch(r'[0-9a-f]{64}', admin_key_sha):
+    if not re.fullmatch(r'[0-9a-f]{128}', admin_key_sha):
         raise ValueError('expected the approved controller public-key hash')
     if not re.fullmatch(r'[0-9.]{7,15}', address):
         raise ValueError('expected the configured bootstrap IPv4 address')
@@ -81,8 +81,8 @@ def inspect(host, address, admin_key_sha, root=Path('/'), root_uid=0, neo_uid=10
         if contents[PATHS[2]] != expected_config:
             raise ValueError('bootstrap OpenSSH policy differs from the clone recipe')
     state = {'kind': 'klokast.vm-bootstrap-access.v1', 'host': host, 'files': rows,
-             'admin_key_sha256': admin_key_sha, 'bootstrap_address': address}
-    return {'host': host, 'state_sha256': digest(canonical(state)),
+             'admin_key_sha512': admin_key_sha, 'bootstrap_address': address}
+    return {'host': host, 'state_sha512': digest(canonical(state)),
             'status': 'present' if present else 'absent', 'files': rows}
 
 
@@ -113,7 +113,7 @@ def require_unused(root=Path('/')):
 
 def retire(host, address, admin_key_sha, expected, root=Path('/'), root_uid=0, neo_uid=1000):
     before = inspect(host, address, admin_key_sha, root, root_uid, neo_uid)
-    if before['state_sha256'] != expected:
+    if before['state_sha512'] != expected:
         raise ValueError('bootstrap access changed after the exact preview')
     require_unused(root)
     if before['status'] == 'present':
@@ -128,7 +128,7 @@ def retire(host, address, admin_key_sha, expected, root=Path('/'), root_uid=0, n
     if after['status'] != 'absent':
         raise ValueError('bootstrap access remains after exact removal')
     return {'kind': 'klokast.vm-bootstrap-access-retirement.v1', 'host': host,
-            'before_sha256': before['state_sha256'], 'after_sha256': after['state_sha256'],
+            'before_sha512': before['state_sha512'], 'after_sha512': after['state_sha512'],
             'removed': before['status'] == 'present'}
 
 
@@ -136,23 +136,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True)
     parser.add_argument('--bootstrap-address', required=True)
-    parser.add_argument('--admin-key-sha256', required=True)
+    parser.add_argument('--admin-key-sha512', required=True)
     parser.add_argument('--apply', action='store_true')
-    parser.add_argument('--expected-state-sha256')
+    parser.add_argument('--expected-state-sha512')
     args = parser.parse_args()
     if os.geteuid() != 0 or socket.gethostname().split('.')[0] != args.host:
         parser.error('run as root on the exact selected guest')
     try:
         if args.apply:
-            if not args.expected_state_sha256 or not re.fullmatch(r'[0-9a-f]{64}', args.expected_state_sha256):
+            if not args.expected_state_sha512 or not re.fullmatch(r'[0-9a-f]{128}', args.expected_state_sha512):
                 raise ValueError('apply needs the exact preview checksum')
-            result = retire(args.host, args.bootstrap_address, args.admin_key_sha256,
-                            args.expected_state_sha256)
+            result = retire(args.host, args.bootstrap_address, args.admin_key_sha512,
+                            args.expected_state_sha512)
         else:
-            if args.expected_state_sha256:
+            if args.expected_state_sha512:
                 raise ValueError('a preview cannot select an earlier state')
             require_unused()
-            result = inspect(args.host, args.bootstrap_address, args.admin_key_sha256)
+            result = inspect(args.host, args.bootstrap_address, args.admin_key_sha512)
         print(json.dumps(result, sort_keys=True))
     except (OSError, ValueError) as error:
         raise SystemExit(f'Bootstrap SSH retirement stopped: {error}')

@@ -63,7 +63,7 @@ def partition_test(run, operation):
         readonly(1)
         deadline = time.monotonic() + 120
         staged = data.stage(request, deadline)
-        final = data.finalize(request, staged['receipt_sha256'], deadline)
+        final = data.finalize(request, staged['receipt_sha512'], deadline)
         if not final['copy_verified'] or (target / 'platform-tailscale-state').read_bytes() != state.read_bytes():
             raise RuntimeError('partitioned source did not preserve the synthetic identity')
         return {'legacy_partition_verified': True, 'block_readonly_required': True, 'production_data_used': False}
@@ -116,7 +116,7 @@ def identity_test(run, operation):
         state.chmod(0o644)
         run(['mount', '-o', 'remount,ro', str(source)])
         try:
-            data.finalize(request, staged['receipt_sha256'], deadline)
+            data.finalize(request, staged['receipt_sha512'], deadline)
         except data.CopyError as error:
             if 'machine identity file' not in str(error):
                 raise
@@ -126,7 +126,7 @@ def identity_test(run, operation):
         run(['mount', '-o', 'remount,rw', str(source)])
         state.chmod(0o600)
         run(['mount', '-o', 'remount,ro', str(source)])
-        final = data.finalize(request, staged['receipt_sha256'], deadline)
+        final = data.finalize(request, staged['receipt_sha512'], deadline)
         copied = target / 'platform-tailscale-state'
         if (final['adoption_accepted'] is not False or not final['copy_verified'] or
                 data.tree(copied, deadline) != data.tree(state, deadline) or
@@ -151,7 +151,7 @@ def identity_test(run, operation):
                         'source_layout': 'retained-data', 'destination_uuid': next_uuid,
                         'entries': [{'key': copied.name, 'source': copied.name, 'type': 'identity-file'}]}
         staged = data.stage(next_request, deadline)
-        final = data.finalize(next_request, staged['receipt_sha256'], deadline)
+        final = data.finalize(next_request, staged['receipt_sha512'], deadline)
         if not final['copy_verified'] or data.tree(copied, deadline) != data.tree(source / copied.name, deadline):
             raise RuntimeError('retained identity generation verification failed')
         return {'identity_copy_verified': True, 'retained_generation_verified': True,
@@ -300,10 +300,10 @@ def stage_test(run, operation):
 
         changed = copy.deepcopy(request)
         changed['operation_id'] = ('0' if operation[0] != '0' else '1') + operation[1:]
-        rejected(changed, staged['receipt_sha256'], 'exact operation')
-        rejected(request, '0' * 64, 'exact operation')
+        rejected(changed, staged['receipt_sha512'], 'exact operation')
+        rejected(request, '0' * 128, 'exact operation')
         (target / 'unknown').write_text('keep')
-        rejected(request, staged['receipt_sha256'], 'unknown or partial')
+        rejected(request, staged['receipt_sha512'], 'unknown or partial')
         if (target / 'unknown').read_text() != 'keep':
             raise RuntimeError('final sync changed unknown data')
         (target / 'unknown').unlink()
@@ -317,7 +317,7 @@ def stage_test(run, operation):
         with (library / 'sparse').open('wb') as stream:
             stream.seek(4 * 1024 * 1024); stream.write(b'end')
         run(['mount', '-o', 'remount,ro', str(source)])
-        final = data.finalize(request, staged['receipt_sha256'], deadline)
+        final = data.finalize(request, staged['receipt_sha512'], deadline)
         copied = target / 'music-library'
         if (final['adoption_accepted'] is not False or not final['copy_verified'] or
                 data.tree(copied, deadline) != data.tree(library, deadline) or
@@ -326,7 +326,7 @@ def stage_test(run, operation):
                 (copied / 'track').stat().st_ino != (copied / 'linked-track').stat().st_ino or
                 (copied / 'sparse').stat().st_blocks * 512 >= (copied / 'sparse').stat().st_size):
             raise RuntimeError('final sync did not preserve synthetic data and ownership')
-        rejected(request, staged['receipt_sha256'], 'unknown or partial')
+        rejected(request, staged['receipt_sha512'], 'unknown or partial')
         return {'stage_verified': True, 'final_sync_verified': True,
                 'negative_cases': cases, 'production_data_used': False}
     finally:

@@ -125,9 +125,9 @@ class VPNEgressTests(ResourceTestCase):
             for reference in ('alpha', 'beta'):
                 subscription = ('proxies: []\n# ' + reference).encode()
                 value = {'schema_version': 1, 'enabled': True, 'subscription_url': 'https://private.invalid/token',
-                         'subscription': {'sha256': hashlib.sha256(subscription).hexdigest()},
+                         'subscription': {'sha512': hashlib.sha512(subscription).hexdigest()},
                          'mihomo': {'download_url': 'https://public.invalid/mihomo.gz',
-                                    'sha256': hashlib.sha256(archive).hexdigest()},
+                                    'sha512': hashlib.sha512(archive).hexdigest()},
                          'controller': {'secret': 'private-test-value'}}
                 path = root / (reference + '.yml'); path.write_text(yaml.safe_dump(value)); path.chmod(0o600)
                 cache = cli.CACHE / reference; cache.mkdir(parents=True)
@@ -174,7 +174,7 @@ class VPNEgressTests(ResourceTestCase):
                 'airunners': ['boxa-air', 'boxb-air'], 'apps': {}}
 
     def compile(self, registry, installed):
-        view = {'registry': registry, 'registry_path': '/instance', 'registry_sha256': '0' * 64,
+        view = {'registry': registry, 'registry_path': '/instance', 'registry_sha512': '0' * 128,
                 'installed_routing_profiles': installed, 'installed_air_bootstrap': {}}
         return compiler.compile_registry('/instance', [], registry_input=view, repo_root=REPO_ROOT)
 
@@ -213,7 +213,7 @@ class VPNEgressTests(ResourceTestCase):
     def test_the_router_health_check_and_candidate_render_the_same_redirect(self):
         registry = self.registry()
         for installed in ({}, {'boxa': PROFILE}):
-            view = {'registry': registry, 'registry_path': '/instance', 'registry_sha256': '0' * 64,
+            view = {'registry': registry, 'registry_path': '/instance', 'registry_sha512': '0' * 128,
                     'installed_routing_profiles': installed, 'installed_air_bootstrap': {}}
             full = compiler.compile_registry('/instance', [], registry_input=view, repo_root=REPO_ROOT)
             box_only = compiler.compile_box_registry_plan('/instance', registry_input=view, repo_root=REPO_ROOT)
@@ -540,8 +540,8 @@ class VPNEgressTests(ResourceTestCase):
         import vm_service_updates as updates
         cli = load('vpn_refresh_cli_test', REPO_ROOT / 'ansible/bin/platform-vpn-egress')
         config = dict(self.config(), routing_profile=PROFILE)
-        snapshot = {'instance_sha256': 'fixture', 'rendered': {'projection': {
-            'registry_sha256': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
+        snapshot = {'instance_sha512': 'fixture', 'rendered': {'projection': {
+            'registry_sha512': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
         with contextlib.ExitStack() as stack:
             for target, attribute, value in (
                 (cli.source, 'require_controller', None), (cli.runtime, 'require_box_owner', None),
@@ -566,8 +566,8 @@ class VPNEgressTests(ResourceTestCase):
         import vm_service_updates as updates
         cli = load('vpn_choice_cli_test', REPO_ROOT / 'ansible/bin/platform-vpn-egress')
         config = dict(self.config(), routing_profile=PROFILE)
-        snapshot = {'instance_sha256': 'fixture', 'rendered': {'projection': {
-            'registry_sha256': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
+        snapshot = {'instance_sha512': 'fixture', 'rendered': {'projection': {
+            'registry_sha512': 'fixture', 'registry': {'boxes': {'boxa': {'routing_profile': PROFILE}}}}}}
         relay = 'a' * 64
         with contextlib.ExitStack() as stack:
             for target, attribute, value in (

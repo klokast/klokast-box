@@ -22,7 +22,7 @@ class InventoryComparisonTests(unittest.TestCase):
         old["_meta"]["hostvars"]["boxa-ops"]["inventory_file"] = "/legacy/file"
         result = MOD.compare_inventories(old, effective, {"inventory": effective})
         self.assertEqual(result["excluded_legacy_hosts"], ["old-example-ops"])
-        self.assertEqual(result["old_inventory_sha256"], result["effective_inventory_sha256"])
+        self.assertEqual(result["old_inventory_sha512"], result["effective_inventory_sha512"])
 
     def test_ansible_omits_empty_group_objects_but_sealed_graph_must_be_complete(self):
         graph = self.graph()

@@ -34,7 +34,7 @@ TEMPLATE = ('podman', 'template')
 TEMPLATE_ISO = 'alpine-virt-3.23.3-x86_64.iso'
 TEMPLATE_LINK = 'alpine-virt.iso'
 TEMPLATE_PACKAGES = 'alpine-virt-apks'
-TEMPLATE_INPUTS = (TEMPLATE_LINK, TEMPLATE_ISO, TEMPLATE_ISO + '.sha256', 'alpine-virt-assets.json',
+TEMPLATE_INPUTS = (TEMPLATE_LINK, TEMPLATE_ISO, TEMPLATE_ISO + '.sha512', 'alpine-virt-assets.json',
                    'vmlinuz-virt', 'initramfs-virt', 'modloop-virt', TEMPLATE_PACKAGES)
 
 
@@ -92,7 +92,7 @@ def check_configuration(config, disk, files, name):
             str(config) + ' does not own exactly the disk ' + disk)
     require(value.get('kernel') == str(files[0]) and value.get('ramdisk') == str(files[1]),
             str(config) + ' does not boot from ' + str(files[0]) + ' and ' + str(files[1]))
-    return hashlib.sha256(config.read_bytes()).hexdigest()
+    return hashlib.sha512(config.read_bytes()).hexdigest()
 
 
 def check_other_configurations(own, disk, files, name, volume):
@@ -145,8 +145,8 @@ def plan(app, name):
                 str(link) + ' is not an autostart link to ' + str(config))
     before = volumes()
     volume = before.get(disk)
-    config_sha256 = check_configuration(config, disk, files, name)
-    require(volume is None or config is None or config_sha256, disk + ' exists without its configuration ' + str(config))
+    config_sha512 = check_configuration(config, disk, files, name)
+    require(volume is None or config is None or config_sha512, disk + ' exists without its configuration ' + str(config))
     if volume:
         require(not volume['origin'] and volume['lv_attr'].startswith('-'), disk + ' is not an ordinary LV')
         require(volume['lv_attr'][5] != 'o', disk + ' is open; it is preserved')
@@ -157,7 +157,7 @@ def plan(app, name):
     if config is not None and manifests.exists():
         require(set(manifests.iterdir()) <= {files[3]}, str(manifests) + ' holds files other than its manifest')
     proposal = {'app': app, 'name': name, 'disk': volume and {'path': disk, 'lv_uuid': volume['lv_uuid']},
-                'config': str(config) if config_sha256 else None, 'config_sha256': config_sha256,
+                'config': str(config) if config_sha512 else None, 'config_sha512': config_sha512,
                 'autostart': [str(link) for link in links], 'files': present,
                 'manifest_directory': str(manifests) if config is not None and manifests.exists() else None}
     return proposal, before
@@ -167,7 +167,7 @@ def apply(request, proposal, before):
     disk = proposal['disk']
     require(disk is None or request['lv_uuid'] == disk['lv_uuid'],
             'the disk UUID ' + repr(request['lv_uuid']) + ' differs from the inspected disk')
-    require(request['config_sha256'] == proposal['config_sha256'],
+    require(request['config_sha512'] == proposal['config_sha512'],
             'the configuration checksum differs from the inspected file')
     for link in proposal['autostart']:
         Path(link).unlink()
@@ -190,9 +190,9 @@ def apply(request, proposal, before):
 def main():
     try:
         request = json.loads(os.environ['LEGACY_VM_REQUEST'])
-        require(isinstance(request, dict) and set(request) == {'app', 'name', 'lv_uuid', 'config_sha256', 'apply'} and
+        require(isinstance(request, dict) and set(request) == {'app', 'name', 'lv_uuid', 'config_sha512', 'apply'} and
                 isinstance(request['apply'], bool) and isinstance(request['lv_uuid'], str) and
-                isinstance(request['config_sha256'], str), 'invalid retirement request')
+                isinstance(request['config_sha512'], str), 'invalid retirement request')
         require(os.path.ismount(DATA), str(DATA) + ' is not mounted')
         descriptor = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:

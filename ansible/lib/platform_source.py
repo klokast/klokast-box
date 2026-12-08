@@ -29,7 +29,7 @@ def unique(pairs):
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+    return hashlib.sha512(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                      separators=(',', ':')).encode()).hexdigest()
 
 
@@ -134,7 +134,7 @@ def implementation():
     names = as_controller(['git', '-C', REPO, 'ls-files', '-z', '--cached', '--others',
                            '--exclude-standard', '--', 'schemas', 'ansible', 'klokast-ops', 'apps',
                            'templates/instance', 'cloud-providers.json']).split('\0')
-    content = hashlib.sha256()
+    content = hashlib.sha512()
     for name in sorted(set(names) - {''}):
         path = REPO / name
         if path.is_symlink():
@@ -147,19 +147,19 @@ def implementation():
             raise SourceError('implementation source must be a regular file or symlink: ' + name)
         content.update(name.encode() + b'\0')
         content.update(b'link\0' if path.is_symlink() else b'file\0')
-        content.update(hashlib.sha256(data).digest())
+        content.update(hashlib.sha512(data).digest())
     return {'commit': as_controller(['git', '-C', REPO, 'rev-parse', 'HEAD']).strip(),
             'dirty': bool(as_controller(['git', '-C', REPO, 'status', '--porcelain']).strip()),
-            'source_sha256': content.hexdigest()}
+            'source_sha512': content.hexdigest()}
 
 
 def snapshot():
     status = require_controller()
     raw = (INSTANCE / 'klokast-instance.json').read_bytes()
-    sha = hashlib.sha256(raw).hexdigest()
+    sha = hashlib.sha512(raw).hexdigest()
     registry = json.loads(as_controller([BINARY, 'registry', '--instance', INSTANCE, '--json']), object_pairs_hook=unique)
     if (registry.get('valid') is not True or registry.get('kind') != 'klokast.registry.v1' or
-            registry.get('inputs') != [{'path': 'klokast-instance.json', 'sha256': sha}]):
+            registry.get('inputs') != [{'path': 'klokast-instance.json', 'sha512': sha}]):
         raise SourceError('Instance validation failed or desired state changed during rendering')
     instance = json.loads(raw, object_pairs_hook=unique)
     if (INSTANCE / 'klokast-instance.json').read_bytes() != raw:
@@ -171,21 +171,21 @@ def snapshot():
     authority = {'local': status['box'], 'platform_owner': status['platform_owner'], 'owners': status['owners'],
                  'guardians': status['guardians'], 'maintenance_window_hours': status['maintenance_window_hours'],
                  'maintenance_hours': status['maintenance_hours']}
-    return {'instance': instance, 'instance_sha256': sha, 'rendered': registry,
+    return {'instance': instance, 'instance_sha512': sha, 'rendered': registry,
             'implementation': implementation(), 'controllers': authority}
 
 
 def registry_status(view=None):
     view = view or snapshot()
     return {'schema_version': 1, 'kind': 'klokast.registry-source-status.v1',
-            'source': 'instance', 'instance_sha256': view['instance_sha256'],
+            'source': 'instance', 'instance_sha512': view['instance_sha512'],
             'engine_commit': view['implementation']['commit'], 'rendered': view['rendered']}
 
 
 def controllers(view=None):
     view = view or snapshot()
     return {'schema_version': 2, 'kind': 'klokast.controller-authority-status.v2',
-            'source': 'instance', 'instance_sha256': view['instance_sha256'],
+            'source': 'instance', 'instance_sha512': view['instance_sha512'],
             'engine_commit': view['implementation']['commit'], 'controllers': view['controllers']}
 
 
@@ -197,7 +197,7 @@ def retention(view=None):
         for app, binding in sorted(view['instance']['apps'].items())
         for dataset, data in sorted(binding.get('data', {}).items())]}
     return {'schema_version': 1, 'kind': 'klokast.vm-retention-source.v1', 'source': 'instance',
-            'instance_sha256': view['instance_sha256'], 'engine_commit': view['implementation']['commit'],
+            'instance_sha512': view['instance_sha512'], 'engine_commit': view['implementation']['commit'],
             'private_commit': view['rendered']['repository'].get('head_commit', ''),
             'inputs': view['rendered']['inputs'], 'projection': projection,
-            'projection_sha256': digest(projection), 'adoption_authorized': False}
+            'projection_sha512': digest(projection), 'adoption_authorized': False}

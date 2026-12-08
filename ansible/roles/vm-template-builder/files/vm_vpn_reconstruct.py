@@ -33,7 +33,7 @@ SERVICE_FILES = {'etc/init.d/vpn-egress': 0o755, 'etc/nftables.nft': 0o600,
 CACHES = ('proxies', 'rules')
 CACHE_LIMIT = 16 * 1024**2
 MIHOMO_LIMIT = 128 * 1024**2
-HEX = re.compile('[0-9a-f]{64}')
+HEX = re.compile('[0-9a-f]{128}')
 
 
 def service_account(uid, gid):
@@ -58,7 +58,7 @@ def service_account(uid, gid):
 
 def config_digest(config):
     """The checksum of a configuration; platform_vpn_egress.config_digest is the same function."""
-    return hashlib.sha256(json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
 def validate_service(value):
@@ -67,9 +67,9 @@ def validate_service(value):
     if service is None and storage is None:
         return False
     try:
-        valid = (isinstance(service, dict) and set(service) == {'config', 'config_sha256', 'mihomo_sha256', 'files'} and
+        valid = (isinstance(service, dict) and set(service) == {'config', 'config_sha512', 'mihomo_sha512', 'files'} and
                  isinstance(service['config'], str) and
-                 all(isinstance(service[k], str) and HEX.fullmatch(service[k]) for k in ('config_sha256', 'mihomo_sha256')) and
+                 all(isinstance(service[k], str) and HEX.fullmatch(service[k]) for k in ('config_sha512', 'mihomo_sha512')) and
                  isinstance(service['files'], dict) and set(service['files']) == set(SERVICE_FILES) and
                  all(isinstance(v, str) and v and '\0' not in v for v in service['files'].values()) and
                  isinstance(storage, dict) and set(storage) == {'uuid', 'initialize'} and
@@ -103,7 +103,7 @@ def assemble_config(public, record):
     value['secret'] = record['secret']
     provider = value['proxy-providers']['relays']
     provider['url'] = url
-    provider['path'] = './proxies/' + hashlib.sha256(url.encode()).hexdigest() + '.yaml'
+    provider['path'] = './proxies/' + hashlib.sha256(url.encode()).hexdigest() + '.yaml'  # SHA-256 label
     host = urlsplit(url).hostname
     value['dns']['nameserver-policy'] = {(host if key == '' else key): servers
                                          for key, servers in value['dns']['nameserver-policy'].items()}
@@ -206,14 +206,14 @@ def install_service(source, value, *, root=Path('/'), device=DEVICE):
             if state.is_symlink() or not state.is_dir() or (state.stat().st_uid, state.stat().st_gid) != (uid, gid):
                 raise RuntimeError('the VPN state directory on the data LV differs from its account')
         config = assemble_config(json.loads(service['config']), record)
-        if config_digest(config) != service['config_sha256']:
+        if config_digest(config) != service['config_sha512']:
             raise RuntimeError('the gateway record differs from the controller record; converge the running gateway '
                                'with: ansible/bin/platform-vpn-egress configure --box ' + value['box'])
     finally:
         personalize.run(['umount', str(data)])
     binary = regular(source / 'usr/local/bin/mihomo', MIHOMO_LIMIT)
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if digest != service['mihomo_sha256']:
+    digest = hashlib.sha512(binary.read_bytes()).hexdigest()
+    if digest != service['mihomo_sha512']:
         raise RuntimeError('the old gateway runs another Mihomo build than the pinned one; converge it with: '
                            'ansible/bin/platform-vpn-egress configure --box ' + value['box'])
     import yaml
@@ -250,12 +250,12 @@ def reconstruct(source, value):
         if users.get(name, [])[2:4] != [str(v) for v in numbers] or groups.get(name, [])[2:3] != [str(numbers[1])]:
             raise RuntimeError('VPN account ownership changed after preflight')
     machine=source/'etc/machine-id'
-    actual=hashlib.sha256(machine.read_bytes()).hexdigest() if machine.exists() else None
-    if actual!=value['vpn_machine_id_sha256']:
+    actual=hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
+    if actual!=value['vpn_machine_id_sha512']:
         raise RuntimeError('VPN machine ID presence or content changed after preflight')
     service = validate_service(value)
     service_account(*value['accounts']['vpn-egress'])
-    personalize.finalize(config, hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest())
+    personalize.finalize(config, hashlib.sha512(json.dumps(config, sort_keys=True).encode()).hexdigest())
     copied = preserve_identity(source, Path('/'))
     if service:
         install_service(source, value)

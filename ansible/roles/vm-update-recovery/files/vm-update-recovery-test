@@ -146,7 +146,7 @@ def stop_watchdogs(t):
 def accept_synthetic(t, directory, request):
     # This exercises transaction ordering only. These assertions are never
     # exported as release, network, data-copy, or application-test evidence.
-    t.store(directory / 'checks.json', {'request_sha256': t.digest(request), 'checks': {
+    t.store(directory / 'checks.json', {'request_sha512': t.digest(request), 'checks': {
         k: True for k in ('boot', 'kernel_modules', 'tailscale', 'rootless_podman', 'firewall',
                          'no_application_qualification', 'data', 'application_images_unchanged', 'quarantine')}})
     for action in ('tested', 'accept', 'complete'):
@@ -169,12 +169,12 @@ def generation_chain(t, backend, create_request, identities, allocated):
                 raise RuntimeError('successive release recovery changed an accepted write')
     def selected(side, release, selection):
         assignment = t.assignment_status('bak', backend)
-        if (assignment['vm_uuid'] != identities[side] or assignment['release_sha256'] != release or
+        if (assignment['vm_uuid'] != identities[side] or assignment['release_sha512'] != release or
                 assignment['selection'] != selection or assignment['runtime'] != 'running' or
                 assignment['configuration_drift'] or assignment['autostart_drift']):
             raise RuntimeError('successive release selected a stale or conflicting assignment')
     started = time.monotonic()
-    seed, seed_request = create_request('old', 'new', '0' * 64)
+    seed, seed_request = create_request('old', 'new', '0' * 128)
     t.atomic(t.XEN / 'bak.cfg', (seed / 'old.cfg').read_bytes())
     auto = t.XEN / 'auto/bak.cfg'
     if auto.is_symlink():
@@ -187,7 +187,7 @@ def generation_chain(t, backend, create_request, identities, allocated):
     backend.start(seed / 'old.cfg')
     source = t.source_status('bak', backend)
     if (source['vm_uuid'] != identities['old'] or
-            source['configuration_sha256'] != seed_request['old_config_sha256'] or
+            source['configuration_sha512'] != seed_request['old_config_sha512'] or
             source['disks'] != seed_request['old_disks'] or
             source['artifacts'] != seed_request['old_artifacts'] or
             source['autostart'] is not True or
@@ -199,11 +199,11 @@ def generation_chain(t, backend, create_request, identities, allocated):
     adoption_request = {'kind': 'klokast.vm-adoption.v1', 'operation_id': adoption.name,
                         'box': seed_request['box'], 'role': 'bak',
                         'engine_commit': seed_request['engine_commit'],
-                        'policy_sha256': seed_request['policy_sha256'],
-                        'qualification_sha256': 'e' * 64,
-                        'source_evidence_sha256': t.digest(source),
+                        'policy_sha512': seed_request['policy_sha512'],
+                        'qualification_sha512': 'e' * 128,
+                        'source_evidence_sha512': t.digest(source),
                         'old_uuid': source['vm_uuid'],
-                        'old_config_sha256': source['configuration_sha256'],
+                        'old_config_sha512': source['configuration_sha512'],
                         'old_disks': source['disks'], 'old_artifacts': source['artifacts'],
                         'autostart': True}
     t.atomic(adoption / 'old.cfg', (seed / 'old.cfg').read_bytes())
@@ -214,13 +214,13 @@ def generation_chain(t, backend, create_request, identities, allocated):
             adopted['disks'] != source['disks'] or adopted['configuration_drift'] or
             adopted['autostart_drift'] or adopted['runtime'] != 'running'):
         raise RuntimeError('native old-only adoption did not preserve the running guest')
-    first, first_request = create_request('old', 'new', '1' * 64, continuing=True)
+    first, first_request = create_request('old', 'new', '1' * 128, continuing=True)
     for action in ('arm', 'stop', 'start'):
         t.invoke(first.name, action)
         if action == 'arm':
             previous = t.read(first / 'journal.json')['previous_assignment']
             if (previous['operation_id'] != adoption.name or
-                    previous['release_sha256'] is not None):
+                    previous['release_sha512'] is not None):
                 raise RuntimeError('first replacement lost the adopted old generation')
             try:
                 t.source_status('bak', backend)
@@ -230,39 +230,39 @@ def generation_chain(t, backend, create_request, identities, allocated):
             else:
                 raise RuntimeError('source reader accepted a managed assignment')
     accept_synthetic(t, first, first_request)
-    selected('new', '1' * 64, 'accepted')
+    selected('new', '1' * 128, 'accepted')
     write('new', first_write)
 
-    failed, failed_request = create_request('new', 'third', '2' * 64, continuing=True)
+    failed, failed_request = create_request('new', 'third', '2' * 128, continuing=True)
     for action in ('arm', 'stop', 'start'):
         t.invoke(failed.name, action)
     previous = t.read(failed / 'journal.json')['previous_assignment']
-    if previous['operation_id'] != first.name or previous['release_sha256'] != '1' * 64:
+    if previous['operation_id'] != first.name or previous['release_sha512'] != '1' * 128:
         raise RuntimeError('next operation lost the accepted release identity')
     write('third', b'unaccepted-candidate-write\n')
     backend.stop(t.Transaction(failed, backend).guest(), False)
     t.command(['/usr/bin/python3', t.HELPER, 'boot-recover'], timeout=1800)
     if t.read(failed / 'journal.json')['stage'] != 'recovered':
         raise RuntimeError('successive release failure did not recover')
-    selected('new', '1' * 64, 'recorded-previous')
+    selected('new', '1' * 128, 'recorded-previous')
     unchanged('new', first_write)
 
-    retry, retry_request = create_request('new', 'third', '2' * 64, continuing=True)
+    retry, retry_request = create_request('new', 'third', '2' * 128, continuing=True)
     for action in ('arm', 'stop', 'start'):
         t.invoke(retry.name, action)
     previous = t.read(retry / 'journal.json')['previous_assignment']
-    if previous['operation_id'] != failed.name or previous['release_sha256'] != '1' * 64:
+    if previous['operation_id'] != failed.name or previous['release_sha512'] != '1' * 128:
         raise RuntimeError('retry did not use the recovered accepted generation')
     accept_synthetic(t, retry, retry_request)
     write('third', second_write)
     backend.stop(t.Transaction(retry, backend).guest(), False)
     t.command(['/usr/bin/python3', t.HELPER, 'boot-recover'], timeout=1800)
     backend.start(t.XEN / 'bak.cfg')
-    selected('third', '2' * 64, 'accepted')
+    selected('third', '2' * 128, 'accepted')
     unchanged('new', first_write)
     unchanged('third', second_write)
 
-    stale, _ = create_request('old', 'new', '3' * 64)
+    stale, _ = create_request('old', 'new', '3' * 128)
     try:
         t.invoke(stale.name, 'arm')
     except t.Refused:
@@ -270,7 +270,7 @@ def generation_chain(t, backend, create_request, identities, allocated):
             raise RuntimeError('stale generation was armed before its refusal')
     else:
         raise RuntimeError('a stale original generation was allowed to replace the accepted one')
-    selected('third', '2' * 64, 'accepted')
+    selected('third', '2' * 128, 'accepted')
     unchanged('third', second_write)
     return {'stage': 'generation-chain', 'accepted_releases': 2, 'failed_attempt_recovered': True,
             'old_only_adoption_tested': True,
@@ -322,10 +322,10 @@ def main():
         path = candidate / name
         # The root is an opaque raw image. Never mount it on dom0.
         t.secure(path, limit=8 * 1024**3)
-        result = hashlib.sha256()
+        result = hashlib.sha512()
         with path.open('rb') as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b''): result.update(block)
-        if {'sha256': result.hexdigest(), 'bytes': path.stat().st_size} != manifest['artifacts'][name]:
+        if {'sha512': result.hexdigest(), 'bytes': path.stat().st_size} != manifest['artifacts'][name]:
             raise RuntimeError('candidate artifact changed before the recovery test')
     vgs = json.loads(t.command(['vgs', '--reportformat', 'json', '--units', 'b', '--nosuffix',
                                '-o', 'vg_name,vg_free']))['report'][0]['vg']
@@ -353,8 +353,8 @@ def main():
         operation = uuid.uuid4().hex[:24]
         directory = t.BASE / 'operations' / operation; directory.mkdir()
         request = {'kind': 'klokast.vm-switch.v1', 'operation_id': operation, 'box': args.box,
-                   'role': 'bak', 'engine_commit': 'a' * 40, 'policy_sha256': 'b' * 64,
-                   'release_sha256': release, 'autostart': True,
+                   'role': 'bak', 'engine_commit': 'a' * 40, 'policy_sha512': 'b' * 128,
+                   'release_sha512': release, 'autostart': True,
                    'old_uuid': identities[old_side], 'new_uuid': identities[new_side]}
         if controller_loss:
             request.update(kind='klokast.vm-switch.v2', controller_timeout_seconds=90)
@@ -368,7 +368,7 @@ def main():
             content = ((t.XEN / 'bak.cfg').read_bytes() if continuing and side == 'old' else
                        ('\n'.join(k + ' = ' + repr(v) for k, v in config.items()) + '\n').encode())
             t.atomic(directory / (side + '.cfg'), content)
-            request[side + '_config_sha256'] = hashlib.sha256(content).hexdigest()
+            request[side + '_config_sha512'] = hashlib.sha512(content).hexdigest()
             request[side + '_disks'] = {p: {k: allocated[p][k] for k in ('uuid', 'bytes')} for p in paths}
             request[side + '_artifacts'] = {str(candidate / n): manifest['artifacts'][n] for n in ('kernel', 'initramfs')}
         t.store(directory / 'request.json', request)
@@ -403,7 +403,7 @@ def main():
             scenarios.append('controller-loss')
         for scenario in scenarios:
             stage = scenario.removeprefix('restart-')
-            directory, request = create_request('old', 'new', 'c' * 64, controller_loss=scenario == 'controller-loss')
+            directory, request = create_request('old', 'new', 'c' * 128, controller_loss=scenario == 'controller-loss')
             operation = directory.name
             t.atomic(t.XEN / 'bak.cfg', (directory / 'old.cfg').read_bytes())
             backend.start(directory / 'old.cfg')
@@ -490,7 +490,7 @@ def main():
             if scenario == 'accepted':
                 # Exercise approved runtime reconciliation independently of
                 # release selection. Boot recovery must preserve stopped intent.
-                stopped = t.reconcile_assignment('bak', t.digest(request), 'stopped', 'e' * 64, backend)
+                stopped = t.reconcile_assignment('bak', t.digest(request), 'stopped', 'e' * 128, backend)
                 if stopped['runtime'] != 'stopped' or stopped['autostart']:
                     raise RuntimeError('accepted runtime reconciliation did not stop the test guest')
                 t.command(['/usr/bin/python3', t.HELPER, 'boot-recover'], timeout=1800)
@@ -498,9 +498,9 @@ def main():
                     raise RuntimeError('boot recovery reversed approved stopped intent')
                 # Rebuild missing generated configuration from the same record.
                 (t.XEN / 'bak.cfg').unlink()
-                running = t.reconcile_assignment('bak', t.digest(request), 'running', 'f' * 64, backend)
+                running = t.reconcile_assignment('bak', t.digest(request), 'running', 'f' * 128, backend)
                 if (running['vm_uuid'] != identities['new'] or running['configuration_drift'] or
-                        running['release_sha256'] != request['release_sha256']):
+                        running['release_sha512'] != request['release_sha512']):
                     raise RuntimeError('runtime reconciliation changed the accepted release')
                 guest = recovered.guest()
             results.append({'stage': scenario, 'recovered_side': expected, 'data_unchanged': True,
@@ -541,9 +541,9 @@ def main():
               'generation_chain_tested': args.generation_chain,
               'runtime_reconciliation_tested': True,
               'dom0_reboot_tested': False, 'candidate_id': args.candidate_id,
-              'candidate_sha256': t.digest(manifest),
-              'transaction_sha256': hashlib.sha256((work / 'vm-update-transaction').read_bytes()).hexdigest(),
-              'harness_sha256': hashlib.sha256((work / 'vm-update-recovery-test').read_bytes()).hexdigest()}
+              'candidate_sha512': t.digest(manifest),
+              'transaction_sha512': hashlib.sha512((work / 'vm-update-transaction').read_bytes()).hexdigest(),
+              'harness_sha512': hashlib.sha512((work / 'vm-update-recovery-test').read_bytes()).hexdigest()}
     t.store(work / 'result.json', result)
     print(t.canonical(result))
     os.close(lock)

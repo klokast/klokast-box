@@ -47,7 +47,7 @@ def validate(value):
 def providers(profile):
     url = validate(profile)['domain-list-url']
     if url is None: return {}
-    identity = hashlib.sha256(url.encode()).hexdigest()
+    identity = hashlib.sha256(url.encode()).hexdigest()  # SHA-256 label
     return {'selected': {'type': 'http', 'behavior': 'domain', 'format': 'yaml',
                          'url': url, 'path': './rules/'+identity+'.yaml',
                          'interval': 86400, 'proxy': 'VPN', 'size-limit': 4 * 1024 * 1024}}

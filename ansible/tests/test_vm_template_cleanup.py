@@ -29,22 +29,22 @@ class Cleanup(unittest.TestCase):
             stage = self.base / 'staging' / operation; stage.mkdir()
             def artifact(path):
                 path.write_bytes(b'public fixture ' + path.name.encode())
-                return {'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'bytes': path.stat().st_size}
+                return {'sha512': hashlib.sha512(path.read_bytes()).hexdigest(), 'bytes': path.stat().st_size}
             inputs = {'kind': 'klokast.vm-template-inputs.v1', 'profile': 'shared-alpine-v1',
                       'architecture': 'x86_64'}
-            inputs['inputs_sha256'] = c.digest(inputs)
+            inputs['inputs_sha512'] = c.digest(inputs)
             request = {'kind': 'klokast.vm-template-build-request.v1', 'box': 'a',
-                       'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
+                       'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
                        'capsule': artifact(stage / 'capsule.tar'),
                        'bootstrap': {name: artifact(stage / ('bootstrap-' + name)) for name in ('kernel', 'initramfs')}}
             record = {'kind': 'klokast.vm-template-candidate.v1', 'accepted': False, 'success': True,
                       'validation': 'base-boot-tested', 'box': 'a', 'operation_id': operation,
-                      'inputs_sha256': inputs['inputs_sha256'],
+                      'inputs_sha512': inputs['inputs_sha512'],
                       'artifacts': {name: artifact(candidate / name) for name in ('root', 'kernel', 'initramfs')}}
             release = {'kind': 'klokast.vm-release.v3', 'profile': inputs['profile'],
-                       'architecture': inputs['architecture'], 'inputs_sha256': inputs['inputs_sha256'],
-                       'artifacts': record['artifacts'], 'component_sha256': {'candidate': c.digest(record)}}
-            release['release_sha256'] = c.digest(release)
+                       'architecture': inputs['architecture'], 'inputs_sha512': inputs['inputs_sha512'],
+                       'artifacts': record['artifacts'], 'component_sha512': {'candidate': c.digest(record)}}
+            release['release_sha512'] = c.digest(release)
             for path, value in ((candidate / 'candidate.json', record), (stage / 'candidate.json', record),
                                 (stage / 'inputs.json', inputs), (stage / 'release-evidence.json', release),
                                 (stage / 'request.json', request),
@@ -59,15 +59,15 @@ class Cleanup(unittest.TestCase):
         record={'kind':'klokast.vm-service-update.v1','role':'vpn-egress','new_disks':{root:{}}}
         request={'operation_id':'a'*24}
         c.store(work/'request.json',request)
-        proof={'kind':'klokast.vpn-generation-retired.v1','record_sha256':c.digest(record),
-               'request_sha256':c.digest(request),'plan_sha256':'b'*64,'root_lv':root}
+        proof={'kind':'klokast.vpn-generation-retired.v1','record_sha512':c.digest(record),
+               'request_sha512':c.digest(request),'plan_sha512':'b'*128,'root_lv':root}
         c.store(work/'retired.json',proof)
         self.assertTrue(c.service_retired(work,record))
         self.assertTrue((work/'request.json').exists())
         (work/'kernel').write_text('unexpected boot file')
         with self.assertRaisesRegex(c.Refused,'boot files remain'):c.service_retired(work,record)
         (work/'kernel').unlink()
-        proof['record_sha256']='c'*64;(work/'retired.json').write_text(json.dumps(proof))
+        proof['record_sha512']='c'*128;(work/'retired.json').write_text(json.dumps(proof))
         with self.assertRaisesRegex(c.Refused,'proof differs'):c.service_retired(work,record)
 
     def test_retired_gateway_with_a_data_lv_is_proven_by_its_root(self):
@@ -81,8 +81,8 @@ class Cleanup(unittest.TestCase):
             with self.subTest(retained=retained):
                 c.store(work/'request.json',request)
                 c.store(work/'retired.json',{'kind':'klokast.vpn-generation-retired.v1',
-                    'record_sha256':c.digest(record),'request_sha256':c.digest(request),
-                    'plan_sha256':'b'*64,'root_lv':root})
+                    'record_sha512':c.digest(record),'request_sha512':c.digest(request),
+                    'plan_sha512':'b'*128,'root_lv':root})
                 if retained:
                     self.assertTrue(c.service_retired(work,record))
                 else:
@@ -98,8 +98,8 @@ class Cleanup(unittest.TestCase):
                 request={'operation_id':operation}
                 c.store(work/'request.json',request)
                 c.store(work/'retired.json',{'kind':'klokast.'+role+'-generation-retired.v1',
-                    'record_sha256':c.digest(record),'request_sha256':c.digest(request),
-                    'plan_sha256':'b'*64,'root_lv':root})
+                    'record_sha512':c.digest(record),'request_sha512':c.digest(request),
+                    'plan_sha512':'b'*128,'root_lv':root})
                 self.assertTrue(c.service_retired(work,record))
                 self.assertEqual(data.read_text(),'kept')
 
@@ -109,20 +109,20 @@ class Cleanup(unittest.TestCase):
         work.mkdir(parents=True);(updates/'active').mkdir()
         root='/dev/vg0/vmupd_'+work.name+'_root'
         config=work/'new.cfg';config.write_text('checked candidate audit')
-        checksum=hashlib.sha256(config.read_bytes()).hexdigest()
+        checksum=hashlib.sha512(config.read_bytes()).hexdigest()
         request={'kind':'klokast.vm-switch.v5','operation_id':work.name,'box':'a','role':role,
-                 'new_config_sha256':checksum,'old_uuid':'accepted-source','old_disks':{'source-root':{}},
+                 'new_config_sha512':checksum,'old_uuid':'accepted-source','old_disks':{'source-root':{}},
                  'old_artifacts':{'source-kernel':{}}}
         record={'kind':'klokast.vm-service-update.v1','operation_id':work.name,'box':'a','role':role,
                 'stage':'abandoned','image':self.ids[0],'new_disks':{root:{}}}
-        proof={'kind':'klokast.'+role+'-generation-retired.v1','record_sha256':c.digest(record),
-               'request_sha256':c.digest(request),'plan_sha256':'b'*64,'root_lv':root,
-               'files':{},'audit_files':{'new.cfg':{'sha256':checksum,'bytes':config.stat().st_size}}}
+        proof={'kind':'klokast.'+role+'-generation-retired.v1','record_sha512':c.digest(record),
+               'request_sha512':c.digest(request),'plan_sha512':'b'*128,'root_lv':root,
+               'files':{},'audit_files':{'new.cfg':{'sha512':checksum,'bytes':config.stat().st_size}}}
         c.store(work/'request.json',request);c.store(work/'service.json',record)
-        c.store(work/'journal.json',{'stage':'recovered','request_sha256':c.digest(request),
-                'previous_assignment':{'profile':role+'-alpine-v1','release_sha256':'c'*64}})
+        c.store(work/'journal.json',{'stage':'recovered','request_sha512':c.digest(request),
+                'previous_assignment':{'profile':role+'-alpine-v1','release_sha512':'c'*128}})
         c.store(work/'retired.json',proof)
-        c.store(updates/'active'/(role+'.json'),{'operation_id':work.name,'request_sha256':c.digest(request)})
+        c.store(updates/'active'/(role+'.json'),{'operation_id':work.name,'request_sha512':c.digest(request)})
         return updates,work,record,request,proof
 
     def test_retired_candidate_of_each_role_keeps_checked_recovery_audit(self):
@@ -142,7 +142,7 @@ class Cleanup(unittest.TestCase):
         with self.assertRaisesRegex(c.Refused,'unsafe artifact'):c.service_retired(work,record)
         config.unlink();config.write_bytes(original)
         accepted=dict(record,stage='complete')
-        (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha256=c.digest(accepted))))
+        (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha512=c.digest(accepted))))
         with self.assertRaisesRegex(c.Refused,'audit configuration differs'):c.service_retired(work,accepted)
         (work/'retired.json').write_bytes(c.canonical(proof))
         journal=c.read(work/'journal.json');journal['stage']='booted'
@@ -156,10 +156,10 @@ class Cleanup(unittest.TestCase):
                 source=updates/'operations'/('f'*24);source.mkdir()
                 previous={'kind':'klokast.vm-switch.v5','operation_id':source.name,'box':'a','role':role,
                           'new_uuid':request['old_uuid'],'new_disks':request['old_disks'],
-                          'new_artifacts':request['old_artifacts'],'release_sha256':'c'*64,
+                          'new_artifacts':request['old_artifacts'],'release_sha512':'c'*128,
                           'image_profile':role+'-alpine-v1'}
                 c.store(source/'request.json',previous)
-                c.store(source/'journal.json',{'stage':'complete','request_sha256':c.digest(previous)})
+                c.store(source/'journal.json',{'stage':'complete','request_sha512':c.digest(previous)})
                 c.store(source/'service.json',{'operation_id':source.name,'box':'a','role':role,
                         'image':self.ids[1],'reboot_verification':{'status':'complete'}})
                 with patch.object(c,'UPDATES',updates):
@@ -168,7 +168,7 @@ class Cleanup(unittest.TestCase):
                     self.assertNotIn(str(self.base/'candidates'/self.ids[0]),references)
                     previous['new_disks']={'another-source':{}}
                     (source/'request.json').write_bytes(c.canonical(previous))
-                    (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(previous)}))
+                    (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(previous)}))
                     with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
 
     def test_retired_failed_chain_keeps_only_the_image_of_its_last_accepted_root(self):
@@ -176,51 +176,51 @@ class Cleanup(unittest.TestCase):
         source=updates/'operations'/('f'*24);source.mkdir()
         accepted={'kind':'klokast.vm-switch.v5','operation_id':source.name,'box':'a','role':'air',
                   'new_uuid':request['old_uuid'],'new_disks':request['old_disks'],
-                  'new_artifacts':request['old_artifacts'],'release_sha256':'c'*64,'image_profile':'air-alpine-v1'}
+                  'new_artifacts':request['old_artifacts'],'release_sha512':'c'*128,'image_profile':'air-alpine-v1'}
         c.store(source/'request.json',accepted)
-        (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(accepted)}))
+        (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(accepted)}))
         c.store(source/'service.json',{'operation_id':source.name,'box':'a','role':'air',
                 'image':self.ids[1],'reboot_verification':{'status':'complete'}})
         # The first failure started over the accepted root; a later one started over the stopped runner.
         record['stage']='finalized'
         (work/'service.json').write_bytes(c.canonical(record))
-        (work/'journal.json').write_bytes(c.canonical({'stage':'failed','fenced_side':'new','request_sha256':c.digest(request),
-                'previous_assignment':{'operation_id':source.name,'profile':'air-alpine-v1','release_sha256':'c'*64}}))
-        (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha256=c.digest(record))))
+        (work/'journal.json').write_bytes(c.canonical({'stage':'failed','fenced_side':'new','request_sha512':c.digest(request),
+                'previous_assignment':{'operation_id':source.name,'profile':'air-alpine-v1','release_sha512':'c'*128}}))
+        (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha512=c.digest(record))))
         later=updates/'operations'/('d'*24);later.mkdir()
         root='/dev/vg0/vmupd_'+later.name+'_root'
         config=later/'new.cfg';config.write_text('later candidate audit')
-        checksum=hashlib.sha256(config.read_bytes()).hexdigest()
-        second=dict(request,operation_id=later.name,new_config_sha256=checksum,old_uuid='failed-candidate',
+        checksum=hashlib.sha512(config.read_bytes()).hexdigest()
+        second=dict(request,operation_id=later.name,new_config_sha512=checksum,old_uuid='failed-candidate',
                     old_disks={'failed-root':{}},old_artifacts={'failed-kernel':{}})
         failed={'kind':'klokast.vm-service-update.v1','operation_id':later.name,'box':'a','role':'air',
                 'stage':'finalized','image':self.ids[2],'new_disks':{root:{}}}
         c.store(later/'request.json',second);c.store(later/'service.json',failed)
-        c.store(later/'journal.json',{'stage':'failed','fenced_side':'new','old_fenced':True,'request_sha256':c.digest(second),
-                'previous_assignment':{'operation_id':work.name,'request_sha256':c.digest(request)}})
-        c.store(later/'retired.json',{'kind':'klokast.air-generation-retired.v1','record_sha256':c.digest(failed),
-                'request_sha256':c.digest(second),'plan_sha256':'b'*64,'root_lv':root,'files':{},
-                'audit_files':{'new.cfg':{'sha256':checksum,'bytes':config.stat().st_size}}})
-        (updates/'active/air.json').write_bytes(c.canonical({'operation_id':later.name,'request_sha256':c.digest(second)}))
+        c.store(later/'journal.json',{'stage':'failed','fenced_side':'new','old_fenced':True,'request_sha512':c.digest(second),
+                'previous_assignment':{'operation_id':work.name,'request_sha512':c.digest(request)}})
+        c.store(later/'retired.json',{'kind':'klokast.air-generation-retired.v1','record_sha512':c.digest(failed),
+                'request_sha512':c.digest(second),'plan_sha512':'b'*128,'root_lv':root,'files':{},
+                'audit_files':{'new.cfg':{'sha512':checksum,'bytes':config.stat().st_size}}})
+        (updates/'active/air.json').write_bytes(c.canonical({'operation_id':later.name,'request_sha512':c.digest(second)}))
         with patch.object(c,'UPDATES',updates):
             references=c.recovery_references()
             self.assertIn(str(self.base/'candidates'/self.ids[1]),references)
             self.assertFalse(any(str(self.base/'candidates'/self.ids[i]) in references for i in (0,2)))
             # The accepted root must still be unretired history.
-            (source/'journal.json').write_bytes(c.canonical({'stage':'recovered','request_sha256':c.digest(accepted)}))
+            (source/'journal.json').write_bytes(c.canonical({'stage':'recovered','request_sha512':c.digest(accepted)}))
             with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
-            (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(accepted)}))
-            (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(request)}))
+            (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(accepted)}))
+            (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(request)}))
             with self.assertRaisesRegex(c.Refused,'predecessor that did not fail|audit configuration differs'):
                 c.recovery_references()
 
     def test_active_retired_accepted_generation_still_refuses_image_cleanup(self):
         updates,work,record,request,proof=self.retired_candidate()
-        record['stage']='complete';proof['record_sha256']=c.digest(record);proof['audit_files']={}
+        record['stage']='complete';proof['record_sha512']=c.digest(record);proof['audit_files']={}
         (work/'new.cfg').unlink()
         (work/'service.json').write_bytes(c.canonical(record))
         (work/'retired.json').write_bytes(c.canonical(proof))
-        (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha256':c.digest(request)}))
+        (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(request)}))
         with patch.object(c,'UPDATES',updates),self.assertRaisesRegex(c.Refused,'current VM assignment'):
             c.recovery_references()
 
@@ -231,8 +231,8 @@ class Cleanup(unittest.TestCase):
                 record={'kind':'klokast.infrastructure-assignment.v1','role':role}
                 self.assertFalse(c.service_retired(work,record))
                 c.store(work/'retired.json',{'kind':'klokast.'+role+'-generation-retired.v1',
-                    'record_sha256':c.digest(record),'request_sha256':None,
-                    'plan_sha256':'b'*64,'root_lv':'/dev/vg0/lv_'+role})
+                    'record_sha512':c.digest(record),'request_sha512':None,
+                    'plan_sha512':'b'*128,'root_lv':'/dev/vg0/lv_'+role})
                 self.assertTrue(c.service_retired(work,record))
                 (work/(role+'.cfg')).write_text('still referenced')
                 with self.assertRaisesRegex(c.Refused,'boot files remain'):c.service_retired(work,record)
@@ -248,8 +248,8 @@ class Cleanup(unittest.TestCase):
              patch.object(c, 'controller_qualification_references', side_effect=lambda: []):
             self.assertIn(self.ids[0], c.references())
             c.store(work/'retired.json', {
-                'kind': 'klokast.bak-generation-retired.v1', 'record_sha256': c.digest(record),
-                'request_sha256': None, 'plan_sha256': 'a'*64, 'root_lv': '/dev/vg0/lv_bak'})
+                'kind': 'klokast.bak-generation-retired.v1', 'record_sha512': c.digest(record),
+                'request_sha512': None, 'plan_sha512': 'a'*128, 'root_lv': '/dev/vg0/lv_bak'})
             self.assertNotIn(self.ids[0], c.references())
 
     def test_controller_pending_and_previous_images_are_retained(self):
@@ -284,7 +284,7 @@ class Cleanup(unittest.TestCase):
     def test_preparation_cleanup_keeps_unused_qualified_candidates_until_selection(self):
         proposal = c.plan('a', self.ids[0], set(), preserve_qualified=True)
         self.assertEqual(proposal['kept_candidates'], self.ids)
-        result = c.apply(proposal, proposal['plan_sha256'])
+        result = c.apply(proposal, proposal['plan_sha512'])
         self.assertEqual(result['retired_candidates'], [])
         for operation in self.ids:
             self.assertTrue((self.base / 'candidates' / operation / 'root').exists())
@@ -293,7 +293,7 @@ class Cleanup(unittest.TestCase):
         # cleanup releases the other images, while the installed disk retains its own.
         final = c.plan('a', self.ids[-1], {self.ids[0]})
         self.assertEqual(final['kept_candidates'], [self.ids[0], self.ids[-1]])
-        self.assertEqual(c.apply(final, final['plan_sha256'])['retired_candidates'], self.ids[1:-1])
+        self.assertEqual(c.apply(final, final['plan_sha512'])['retired_candidates'], self.ids[1:-1])
 
     def test_two_image_qualification_retains_both_until_matching_cleanup_proof(self):
         with patch.object(c, 'BASE', self.base / 'templates'), patch.object(c, 'safe'):
@@ -319,9 +319,9 @@ class Cleanup(unittest.TestCase):
             path.write_bytes(c.canonical(value))
         path = stage / 'release-evidence.json'
         release = c.read(path)
-        release['component_sha256']['candidate'] = c.digest(c.read(stage / 'candidate.json'))
+        release['component_sha512']['candidate'] = c.digest(c.read(stage / 'candidate.json'))
         release['kind'] = kind
-        release.pop('release_sha256'); release['release_sha256'] = c.digest(release)
+        release.pop('release_sha512'); release['release_sha512'] = c.digest(release)
         path.write_bytes(c.canonical(release))
 
     def test_legacy_copy_can_be_retired_but_not_selected_or_removed_while_referenced(self):
@@ -334,7 +334,7 @@ class Cleanup(unittest.TestCase):
         retained = self.base / 'candidates' / self.ids[1] / 'candidate.json'
         original = retained.read_bytes()
         plan = c.plan('a', self.ids[-1], {self.ids[1]})
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertTrue(result['complete'])
         self.assertIn(self.ids[0], result['retired_candidates'])
         self.assertNotIn(self.ids[1], result['retired_candidates'])
@@ -346,15 +346,15 @@ class Cleanup(unittest.TestCase):
         value = c.read(path); value['box'] = 'another-box'
         path.write_bytes(c.canonical(value))
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertFalse(result['complete'])
         self.assertNotIn(self.ids[0], result['retired_candidates'])
 
     def test_legacy_copy_requires_matching_qualification(self):
         self.legacy_copy(self.ids[0])
         path = self.base / 'staging' / self.ids[0] / 'release-evidence.json'
-        release = c.read(path); release['component_sha256']['candidate'] = 'f' * 64
-        release.pop('release_sha256'); release['release_sha256'] = c.digest(release)
+        release = c.read(path); release['component_sha512']['candidate'] = 'f' * 128
+        release.pop('release_sha512'); release['release_sha512'] = c.digest(release)
         path.write_bytes(c.canonical(release))
         plan = c.plan('a', self.ids[-1], set())
         self.assertIn(self.ids[0], {v['operation_id'] for v in plan['unknown_unchanged']})
@@ -364,7 +364,7 @@ class Cleanup(unittest.TestCase):
         self.legacy_copy(self.ids[0])
         (self.base / 'candidates' / self.ids[0] / 'root').write_bytes(b'corrupt')
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertFalse(result['complete'])
         self.assertNotIn(self.ids[0], result['retired_candidates'])
 
@@ -374,7 +374,7 @@ class Cleanup(unittest.TestCase):
             result = c.verify('a', self.ids[0])
         self.assertTrue(result['verified'])
         self.assertEqual(result['current'], self.ids[0])
-        self.assertEqual(result['candidate_sha256'], c.digest(c.read(self.base / 'candidates' / self.ids[0] / 'candidate.json')))
+        self.assertEqual(result['candidate_sha512'], c.digest(c.read(self.base / 'candidates' / self.ids[0] / 'candidate.json')))
         self.assertEqual(before, sorted(str(path.relative_to(self.base)) for path in self.base.rglob('*')))
 
     def test_verify_missing_and_checksum_damaged_bytes_request_rebuild(self):
@@ -398,13 +398,13 @@ class Cleanup(unittest.TestCase):
 
     def test_apply_keeps_audit_and_one_generation(self):
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertTrue(result['complete'])
         self.assertEqual(sorted(p.name for p in (self.base / 'candidates').iterdir()), self.ids[-1:])
         self.assertEqual(result['retired_candidates'], self.ids[:-1])
         for operation in self.ids:
             self.assertTrue((self.base / 'staging' / operation / 'request.json').exists())
-            self.assertTrue((self.base / 'cleanup' / plan['plan_sha256'] / (operation + '-candidate.json')).exists())
+            self.assertTrue((self.base / 'cleanup' / plan['plan_sha512'] / (operation + '-candidate.json')).exists())
             self.assertFalse((self.base / 'staging' / operation / 'capsule.tar').exists())
 
     def test_unknown_or_corrupt_artifacts_remain(self):
@@ -412,7 +412,7 @@ class Cleanup(unittest.TestCase):
         (self.base / 'candidates' / self.ids[1] / 'unknown').touch()
         plan = c.plan('a', self.ids[-1], set())
         self.assertEqual({v['operation_id'] for v in plan['unknown_unchanged']}, set(self.ids[:2]))
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertFalse(result['complete'])
         self.assertEqual(result['retired_candidates'], [self.ids[2]])
 
@@ -420,9 +420,9 @@ class Cleanup(unittest.TestCase):
         work = self.base / 'staging' / operation; work.mkdir()
         def artifact(name):
             (work / name).write_bytes(b'failed input ' + name.encode())
-            return {'sha256': hashlib.sha256((work / name).read_bytes()).hexdigest(), 'bytes': (work / name).stat().st_size}
+            return {'sha512': hashlib.sha512((work / name).read_bytes()).hexdigest(), 'bytes': (work / name).stat().st_size}
         request = {'kind': 'klokast.vm-template-build-request.v1', 'box': box, 'operation_id': operation,
-                   'inputs_sha256': 'e' * 64, 'capsule': artifact('capsule.tar'),
+                   'inputs_sha512': 'e' * 128, 'capsule': artifact('capsule.tar'),
                    'bootstrap': {name: artifact('bootstrap-' + name) for name in ('kernel', 'initramfs')}}
         c.store(work / 'request.json', request)
         if lifecycle:
@@ -436,7 +436,7 @@ class Cleanup(unittest.TestCase):
         plan = c.plan('a', self.ids[-1], set())
         self.assertEqual([v['operation_id'] for v in plan['failed_builds']], ['a' * 24, 'b' * 24])
         self.assertFalse(plan['unknown_unchanged'])
-        result = c.apply(plan, plan['plan_sha256'])
+        result = c.apply(plan, plan['plan_sha512'])
         self.assertTrue(result['complete'])
         self.assertEqual(result['failed_builds'], ['a' * 24, 'b' * 24])
         self.assertEqual(sorted(p.name for p in cleaned.iterdir()), ['lifecycle.json', 'request.json'])
@@ -448,7 +448,7 @@ class Cleanup(unittest.TestCase):
             plan = c.plan('a', self.ids[-1], set())
             self.assertFalse(plan['failed_builds'])
             self.assertEqual([v['operation_id'] for v in plan['unknown_unchanged']], [name])
-            self.assertFalse(c.apply(plan, plan['plan_sha256'])['complete'])
+            self.assertFalse(c.apply(plan, plan['plan_sha512'])['complete'])
             self.assertTrue((work / 'capsule.tar').exists())
             for path in sorted(work.iterdir()): path.unlink()
             work.rmdir()
@@ -458,9 +458,9 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(c.plan('a', self.ids[-1], {'a' * 24})['failed_builds'])
         plan = c.plan('a', self.ids[-1], set())
         with patch.object(c, 'references', return_value={'a' * 24}), self.assertRaisesRegex(c.Refused, 'reference'):
-            c.apply(plan, plan['plan_sha256'])
+            c.apply(plan, plan['plan_sha512'])
         (work / 'capsule.tar').write_bytes(b'changed')
-        with self.assertRaises(c.Damaged): c.apply(plan, plan['plan_sha256'])
+        with self.assertRaises(c.Damaged): c.apply(plan, plan['plan_sha512'])
         self.assertEqual((work / 'capsule.tar').read_bytes(), b'changed')
 
     def test_incomplete_lifecycle_is_not_cleanup_authority(self):
@@ -481,12 +481,12 @@ class Cleanup(unittest.TestCase):
 
     def test_changed_plan_or_artifact_refuses_deletion(self):
         plan = c.plan('a', self.ids[-1], set())
-        with self.assertRaises(c.Refused): c.apply(plan, 'f' * 64)
+        with self.assertRaises(c.Refused): c.apply(plan, 'f' * 128)
         root = self.base / 'candidates' / self.ids[0] / 'root'
         root.write_bytes(b'changed')
-        with self.assertRaises(c.Refused): c.apply(plan, plan['plan_sha256'])
+        with self.assertRaises(c.Refused): c.apply(plan, plan['plan_sha512'])
         self.assertTrue(root.exists())
-        self.assertTrue((self.base / 'cleanup' / plan['plan_sha256'] / 'plan.json').exists())
+        self.assertTrue((self.base / 'cleanup' / plan['plan_sha512'] / 'plan.json').exists())
 
     def test_bad_or_missing_replacement_does_not_retire_good_images(self):
         stage = self.base / 'staging' / self.ids[-1]
@@ -502,12 +502,12 @@ class Cleanup(unittest.TestCase):
                                   (self.ids[1], {'architecture': 'aarch64'})):
             stage = self.base / 'staging' / operation
             inputs = c.read(stage / 'inputs.json')
-            inputs.update(change); inputs.pop('inputs_sha256')
-            inputs['inputs_sha256'] = c.digest(inputs)
+            inputs.update(change); inputs.pop('inputs_sha512')
+            inputs['inputs_sha512'] = c.digest(inputs)
             (stage / 'inputs.json').write_bytes(c.canonical(inputs))
             for path in (stage / 'request.json', stage / 'candidate.json',
                          self.base / 'candidates' / operation / 'candidate.json'):
-                value = c.read(path); value['inputs_sha256'] = inputs['inputs_sha256']
+                value = c.read(path); value['inputs_sha512'] = inputs['inputs_sha512']
                 path.write_bytes(c.canonical(value))
         plan = c.plan('a', self.ids[-1], set())
         self.assertEqual(plan['kept_candidates'], [self.ids[0], self.ids[1], self.ids[-1]])
@@ -527,19 +527,19 @@ class Cleanup(unittest.TestCase):
             if path.name == 'initramfs' and self.ids[0] in str(path): raise OSError('interrupted')
             return original(path, expected)
         with patch.object(c, 'checked_file', side_effect=interrupt), self.assertRaises(OSError):
-            c.apply(plan, plan['plan_sha256'])
+            c.apply(plan, plan['plan_sha512'])
         next_plan = c.plan('a', self.ids[-1], set())
         self.assertIn(self.ids[0], {v['operation_id'] for v in next_plan['unknown_unchanged']})
         self.assertTrue((self.base / 'candidates' / self.ids[-1] / 'root').exists())
         saved = c.pending_plan('a', self.ids[-1])
         self.assertEqual(saved, plan)
-        self.assertTrue(c.apply(saved, saved['plan_sha256'])['complete'])
-        self.assertTrue(c.apply(saved, saved['plan_sha256'])['complete'])
+        self.assertTrue(c.apply(saved, saved['plan_sha512'])['complete'])
+        self.assertTrue(c.apply(saved, saved['plan_sha512'])['complete'])
 
     def test_new_reference_blocks_partial_plan_replay(self):
         plan = c.plan('a', self.ids[-1], set())
         with patch.object(c, 'references', return_value={self.ids[0]}), self.assertRaisesRegex(c.Refused, 'reference'):
-            c.apply(plan, plan['plan_sha256'])
+            c.apply(plan, plan['plan_sha512'])
         self.assertTrue((self.base / 'candidates' / self.ids[0] / 'root').exists())
 
     def test_interruption_during_plan_publication_deletes_no_image(self):
@@ -549,10 +549,10 @@ class Cleanup(unittest.TestCase):
             if destination.name == 'plan.json': raise OSError('publication interrupted')
             return original(source, destination)
         with patch.object(c.os, 'replace', side_effect=fail), self.assertRaises(OSError):
-            c.apply(proposal, proposal['plan_sha256'])
+            c.apply(proposal, proposal['plan_sha512'])
         self.assertTrue(all((self.base / 'candidates' / image / 'root').exists() for image in self.ids))
         self.assertIsNone(c.pending_plan('a', self.ids[-1]))
-        self.assertTrue(c.apply(proposal, proposal['plan_sha256'])['complete'])
+        self.assertTrue(c.apply(proposal, proposal['plan_sha512'])['complete'])
 
     def test_unknown_transaction_refuses_cleanup(self):
         updates = self.base / 'production'; (updates / 'operations').mkdir(parents=True)
@@ -568,8 +568,8 @@ class Cleanup(unittest.TestCase):
                    'operation_id': self.ids[0],
                    'new_artifacts': {str(self.base / 'candidates' / self.ids[1] / 'kernel'): {}}}
         c.store(work / 'request.json', request)
-        c.store(work / 'journal.json', {'stage': 'complete', 'request_sha256': c.digest(request)})
-        c.store(updates / 'active/dmz.json', {'operation_id': self.ids[0], 'request_sha256': c.digest(request)})
+        c.store(work / 'journal.json', {'stage': 'complete', 'request_sha512': c.digest(request)})
+        c.store(updates / 'active/dmz.json', {'operation_id': self.ids[0], 'request_sha512': c.digest(request)})
         return updates, work
 
     def test_completed_recovery_keeps_referenced_candidate_and_records(self):
@@ -579,14 +579,14 @@ class Cleanup(unittest.TestCase):
                 patch.object(c, 'command', return_value='[{"domid":0}]'):
             referenced = c.references()
         self.assertIn(self.ids[1], referenced)
-        result = c.apply(c.plan('a', self.ids[-1], referenced), c.plan('a', self.ids[-1], referenced)['plan_sha256'])
+        result = c.apply(c.plan('a', self.ids[-1], referenced), c.plan('a', self.ids[-1], referenced)['plan_sha512'])
         self.assertNotIn(self.ids[1], result['retired_candidates'])
         self.assertEqual(before, {p: p.read_bytes() for p in updates.rglob('*.json')})
 
     def test_pending_or_changed_recovery_refuses_cleanup(self):
         updates, work = self.recovery_fixture()
         journal = c.read(work / 'journal.json')
-        for change in ({'stage': 'accepted'}, {'request_sha256': 'f' * 64}, {'old_shutdown_pending': True}):
+        for change in ({'stage': 'accepted'}, {'request_sha512': 'f' * 128}, {'old_shutdown_pending': True}):
             (work / 'journal.json').write_bytes(c.canonical(dict(journal, **change)))
             with patch.object(c, 'UPDATES', updates), self.assertRaisesRegex(c.Refused, 'pending or invalid'):
                 c.recovery_references()

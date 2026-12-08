@@ -108,7 +108,7 @@ class FinalizationTests(unittest.TestCase):
         self.addCleanup(owner.stop)
         return {'enrolled_accounts': {'dnsmasq_uid':65,'dnsmasq_gid':65,'tailscale_gid':103},
                 'runtime_packages': {k:v for k,v in self.request['packages'].items() if k != 'openssh'},
-                'enrolled_state_sha256': f.router_personalize.digest(router_state.evidence(router_state.enrolled_snapshot(self.root)))}
+                'enrolled_state_sha512': f.router_personalize.digest(router_state.evidence(router_state.enrolled_snapshot(self.root)))}
 
     def test_enrolled_cleanup_preserves_identity_and_resumes_without_apk(self):
         arguments = self.seed_enrolled()
@@ -166,7 +166,7 @@ class FinalizationTests(unittest.TestCase):
                 command.assert_not_called()
             # Re-seed the full evidence after restoring this fixture.
             path.write_bytes(saved)
-            arguments['enrolled_state_sha256'] = f.router_personalize.digest(
+            arguments['enrolled_state_sha512'] = f.router_personalize.digest(
                 router_state.evidence(router_state.enrolled_snapshot(self.root)))
 
 

@@ -17,7 +17,7 @@ def run(argv):
 def sha(path):
  p=P(path)
  if p.is_symlink() or not p.is_file():raise RuntimeError('required regular infrastructure file is absent: '+path)
- return hashlib.sha256(p.read_bytes()).hexdigest()
+ return hashlib.sha512(p.read_bytes()).hexdigest()
 role=os.uname().nodename.rsplit('-',1)[-1]
 tail=json.loads(run(['tailscale','status','--json']))
 names=('neo','smith','minion') if role=='ops' else ('neo','agent')
@@ -61,7 +61,7 @@ else:
   info=path.lstat()
   expected=accounts['smith'] if relative.startswith('home/smith/') else [0,0]
   if [info.st_uid,info.st_gid]!=expected or info.st_mode&0o777!=0o600:raise RuntimeError('controller credential metadata differs: '+relative)
-  credentials[relative]={'sha256':sha(str(path)),'uid':info.st_uid,'gid':info.st_gid,'mode':info.st_mode&0o777}
+  credentials[relative]={'sha512':sha(str(path)),'uid':info.st_uid,'gid':info.st_gid,'mode':info.st_mode&0o777}
  with P('/var/lib/klokast/updates/discovery/build.lock').open('a') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  guard=json.loads(run(['/usr/local/sbin/klokast-controller-guard','--status','--json']))
@@ -98,7 +98,7 @@ result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][
  'bootstrap_dns':json.loads(P('/etc/klokast-infrastructure.json').read_text())['configuration'].get('bootstrap_dns',['1.1.1.1','8.8.8.8']) if P('/etc/klokast-infrastructure.json').is_file() else None,
  'source_files':{n:sha('/'+n) for n in ('etc/passwd','etc/group')},
  'kernel':os.uname().release,'kernel_modules':P('/lib/modules/'+os.uname().release).is_dir(),
- 'packages_sha256':hashlib.sha256(json.dumps(packages,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+ 'packages_sha512':hashlib.sha512(json.dumps(packages,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
  'boot_id':P('/proc/sys/kernel/random/boot_id').read_text().strip(),
  'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),'online':tail['BackendState']=='Running',
  'firewall':bool(run(['nft','list','ruleset']).strip()),'service':True,
@@ -140,7 +140,7 @@ def verify(before, after, state, *, unfinished=True):
     if state['role']=='ops' and 'credentials' in before and after.get('credentials')!=before['credentials']:
         raise RuntimeError('same-controller credential content, ownership or permissions changed')
     image=config['image_evidence']
-    if after['kernel']!=image['kernel_release'] or after['packages_sha256']!=image['packages_sha256']:
+    if after['kernel']!=image['kernel_release'] or after['packages_sha512']!=image['packages_sha512']:
         raise RuntimeError('infrastructure packages or kernel differ from the qualified image')
     if not all(after[k] for k in ('kernel_modules','online','firewall','service')):
         raise RuntimeError('replacement infrastructure health failed')

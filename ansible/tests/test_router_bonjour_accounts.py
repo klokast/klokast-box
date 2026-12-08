@@ -48,7 +48,7 @@ class BonjourAccounts(unittest.TestCase):
                      'personalization-config.json'):
             (inputs/name).write_text('# synthetic input\n')
         manifest = {'profile':'router-alpine-v3','packages':[{'name':'avahi','version':'1'}],
-                    'world':['avahi'],'repositories':[],'engine_commit':'a'*40,'inputs_sha256':'b'*64}
+                    'world':['avahi'],'repositories':[],'engine_commit':'a'*40,'inputs_sha512':'b'*128}
         with patch.object(common,'ROOT',self.root),patch.object(common,'INPUT',inputs), \
                 patch.dict(sys.modules,router_template_guest=self.guest), \
                 patch.object(self.guest,'install_tailscale'),patch.object(self.guest,'verify_tailscale'), \

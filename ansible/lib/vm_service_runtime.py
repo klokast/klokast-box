@@ -67,7 +67,7 @@ def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=
     with tempfile.TemporaryDirectory(prefix='service-step-') as temporary:
         output = Path(temporary) / 'result.json'
         variables = {'service_box':box,'service_role':role,'service_action':action,'service_operation':operation,
-                     'service_payload':payload or {},'service_receipt':receipt or {},'service_inputs_sha256':checksum,
+                     'service_payload':payload or {},'service_receipt':receipt or {},'service_inputs_sha512':checksum,
                      'service_result_path':str(output)}
         inputs.save(Path(temporary) / 'variables.json', variables)
         result = subprocess.run(['ansible-playbook','-vv','-i',str(inventory or REPO/'ansible/execution-inventory/hosts'),

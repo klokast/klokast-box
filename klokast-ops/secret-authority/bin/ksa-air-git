@@ -100,6 +100,7 @@ def public_key(value):
     with tempfile.TemporaryDirectory(prefix='air-git-key-') as directory:
         path = Path(directory) / 'key.pub'
         path.write_text(value.strip() + '\n')
+        # GitHub shows SHA-256 key fingerprints; this one is compared with that page.
         fingerprint = source.command(['ssh-keygen', '-l', '-E', 'sha256', '-f', path]).split()[1]
     return ' '.join(value.split()[:2]), fingerprint
 

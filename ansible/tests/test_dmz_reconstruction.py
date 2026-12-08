@@ -64,12 +64,12 @@ class DMZHealth(unittest.TestCase):
             'retained_uuid':self.uuid,'xen_uuid':'old'}
         storage={'kind':'klokast.'+self.role+'-storage.v1','box':'boxa','role':self.role,'filesystem_uuid':self.uuid}
         self.after=dict(copy.deepcopy(self.before),xen_uuid='new',persistent_storage=storage,
-            application_writers=[],copy=None,kernel='new-kernel',packages_sha256='a'*64,
+            application_writers=[],copy=None,kernel='new-kernel',packages_sha512='a'*128,
             kernel_modules=True,online=True,firewall=True,service='podman')
         self.after['identity'].update(network='new',firewall='new')
         self.record={'box':'boxa','role':self.role,'new_uuid':'new','data_uuid':self.uuid,
             'requested_configuration':{self.role+'_creation':{},'before':self.before,
-                'image_evidence':{'kernel_release':'new-kernel','packages_sha256':'a'*64}}}
+                'image_evidence':{'kernel_release':'new-kernel','packages_sha512':'a'*128}}}
 
     def test_new_os_and_configuration_keep_same_persistent_store(self):
         self.assertTrue(probe.verify(self.before,self.after,self.record)['retained_state'])
@@ -289,11 +289,11 @@ class SharedProvisioningDecisions(unittest.TestCase):
     def test_new_iot_freezes_its_own_creation_and_runtime_inputs(self):
         recipe=json.loads((ROOT/'ansible/update-profiles/shared-alpine-v1.json').read_text())
         receipt={'files':{'release-evidence.json':{'kernel_release':'test','packages':{}},
-            'inputs.json':{'profile_sha256':updates.digest(updates.images.qualify_profile(recipe,repo=ROOT))}}}
+            'inputs.json':{'profile_sha512':updates.digest(updates.images.qualify_profile(recipe,repo=ROOT))}}}
         public={'box':'boxa','role':'iot'};values={'shared_guest_role':'iot'}
         with patch.object(updates.images,'local_action',return_value=receipt) as image, \
              patch.object(dmz_provisioning,'configuration',return_value=(public,values)), \
-             patch.object(updates.inputs,'freeze',return_value=(Path('/frozen'),'f'*64)) as freeze, \
+             patch.object(updates.inputs,'freeze',return_value=(Path('/frozen'),'f'*128)) as freeze, \
              patch.object(updates,'finish_frozen',return_value={'created':True}) as finish:
             dmz_provisioning.provision('boxa',repo=ROOT,role='iot',image='e'*24,lock_held=True)
         self.assertEqual(image.call_args.args[3],'image-receipt')
@@ -305,7 +305,7 @@ class SharedProvisioningDecisions(unittest.TestCase):
         self.assertEqual(finish.call_args.args[1],'iot')
 
     def test_creation_rejects_an_old_recipe_before_freezing_or_allocating(self):
-        receipt={'files':{'inputs.json':{'profile_sha256':'0'*64}}}
+        receipt={'files':{'inputs.json':{'profile_sha512':'0'*128}}}
         with patch.object(updates.images,'local_action',return_value=receipt), \
              patch.object(updates.inputs,'freeze') as freeze, \
              patch.object(updates,'finish_frozen') as finish:
@@ -331,14 +331,14 @@ class SharedProvisioningDecisions(unittest.TestCase):
             manifest={'variables':variables};checksum=updates.inputs.checksum(manifest)
             (work/'manifest.json').write_text(json.dumps(manifest))
             creation={'kind':'klokast.infrastructure-assignment.v1','role':'iot','operation_id':'e'*24,
-                'configuration':dict(public,iot_inputs={'input_snapshot':token,'inputs_sha256':checksum})}
+                'configuration':dict(public,iot_inputs={'input_snapshot':token,'inputs_sha512':checksum})}
             self.step.return_value.update(creation=creation,pending=[creation])
             with patch.object(updates,'ROOT',root),patch.object(updates.inputs,'recover',return_value=(work,variables)) as recover, \
                  patch.object(updates.images,'local_action') as image,patch.object(dmz_provisioning,'configuration') as configuration, \
                  patch.object(updates,'finish_frozen',return_value={'created':True}) as finish:
                 dmz_provisioning.provision('boxa',repo=ROOT,role='iot',lock_held=True)
             image.assert_not_called();configuration.assert_not_called()
-            self.assertEqual(recover.call_args.args[0]['inputs_sha256'],checksum)
+            self.assertEqual(recover.call_args.args[0]['inputs_sha512'],checksum)
             self.assertEqual(finish.call_args.args[1],'iot')
             self.assertEqual(finish.call_args.args[5],'e'*24)
 
@@ -352,7 +352,7 @@ class SharedFinalizerInputs(unittest.TestCase):
             'bootstrap_source':'192.168.100.2','public_key':'ssh-ed25519 AAAATEST',
             'agent_uid':1004,'agent_gid':1004,'data_uuid':'11111111-1111-4111-8111-111111111111'}
         self.value.update(iot_creation=self.public,iot_storage={'uuid':self.public['data_uuid'],
-            'initialize':False,'persistent_before':True},iot_machine_id_sha256=None)
+            'initialize':False,'persistent_before':True},iot_machine_id_sha512=None)
 
     def test_iot_uses_its_own_bridge_storage_and_identity_inputs(self):
         self.assertEqual(self.m.validate(self.value),self.value)
@@ -365,7 +365,7 @@ class SharedFinalizerInputs(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.m.validate(dict(self.value,iot_storage=dict(self.value['iot_storage'],uuid=other)))
         infrastructure=load('iot_infrastructure_validation',ROOT/'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py')
-        pointer={'input_snapshot':'a'*24,'inputs_sha256':'b'*64}
+        pointer={'input_snapshot':'a'*24,'inputs_sha512':'b'*128}
         infrastructure.validate(dict(self.public,iot_inputs=pointer))
         with self.assertRaises(RuntimeError):infrastructure.validate(dict(self.public,dmz_inputs=pointer))
 

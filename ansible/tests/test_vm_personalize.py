@@ -45,7 +45,7 @@ class Personalization(unittest.TestCase):
         self.assertEqual((self.retained / p.IDENTITY).read_bytes(), identity)
         for key, relative in p.data.SSH_IDENTITIES.items():
             self.assertEqual((self.root / relative).read_bytes(), (self.retained / key).read_bytes())
-            self.assertIn(key, receipt['ssh_public_sha256'])
+            self.assertIn(key, receipt['ssh_public_sha512'])
             self.assertNotIn('PRIVATE KEY', json.dumps(receipt))
         self.assertFalse(any((self.root / 'var/lib/tailscale').iterdir()))
         self.assertIn('--state=/srv/retained/platform-tailscale-state', (self.root / 'etc/conf.d/tailscale').read_text())
@@ -56,7 +56,7 @@ class Personalization(unittest.TestCase):
         with self.assertRaisesRegex(p.PersonalizeError, 'already personalized'): self.run_personalize()
 
     def test_wrong_package_marker_or_retained_identity_refused_before_writes(self):
-        for field, value in (('inputs_sha256', 'f' * 64), ('packages', {'linux-virt': '9-r0', 'tailscale': '2-r0', 'podman': '3-r0'}),
+        for field, value in (('inputs_sha512', 'f' * 128), ('packages', {'linux-virt': '9-r0', 'tailscale': '2-r0', 'podman': '3-r0'}),
                              ('runtime', dict(self.request['runtime'], uid=2001))):
             with self.subTest(field=field):
                 changed = copy.deepcopy(self.request); changed[field] = value
@@ -156,9 +156,9 @@ class Personalization(unittest.TestCase):
         self.assertFalse((self.root / '.klokast-personalize-pending').exists())
         original = p.data.read_record(self.retained / '.klokast-final-result.json')
         original['entries'][p.IDENTITY] = p.data.tree(identity, time.monotonic() + 60)
-        original['receipt_sha256'] = p.data.digest({k: v for k, v in original.items() if k != 'receipt_sha256'})
+        original['receipt_sha512'] = p.data.digest({k: v for k, v in original.items() if k != 'receipt_sha512'})
         (self.retained / '.klokast-final-result.json').write_text(json.dumps(original))
-        self.request['retained_receipt_sha256'] = original['receipt_sha256']
+        self.request['retained_receipt_sha512'] = original['receipt_sha512']
         (self.retained / '.klokast-final-pending').touch()
         with self.assertRaisesRegex(p.PersonalizeError, 'final-sync receipt'): self.run_personalize()
 
@@ -188,9 +188,9 @@ class Personalization(unittest.TestCase):
         final_path = self.retained / '.klokast-final-result.json'
         final = p.data.read_record(final_path)
         final['entries']['platform-ssh-rsa'] = p.data.tree(key, time.monotonic() + 60)
-        final['receipt_sha256'] = p.data.digest({k: v for k, v in final.items() if k != 'receipt_sha256'})
+        final['receipt_sha512'] = p.data.digest({k: v for k, v in final.items() if k != 'receipt_sha512'})
         final_path.write_text(json.dumps(final))
-        self.request['retained_receipt_sha256'] = final['receipt_sha256']
+        self.request['retained_receipt_sha512'] = final['receipt_sha512']
         with self.assertRaisesRegex(p.PersonalizeError, 'wrong algorithm'):
             self.run_personalize()
         self.assertFalse((self.root / '.klokast-personalize-pending').exists())

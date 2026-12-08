@@ -232,7 +232,8 @@ def normalized_vm_rule(rule):
 
 
 def resource_key(normalized):
-    digest = hashlib.sha256(
+    # The key names live firewall rules; it protects nothing.
+    digest = hashlib.sha256(  # SHA-256 label
         json.dumps(normalized, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     return f"{normalized['kind']}-{digest[:24]}"
@@ -295,7 +296,7 @@ def build_resource_claim(kind, rule):
         "rendered_rule_identity": identity,
         "normalized": normalized,
         "content": content,
-        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "content_sha512": hashlib.sha512(content.encode("utf-8")).hexdigest(),
         "approved_commit": "",
     }
 
@@ -309,7 +310,7 @@ def build_effective_resource_file(claims):
             "exclusive platform-resource conflict for "
             f"{first['key']}: {', '.join(owners)}"
         )
-    content_hashes = {claim["content_sha256"] for claim in claims}
+    content_hashes = {claim["content_sha512"] for claim in claims}
     if len(content_hashes) != 1:
         model.die(
             "platform-resource claims normalized to the same key but render "
@@ -336,7 +337,7 @@ def build_effective_resource_file(claims):
         "exclusive": bool(exclusive_owners),
         "rendered_rule_identity": first["rendered_rule_identity"],
         "content": content,
-        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "content_sha512": hashlib.sha512(content.encode("utf-8")).hexdigest(),
         "claim_keys": sorted({claim["claim_comment"] for claim in claims if claim.get("claim_comment")}),
         "approved_commit": "",
     }
@@ -394,7 +395,7 @@ def _plan_metadata(registry_path, registry_input):
         "installed_air_bootstrap": (registry_input or {}).get("installed_air_bootstrap", {}),
         "installed_routing_profiles": (registry_input or {}).get("installed_routing_profiles", {}),
         "registry_path": str(registry_path) if registry_input is None else registry_input["registry_path"],
-        "registry_sha256": model.sha256_file(registry_path) if registry_input is None else registry_input["registry_sha256"],
+        "registry_sha512": model.sha512_file(registry_path) if registry_input is None else registry_input["registry_sha512"],
     }
 
 
@@ -804,7 +805,7 @@ def build_app_grant(compiled, app_name, approved_commit):
                 "host_role",
                 "exclusive",
                 "rendered_rule_identity",
-                "content_sha256",
+                "content_sha512",
                 "approved_commit",
             )
             if key in item
@@ -852,7 +853,7 @@ def build_app_grant(compiled, app_name, approved_commit):
         "approved_commit": approved_commit,
         "compiler": compiled["compiler"],
         "compiler_version": compiled["compiler_version"],
-        "registry_sha256": compiled["registry_sha256"],
+        "registry_sha512": compiled["registry_sha512"],
         "boxes": app["boxes"],
         "placement": app["placement"],
         "resources": app["resources"],

@@ -17,13 +17,13 @@ class RouterOverlayIPv6Test(unittest.TestCase):
             "box": "boxa", "peer_box": "boxb",
             "delegated_prefix": "2001:4860:1234:5678::/64",
             "router_next_hop": overlay.stable_next_hop("boxa"),
-            "freebox_gateway_id_sha256": "a" * 64,
+            "freebox_gateway_id_sha512": "a" * 128,
             "delegation_slot": 2,
-            "authority_state_sha256": "b" * 64,
-            "repair_receipt_sha256": "c" * 64,
-            "intent_sha256": "d" * 64,
+            "authority_state_sha512": "b" * 128,
+            "repair_receipt_sha512": "c" * 128,
+            "intent_sha512": "d" * 128,
         }
-        return {**value, "source_sha256": overlay.digest(value)}
+        return {**value, "source_sha512": overlay.digest(value)}
 
     def test_rebuilds_only_the_signed_ops_path(self):
         source = self.source()
@@ -49,7 +49,7 @@ class RouterOverlayIPv6Test(unittest.TestCase):
         for change in (
             {"peer_box": "boxa"}, {"delegated_prefix": "2001:4860:1234:9::/64"},
             {"router_next_hop": "fe80::1"}, {"command": "shell"},
-            {"source_sha256": "0" * 64},
+            {"source_sha512": "0" * 128},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 overlay.validate_source({**source, **change}, "boxa")

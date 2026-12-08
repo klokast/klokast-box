@@ -32,7 +32,7 @@
             assert relays['override'] == json.loads(sys.argv[9]), 'Relay transport overrides differ'
             assert relays['exclude-filter'] == sys.argv[10], 'Relay name exclusions differ from Platform policy'
             assert relays['size-limit'] == 4 * 1024 * 1024 and relays['payload'] == json.loads(sys.argv[11]), 'Subscription cache policy differs'
-            assert relays['path'] == './proxies/' + hashlib.sha256(relays['url'].encode()).hexdigest() + '.yaml', 'Subscription cache identity differs'
+            assert relays['path'] == './proxies/' + hashlib.sha256(relays['url'].encode()).hexdigest() + '.yaml', 'Subscription cache identity differs'  # SHA-256 label
             # Order matters: the subscription host must match before the list.
             assert [[k, v] for k, v in config['dns']['nameserver-policy'].items()] == [[urllib.parse.urlsplit(relays['url']).hostname, json.loads(sys.argv[6])]] + expected_dns['nameserver-policy'], 'Subscription bootstrap or listed-name VPN DNS differs'
             assert relays['header'] == {'User-Agent': ['clash.meta']}, 'Subscription response format request differs'

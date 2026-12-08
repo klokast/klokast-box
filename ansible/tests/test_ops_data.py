@@ -17,7 +17,7 @@ class ControllerDataTests(unittest.TestCase):
         f = self.fixture
         cfg = Path(f.old['work'])/'ops.cfg'
         cfg.write_text("name = 'ops'\nuuid = 'old-uuid'\ndisk = ['phy:/dev/vg0/lv_ops,xvda,w']\n")
-        f.old['boot_sha256'] = self.m.checksum(cfg)
+        f.old['boot_sha512'] = self.m.checksum(cfg)
         self.m.write(self.m.BASE/'assignment.json', f.old)
         (self.m.XEN/'ops.cfg').write_text(cfg.read_text())
         for name, value in (

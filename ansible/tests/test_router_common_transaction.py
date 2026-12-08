@@ -25,7 +25,7 @@ class RouterTransactions(unittest.TestCase):
         # migration had. assign() completes it; the tests replace that assignment.
         self.request.update(kind=t.RETAINED_KIND, role='router', image_profile=t.ROUTER_PROFILE,
                             replacement_seconds=3600, recovery_seconds=300,
-                            router_source={'assignment_sha256':'a'*64, 'generation_sha256':'b'*64},
+                            router_source={'assignment_sha512':'a'*128, 'generation_sha512':'b'*128},
                             router_state={'kind':'klokast.router-retained-state.v1', 'box':'boxa',
                                 'filesystem_uuid':'12345678-1234-1234-1234-123456789abc',
                                 'accounts':{'dnsmasq_uid':100,'dnsmasq_gid':101,'tailscale_gid':102}})
@@ -45,12 +45,12 @@ class RouterTransactions(unittest.TestCase):
     def config(self, side, cfg):
         content='\n'.join(k+' = '+repr(v) for k,v in cfg.items())+'\n'
         (self.work/(side+'.cfg')).write_text(content)
-        self.request[side+'_config_sha256']=hashlib.sha256(content.encode()).hexdigest()
+        self.request[side+'_config_sha512']=hashlib.sha512(content.encode()).hexdigest()
 
     def save(self): t.store(self.work/'request.json',self.request)
 
     def ready(self):
-        t.store(self.work/'router-state-ready.json', {'request_sha256':t.digest(self.request),
+        t.store(self.work/'router-state-ready.json', {'request_sha512':t.digest(self.request),
             'contract':self.request['router_state'],'operation_id':self.work.name,'ready':True})
 
     def owner(self):
@@ -62,7 +62,7 @@ class RouterTransactions(unittest.TestCase):
         with patch.object(t, 'require_router_assignment'):
             tx=self.tx();tx.arm()
         tx.step('stop');self.ready();tx.step('start')
-        t.store(self.work/'checks.json',{'request_sha256':t.digest(self.request),'checks':dict.fromkeys(CHECKS,True)})
+        t.store(self.work/'checks.json',{'request_sha512':t.digest(self.request),'checks':dict.fromkeys(CHECKS,True)})
         tx.step('tested');tx.step('accept');tx.step('complete')
         self.previous=copy.deepcopy(self.request); old=tx.assignment_content('new')
         self.first=self.work.name
@@ -72,7 +72,7 @@ class RouterTransactions(unittest.TestCase):
             old_artifacts=self.previous['new_artifacts'],new_disks={
                 '/dev/vg0/next-os':{'uuid':'next-root-identity','bytes':4096},
                 '/dev/vg0/new-data':self.previous['new_disks']['/dev/vg0/new-data']})
-        (self.work/'old.cfg').write_bytes(old);self.request['old_config_sha256']=hashlib.sha256(old).hexdigest()
+        (self.work/'old.cfg').write_bytes(old);self.request['old_config_sha512']=hashlib.sha512(old).hexdigest()
         cfg,_=t.configuration(old.decode(),'router',self.request['old_uuid'])
         cfg.update(uuid=self.request['new_uuid'],disk=['phy:/dev/vg0/next-os,xvda,w','phy:/dev/vg0/new-data,xvdb,w'])
         self.config('new',cfg);self.save();self.backend.running='old'

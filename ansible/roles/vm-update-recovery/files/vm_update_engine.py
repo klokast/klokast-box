@@ -39,7 +39,7 @@ def require_router_assignment(request):
 
 def control_link(box):
     """Return the Xen NIC of the router of BOX on br-ops, with its fixed MAC address."""
-    digest_value = hashlib.sha256((box + '-router-ops').encode()).hexdigest()
+    digest_value = hashlib.sha256((box + '-router-ops').encode()).hexdigest()  # SHA-256 label
     return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
 
 
@@ -118,13 +118,13 @@ class Transaction:
     def _check_request(self):
         """Check the immutable request fields; return True for an adoption record."""
         work, r = self.work, self.request
-        fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha256',
-                  'old_uuid', 'old_config_sha256', 'old_disks', 'old_artifacts', 'autostart'}
+        fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha512',
+                  'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart'}
         adoption = isinstance(r, dict) and r.get('kind') == 'klokast.vm-adoption.v1'
         if adoption:
-            fields.update({'qualification_sha256', 'source_evidence_sha256'})
+            fields.update({'qualification_sha512', 'source_evidence_sha512'})
         else:
-            fields.update({'new_uuid', 'new_config_sha256', 'new_disks', 'new_artifacts', 'release_sha256'})
+            fields.update({'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts', 'release_sha512'})
         if isinstance(r, dict) and r.get('kind') in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'}:
             fields.add('controller_timeout_seconds')
             if type(r.get('controller_timeout_seconds')) is not int or r['controller_timeout_seconds'] != 90:
@@ -146,8 +146,8 @@ class Transaction:
             router_contract(r.get('router_state'), r.get('box'))
             source = r.get('router_source')
             if source is not None and (not isinstance(source, dict) or
-                    set(source) not in ({'assignment_sha256', 'generation_sha256'},
-                                       {'assignment_sha256', 'generation_sha256', 'topology_sha256'}) or
+                    set(source) not in ({'assignment_sha512', 'generation_sha512'},
+                                       {'assignment_sha512', 'generation_sha512', 'topology_sha512'}) or
                     any(not isinstance(v, str) or not HEX.fullmatch(v) for v in source.values())):
                 raise Refused('router migration lacks its exact legacy source')
         if isinstance(r, dict) and r.get('kind') == RETAINED_KIND:
@@ -165,8 +165,8 @@ class Transaction:
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
-        for key in (('policy_sha256', 'old_config_sha256', 'qualification_sha256', 'source_evidence_sha256')
-                    if adoption else ('policy_sha256', 'old_config_sha256', 'new_config_sha256', 'release_sha256')):
+        for key in (('policy_sha512', 'old_config_sha512', 'qualification_sha512', 'source_evidence_sha512')
+                    if adoption else ('policy_sha512', 'old_config_sha512', 'new_config_sha512', 'release_sha512')):
             if not isinstance(r[key], str) or not HEX.fullmatch(r[key]):
                 raise Refused('transaction has an invalid checksum')
         for key in (('old_uuid',) if adoption else ('old_uuid', 'new_uuid')):
@@ -182,7 +182,7 @@ class Transaction:
         self.configs = {}
         for side in (('old',) if adoption else ('old', 'new')):
             content = secure(work / (side + '.cfg')).read_bytes()
-            if hashlib.sha256(content).hexdigest() != r[side + '_config_sha256']:
+            if hashlib.sha512(content).hexdigest() != r[side + '_config_sha512']:
                 raise Refused('staged Xen configuration checksum differs')
             config, paths = configuration(content.decode(), r['role'], r[side + '_uuid'])
             if side == 'new' and config.get('uuid') != r['new_uuid']:
@@ -200,8 +200,8 @@ class Transaction:
             if not isinstance(artifacts, dict) or set(artifacts) != {config['kernel'], config['ramdisk']}:
                 raise Refused('boot artifact identities differ from the Xen configuration')
             for item in artifacts.values():
-                if (not isinstance(item, dict) or set(item) != {'sha256', 'bytes'} or
-                        not isinstance(item['sha256'], str) or not HEX.fullmatch(item['sha256']) or
+                if (not isinstance(item, dict) or set(item) != {'sha512', 'bytes'} or
+                        not isinstance(item['sha512'], str) or not HEX.fullmatch(item['sha512']) or
                         type(item['bytes']) is not int or not 0 < item['bytes'] <= 512 * 1024 * 1024):
                     raise Refused('boot artifact identity is incomplete')
 
@@ -233,7 +233,7 @@ class Transaction:
         """Load the journal and check that it belongs to this immutable request."""
         work, r = self.work, self.request
         self.journal = read(work / 'journal.json') if (work / 'journal.json').exists() else None
-        if self.journal and (self.journal.get('request_sha256') != digest(r) or
+        if self.journal and (self.journal.get('request_sha512') != digest(r) or
                              self.journal.get('stage') not in PRE_ACCEPT | TERMINAL or
                              type(self.journal.get('deadline')) not in {int, float} or
                              not math.isfinite(self.journal['deadline']) or
@@ -257,13 +257,13 @@ class Transaction:
         previous = self.journal.get('previous_assignment') if self.journal else None
         if previous is not None:
             if (not isinstance(previous, dict) or
-                    set(previous) != {'operation_id', 'request_sha256', 'release_sha256', 'profile'} or
+                    set(previous) != {'operation_id', 'request_sha512', 'release_sha512', 'profile'} or
                     not isinstance(previous['operation_id'], str) or not OP.fullmatch(previous['operation_id']) or
                     previous['operation_id'] == work.name or
-                    not isinstance(previous['request_sha256'], str) or not HEX.fullmatch(previous['request_sha256']) or
-                    ((previous['release_sha256'] is None) != (previous['profile'] is None)) or
-                    (previous['release_sha256'] is not None and
-                     (not isinstance(previous['release_sha256'], str) or not HEX.fullmatch(previous['release_sha256']) or
+                    not isinstance(previous['request_sha512'], str) or not HEX.fullmatch(previous['request_sha512']) or
+                    ((previous['release_sha512'] is None) != (previous['profile'] is None)) or
+                    (previous['release_sha512'] is not None and
+                     (not isinstance(previous['release_sha512'], str) or not HEX.fullmatch(previous['release_sha512']) or
                       previous['profile'] not in ('shared-alpine-v1', 'vpn-egress-alpine-v1', ROUTER_PROFILE,
                                                   'ops-alpine-v1', 'air-alpine-v1')))):
                 raise Refused('previous accepted assignment identity is invalid')
@@ -275,7 +275,7 @@ class Transaction:
 
     def record(self, stage, **fields):
         value = dict(self.journal or {})
-        value.update(fields, stage=stage, request_sha256=digest(self.request), updated_at=self.clock())
+        value.update(fields, stage=stage, request_sha512=digest(self.request), updated_at=self.clock())
         store(self.work / 'journal.json', value)
         self.journal = value
 
@@ -340,12 +340,12 @@ class Transaction:
         config = dict(self.configs[side], uuid=self.request[side + '_uuid'])
         release = self.release_identity(side)
         provenance = {'kind': 'klokast.vm-boot-provenance.v1',
-                      'operation_id': self.request['operation_id'], 'request_sha256': digest(self.request),
+                      'operation_id': self.request['operation_id'], 'request_sha512': digest(self.request),
                       'engine_commit': self.request['engine_commit'],
                       'profile': release['profile'],
                       'selection': self.selection(side),
-                      'release_sha256': release['release_sha256'],
-                      'source_config_sha256': self.request[side + '_config_sha256']}
+                      'release_sha512': release['release_sha512'],
+                      'source_config_sha512': self.request[side + '_config_sha512']}
         # Alpine xendomains extracts double-quoted names with sed. Render
         # name explicitly so autostart recognizes an already recovered guest.
         return ('# klokast-provenance: ' + canonical(provenance) + '\n' +
@@ -381,7 +381,7 @@ class Transaction:
                 return tx, 'old'
             previous = tx.journal['previous_assignment']
             older = Transaction(BASE / 'operations' / previous['operation_id'], self.native, self.clock)
-            if (previous['request_sha256'] != digest(older.request) or
+            if (previous['request_sha512'] != digest(older.request) or
                     older.request['role'] != tx.request['role'] or older.fenced() is None):
                 raise Refused('a failed operation names a predecessor that did not fail')
             tx = older
@@ -394,9 +394,9 @@ class Transaction:
 
     def release_identity(self, side):
         if side == 'new':
-            return {'release_sha256': self.request['release_sha256'], 'profile': self.request.get('image_profile', 'shared-alpine-v1')}
+            return {'release_sha512': self.request['release_sha512'], 'profile': self.request.get('image_profile', 'shared-alpine-v1')}
         previous = (self.journal or {}).get('previous_assignment') or {}
-        return {key: previous.get(key) for key in ('release_sha256', 'profile')}
+        return {key: previous.get(key) for key in ('release_sha512', 'profile')}
 
     def assignment(self, side):
         # Persist the selected config before adding its normal autostart link.
@@ -427,10 +427,10 @@ class Transaction:
             return {'runtime_state': 'running' if self.request['autostart'] else 'stopped'}
         value = read(path)
         if (not isinstance(value, dict) or
-                set(value) != {'kind', 'request_sha256', 'intent_sha256', 'runtime_state'} or
+                set(value) != {'kind', 'request_sha512', 'intent_sha512', 'runtime_state'} or
                 value['kind'] != 'klokast.vm-runtime-intent.v1' or
-                value['request_sha256'] != digest(self.request) or
-                not isinstance(value['intent_sha256'], str) or not HEX.fullmatch(value['intent_sha256']) or
+                value['request_sha512'] != digest(self.request) or
+                not isinstance(value['intent_sha512'], str) or not HEX.fullmatch(value['intent_sha512']) or
                 value['runtime_state'] not in {'running', 'stopped'} or
                 not self.journal or self.journal['stage'] not in {'adopted', 'complete', 'recovered'}):
             raise Refused('runtime intent differs from the completed assignment')
@@ -449,7 +449,7 @@ class Transaction:
         pointer = BASE / 'active' / (self.request['role'] + '.json')
         previous_assignment, fenced = self._previous_assignment()
         active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
-        if hashlib.sha256(active).hexdigest() != self.request['old_config_sha256']:
+        if hashlib.sha512(active).hexdigest() != self.request['old_config_sha512']:
             raise Refused('live Xen definition changed before arm')
         guest = self.guest()
         if fenced:
@@ -465,7 +465,7 @@ class Transaction:
         liveness = {'controller_seen_at': observed, 'controller_timeout_seconds': 90} if self.request['kind'] in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'} else {}
         self.record('armed', deadline=observed + self.replacement_seconds, recovery_seconds=self.recovery_seconds,
                     previous_assignment=previous_assignment, **liveness, **({'old_fenced': True} if fenced else {}))
-        store(pointer, {'operation_id': self.request['operation_id'], 'request_sha256': digest(self.request)})
+        store(pointer, {'operation_id': self.request['operation_id'], 'request_sha512': digest(self.request)})
         watcher = self.native.watch(self.request['operation_id'], self.work)
         self.record('armed', watcher=watcher)
 
@@ -480,10 +480,10 @@ class Transaction:
             if existing.name not in {role + '.json' for role in ROLES}:
                 raise Refused('unexpected active transaction pointer')
             previous = read(existing)
-            if set(previous) != {'operation_id', 'request_sha256'} or not OP.fullmatch(previous['operation_id']):
+            if set(previous) != {'operation_id', 'request_sha512'} or not OP.fullmatch(previous['operation_id']):
                 raise Refused('active transaction pointer is invalid')
             older = Transaction(BASE / 'operations' / previous['operation_id'], self.native, self.clock)
-            if (previous['request_sha256'] != digest(older.request) or
+            if (previous['request_sha512'] != digest(older.request) or
                     existing.name != older.request['role'] + '.json'):
                 raise Refused('active transaction pointer does not match its request')
             if not older.journal or older.journal['stage'] not in FINISHED:
@@ -496,7 +496,7 @@ class Transaction:
                 if (self.request['old_uuid'] != holder.request[side + '_uuid'] or
                         self.request['old_disks'] != holder.request[side + '_disks'] or
                         self.request['old_artifacts'] != holder.request[side + '_artifacts'] or
-                        self.request['old_config_sha256'] != hashlib.sha256(holder.assignment_content(side)).hexdigest() or
+                        self.request['old_config_sha512'] != hashlib.sha512(holder.assignment_content(side)).hexdigest() or
                         (not fenced and self.request['autostart'] != (older.runtime_intent()['runtime_state'] == 'running'))):
                     raise Refused('old generation differs from the protected previous assignment')
                 if self.request['role'] == 'router' and holder.request['router_state'] != self.request['router_state'] and side == 'new':
@@ -521,17 +521,17 @@ class Transaction:
             if existing.name not in {role + '.json' for role in ROLES}:
                 raise Refused('unexpected active transaction pointer')
             value = read(existing)
-            if (set(value) != {'operation_id', 'request_sha256'} or
+            if (set(value) != {'operation_id', 'request_sha512'} or
                     not isinstance(value['operation_id'], str) or
                     not OP.fullmatch(value['operation_id'])):
                 raise Refused('another assignment pointer is invalid')
             older = Transaction(BASE / 'operations' / value['operation_id'], self.native, self.clock)
-            if (value['request_sha256'] != digest(older.request) or
+            if (value['request_sha512'] != digest(older.request) or
                     existing.name != older.request['role'] + '.json' or
                     not older.journal or older.journal['stage'] not in FINISHED):
                 raise Refused('another guest transaction is not complete')
         active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
-        if hashlib.sha256(active).hexdigest() != self.request['old_config_sha256']:
+        if hashlib.sha512(active).hexdigest() != self.request['old_config_sha512']:
             raise Refused('live Xen definition changed before adoption')
         link = XEN / 'auto' / (self.request['role'] + '.cfg')
         if not link.is_symlink() or os.readlink(link) not in {'../' + link.name, str(XEN / link.name)}:
@@ -547,7 +547,7 @@ class Transaction:
             fields.update(controller_seen_at=observed, controller_timeout_seconds=90)
         self.record('adopted', **fields)
         store(pointer, {'operation_id': self.request['operation_id'],
-                        'request_sha256': digest(self.request)})
+                        'request_sha512': digest(self.request)})
         self.assignment('old')
 
     def step(self, action):
@@ -614,7 +614,7 @@ class Transaction:
         self.artifacts('new')
         if self.request['role'] == 'router':
             proof = read(self.work / 'router-state-ready.json')
-            if proof != {'request_sha256': digest(self.request), 'contract': self.request['router_state'],
+            if proof != {'request_sha512': digest(self.request), 'contract': self.request['router_state'],
                          'operation_id': self.work.name, 'ready': True}:
                 raise Refused('router candidate lacks completed retained-state finalization')
         self.record('starting')
@@ -642,14 +642,14 @@ class Transaction:
         # This internal command is root-only, not an approval interface.
         evidence = read(self.work / 'checks.json')
         required = required_checks(self.request)
-        if (set(evidence) != {'request_sha256', 'checks'} or evidence['request_sha256'] != digest(self.request) or
+        if (set(evidence) != {'request_sha512', 'checks'} or evidence['request_sha512'] != digest(self.request) or
                 set(evidence['checks']) != required or any(v is not True for v in evidence['checks'].values())):
             raise Refused('controller compatibility evidence is incomplete')
-        self.record('tested', checks_sha256=digest(evidence))
+        self.record('tested', checks_sha512=digest(evidence))
 
     def _accept(self):
         evidence = read(self.work / 'checks.json')
-        if digest(evidence) != self.journal['checks_sha256']:
+        if digest(evidence) != self.journal['checks_sha512']:
             raise Refused('test evidence changed before acceptance')
         guest = self.guest()
         if guest is None or guest['config']['c_info']['uuid'] != self.request['new_uuid']:
@@ -858,12 +858,12 @@ def current_assignment(role, native=None, *, lock_held=False):
             yield None
             return
         selection = read(pointer)
-        if (not isinstance(selection, dict) or set(selection) != {'operation_id', 'request_sha256'} or
+        if (not isinstance(selection, dict) or set(selection) != {'operation_id', 'request_sha512'} or
                 not isinstance(selection['operation_id'], str) or not OP.fullmatch(selection['operation_id'])):
             raise Refused('current boot assignment pointer is invalid')
         work = secure(BASE / 'operations' / selection['operation_id'], True)
         tx = Transaction(work, native)
-        if (tx.request['role'] != role or selection['request_sha256'] != digest(tx.request) or
+        if (tx.request['role'] != role or selection['request_sha512'] != digest(tx.request) or
                 socket.gethostname().split('.')[0] != tx.request['box'] + '-dom0' or not tx.journal):
             raise Refused('current boot assignment differs from its operation or box')
         yield tx
@@ -875,11 +875,11 @@ def assignment_report(tx):
     stage = tx.journal['stage']
     role = tx.request['role']
     holder, side = tx.published() or (tx, None)
-    release = holder.release_identity(side) if side else {'release_sha256': None, 'profile': None}
+    release = holder.release_identity(side) if side else {'release_sha512': None, 'profile': None}
     result = {'kind': 'klokast.vm-boot-assignment.v1', 'role': role, 'managed': True,
-              'operation_id': tx.work.name, 'request_sha256': digest(tx.request),
+              'operation_id': tx.work.name, 'request_sha512': digest(tx.request),
               'stage': stage, 'selection': holder.selection(side) if side else 'pending',
-              'release_sha256': release['release_sha256'],
+              'release_sha512': release['release_sha512'],
               'engine_commit': tx.request['engine_commit'],
               'profile': release['profile']}
     if side:
@@ -896,7 +896,7 @@ def assignment_report(tx):
                       boot_configuration=holder.configs[side], disks=holder.request[side + '_disks'],
                       artifacts=holder.request[side + '_artifacts'], autostart=autostart,
                       runtime='running' if guest else 'stopped',
-                      configuration_sha256=hashlib.sha256(expected).hexdigest(),
+                      configuration_sha512=hashlib.sha512(expected).hexdigest(),
                       configuration_drift=current != expected, autostart_drift=bool(autostart_drift))
     return result
 
@@ -973,8 +973,8 @@ def replacement_source_status(role, native=None):
         machine = personalized.get('request', {})
         receipt = final.get('receipt', {})
         if (prepared.get('operation_id') != operation or prepared.get('box') != tx.request['box'] or
-                prepared.get('role') != role or prepared.get('receipt_sha256') !=
-                digest({k: v for k, v in prepared.items() if k != 'receipt_sha256'}) or
+                prepared.get('role') != role or prepared.get('receipt_sha512') !=
+                digest({k: v for k, v in prepared.items() if k != 'receipt_sha512'}) or
                 personalized.get('mode') != 'personalize' or personalized.get('operation_id') != operation or
                 machine.get('kind') != 'klokast.vm-personalize.v2' or machine.get('operation_id') != operation or
                 machine.get('box') != tx.request['box'] or machine.get('role') != role or
@@ -983,16 +983,16 @@ def replacement_source_status(role, native=None):
                 final.get('success') is not True or final.get('mode') != 'finalize' or
                 final.get('operation_id') != operation or receipt.get('copy_verified') is not True or
                 receipt.get('kind') != 'klokast.vm-retained-final-result.v3' or
-                receipt.get('receipt_sha256') != digest({k: v for k, v in receipt.items() if k != 'receipt_sha256'}) or
-                machine.get('retained_receipt_sha256') != receipt.get('receipt_sha256') or
-                release.get('release_sha256') != assignment['release_sha256'] or
-                release.get('release_sha256') != digest({k: v for k, v in release.items() if k != 'release_sha256'}) or
-                machine.get('release_sha256') != release['release_sha256'] or
+                receipt.get('receipt_sha512') != digest({k: v for k, v in receipt.items() if k != 'receipt_sha512'}) or
+                machine.get('retained_receipt_sha512') != receipt.get('receipt_sha512') or
+                release.get('release_sha512') != assignment['release_sha512'] or
+                release.get('release_sha512') != digest({k: v for k, v in release.items() if k != 'release_sha512'}) or
+                machine.get('release_sha512') != release['release_sha512'] or
                 machine.get('packages') != release.get('packages') or
-                machine.get('inputs_sha256') != release.get('inputs_sha256')):
+                machine.get('inputs_sha512') != release.get('inputs_sha512')):
             raise Refused('accepted generation lacks matching protected data and personalization records')
         def personal_digest(value):
-            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+            return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
         # Use completed personalization evidence, including account and boot
         # configuration hashes. Never return the request's password hash.
         file_names = set(machine['files']) | {
@@ -1003,24 +1003,24 @@ def replacement_source_status(role, native=None):
         measured = personal_receipt.get('files')
         if (personal_result.get('success') is not True or personal_result.get('mode') != 'personalize' or
                 personal_result.get('operation_id') != operation or
-                personal_result.get('request_sha256') != personal_digest(personalized) or
+                personal_result.get('request_sha512') != personal_digest(personalized) or
                 personal_receipt.get('kind') != 'klokast.vm-personalization-result.v2' or
-                personal_receipt.get('request_sha256') != personal_digest(machine) or
+                personal_receipt.get('request_sha512') != personal_digest(machine) or
                 personal_receipt.get('packages_unchanged') is not True or
                 any(personal_receipt.get(key) != machine[key] for key in
-                    ('operation_id', 'release_sha256', 'inputs_sha256', 'engine_commit',
-                     'root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha256')) or
+                    ('operation_id', 'release_sha512', 'inputs_sha512', 'engine_commit',
+                     'root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha512')) or
                 personal_receipt.get('hostname') != tx.request['box'] + '-' + role or
                 not isinstance(measured, dict) or set(measured) != file_names or
-                any(not isinstance(row, dict) or set(row) != {'sha256', 'mode'} or
-                    not isinstance(row['sha256'], str) or not re.fullmatch(r'[0-9a-f]{64}', row['sha256']) or
+                any(not isinstance(row, dict) or set(row) != {'sha512', 'mode'} or
+                    not isinstance(row['sha512'], str) or not re.fullmatch(r'[0-9a-f]{128}', row['sha512']) or
                     type(row['mode']) is not int or row['mode'] not in {0o600, 0o644, 0o755}
                     for row in measured.values()) or
-                any(measured[path]['sha256'] != hashlib.sha256(content.encode()).hexdigest()
+                any(measured[path]['sha512'] != hashlib.sha512(content.encode()).hexdigest()
                     for path, content in machine['files'].items())):
             raise Refused('accepted generation lacks a matching completed personalization result')
-        generated_files = {path: row['sha256'] for path, row in measured.items()}
-        generated_files['etc/klokast-personalization.json'] = hashlib.sha256(
+        generated_files = {path: row['sha512'] for path, row in measured.items()}
+        generated_files['etc/klokast-personalization.json'] = hashlib.sha512(
             (json.dumps(personal_receipt, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode()).hexdigest()
         expected_disks = {prepared[key]['path']: {field: prepared[key][field] for field in ('uuid', 'bytes')}
                           for key in ('root', 'data')}
@@ -1032,13 +1032,13 @@ def replacement_source_status(role, native=None):
         # No password hash or private machine bytes leave this root reader.
         return {'kind': 'klokast.vm-replacement-source.v1', 'role': role,
                 'dom0': socket.gethostname().split('.')[0], 'observed_at': int(time.time()),
-                'operation_id': operation, 'request_sha256': assignment['request_sha256'],
-                'vm_uuid': assignment['vm_uuid'], 'configuration_sha256': assignment['configuration_sha256'],
+                'operation_id': operation, 'request_sha512': assignment['request_sha512'],
+                'vm_uuid': assignment['vm_uuid'], 'configuration_sha512': assignment['configuration_sha512'],
                 'disks': assignment['disks'], 'disk_mappings': {row['path']: row['vdev'] for row in mappings},
                 'artifacts': assignment['artifacts'], 'autostart': True, 'runtime': 'running',
                 'release': release, 'machine': {key: machine[key] for key in
-                    ('root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha256')},
-                'files_sha256': generated_files}
+                    ('root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha512')},
+                'files_sha512': generated_files}
 
 
 def source_status(role, native=None):
@@ -1104,7 +1104,7 @@ def source_status(role, native=None):
             autostart = False
         return {'kind': 'klokast.vm-unmanaged-source.v1', 'role': role,
                 'dom0': socket.gethostname().split('.')[0], 'observed_at': int(time.time()),
-                'vm_uuid': identity, 'configuration_sha256': hashlib.sha256(content).hexdigest(),
+                'vm_uuid': identity, 'configuration_sha512': hashlib.sha512(content).hexdigest(),
                 'disks': {path: {key: value[key] for key in ('uuid', 'bytes')}
                           for path, value in disks.items()},
                 'disk_mappings': {path: vdev for (_device, vdev, _write), path in expected.items()},
@@ -1132,14 +1132,14 @@ def stage_adoption(request):
     if (source['dom0'] != request['box'] + '-dom0' or source['runtime'] != 'running' or
             source['autostart'] is not True or request.get('autostart') is not True or
             request.get('old_uuid') != source['vm_uuid'] or
-            request.get('old_config_sha256') != source['configuration_sha256'] or
+            request.get('old_config_sha512') != source['configuration_sha512'] or
             request.get('old_disks') != source['disks'] or
             request.get('old_artifacts') != source['artifacts']):
         raise Refused('adoption source changed from the signed controller request')
     work.mkdir(mode=0o700)
     syncdir(work.parent)
     content = secure(XEN / (request['role'] + '.cfg')).read_bytes()
-    if hashlib.sha256(content).hexdigest() != request['old_config_sha256']:
+    if hashlib.sha512(content).hexdigest() != request['old_config_sha512']:
         raise Refused('Xen definition changed while staging adoption')
     atomic(work / 'old.cfg', content)
     store(work / 'request.json', request)
@@ -1148,7 +1148,7 @@ def stage_adoption(request):
     return invoke(request['operation_id'], 'adopt')
 
 
-def reconcile_assignment(role, request_sha256, runtime_state, intent_sha256, native=None):
+def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, native=None):
     """Root-only primitive for the existing approved runtime Apply workflow.
 
     The caller must validate current desired state and general Apply authority.
@@ -1158,16 +1158,16 @@ def reconcile_assignment(role, request_sha256, runtime_state, intent_sha256, nat
     if Path('/mnt/dom0_data/klokast-dom0-updates/pending.json').exists():
         raise Refused('a diskless dom0 update is pending; complete or recover that host transaction first')
     if (runtime_state not in {'running', 'stopped'} or
-            any(not isinstance(v, str) or not HEX.fullmatch(v) for v in (request_sha256, intent_sha256))):
+            any(not isinstance(v, str) or not HEX.fullmatch(v) for v in (request_sha512, intent_sha512))):
         raise Refused('runtime reconciliation requires exact assignment and intent checksums')
     with current_assignment(role, native) as tx:
-        if tx is None or digest(tx.request) != request_sha256:
+        if tx is None or digest(tx.request) != request_sha512:
             raise Refused('runtime reconciliation assignment changed or is absent')
         if tx.journal['stage'] not in {'adopted', 'complete', 'recovered'}:
             raise Refused('runtime reconciliation requires a completed operation')
         before = assignment_report(tx)
-        value = {'kind': 'klokast.vm-runtime-intent.v1', 'request_sha256': request_sha256,
-                 'intent_sha256': intent_sha256, 'runtime_state': runtime_state}
+        value = {'kind': 'klokast.vm-runtime-intent.v1', 'request_sha512': request_sha512,
+                 'intent_sha512': intent_sha512, 'runtime_state': runtime_state}
         previous = tx.runtime_intent()
         changed = (previous != value or before['configuration_drift'] or before['autostart_drift'] or
                    before['runtime'] != runtime_state)
@@ -1186,7 +1186,7 @@ def reconcile_assignment(role, request_sha256, runtime_state, intent_sha256, nat
         result = assignment_report(tx)
         if result['runtime'] != runtime_state or result['configuration_drift'] or result['autostart_drift']:
             raise Refused('accepted VM did not reach its approved runtime state')
-        return dict(result, changed=changed, intent_sha256=intent_sha256)
+        return dict(result, changed=changed, intent_sha512=intent_sha512)
 
 
 def invoke(operation, action):
@@ -1209,7 +1209,7 @@ def invoke(operation, action):
             tx.arm()
         elif action != 'status':
             if read(BASE / 'active' / (tx.request['role'] + '.json')) != {
-                    'operation_id': operation, 'request_sha256': digest(tx.request)}:
+                    'operation_id': operation, 'request_sha512': digest(tx.request)}:
                 raise Refused('historical operation cannot change the active guest')
             if not tx.journal:
                 raise Refused('transaction is not armed')

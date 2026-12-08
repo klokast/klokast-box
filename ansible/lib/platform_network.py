@@ -67,15 +67,15 @@ def reconcile(operation=None):
         call('validate-candidate', selected)
         before = (work / 'live.body').read_bytes()
         candidate = (work / 'candidate.body').read_bytes()
-        if before == candidate: return {'result': 'unchanged', 'instance_sha256': view['instance_sha256']}
-        if source.snapshot()['instance_sha256'] != view['instance_sha256']:
+        if before == candidate: return {'result': 'unchanged', 'instance_sha512': view['instance_sha512']}
+        if source.snapshot()['instance_sha512'] != view['instance_sha512']:
             raise source.SourceError('Instance changed before Tailnet execution')
         for name in ('candidate.body', 'live.body'):
             target = directory / ('preimage.body' if name == 'live.body' else name)
             shutil.copyfile(work / name, target)
             target.chmod(0o600)
             with target.open('rb') as stream: os.fsync(stream.fileno())
-        record = {'operation': selected, 'stage': 'pending', 'instance_sha256': view['instance_sha256'],
+        record = {'operation': selected, 'stage': 'pending', 'instance_sha512': view['instance_sha512'],
                   'implementation': view['implementation']}
         maintenance.write(directory / 'record.json', record)
         try:

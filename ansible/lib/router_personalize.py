@@ -59,16 +59,16 @@ def file_modes(files):
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+    return hashlib.sha512(json.dumps(value, sort_keys=True, ensure_ascii=False,
                                     separators=(',', ':')).encode()).hexdigest()
 
 
 def validate(value):
-    fields = {'kind', 'box', 'role', 'inputs_sha256', 'files', 'packages'}
+    fields = {'kind', 'box', 'role', 'inputs_sha512', 'files', 'packages'}
     if (not isinstance(value, dict) or set(value) not in (fields, fields | {'overlay_ipv6'}) or
             value['kind'] != 'klokast.router-personalization.v1' or value['role'] != 'router' or
             not isinstance(value['box'], str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', value['box']) or
-            not isinstance(value['inputs_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', value['inputs_sha256'])):
+            not isinstance(value['inputs_sha512'], str) or not re.fullmatch('[0-9a-f]{128}', value['inputs_sha512'])):
         raise ValueError('router personalization has an unknown target or input identity')
     files = value['files']
     file_modes(files)
@@ -213,8 +213,8 @@ def personalize(root, request):
     validate(request)
     marker = json.loads(regular(root, 'etc/klokast-router-inputs.json').read_text())
     if (marker.get('profile') != 'router-alpine-v2' or
-            marker.get('inputs_sha256') != request['inputs_sha256'] or
-            digest({k: v for k, v in marker.items() if k != 'inputs_sha256'}) != request['inputs_sha256'] or
+            marker.get('inputs_sha512') != request['inputs_sha512'] or
+            digest({k: v for k, v in marker.items() if k != 'inputs_sha512'}) != request['inputs_sha512'] or
             {p['name']: p['version'] for p in marker['packages']} != request['packages'] or
             packages(root) != request['packages'] or
             regular(root, 'etc/hostname').read_text() != 'klokast-router-template\n'):
@@ -254,6 +254,6 @@ def personalize(root, request):
     if packages(root) != request['packages']:
         raise ValueError('router personalization changed the frozen packages')
     return {'kind': 'klokast.router-personalization-result.v1', 'box': request['box'], 'role': 'router',
-            'configuration_sha256': digest(request), 'inputs_sha256': request['inputs_sha256'],
-            'files': {k: hashlib.sha256(regular(root, k).read_bytes()).hexdigest() for k in modes},
+            'configuration_sha512': digest(request), 'inputs_sha512': request['inputs_sha512'],
+            'files': {k: hashlib.sha512(regular(root, k).read_bytes()).hexdigest() for k in modes},
             'packages_unchanged': True, 'identity_copied': False, 'replacement_authorized': False}

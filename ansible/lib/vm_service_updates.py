@@ -246,13 +246,13 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                     air_maintenance.release(box, resume)
                 return {'state':'complete','box':box,'role':role,'image':record['image'],'replaced':False}
             work, variables = inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=ROOT)
-            operation = resume; image = record['image']; checksum = record['inputs_sha256']
+            operation = resume; image = record['image']; checksum = record['inputs_sha512']
         else:
             wanted,components=configuration_identity.describe(box,role)
-            current=(installed or {}).get('requested_configuration',{}).get('configuration_sha256')
+            current=(installed or {}).get('requested_configuration',{}).get('configuration_sha512')
             if dry_run: return {'state':'planned','box':box,'role':role,'profile':profile(role),'installed_image':installed['image'] if installed else None,
                                'engine_commit':revision,'instance_commit':instance,
-                               'configuration':{'installed_sha256':current,'declared_sha256':wanted,'changed':current!=wanted},
+                               'configuration':{'installed_sha512':current,'declared_sha512':wanted,'changed':current!=wanted},
                                'storage':{'source_disks':(observed.get('assignment') or {}).get('disks',{}),
                                           'root_gib':8,'data_policy':'reuse existing; allocate 50 GiB only when absent',
                                           'discard_root_data':discard_root_data} if role in dmz_provisioning.ROLES else
@@ -274,7 +274,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             receipt=images.local_action(box,profile(role),revision,'image-receipt',image)
             vm_local_images.validate(box,image,receipt['files'])
             recipe=json.loads((REPO/'ansible/update-profiles'/(profile(role)+'.json')).read_text())
-            if receipt['files']['inputs.json']['profile_sha256'] != digest(images.qualify_profile(recipe,repo=REPO)):
+            if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe,repo=REPO)):
                 raise RuntimeError('selected service image requires qualification with the approved guest recipe')
             catalog = Path('/var/lib/klokast/updates/discovery')
             with (catalog/'build.lock').open('a') as catalog_lock:
@@ -333,8 +333,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 no_application_release(receipt['files']['inputs.json'],candidate,boot.get('openrc_test',{}),
                     boot.get('personalized_test',{}),require_infrastructure_storage=True)
             config.update(box=box,role=role,image=image,before=before,engine_commit=revision,instance_commit=instance,
-                          configuration_sha256=wanted,configuration_components=components,
-                          image_evidence={'kernel_release':release['kernel_release'],'packages_sha256':digest(release['packages'])})
+                          configuration_sha512=wanted,configuration_components=components,
+                          image_evidence={'kernel_release':release['kernel_release'],'packages_sha512':digest(release['packages'])})
             variables={'service_configuration':config,'service_image':image,'service_receipt':receipt}
             if role in ('ops','air'):
                 import vm_control_updates
@@ -349,7 +349,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config.update(router)
                 component = receipt['files']['inputs.json']['tailscale']
                 config['image_evidence'].update(tailscale_version=component['version'],
-                    tailscale_sha256=component['tailscale_sha256'],tailscaled_sha256=component['tailscaled_sha256'])
+                    tailscale_sha512=component['tailscale_sha512'],tailscaled_sha512=component['tailscaled_sha512'])
                 variables['router_verification'] = values
             if role in dmz_provisioning.ROLES:
                 public, values=dmz_provisioning.configuration(box,repo=REPO,role=role)
@@ -366,11 +366,11 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['vpn_creation'] = vpn_egress_provisioning.creation_config(box, topology, selected)
                 config['vpn_service'] = vpn_egress_provisioning.replacement_service(values, repo=REPO)
                 # The finalizer copies Mihomo from the old root: refuse before any disk changes.
-                if before.get('mihomo_sha256') != config['vpn_service']['mihomo_sha256']:
+                if before.get('mihomo_sha512') != config['vpn_service']['mihomo_sha512']:
                     raise RuntimeError(box+'-vpn-egress runs another Mihomo build than the pinned one; no disks were allocated; '
                                        'converge it first with: ansible/bin/platform-vpn-egress configure --box '+box)
                 current = snapshot['rendered']['projection']
-                view = dict(registry=current['registry'], registry_sha256=current['registry_sha256'],
+                view = dict(registry=current['registry'], registry_sha512=current['registry_sha512'],
                     registry_path=str(platform_source.INSTANCE/'klokast-instance.json'),
                     installed_routing_profiles=vpn_routing_runtime.installed_profiles(current['registry']),
                     installed_air_bootstrap=vpn_routing_runtime.installed_air_bootstrap(current['registry']))
@@ -381,7 +381,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             work,checksum=inputs.freeze(REPO,variables,configuration_key='service_configuration',root=ROOT)
             operation=secrets.token_hex(12)
             # A lost prepare response must leave the exact resume command locally.
-            inputs.save(work/'operation.json', {'box':box,'role':role,'operation_id':operation,'inputs_sha256':checksum})
+            inputs.save(work/'operation.json', {'box':box,'role':role,'operation_id':operation,'inputs_sha512':checksum})
         if dry_run: return {'state':'planned','box':box,'role':role,'resume':operation,'image':image}
         if operation_started:
             operation_started(operation, work, observed)
@@ -455,7 +455,7 @@ def retire_older(box, role):
 def finish_frozen(box, role, work, variables, observed, operation, image, checksum, *, resume=None, abandon=False):
     """Start a clean interpreter so every dependency comes from the verified snapshot."""
     request = {'box': box, 'role': role, 'operation': operation, 'image': image,
-               'inputs_sha256': checksum, 'resume': resume, 'abandon': abandon,
+               'inputs_sha512': checksum, 'resume': resume, 'abandon': abandon,
                'observed': observed, 'requested_configuration': variables['service_configuration']}
     with (work/'execution.log').open('a+b') as log:
         os.chmod(log.name, 0o600)

@@ -76,7 +76,7 @@ def preserve_credentials(source, target):
                 shutil.copyfileobj(input_file, output)
                 output.flush(); os.fsync(output.fileno())
                 os.fchown(output.fileno(), info.st_uid, info.st_gid)
-            if hashlib.sha256(temporary.read_bytes()).digest() != hashlib.sha256(old.read_bytes()).digest():
+            if hashlib.sha512(temporary.read_bytes()).digest() != hashlib.sha512(old.read_bytes()).digest():
                 raise RuntimeError('same-controller credential copy failed verification')
             temporary.replace(new)
             directory = os.open(new.parent, os.O_RDONLY | os.O_DIRECTORY)

@@ -25,7 +25,7 @@ def run(argv, codes=(0,)):
 
 def digest(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        return hashlib.file_digest(stream, 'sha512').hexdigest()
 
 
 def hashes(mount):
@@ -110,7 +110,7 @@ def maintain():
                 destination.flush(); os.fsync(destination.fileno())
             if backup.stat().st_size != size:
                 raise RuntimeError('incomplete boot partition backup')
-            (evidence / 'before.sha256').write_text(digest(backup) + '\n')
+            (evidence / 'before.sha512').write_text(digest(backup) + '\n')
             run([tool, '-a', device], codes=(0, 1))
             run([tool, '-n', device])
         finally:

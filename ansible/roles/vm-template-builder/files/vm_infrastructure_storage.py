@@ -256,7 +256,7 @@ def finalize(value, source):
     """Called after image personalization, with the old root mounted read-only."""
     identity = contract(value)
     machine = source / 'etc/machine-id'
-    observed = hashlib.sha256(machine.read_bytes()).hexdigest() if machine.exists() else None
+    observed = hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
     if observed != value['machine_id']: raise RuntimeError('source machine identity changed')
     if value['role'] == 'ops':
         # The guardian of another box stopped this controller before it migrates its state.

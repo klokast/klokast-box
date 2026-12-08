@@ -420,7 +420,7 @@ class ProjectionTests(Case):
 
     def test_plan_projection_is_deterministic_and_sorts_declarations(self):
         first, second = instance.plan(self.prepare()), instance.plan(self.prepare())
-        self.assertEqual(first['projection_sha256'], second['projection_sha256'])
+        self.assertEqual(first['projection_sha512'], second['projection_sha512'])
         # A new repository has no commit, and its staged files are changes.
         self.assertEqual(first['repository'], {'branch': 'master', 'clean': False,
                                                'reasons': ['repository.unborn', 'repository.dirty']})
@@ -433,8 +433,8 @@ class ProjectionTests(Case):
                          ['boxa-ops-airunner', 'boxb-ops-airunner', 'hetzner-ops', 'vultr-ops'])
         swapped = instance.plan(self.prepare('two', text=('"boxb-ops-airunner",\n    "boxa-ops-airunner"',
                                                           '"boxa-ops-airunner",\n    "boxb-ops-airunner"')))
-        self.assertEqual(swapped['projection_sha256'], result['projection_sha256'])
-        self.assertEqual(result['projection_sha256'], instance.digest(projection))
+        self.assertEqual(swapped['projection_sha512'], result['projection_sha512'])
+        self.assertEqual(result['projection_sha512'], instance.digest(projection))
         invalid = instance.plan(self.prepare(text=('"apps": {}', '"apps": []')))
         self.assertEqual((invalid['valid'], invalid['inputs'], 'projection' in invalid), (False, None, False))
 
@@ -472,8 +472,8 @@ class ProjectionTests(Case):
         for scope in ('apps.music.data.library', 'apps.unavailable-app.enabled', 'boxes.boxb.dhcp_reservations',
                       'boxes.boxb.dom0_bridge_ports', 'boxes.boxb.shared_guests'):
             self.assertIn(scope, projection['scopes'])
-        self.assertEqual(projection['registry_sha256'], instance.digest(projection['registry']))
-        self.assertEqual(result['inputs'], [{'path': instance.INSTANCE_PATH, 'sha256': hashlib.sha256(
+        self.assertEqual(projection['registry_sha512'], instance.digest(projection['registry']))
+        self.assertEqual(result['inputs'], [{'path': instance.INSTANCE_PATH, 'sha512': hashlib.sha512(
             (root / instance.INSTANCE_PATH).read_bytes()).hexdigest()}])
         self.assertEqual(instance.registry(root), result)
 
@@ -535,7 +535,7 @@ class ProjectionTests(Case):
         self.assertIn('boxa_dom0', inventory['vm_dom0']['children'])
         self.assertEqual(projection['scopes'], ['deployment.control_plane.airunners.boxb-ops-airunner',
                                                 'deployment.control_plane.airunners.vultr-ops', 'execution_inventory'])
-        self.assertEqual(projection['inventory_sha256'], instance.digest(inventory))
+        self.assertEqual(projection['inventory_sha512'], instance.digest(inventory))
         self.assertEqual(result['kind'], 'klokast.inventory.v1')
 
     def test_air_vm_and_gateway_hosts_follow_their_declarations(self):

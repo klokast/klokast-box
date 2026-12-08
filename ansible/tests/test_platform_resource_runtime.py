@@ -144,7 +144,7 @@ class ResourceRuntimeTest(ResourceTestCase):
         ]
         self.assertEqual(len(last_applied_uploads), 1)
         self.assertIn('"approved_commit": "abc123"', last_applied_uploads[0].kwargs["input"])
-        self.assertIn('"registry_sha256": "sha256-test"', last_applied_uploads[0].kwargs["input"])
+        self.assertIn('"registry_sha512": "sha512-test"', last_applied_uploads[0].kwargs["input"])
 
     def test_verify_uses_tailscale_ssh_without_last_applied_upload(self):
         compiled = self.compiled_with_podman_resource_for_run()
@@ -230,7 +230,7 @@ class ResourceRuntimeTest(ResourceTestCase):
                 patch.object(runtime, "run_tailscale_ssh") as remote:
             with self.assertRaises(subprocess.CalledProcessError):
                 runtime.run_podman_resource_host(
-                    "verify", "boxa-dmz", {"registry_sha256": "known"},
+                    "verify", "boxa-dmz", {"registry_sha512": "known"},
                     "{}", None, [], "verify-a1", repo_root=REPO_ROOT
                 )
         self.assertEqual(remote.call_count, 1)
@@ -567,7 +567,7 @@ all:
     def test_box_access_runs_only_one_router_playbook(self):
         compiled = {
             "compiler_version": model.COMPILER_VERSION,
-            "registry_sha256": "a" * 64,
+            "registry_sha512": "a" * 128,
             "managed_iot_devices": [],
             "box_configs": {
                 "boxa": {
@@ -596,7 +596,7 @@ all:
     def test_box_access_check_mode_is_limited_to_the_same_router_playbook(self):
         compiled = {
             "compiler_version": model.COMPILER_VERSION,
-            "registry_sha256": "a" * 64,
+            "registry_sha512": "a" * 128,
             "managed_iot_devices": [],
             "box_configs": {
                 "boxb": {

@@ -27,7 +27,7 @@ def run(argv, check=True, timeout=60):
     return result
 
 def checksum(path, count=None):
-    result = hashlib.sha256()
+    result = hashlib.sha512()
     with path.open("rb") as source:
         remaining = path.stat().st_size if count is None else count
         while remaining:
@@ -115,7 +115,7 @@ def completion_ready(work, request, slot="result.slot", kind="klokast.vm-templat
         return False
     return (isinstance(value, dict) and value.get("kind") == kind and
             type(value.get("success")) is bool and value.get("operation_id") == request["operation_id"] and
-            value.get("inputs_sha256") == request["inputs_sha256"])
+            value.get("inputs_sha512") == request["inputs_sha512"])
 
 def resume_guest(work, name, identity, request, *, kind, timeout):
     """Wait for the exact interrupted finalizer, including a lost completion reply."""

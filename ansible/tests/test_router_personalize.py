@@ -33,7 +33,7 @@ class PersonalizationTests(unittest.TestCase):
                       'etc/dnsmasq.conf': 'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n',
                       'etc/klokast/overlay-ipv6.nft': '# Ops IPv6 downstream is disabled.\n'})
         self.request = {'kind': 'klokast.router-personalization.v1', 'box': 'boxa', 'role': 'router',
-                        'inputs_sha256': self.manifest['inputs_sha256'], 'files': files,
+                        'inputs_sha512': self.manifest['inputs_sha512'], 'files': files,
                         'packages': {v['name']: v['version'] for v in self.manifest['packages']}}
 
     def apply(self):
@@ -44,10 +44,10 @@ class PersonalizationTests(unittest.TestCase):
         source = {'kind': 'klokast.router-overlay-ipv6-source.v1', 'box': 'boxa',
                   'peer_box': 'boxb', 'delegated_prefix': '2001:4860:1234:5678::/64',
                   'router_next_hop': overlay.stable_next_hop('boxa'),
-                  'freebox_gateway_id_sha256': 'a'*64, 'delegation_slot': 2,
-                  'authority_state_sha256': 'b'*64, 'repair_receipt_sha256': 'c'*64,
-                  'intent_sha256': 'd'*64}
-        source['source_sha256'] = overlay.digest(source)
+                  'freebox_gateway_id_sha512': 'a'*128, 'delegation_slot': 2,
+                  'authority_state_sha512': 'b'*128, 'repair_receipt_sha512': 'c'*128,
+                  'intent_sha512': 'd'*128}
+        source['source_sha512'] = overlay.digest(source)
         selected = {'source':source, 'wan':'eth0', 'ops':'eth5',
                     'ops_ipv4':'192.168.100.10'}
         self.request['overlay_ipv6'] = selected
@@ -63,7 +63,7 @@ class PersonalizationTests(unittest.TestCase):
             'enable-ra\ndhcp-range=::,constructor:eth5,ra-only,64,12h\n')
         result = self.apply()
         self.assertEqual(result['files']['etc/klokast/overlay-ipv6.nft'],
-                         hashlib.sha256(self.request['files']['etc/klokast/overlay-ipv6.nft'].encode()).hexdigest())
+                         hashlib.sha512(self.request['files']['etc/klokast/overlay-ipv6.nft'].encode()).hexdigest())
         self.assertEqual((self.root/'etc/network/if-up.d/91-klokast-ops-ipv6').stat().st_mode & 0o777,
                          0o755)
 
@@ -107,7 +107,7 @@ class PersonalizationTests(unittest.TestCase):
         self.request['files'][name] = content
         result = self.apply()
         self.assertEqual((self.root / name).read_text(), content)
-        self.assertEqual(result['files'][name], hashlib.sha256(content.encode()).hexdigest())
+        self.assertEqual(result['files'][name], hashlib.sha512(content.encode()).hexdigest())
 
     def test_include_extension_cannot_escape_its_fixed_directory(self):
         original = copy.deepcopy(self.request)

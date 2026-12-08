@@ -15,17 +15,17 @@ def completed_apply_receipts(records):
     """Distinguish immutable historical outcomes from unfinished operations."""
     for value in records:
         version = value.get('schema_version')
-        encoded = json.dumps({k: v for k, v in value.items() if k != 'receipt_sha256'},
+        encoded = json.dumps({k: v for k, v in value.items() if k != 'receipt_sha512'},
                              sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
         if (type(version) is not int or not 1 <= version <= 8 or
                 value.get('kind') != 'klokast.apply-execution.v' + str(version) or
-                value.get('receipt_sha256') != hashlib.sha256(encoded).hexdigest()):
+                value.get('receipt_sha512') != hashlib.sha512(encoded).hexdigest()):
             raise ValueError('legacy apply receipt has an invalid kind or checksum')
         finished = dt.datetime.fromisoformat(value.get('finished_at', '').replace('Z', '+00:00'))
         if finished.utcoffset() != dt.timedelta(0):
             raise ValueError('legacy apply receipt has no UTC completion time')
     scope = ('kind', 'executor', 'action', 'controller_pair', 'active_controller_box',
-             'peer_box', 'freebox_gateway_id_sha256', 'delegation_slot')
+             'peer_box', 'freebox_gateway_id_sha512', 'delegation_slot')
     for value in records:
         result, recovery = value.get('result'), value.get('recovery_result')
         if ((result in ('success', 'verified') and recovery == 'not_needed') or
@@ -41,7 +41,7 @@ def completed_apply_receipts(records):
                     later['finished_at'] > value['finished_at'] and
                     all(later.get(key) == value.get(key) for key in scope) for later in records)):
             continue
-        raise ValueError('unresolved legacy apply receipt: ' + value['receipt_sha256'])
+        raise ValueError('unresolved legacy apply receipt: ' + value['receipt_sha512'])
 
 
 def main():

@@ -44,7 +44,7 @@ def personalization_fixture(repo, manifest):
                            ('etc/dnsmasq.conf', 'dnsmasq.conf.j2'), ('etc/nftables.nft', 'nftables.nft.j2')):
         files[target] = env.from_string((Path(repo) / 'ansible/roles/router/templates' / source).read_text()).render(variables)
     value = {'kind': 'klokast.router-personalization.v1', 'box': 'boxa', 'role': 'router',
-             'inputs_sha256': manifest['inputs_sha256'], 'files': files,
+             'inputs_sha512': manifest['inputs_sha512'], 'files': files,
              'packages': {p['name']: p['version'] for p in manifest['packages']}}
     router_personalize.validate(value)
     return value
@@ -76,14 +76,14 @@ def stage(source, work, profile, engine, guest):
     # The template's package scripts and filesystem tools run only inside Xen.
     boot = vm_template_inputs.bootstrap(source, work / 'boot', guest, expected_profile=router_updates.PROFILE)
     vm_template_inputs.verify_inputs(source, manifest, expected_profile=router_updates.PROFILE)
-    return manifest, {'sha256': vm_template_inputs.sha256(capsule), 'bytes': capsule.stat().st_size}, boot
+    return manifest, {'sha512': vm_template_inputs.sha512(capsule), 'bytes': capsule.stat().st_size}, boot
 
 
 def split_payload(source_path, directory, expected, *, chunk_bytes=2 * 1024 * 1024):
     """Stage bounded Ansible copies without changing a qualified build input."""
     source_path, directory = Path(source_path), Path(directory)
-    if (not isinstance(expected, dict) or set(expected) != {'sha256', 'bytes'} or
-            not isinstance(expected['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', expected['sha256']) or
+    if (not isinstance(expected, dict) or set(expected) != {'sha512', 'bytes'} or
+            not isinstance(expected['sha512'], str) or not re.fullmatch('[0-9a-f]{128}', expected['sha512']) or
             type(expected['bytes']) is not int or not 0 < expected['bytes'] <= 2049 * 1024 * 1024 or
             chunk_bytes != 2 * 1024 * 1024 or directory.exists() or directory.is_symlink()):
         raise UpdateError('router input split requires one exact new bounded input')
@@ -91,11 +91,11 @@ def split_payload(source_path, directory, expected, *, chunk_bytes=2 * 1024 * 10
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid() or
             info.st_mode & 0o077):
         raise UpdateError('router input source has unsafe metadata')
-    if source_path.stat().st_size != expected['bytes'] or vm_template_inputs.sha256(source_path) != expected['sha256']:
+    if source_path.stat().st_size != expected['bytes'] or vm_template_inputs.sha512(source_path) != expected['sha512']:
         raise UpdateError('router input differs from its frozen build request')
     directory.mkdir(mode=0o700)
     parts = []
-    whole = hashlib.sha256()
+    whole = hashlib.sha512()
     with source_path.open('rb') as source:
         for index in range(1025):
             block = source.read(chunk_bytes)
@@ -108,8 +108,8 @@ def split_payload(source_path, directory, expected, *, chunk_bytes=2 * 1024 * 10
                 os.fsync(target.fileno())
             (directory / name).chmod(0o600)
             whole.update(block)
-            parts.append({'name': name, 'bytes': len(block), 'sha256': hashlib.sha256(block).hexdigest()})
-        if source.read(1) or sum(part['bytes'] for part in parts) != expected['bytes'] or whole.hexdigest() != expected['sha256']:
+            parts.append({'name': name, 'bytes': len(block), 'sha512': hashlib.sha512(block).hexdigest()})
+        if source.read(1) or sum(part['bytes'] for part in parts) != expected['bytes'] or whole.hexdigest() != expected['sha512']:
             raise UpdateError('router input split exceeded its exact frozen byte identity')
     return parts
 
@@ -122,13 +122,13 @@ def release(candidate, manifest, profile, engine, box, operation, *, approved_en
             candidate.get('kind') != 'klokast.router-template-candidate.v1' or
             candidate.get('box') != box or candidate.get('role') != 'router' or
             candidate.get('operation_id') != operation or
-            candidate.get('inputs_sha256') != manifest['inputs_sha256'] or
+            candidate.get('inputs_sha512') != manifest['inputs_sha512'] or
             candidate.get('replacement_authorized') is not False):
         raise UpdateError('router template result belongs to another operation or target')
     personalized = candidate.get('personalization_test')
     if (not isinstance(personalized, dict) or personalized.get('success') is not True or
             personalized.get('operation_id') != operation or
-            personalized.get('inputs_sha256') != manifest['inputs_sha256'] or
+            personalized.get('inputs_sha512') != manifest['inputs_sha512'] or
             personalized.get('kernel_release') != candidate['kernel_release'] or
             personalized.get('tests') != dict.fromkeys(('personalization', 'exact_packages',
                 'identity_absent', 'service_syntax', 'native_services'), True)):
@@ -138,7 +138,7 @@ def release(candidate, manifest, profile, engine, box, operation, *, approved_en
         raise UpdateError('router release requires native first-contact package retirement')
     value = router_updates.seal({'kind': router_updates.RELEASE, 'profile': router_updates.PROFILE,
         'engine_commit': engine, 'inputs': manifest, 'kernel_release': candidate['kernel_release'],
-        'artifacts': {k: v['sha256'] for k, v in candidate['artifacts'].items()},
+        'artifacts': {k: v['sha512'] for k, v in candidate['artifacts'].items()},
         'generic_tests': candidate['generic_tests'], 'runtime_packages': finalization.get('packages'),
         'runtime_tests': finalization.get('tests')})
     router_updates.validate_release(value, profile, engine, historical=historical)

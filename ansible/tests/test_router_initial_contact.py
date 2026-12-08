@@ -45,7 +45,7 @@ class RouterInitialContactTests(unittest.TestCase):
                            check=True, capture_output=True, timeout=30)
             public = key.with_suffix('.pub').read_text()
             receipt = {'host_key_public':{'rsa':public},
-                       'host_key_public_sha256':{'rsa':contact.digest_bytes(public.encode())}}
+                       'host_key_public_sha512':{'rsa':contact.digest_bytes(public.encode())}}
             alias, content = contact.known_hosts(receipt, 'a'*24)
             pinned = Path(temporary) / 'known_hosts'
             pinned.write_text(content)
@@ -62,13 +62,13 @@ class RouterInitialContactTests(unittest.TestCase):
             self.assertIn(replacement_alias,replacement_content)
             self.assertNotEqual(replacement_alias,alias)
             changed = copy.deepcopy(receipt)
-            changed['host_key_public_sha256']['rsa'] = '0'*64
+            changed['host_key_public_sha512']['rsa'] = '0'*128
             with self.assertRaisesRegex(ValueError, 'recorded checksum'):
                 contact.known_hosts(changed, 'a'*24)
             for invalid in (public + public, public.replace('ssh-rsa', 'ssh-ed25519'),
                             public.replace(' fixture', '\rfixture'), 'ssh-rsa !!!!\n'):
                 changed = {'host_key_public':{'rsa':invalid},
-                           'host_key_public_sha256':{'rsa':contact.digest_bytes(invalid.encode())}}
+                           'host_key_public_sha512':{'rsa':contact.digest_bytes(invalid.encode())}}
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     contact.known_hosts(changed, 'a'*24)
             with self.assertRaisesRegex(ValueError, 'exact operation'):
@@ -83,11 +83,11 @@ class RouterInitialContactTests(unittest.TestCase):
                                check=True, capture_output=True, timeout=30)
                 public[kind] = key.with_suffix('.pub').read_text()
             receipt = {'host_key_public': public,
-                       'host_key_public_sha256': {k: contact.digest_bytes(v.encode()) for k, v in public.items()}}
+                       'host_key_public_sha512': {k: contact.digest_bytes(v.encode()) for k, v in public.items()}}
             alias, content = contact.known_hosts(receipt, 'a'*24)
             self.assertEqual(content, alias + ' ' + ' '.join(public['rsa'].split()[:2]) + '\n')
             only_other = {'host_key_public': {'ed25519': public['ed25519']},
-                          'host_key_public_sha256': {'ed25519': contact.digest_bytes(public['ed25519'].encode())}}
+                          'host_key_public_sha512': {'ed25519': contact.digest_bytes(public['ed25519'].encode())}}
             with self.assertRaisesRegex(ValueError, 'no RSA host key'):
                 contact.known_hosts(only_other, 'a'*24)
 
@@ -170,7 +170,7 @@ class RouterInitialContactTests(unittest.TestCase):
         key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFwcHJvdmVkLXRlc3Q= test-key'
         job = {'kind':'klokast.router-candidate-job.v1','mode':'initial-install','box':'boxa',
                'role':'router','operation_id':'a'*24,'engine_commit':fixture.manifest['engine_commit'],
-               'inputs_sha256':fixture.manifest['inputs_sha256'],'kernel_release':'6.12.1-virt',
+               'inputs_sha512':fixture.manifest['inputs_sha512'],'kernel_release':'6.12.1-virt',
                'personalization':fixture.request,
                'runtime_packages':{k:v for k,v in fixture.request['packages'].items() if k != 'openssh'},
                'first_contact':{'key':key,'backend_address':'192.0.2.2','backend_prefix':24,
@@ -201,16 +201,16 @@ class RouterInitialContactTests(unittest.TestCase):
             result = contact.seed(fixture.root, job=job, key=key, personalization=fixture.request,
                                   backend_address='192.0.2.2', backend_prefix=24)
         self.assertEqual(result['kind'], 'klokast.router-first-contact.v2')
-        self.assertEqual(result['authorized_key_sha256'], contact.digest_bytes((key + '\n').encode()))
-        self.assertEqual(result['interfaces_sha256'], contact.digest_bytes(
+        self.assertEqual(result['authorized_key_sha512'], contact.digest_bytes((key + '\n').encode()))
+        self.assertEqual(result['interfaces_sha512'], contact.digest_bytes(
             contact.first_contact_interfaces('192.0.2.2', 24).encode()))
-        self.assertEqual(result['firewall_sha256'], contact.digest_bytes(
+        self.assertEqual(result['firewall_sha512'], contact.digest_bytes(
             (fixture.root / 'etc/nftables.nft').read_bytes()))
-        self.assertEqual(result['sshd_config_sha256'], contact.digest_bytes(
+        self.assertEqual(result['sshd_config_sha512'], contact.digest_bytes(
             (fixture.root / 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf').read_bytes()))
         self.assertIn('ListenAddress 192.0.2.2\n',
             (fixture.root / 'etc/ssh/sshd_config.d/10-klokast-bootstrap.conf').read_text())
-        self.assertEqual(set(result['host_key_public_sha256']), {'rsa','ecdsa','ed25519'})
+        self.assertEqual(set(result['host_key_public_sha512']), {'rsa','ecdsa','ed25519'})
         self.assertEqual((fixture.root / 'root/.ssh/authorized_keys').read_text(), key + '\n')
         self.assertTrue((fixture.root / 'etc/runlevels/default/sshd').is_symlink())
         self.assertFalse(list((fixture.root / 'etc/ssh').glob('.router-first-contact-*')))
@@ -234,7 +234,7 @@ class RouterInitialContactTests(unittest.TestCase):
                     personalization=fixture.request,
                     runtime_packages={k:v for k,v in fixture.request['packages'].items() if k != 'openssh'},
                     accounts={'dnsmasq_uid':65,'dnsmasq_gid':65,'tailscale_gid':103},
-                    enrolled_state_sha256='a'*64, first_contact=result,
+                    enrolled_state_sha512='a'*128, first_contact=result,
                     backend_address='192.0.2.2', backend_prefix=24,
                     backend_source_address='192.0.2.1')
         self.assertTrue((fixture.root / 'root/.ssh/authorized_keys').exists())
@@ -254,7 +254,7 @@ class RouterInitialContactTests(unittest.TestCase):
                     personalization=fixture.request,
                     runtime_packages={k:v for k,v in fixture.request['packages'].items() if k != 'openssh'},
                     accounts={'dnsmasq_uid':65,'dnsmasq_gid':65,'tailscale_gid':103},
-                    enrolled_state_sha256=state_hash, first_contact=result,
+                    enrolled_state_sha512=state_hash, first_contact=result,
                     backend_address='192.0.2.2', backend_prefix=24,
                     backend_source_address='192.0.2.1')
             self.assertFalse((fixture.root / 'root/.ssh/authorized_keys').exists())
@@ -263,7 +263,7 @@ class RouterInitialContactTests(unittest.TestCase):
                 personalization=fixture.request,
                 runtime_packages={k:v for k,v in fixture.request['packages'].items() if k != 'openssh'},
                 accounts={'dnsmasq_uid':65,'dnsmasq_gid':65,'tailscale_gid':103},
-                enrolled_state_sha256=state_hash, first_contact=result,
+                enrolled_state_sha512=state_hash, first_contact=result,
                 backend_address='192.0.2.2', backend_prefix=24,
                 backend_source_address='192.0.2.1')
         self.assertEqual(retired, {'kind':'klokast.router-finalization.v1'})

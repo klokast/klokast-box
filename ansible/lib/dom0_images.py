@@ -31,7 +31,7 @@ def profile(repo=REPO):
             'architecture': 'x86_64', 'packages': sorted(set(world) | tools), 'dom0_world': world,
             'dom0_linux_args': policy['dom0_linux_args'],
             'repositories': ['main', 'community'], 'repository_origin': inputs.ORIGIN,
-            'recipe': {name: inputs.sha256(repo / 'ansible' / name) for name in (
+            'recipe': {name: inputs.sha512(repo / 'ansible' / name) for name in (
                 'roles/dom0-image-builder/files/dom0-build-guest',
                 'roles/dom0-image-builder/files/dom0-build-host', 'lib/vm_template_inputs.py',
                 'roles/vm-template-builder/files/tailscale-openrc',
@@ -46,12 +46,12 @@ def reuse(box, frozen, result, inventory):
             continue
         old = load(previous.parent / 'inputs.json')
         versions = lambda value: sorted((p['name'], p['version']) for p in value['packages'])
-        if (old['profile_sha256'] != frozen['profile_sha256'] or old['branch'] != frozen['branch'] or
+        if (old['profile_sha512'] != frozen['profile_sha512'] or old['branch'] != frozen['branch'] or
                 versions(old) != versions(frozen) or old.get('tailscale') != frozen.get('tailscale')):
             continue
         arguments = result / 'reuse-args.json'
         write(arguments, {'dom0_reuse_box': box, 'dom0_reuse_image': saved['operation_id'],
-              'dom0_reuse_sha256': saved['bundle']['sha256'], 'dom0_reuse_bytes': saved['bundle']['bytes']})
+              'dom0_reuse_sha512': saved['bundle']['sha512'], 'dom0_reuse_bytes': saved['bundle']['bytes']})
         with (result / 'reuse.log').open('w') as log:
             command(['ansible-playbook', '-vv', '-i', inventory,
                      REPO / 'ansible/playbooks/74-dom0-image-reuse.yml', '-e', '@' + str(arguments)],
@@ -71,12 +71,12 @@ def capsule(directory, output, manifest):
                 archive.add(directory / relative, arcname=relative, recursive=False)
         for name, expected in manifest['indexes'].items():
             path = directory / 'resolver/var/cache/apk' / name
-            if not inputs.regular(path, 64 * 1024**2) or inputs.sha256(path) != expected:
+            if not inputs.regular(path, 64 * 1024**2) or inputs.sha512(path) != expected:
                 raise UpdateError('signed dom0 repository index changed before assembly')
             archive.add(path, arcname='cache/' + name, recursive=False)
     if output.stat().st_size > 2049 * 1024**2:
         raise UpdateError('dom0 input capsule exceeds its bound')
-    return {'bytes': output.stat().st_size, 'sha256': inputs.sha256(output)}
+    return {'bytes': output.stat().st_size, 'sha512': inputs.sha512(output)}
 
 
 def prepare(box, inputs_only=False, test_app=None):
@@ -97,10 +97,10 @@ def prepare(box, inputs_only=False, test_app=None):
         inventory = vm_local_images.inventory(REPO, result / 'inventory', box,
                                               json.loads(command(['tailscale', 'status', '--json'])))
         selected = profile()
-        branch, metadata_sha256 = mirror_stable_branch(selected['architecture'])
+        branch, metadata_sha512 = mirror_stable_branch(selected['architecture'])
         observed = now()
         write(result / 'selection.json', {'box': box, 'operation_id': operation, 'branch': branch,
-              'observed_at': timestamp(observed), 'metadata_sha256': metadata_sha256, 'engine_commit': revision})
+              'observed_at': timestamp(observed), 'metadata_sha512': metadata_sha512, 'engine_commit': revision})
         frozen = inputs.freeze_local(work / 'inputs', selected, branch, revision,
                                      expected_profile=PROFILE, apk_network_timeout=10, cache_root=CACHE,
                                      component_resolver=lambda directory: router_tailscale.freeze(
@@ -123,7 +123,7 @@ def prepare(box, inputs_only=False, test_app=None):
         boot = inputs.bootstrap(work / 'inputs', work / 'boot', job, expected_profile=PROFILE,
                                 tools=inputs.BUILDER, job_files={'vm_template_guest.py': original})
         request = {'kind': 'klokast.dom0-build-request.v1', 'box': box, 'operation_id': operation,
-                   'inputs_sha256': frozen['inputs_sha256'], 'capsule': payload, 'bootstrap': boot}
+                   'inputs_sha512': frozen['inputs_sha512'], 'capsule': payload, 'bootstrap': boot}
         write(work / 'request.json', request)
         write(result / 'request.json', request)
         args = result / 'args.json'
@@ -135,7 +135,7 @@ def prepare(box, inputs_only=False, test_app=None):
                     timeout=4200, log=log)
         built = load(result / 'native-result.json')
         if (built.get('success') is not True or built.get('operation_id') != operation or
-                built.get('inputs_sha256') != frozen['inputs_sha256']):
+                built.get('inputs_sha512') != frozen['inputs_sha512']):
             raise UpdateError('dom0 builder returned another operation or failed')
         summary.update(state='bundle-built', bundle=built['bundle'], kernel_release=built['kernel_release'],
                        packages=built['packages'],

@@ -172,7 +172,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
     def test_configure_refuses_changed_firewall_state(self):
         next_hop = "fe80::1234"
         original = self.mod.validate_delegation_document(self.response())
-        original_hash = self.mod.sha256_bytes(self.mod.canonical(original).encode())
+        original_hash = self.mod.sha512_bytes(self.mod.canonical(original).encode())
 
         class Session:
             def request(inner, method, _suffix, body=None):
@@ -191,7 +191,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
                 slot=1,
                 prefix=self.prefixes[1],
                 next_hop=next_hop,
-                expected_preimage_sha256=original_hash,
+                expected_preimage_sha512=original_hash,
                 rollback_id="rollback_nonce_123",
                 check=False,
             )
@@ -228,7 +228,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
         self.assertEqual(slot, 2)
         self.assertEqual(prefix, self.prefixes[2])
         self.assertEqual(next_hop, "fe80::1234")
-        self.assertEqual(gateway_hash, self.mod.sha256_bytes(self.uid.encode()))
+        self.assertEqual(gateway_hash, self.mod.sha512_bytes(self.uid.encode()))
 
     def test_recorded_slot_rejects_collision_prefix_drift_and_wrong_next_hop(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -236,7 +236,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
             recorded = {
                 "schema_version": 1,
                 "kind": "klokast.freebox-ops-delegation.v1",
-                "gateway_id_sha256": self.mod.sha256_bytes(self.uid.encode()),
+                "gateway_id_sha512": self.mod.sha512_bytes(self.uid.encode()),
                 "api_version": "12.0",
                 "slot": 2,
                 "prefix": self.prefixes[2],
@@ -259,7 +259,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
     def test_check_mode_is_read_only_and_configure_stores_exact_preimage(self):
         next_hop = "fe80::1234"
         original = self.mod.validate_delegation_document(self.response())
-        original_hash = self.mod.sha256_bytes(self.mod.canonical(original).encode())
+        original_hash = self.mod.sha512_bytes(self.mod.canonical(original).encode())
 
         class Session:
             def __init__(self):
@@ -279,7 +279,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
             session = Session()
             common = dict(
                 slot=1, prefix=self.prefixes[1], next_hop=next_hop,
-                expected_preimage_sha256=original_hash, rollback_id="rollback_nonce_123",
+                expected_preimage_sha512=original_hash, rollback_id="rollback_nonce_123",
             )
             with patch.object(self.mod, "STATE", root / "state.json"), patch.object(self.mod, "ROLLBACK_ROOT", root / "rollback"), patch.object(self.mod, "AUDIT_LOG", root / "audit.jsonl"), patch.object(self.mod, "ensure_root_dir"):
                 checked = self.mod.configure(SimpleNamespace(**common, check=True), session, self.discovery)
@@ -297,7 +297,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
         preimage_response = self.response()
         del preimage_response["result"]["ipv6ll"]
         preimage = self.mod.validate_delegation_document(preimage_response)
-        preimage_hash = self.mod.sha256_bytes(self.mod.canonical(preimage).encode())
+        preimage_hash = self.mod.sha512_bytes(self.mod.canonical(preimage).encode())
 
         class Session:
             def request(inner, method, _suffix, body=None):
@@ -315,16 +315,16 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
             (rollback / "delegation-preimage.json").write_text(
                 self.mod.canonical(preimage) + "\n", encoding="utf-8"
             )
-            (rollback / "preimage.sha256").write_text(
+            (rollback / "preimage.sha512").write_text(
                 preimage_hash + "\n", encoding="ascii"
             )
             (rollback / "delegation-preimage.json").chmod(0o600)
-            (rollback / "preimage.sha256").chmod(0o600)
+            (rollback / "preimage.sha512").chmod(0o600)
             args = SimpleNamespace(
                 slot=1,
                 prefix=self.prefixes[1],
                 next_hop=next_hop,
-                expected_preimage_sha256=preimage_hash,
+                expected_preimage_sha512=preimage_hash,
                 rollback_id="rollback_nonce_123",
             )
             with patch.object(self.mod, "STATE", root / "state.json"), patch.object(
@@ -334,7 +334,7 @@ class FreeboxIPv6BrokerTest(unittest.TestCase):
             ):
                 restored = self.mod.restore(args, Session(), self.discovery)
             self.assertEqual(restored["result"], "restored")
-            self.assertEqual(restored["restored_document_sha256"], preimage_hash)
+            self.assertEqual(restored["restored_document_sha512"], preimage_hash)
 
     def test_transport_refuses_redirect_without_following_it(self):
         response = Mock(status=302)

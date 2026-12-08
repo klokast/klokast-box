@@ -17,18 +17,18 @@ class RouterUpdates(unittest.TestCase):
     def setUp(self):
         self.contract=dict(kind='klokast.router-retained-state.v1',box='boxa',filesystem_uuid='12345678-1234-1234-1234-123456789abc',
                            accounts=dict(dnsmasq_uid=100,dnsmasq_gid=100,tailscale_gid=101))
-        self.before=dict(identity=dict(machine_key='a'*64,machine_id=None,ssh_keys={},duid='b'*64,privacy_secret='c'*64),
+        self.before=dict(identity=dict(machine_key='a'*128,machine_id=None,ssh_keys={},duid='b'*128,privacy_secret='c'*128),
                          accounts={'neo':[1000,1000]},router_accounts=self.contract['accounts'],persistent_storage=None)
         files={'etc/dnsmasq.conf':'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n','etc/nftables.nft':'# policy\n'}
         self.recipe=dict(files=files)
-        evidence=dict(kernel_release='test',packages_sha256='d'*64,tailscale_version='1.2.3',
-                      tailscale_sha256='e'*64,tailscaled_sha256='f'*64)
+        evidence=dict(kernel_release='test',packages_sha512='d'*128,tailscale_version='1.2.3',
+                      tailscale_sha512='e'*128,tailscaled_sha512='f'*128)
         self.state=dict(role='router',new_uuid='candidate',requested_configuration=dict(router_state=self.contract,
                         router_configuration=self.recipe,image_evidence=evidence,before=self.before))
         self.after=dict(self.before,persistent_storage=dict(self.contract,mounted=True),retained_uuid=self.contract['filesystem_uuid'],
-            xen_uuid='candidate',kernel='test',packages_sha256='d'*64,tailscale_version='1.2.3',tailscale_sha256='e'*64,
-            tailscaled_sha256='f'*64,configuration_files={'etc/nftables.nft':hashlib.sha256(b'# policy\n').hexdigest(),
-            'etc/dnsmasq.conf':hashlib.sha256(b'dhcp-leasefile=/srv/retained/dnsmasq/dnsmasq.leases\n').hexdigest()},
+            xen_uuid='candidate',kernel='test',packages_sha512='d'*128,tailscale_version='1.2.3',tailscale_sha512='e'*128,
+            tailscaled_sha512='f'*128,configuration_files={'etc/nftables.nft':hashlib.sha512(b'# policy\n').hexdigest(),
+            'etc/dnsmasq.conf':hashlib.sha512(b'dhcp-leasefile=/srv/retained/dnsmasq/dnsmasq.leases\n').hexdigest()},
             **dict.fromkeys(('kernel_modules','online','firewall','forwarding','wan','service'),True))
 
     def test_router_selects_native_profile_and_never_podman_probe(self):
@@ -46,7 +46,7 @@ class RouterUpdates(unittest.TestCase):
             probe.assert_called_once_with('boxa',repair=False)
 
     def test_reattachment_keeps_the_exact_contract_and_legacy_migration_is_refused(self):
-        source=dict(assignment_sha256='a'*64,generation_sha256='b'*64,topology_sha256='c'*64)
+        source=dict(assignment_sha512='a'*128,generation_sha512='b'*128,topology_sha512='c'*128)
         with patch.object(router,'render',return_value=(self.recipe,{'policy':'frozen'})):
             config,_=router.configuration('boxa',self.after,dict(assignment={'stage':'complete'}),{})
             self.assertEqual(config['router_state'],self.contract)
@@ -58,7 +58,7 @@ class RouterUpdates(unittest.TestCase):
     def test_router_acceptance_preserves_absence_and_checks_native_image(self):
         checks=vm_service_probe.verify(self.before,self.after,self.state)
         self.assertTrue(checks['retained_state']);self.assertNotIn('workloads_unchanged',checks)
-        for change in ({'retained_uuid':None},{'tailscaled_sha256':'other'},{'wan':False},
+        for change in ({'retained_uuid':None},{'tailscaled_sha512':'other'},{'wan':False},
                        {'identity':dict(self.before['identity'],machine_id='new')},
                        {'configuration_files':dict(self.after['configuration_files'],**{'etc/nftables.nft':'other'})}):
             with self.subTest(change=change),self.assertRaises(RuntimeError):
@@ -72,7 +72,7 @@ class RouterUpdates(unittest.TestCase):
              patch.object(vm_service_runtime,'authority',return_value='running'), \
              patch.object(router,'verify_network',side_effect=RuntimeError('router policy failed')):
             with self.assertRaisesRegex(RuntimeError,'router policy failed.*--resume'):
-                vm_service_execution.finish('boxa','router',Path('/frozen'),variables,{},'a'*24,'b'*24,'c'*64)
+                vm_service_execution.finish('boxa','router',Path('/frozen'),variables,{},'a'*24,'b'*24,'c'*128)
         self.assertEqual([c.args[2] for c in step.call_args_list],['prepare','advance'])
 
 

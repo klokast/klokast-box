@@ -30,7 +30,7 @@
     msg:
       dataset: library
       volumes: "{{ music_data_inventory_before.volumes }}"
-      aggregate_sha256: "{{ music_data_inventory_before.sha256 }}"
+      aggregate_sha512: "{{ music_data_inventory_before.sha512 }}"
 
 - name: Stop and disable the Music backend service
   ansible.builtin.raw: |

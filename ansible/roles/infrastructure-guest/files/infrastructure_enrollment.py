@@ -36,9 +36,9 @@ def outcome(state):
     if not value:
         return None
     if (value.get('kind') != KIND or value.get('attempt_id') != state['enrollment_attempt'] or
-            value.get('vm_uuid') != state['uuid'] or value.get('config_sha256') != state['config_sha256']):
+            value.get('vm_uuid') != state['uuid'] or value.get('config_sha512') != state['config_sha512']):
         raise RuntimeError('enrollment result does not match its assignment; preserve the guest')
-    result = {k: value[k] for k in ('kind', 'attempt_id', 'vm_uuid', 'config_sha256', 'status')}
+    result = {k: value[k] for k in ('kind', 'attempt_id', 'vm_uuid', 'config_sha512', 'status')}
     if value['status'] == 'enrolled':
         if (value.get('hostname') != state['box'] + '-' + state.get('role', 'air') or value.get('tags') != TAGS[state.get('role', 'air')] or
                 not isinstance(value.get('device_id'), str) or
@@ -126,7 +126,7 @@ def enroll(work, state, permanent_config, key):
         # The pending record contains no credential, including after a crash.
         write(work / 'assignment.json', state)
         request = {'kind': KIND, 'attempt_id': state['enrollment_attempt'], 'vm_uuid': state['uuid'],
-                   'config_sha256': state['config_sha256'], 'hostname': state['box'] + '-' + state.get('role', 'air'),
+                   'config_sha512': state['config_sha512'], 'hostname': state['box'] + '-' + state.get('role', 'air'),
                    'tags': TAGS[state.get('role', 'air')], 'auth_key': key}
         loops = {}
         for name in DEVICES:
@@ -144,7 +144,7 @@ def enroll(work, state, permanent_config, key):
         config += "extra += ' klokast_enrollment=" + state['enrollment_attempt'] + "'\non_reboot = 'destroy'\n"
         boot = path / 'boot.cfg'
         boot.write_text(config); boot.chmod(0o600)
-        state['enrollment_boot_sha256'] = checksum(boot)
+        state['enrollment_boot_sha512'] = checksum(boot)
         write(work / 'assignment.json', state)
         run(['xl', 'create', boot])
     deadline = time.monotonic() + 300
@@ -176,7 +176,7 @@ def enroll(work, state, permanent_config, key):
                     raise RuntimeError('keyless enrollment probe did not stop; preserve the guest')
                 time.sleep(1)
         cleanup(state)
-        for field in ('enrollment_attempt', 'enrollment_result', 'enrollment_boot_sha256'):
+        for field in ('enrollment_attempt', 'enrollment_result', 'enrollment_boot_sha512'):
             state.pop(field, None)
         write(work / 'assignment.json', state)
         return {'changed': True, 'action': 'key-required', 'state': state}

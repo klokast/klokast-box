@@ -100,7 +100,7 @@ def snapshot(root, *, dnsmasq_uid=0, dnsmasq_gid=0, tailscale_gid=0):
 
 
 def evidence(files):
-    return {path: {'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
+    return {path: {'sha512': hashlib.sha512(data).hexdigest(), 'bytes': len(data),
                    'mtime_ns': info.st_mtime_ns, 'mode': stat.S_IMODE(info.st_mode),
                    'uid': info.st_uid, 'gid': info.st_gid}
             for path, (data, info) in files.items()}
@@ -154,7 +154,7 @@ def copy_state(source, destination, *, source_id, destination_id, dnsmasq_uid=0,
             directory = parents[relative]
             # The source and destination record fixes each temporary name.
             # An interrupted process leaves only these exact resumable files.
-            temporary = '.router-state-' + hashlib.sha256(
+            temporary = '.router-state-' + hashlib.sha512(
                 json.dumps([source_id, destination_id, relative]).encode()).hexdigest()
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
                                  0o600, dir_fd=directory)
@@ -201,7 +201,7 @@ def copy_state(source, destination, *, source_id, destination_id, dnsmasq_uid=0,
         record = {'kind': 'klokast.router-state-copy.v2', 'source': source_id,
                   'destination': destination_id, 'files': expected, 'complete': True,
                   'wan_cache_absent': list(WAN_CACHE)}
-        record['receipt_sha256'] = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        record['receipt_sha512'] = hashlib.sha512(json.dumps(record, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         return record
     finally:
         for relative, name in staged.items():

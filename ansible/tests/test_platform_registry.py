@@ -9,7 +9,7 @@ from test_development_source import wrapper
 class PlatformRegistryTest(unittest.TestCase):
     def test_registry_alias_reads_only_instance_projection(self):
         module=wrapper('platform-registry')
-        view={'rendered':{'projection':{'registry':{'schema_version':1,'boxes':{},'apps':{}},'registry_sha256':'a'*64}}}
+        view={'rendered':{'projection':{'registry':{'schema_version':1,'boxes':{},'apps':{}},'registry_sha512':'a'*128}}}
         output=io.StringIO()
         with patch.object(module.source,'snapshot',return_value=view),contextlib.redirect_stdout(output):
             self.assertEqual(module.main(['read','--json']),0)
@@ -32,7 +32,7 @@ class PlatformRegistryTest(unittest.TestCase):
         from types import SimpleNamespace
         module=wrapper('platform-registry')
         consumer=wrapper('platform-resources')
-        view={'rendered':{'projection':{'registry':{'schema_version':1,'boxes':{},'apps':{}},'registry_sha256':'a'*64}}}
+        view={'rendered':{'projection':{'registry':{'schema_version':1,'boxes':{},'apps':{}},'registry_sha512':'a'*128}}}
         output=io.StringIO()
         with patch.object(module.source,'snapshot',return_value=view),contextlib.redirect_stdout(output):
             self.assertEqual(module.main(['read','--json']),0)

@@ -135,7 +135,7 @@ class RecipeCompleteness(unittest.TestCase):
             return original(path) + (b'\n# changed\n' if path.name == 'air_workspace.py' else b'')
         with patch.object(Path, 'read_bytes', read):
             altered = infrastructure_images.qualify_profile(profile, repo=ROOT)
-        self.assertNotEqual(altered['recipe_sha256'], qualified['recipe_sha256'])
+        self.assertNotEqual(altered['recipe_sha512'], qualified['recipe_sha512'])
         for role in ('air', 'dmz', 'ops'):
             self.assertNotIn('ansible/lib/air_workspace.py', identity.recipe(role))
         self.assertNotIn('ansible/roles/air-workspace/tasks/main.yml', identity.recipe('ops'))

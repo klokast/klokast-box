@@ -14,11 +14,11 @@
         that:
           - inventory_hostname == dom0_reuse_box ~ '-dom0'
           - dom0_reuse_image is match('^[0-9a-f]{24}$')
-          - dom0_reuse_sha256 is match('^[0-9a-f]{64}$')
+          - dom0_reuse_sha512 is match('^[0-9a-f]{128}$')
     - name: Check the retained opaque bundle
       ansible.builtin.stat:
         path: '/mnt/dom0_data/klokast-dom0-builds/{{ dom0_reuse_image }}/bundle.tar'
-        checksum_algorithm: sha256
+        checksum_algorithm: sha512
       register: dom0_reuse_bundle
     - name: Read the completed native cleanup record
       ansible.builtin.slurp:
@@ -31,5 +31,5 @@
           - not dom0_reuse_bundle.stat.islnk
           - dom0_reuse_bundle.stat.uid == 0
           - dom0_reuse_bundle.stat.size == dom0_reuse_bytes | int
-          - dom0_reuse_bundle.stat.checksum == dom0_reuse_sha256
+          - dom0_reuse_bundle.stat.checksum == dom0_reuse_sha512
           - (dom0_reuse_lifecycle.content | b64decode | from_json).stage == 'cleaned'

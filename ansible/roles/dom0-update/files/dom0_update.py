@@ -62,7 +62,7 @@ if set(policy['tailscale']) != {'usr/bin/tailscale', 'usr/sbin/tailscaled'}:
     raise SystemExit('invalid Tailscale files in the dom0 image policy')
 for relative, expected in sorted(policy['tailscale'].items()):
     data = (generation / 'tailscale' / relative).read_bytes()
-    if hashlib.sha256(data).hexdigest() != expected:
+    if hashlib.sha512(data).hexdigest() != expected:
         raise SystemExit('Tailscale file checksum differs in the generation: ' + relative)
     target = Path('/') / relative
     temporary = target.with_name(target.name + '.dom0-boot')
@@ -83,7 +83,7 @@ def run(args, timeout=120):
 
 
 def sha(path):
-    value = hashlib.sha256()
+    value = hashlib.sha512()
     with path.open('rb') as source:
         for block in iter(lambda: source.read(1024**2), b''):
             value.update(block)
@@ -168,11 +168,11 @@ def inspect_bundle(path, expected):
             total += member.size
             if member.size != record['bytes'] or total > 1024**3:
                 raise RuntimeError('dom0 bundle exceeds its file size contract')
-            digest = hashlib.sha256()
+            digest = hashlib.sha512()
             with archive.extractfile(member) as stream:
                 for block in iter(lambda: stream.read(1024**2), b''):
                     digest.update(block)
-            if digest.hexdigest() != record['sha256']:
+            if digest.hexdigest() != record['sha512']:
                 raise RuntimeError('dom0 bundle file checksum differs')
     return bundle, total
 
@@ -374,7 +374,7 @@ def prepare(args):
         return current
     mount = media(writable=True)
     bundle_path = Path('/mnt/dom0_data/klokast-dom0-builds') / args.image / 'bundle.tar'
-    bundle, size = inspect_bundle(bundle_path, args.sha256)
+    bundle, size = inspect_bundle(bundle_path, args.sha512)
     if not isinstance(bundle.get('tailscale'), dict):
         raise RuntimeError('build a new dom0 bundle with signed upstream Tailscale')
     linux_args(bundle)
@@ -386,7 +386,7 @@ def prepare(args):
         accepted = read(accepted_path)
         if same_image(accepted['bundle'], bundle):
             for name, record in accepted['bundle']['files'].items():
-                if sha(Path(accepted['generation']) / name) != record['sha256']:
+                if sha(Path(accepted['generation']) / name) != record['sha512']:
                     raise RuntimeError('accepted dom0 bundle bytes changed; explicit recovery is required')
             return {'state': 'unchanged', 'box': args.box}
     if set(Path('/etc/apk/world').read_text().splitlines()) != set(bundle['world']):
@@ -439,7 +439,7 @@ def prepare(args):
     if POLICY.exists():
         shutil.copyfile(POLICY, recovery / 'before-policy.json')
     current = {'operation': args.operation, 'image': args.image, 'box': args.box, 'state': 'prepared',
-               'bundle_sha256': args.sha256, 'bundle': bundle, 'generation': str(generation),
+               'bundle_sha512': args.sha512, 'bundle': bundle, 'generation': str(generation),
                'boot_before': boot_id(), 'tailscale_id': identity(), 'domains': domains(),
                'cache_before': os.readlink('/etc/apk/cache'), 'commit': args.commit}
     save(recovery / 'record.json', current)
@@ -466,8 +466,8 @@ def select(current):
     cache = Path('/etc/apk/cache')
     cache.unlink(missing_ok=True); cache.symlink_to(generation / 'cache')
     policy = {'image': current['image'], 'branch': current['bundle']['branch'],
-              'bundle_sha256': current['bundle_sha256'], 'generation': str(generation),
-              'tailscale': {relative: current['bundle']['files']['tailscale/' + relative]['sha256']
+              'bundle_sha512': current['bundle_sha512'], 'generation': str(generation),
+              'tailscale': {relative: current['bundle']['files']['tailscale/' + relative]['sha512']
                             for relative in TAILSCALE_BINARIES}}
     save(POLICY, policy)
     for prefix, name in VM_RECOVERY_FILES.items():
@@ -545,7 +545,7 @@ def install_tailscale(generation, bundle, root=Path('/')):
     for relative, mode in TAILSCALE_FILES.items():
         source = generation / 'tailscale' / relative
         record = bundle['files'].get('tailscale/' + relative)
-        if not record or sha(source) != record['sha256']:
+        if not record or sha(source) != record['sha512']:
             raise RuntimeError('selected upstream Tailscale bytes changed')
     for relative, mode in TAILSCALE_FILES.items():
         target = root / relative
@@ -573,9 +573,9 @@ def install_tailscale(generation, bundle, root=Path('/')):
 
 def verify_tailscale(bundle):
     record = bundle['tailscale']
-    for relative, field in (('usr/bin/tailscale', 'tailscale_sha256'),
-                            ('usr/sbin/tailscaled', 'tailscaled_sha256'),
-                            ('etc/init.d/tailscale', 'openrc_sha256')):
+    for relative, field in (('usr/bin/tailscale', 'tailscale_sha512'),
+                            ('usr/sbin/tailscaled', 'tailscaled_sha512'),
+                            ('etc/init.d/tailscale', 'openrc_sha512')):
         if sha(Path('/') / relative) != record[field]:
             raise RuntimeError('dom0 upstream Tailscale file differs: ' + relative)
     version = json.loads(run(['tailscale', 'status', '--json']))['Version'].split('-')[0]
@@ -896,7 +896,7 @@ def main():
     p.add_argument('action', choices=('prepare', 'select', 'reboot', 'verify', 'accept', 'abort', 'status', 'test-reboot',
                                       'start-guests', 'stop-guests'))
     p.add_argument('--box', required=True)
-    p.add_argument('--operation'); p.add_argument('--image'); p.add_argument('--sha256')
+    p.add_argument('--operation'); p.add_argument('--image'); p.add_argument('--sha512')
     p.add_argument('--commit', help='public Platform commit of the controller that runs the update')
     p.add_argument('--guests', default='', help='comma-separated Xen guest names')
     args = p.parse_args()
@@ -922,7 +922,7 @@ def main():
             # They run also after an abort, when no host transaction is pending.
             result = (start_guests if args.action == 'start-guests' else stop_guests)(guests)
         elif args.action == 'prepare':
-            if not ID.fullmatch(args.image or '') or not re.fullmatch('[0-9a-f]{64}', args.sha256 or ''):
+            if not ID.fullmatch(args.image or '') or not re.fullmatch('[0-9a-f]{128}', args.sha512 or ''):
                 raise RuntimeError('selected build identity is incomplete')
             if not re.fullmatch('[0-9a-f]{40}', args.commit or ''):
                 raise RuntimeError('the Platform commit of the update is missing')

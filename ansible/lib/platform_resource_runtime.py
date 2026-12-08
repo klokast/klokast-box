@@ -162,7 +162,7 @@ def run_box_access(
     vars_payload = compiler.box_access_router_vars(compiled, selected)
     vars_payload["platform_box_access_operation"] = command
     vars_payload["platform_resources_approved_commit"] = approved_commit
-    vars_payload["platform_resources_registry_sha256"] = compiled["registry_sha256"]
+    vars_payload["platform_resources_registry_sha512"] = compiled["registry_sha512"]
     vars_payload["platform_resources_compiler_version"] = compiled["compiler_version"]
     vars_path.write_text(
         yaml.safe_dump(vars_payload, sort_keys=True), encoding="utf-8"
@@ -223,7 +223,7 @@ def run_shared_guests(
             for box in boxes
         },
         "platform_resources_approved_commit": approved_commit,
-        "platform_resources_registry_sha256": compiled["registry_sha256"],
+        "platform_resources_registry_sha512": compiled["registry_sha512"],
         "platform_resources_compiler_version": compiled["compiler_version"],
     }
     write_platform_resources_vars(vars_path, vars_payload, desired_json)
@@ -438,7 +438,7 @@ def run_podman_resource_host(
         if command == "apply":
             last_applied = {
                 "approved_commit": approved_commit,
-                "registry_sha256": compiled["registry_sha256"],
+                "registry_sha512": compiled["registry_sha512"],
                 "compiler": "platform-resources",
                 "compiler_version": model.COMPILER_VERSION,
                 "inventory_hostname": host,
@@ -545,7 +545,7 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
         },
         "router_managed_dhcp_hosts": compiler.router_managed_dhcp_hosts(compiled),
         "platform_resources_approved_commit": approved_commit,
-        "platform_resources_registry_sha256": compiled["registry_sha256"],
+        "platform_resources_registry_sha512": compiled["registry_sha512"],
         "platform_resources_compiler_version": model.COMPILER_VERSION,
         "platform_resources_apply_scope_apps": scope_apps,
     }

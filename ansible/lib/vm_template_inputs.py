@@ -24,7 +24,7 @@ from platform_updates import UpdateError, branch_number, canonical, digest, uniq
 KIND = "klokast.vm-template-inputs.v1"
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9+_.-]*")
 VERSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9+_.~-]*")
-HASH = re.compile(r"[0-9a-f]{64}")
+HASH = re.compile(r"[0-9a-f]{128}")
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9@+_.-]*\.pub")
 MAX_PACKAGE = 512 * 1024 * 1024
 MAX_INPUTS = 2 * 1024 * 1024 * 1024
@@ -45,8 +45,8 @@ def regular(path, maximum):
     return not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= maximum
 
 
-def sha256(path):
-    value = hashlib.sha256()
+def sha512(path):
+    value = hashlib.sha512()
     with Path(path).open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             value.update(chunk)
@@ -132,7 +132,7 @@ def read_package(path):
         raise UpdateError("package filename does not match its signed identity")
     return {"name": fields["pkgname"], "version": fields["pkgver"],
             "origin": fields.get("origin", fields["pkgname"]), "architecture": fields["arch"],
-            "file": "packages/" + filename, "bytes": path.stat().st_size, "sha256": sha256(path)}
+            "file": "packages/" + filename, "bytes": path.stat().st_size, "sha512": sha512(path)}
 
 
 def builder_packages(directory, manifest, tools):
@@ -307,7 +307,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         if key.is_symlink() or not key.is_file() or key.stat().st_size > 16384:
             raise UpdateError("installed APK signing key is unsafe")
         shutil.copyfile(key, keys / key.name)
-        key_hashes[key.name] = sha256(keys / key.name)
+        key_hashes[key.name] = sha512(keys / key.name)
     if not key_hashes:
         raise UpdateError("installed Alpine signing keys are missing")
     options = ["/sbin/apk", "--root", resolver, "--arch", "x86_64", "--keys-dir", keys,
@@ -318,14 +318,14 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     indexes = sorted((resolver / "var/cache/apk").glob("APKINDEX.*.tar.gz"))
     if len(indexes) != 2:
         raise UpdateError("two authenticated APK v2 indexes are required")
-    index_hashes = {path.name: sha256(path) for path in indexes}
+    index_hashes = {path.name: sha512(path) for path in indexes}
     reuse_local_packages(resolver, keys, indexes, packages, world, cache_root)
     # Prevent a refresh during dependency solving. The downloaded package set
     # must be resolved by exactly the index hashes recorded above.
     # A China WAN can remain healthy while a complete package closure takes
     # longer than 15 minutes. APK still enforces the short per-request timeout.
     invoke([*options, "--cache-max-age", "1440", "fetch", "--recursive", "--output", packages, *sorted(world)], timeout=3600)
-    if index_hashes != {path.name: sha256(path) for path in indexes}:
+    if index_hashes != {path.name: sha512(path) for path in indexes}:
         raise UpdateError("repository indexes changed while resolving template inputs")
     archives = sorted(packages.glob("*.apk"))
     if not 1 <= len(archives) <= MAX_PACKAGES or sum(v.stat().st_size for v in archives) > MAX_INPUTS:
@@ -353,7 +353,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         codex = codex_artifact.resolve(directory)
         claude = claude_artifact.resolve(directory)
     manifest = {"kind": KIND, "engine_commit": engine_commit, "profile": profile["profile"],
-                "profile_sha256": digest(profile), "branch": branch, "architecture": "x86_64",
+                "profile_sha512": digest(profile), "branch": branch, "architecture": "x86_64",
                 "world": sorted(world), "repositories": repositories, "keys": key_hashes,
                 "indexes": index_hashes, "packages": sorted(records, key=lambda v: v["name"])}
     if expected_profile == 'dom0-alpine-v1':
@@ -363,7 +363,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     if expected_profile == 'air-alpine-v1':
         manifest['codex'] = codex
         manifest['claude'] = claude
-    manifest["inputs_sha256"] = digest(manifest)
+    manifest["inputs_sha512"] = digest(manifest)
     verify_inputs(directory, manifest, expected_profile=expected_profile)
     (directory / "inputs.json").write_text(canonical(manifest) + "\n")
     if cache_root is not None:
@@ -373,8 +373,8 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
 
 def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
     directory = Path(directory)
-    fields = {"kind", "engine_commit", "profile", "profile_sha256", "branch", "architecture", "world",
-              "repositories", "keys", "indexes", "packages", "inputs_sha256"}
+    fields = {"kind", "engine_commit", "profile", "profile_sha512", "branch", "architecture", "world",
+              "repositories", "keys", "indexes", "packages", "inputs_sha512"}
     if expected_profile == 'dom0-alpine-v1':
         fields |= {'dom0_world', 'dom0_linux_args'}
     # Images frozen with the Alpine Tailscale package remain verifiable. Their
@@ -388,13 +388,13 @@ def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
         if isinstance(manifest, dict) and 'claude' in manifest:
             fields.add('claude')
     if (not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != KIND or
-            manifest["inputs_sha256"] != digest({k: v for k, v in manifest.items() if k != "inputs_sha256"})):
+            manifest["inputs_sha512"] != digest({k: v for k, v in manifest.items() if k != "inputs_sha512"})):
         raise UpdateError("template input manifest has an invalid contract or checksum")
     if (not isinstance(manifest["branch"], str) or
             not isinstance(manifest["engine_commit"], str) or
             not re.fullmatch(r"[0-9a-f]{40}", manifest["engine_commit"]) or
             expected_profile not in {"dom0-alpine-v1", "shared-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
-            manifest["profile"] != expected_profile or not matches(HASH, manifest["profile_sha256"])):
+            manifest["profile"] != expected_profile or not matches(HASH, manifest["profile_sha512"])):
         raise UpdateError("template source or profile identity is invalid")
     branch_number(manifest["branch"])
     if (manifest["architecture"] != "x86_64" or
@@ -406,15 +406,15 @@ def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
     if not isinstance(manifest["packages"], list) or not 1 <= len(manifest["packages"]) <= MAX_PACKAGES:
         raise UpdateError("template input package set is invalid")
     for record in manifest["packages"]:
-        if (not isinstance(record, dict) or set(record) != {"name", "version", "origin", "architecture", "file", "bytes", "sha256"} or
+        if (not isinstance(record, dict) or set(record) != {"name", "version", "origin", "architecture", "file", "bytes", "sha512"} or
                 not matches(NAME, record["name"]) or not matches(VERSION, record["version"]) or
-                not matches(NAME, record["origin"]) or not matches(HASH, record["sha256"]) or
+                not matches(NAME, record["origin"]) or not matches(HASH, record["sha512"]) or
                 record["architecture"] not in ("x86_64", "noarch") or
                 record["file"] != f"packages/{record['name']}-{record['version']}.apk" or
                 record["name"] in names or type(record["bytes"]) is not int or not 0 < record["bytes"] <= MAX_PACKAGE):
             raise UpdateError("template input package record is unsafe or duplicated")
         path = directory / record["file"]
-        if path.is_symlink() or not path.is_file() or path.stat().st_size != record["bytes"] or sha256(path) != record["sha256"]:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != record["bytes"] or sha512(path) != record["sha512"]:
             raise UpdateError("frozen package bytes changed: " + record["name"])
         names.add(record["name"])
         files.add(path.name)
@@ -454,7 +454,7 @@ def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
     for name, expected in manifest["keys"].items():
         path = directory / "keys" / name
         if (not matches(KEY, name) or not matches(HASH, expected) or
-                not regular(path, 16384) or sha256(path) != expected):
+                not regular(path, 16384) or sha512(path) != expected):
             raise UpdateError("frozen APK signing key changed")
     if (not isinstance(manifest["indexes"], dict) or len(manifest["indexes"]) != 2 or
             any(not re.fullmatch(r"APKINDEX\.[a-zA-Z0-9]+\.tar\.gz", name) or not matches(HASH, value)
@@ -619,7 +619,7 @@ def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test
         archive.add(personalize_job, arcname="vm_personalize.py", recursive=False)
         archive.add(personalize_test_job, arcname="vm_personalize_test.py", recursive=False)
         archive.add(personalize_config, arcname="personalization-config.json", recursive=False)
-    return {"sha256": sha256(output), "bytes": output.stat().st_size}
+    return {"sha512": sha512(output), "bytes": output.stat().st_size}
 
 
 BOOT_INIT = """#!/bin/busybox sh
@@ -729,5 +729,5 @@ def bootstrap(directory, output, guest_job, *, expected_profile="shared-alpine-v
             with gzip.GzipFile(fileobj=target, mode="wb", compresslevel=3, mtime=0) as zipped:
                 shutil.copyfileobj(source, zipped)
         raw.unlink()
-    return {name: {"sha256": sha256(output / name), "bytes": (output / name).stat().st_size}
+    return {name: {"sha512": sha512(output / name), "bytes": (output / name).stat().st_size}
             for name in ("kernel", "initramfs")}

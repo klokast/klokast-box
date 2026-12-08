@@ -26,7 +26,7 @@ def run(argv, timeout=900, accepted=(0,)):
 
 
 def digest(path):
-    h = hashlib.sha256()
+    h = hashlib.sha512()
     with path.open('rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''): h.update(chunk)
     return h.hexdigest()
@@ -53,7 +53,7 @@ def validate(value):
                 storage['mode'] not in ('migrate', 'attach') or not re.fullmatch('[0-9a-f]{24}', storage['seed_id'])):
             raise RuntimeError('router finalization target or migration mode differs')
         return value
-    if (not isinstance(value, dict) or set(value) - {'bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_machine_id_sha256', 'vpn_service', 'vpn_storage', 'bak_creation', 'bak_storage', 'bak_machine_id_sha256', 'dmz_creation', 'dmz_storage', 'dmz_machine_id_sha256', 'iot_creation', 'iot_storage', 'iot_machine_id_sha256'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts'} or
+    if (not isinstance(value, dict) or set(value) - {'bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_machine_id_sha512', 'vpn_service', 'vpn_storage', 'bak_creation', 'bak_storage', 'bak_machine_id_sha512', 'dmz_creation', 'dmz_storage', 'dmz_machine_id_sha512', 'iot_creation', 'iot_storage', 'iot_machine_id_sha512'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts'} or
             value['kind'] != 'klokast.vm-service-finalize.v1' or
             value['role'] not in ('bak', 'dmz', 'iot', 'vpn-egress') or
             not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', value['box']) or value['root_partition'] not in ('', '3')):
@@ -67,26 +67,26 @@ def validate(value):
             import vm_dmz_personalize
             public=value[role+'_creation'];storage=value.get(role+'_storage',{})
             vm_dmz_personalize.base.validate(public)
-            machine=value.get(role+'_machine_id_sha256')
+            machine=value.get(role+'_machine_id_sha512')
             if (value['role']!=role or public['role']!=role or public['box']!=value['box'] or
                     'vpn_creation' in value or set(storage)!={'uuid','initialize','persistent_before'} or
                     storage['uuid']!=public['data_uuid'] or type(storage['initialize']) is not bool or
-                    type(storage['persistent_before']) is not bool or role+'_machine_id_sha256' not in value or
-                    (machine is not None and not re.fullmatch('[0-9a-f]{64}',machine))):
+                    type(storage['persistent_before']) is not bool or role+'_machine_id_sha512' not in value or
+                    (machine is not None and not re.fullmatch('[0-9a-f]{128}',machine))):
                 raise RuntimeError('shared guest finalization lacks matching frozen storage and identity inputs')
-        elif any(k in value for k in (role+'_storage',role+'_machine_id_sha256')):
+        elif any(k in value for k in (role+'_storage',role+'_machine_id_sha512')):
             raise RuntimeError('shared guest storage or identity inputs lack their creation configuration')
     required = {'etc/hostname', 'etc/passwd', 'etc/group', 'etc/shadow', 'etc/fstab', 'etc/nftables.nft', 'etc/network/interfaces'}
     files = value['source_files']
     clean = any(k in value for k in ('vpn_creation','bak_creation','dmz_creation','iot_creation'))
-    if 'vpn_creation' in value and ('vpn_machine_id_sha256' not in value or (value['vpn_machine_id_sha256'] is not None and not re.fullmatch('[0-9a-f]{64}',value['vpn_machine_id_sha256']))):
+    if 'vpn_creation' in value and ('vpn_machine_id_sha512' not in value or (value['vpn_machine_id_sha512'] is not None and not re.fullmatch('[0-9a-f]{128}',value['vpn_machine_id_sha512']))):
         raise RuntimeError('VPN machine ID presence or checksum is not recorded')
     if clean:
         minimum = {'etc/passwd', 'etc/group'}
         if not isinstance(files, dict) or not minimum <= set(files) <= required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft', 'etc/vpn-egress/config.yml'}:
             raise RuntimeError('service source ownership inputs are incomplete')
     if (not isinstance(files, dict) or (not clean and set(files) not in (required, required | {'etc/network/if-up.d/10-klokast-dns', 'etc/klokast/dns-filter.nft'})) or
-            any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v) for v in files.values())):
+            any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{128}', v) for v in files.values())):
         raise RuntimeError('service configuration snapshot is incomplete')
     accounts = value['accounts']
     if (not isinstance(accounts, dict) or set(accounts) != ({'neo', 'vpn-egress'} if value['role'] == 'vpn-egress' else {'neo'}) or
@@ -214,8 +214,8 @@ def finalize(value):
             role=value['role'];config=value[role+'_creation']
             if config['box']!=value['box'] or config['role']!=role:
                 raise RuntimeError('shared guest finalization selects another target')
-            vm_dmz_personalize.finalize(config,hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest(),
-                initialize=value[role+'_storage']['initialize'],source=OLD,expected_machine=value[role+'_machine_id_sha256'])
+            vm_dmz_personalize.finalize(config,hashlib.sha512(json.dumps(config,sort_keys=True).encode()).hexdigest(),
+                initialize=value[role+'_storage']['initialize'],source=OLD,expected_machine=value[role+'_machine_id_sha512'])
             return
         if 'vpn_creation' in value:
             import vm_vpn_reconstruct
@@ -228,7 +228,7 @@ def finalize(value):
         for name in (*STATE, *CONFIG): copy(name)
         # Keep inactive application configuration for explicit recovery. It is
         # data, not permission to enable services in the replacement guest.
-        origin = hashlib.sha256(json.dumps(value['source_files'], sort_keys=True).encode()).hexdigest()
+        origin = hashlib.sha512(json.dumps(value['source_files'], sort_keys=True).encode()).hexdigest()
         retained = Path('/var/lib/klokast-service-origin') / origin
         for relative in ('etc', 'usr/local', 'var/spool'):
             source = OLD / relative
@@ -289,13 +289,13 @@ def main():
         raise RuntimeError('service finalization requires a networkless Xen guest')
     args = dict(v.split('=', 1) for v in Path('/proc/cmdline').read_text().split() if '=' in v)
     operation, checksum = args.get('klokast_operation', ''), args.get('klokast_inputs', '')
-    if not re.fullmatch('[0-9a-f]{24}', operation) or not re.fullmatch('[0-9a-f]{64}', checksum):
+    if not re.fullmatch('[0-9a-f]{24}', operation) or not re.fullmatch('[0-9a-f]{128}', checksum):
         raise RuntimeError('service finalization assignment is absent')
-    result = dict(kind='klokast.infrastructure-finalize.v1', operation_id=operation, inputs_sha256=checksum, success=False)
+    result = dict(kind='klokast.infrastructure-finalize.v1', operation_id=operation, inputs_sha512=checksum, success=False)
     try:
         run(['/sbin/mdev', '-s'])
         with Path('/dev/xvdb').open('rb') as stream: content = stream.read(1024**2).split(b'\0', 1)[0]
-        if len(content) >= 1024**2 or hashlib.sha256(content).hexdigest() != checksum:
+        if len(content) >= 1024**2 or hashlib.sha512(content).hexdigest() != checksum:
             raise RuntimeError('service finalization input checksum differs')
         run(['mount', '-o', 'remount,rw', '/'])
         selected = validate(json.loads(content))

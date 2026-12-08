@@ -160,8 +160,8 @@ def build(kind,box,config,spec,tag,files):
                     if isinstance(source,str):
                         (work/name).write_text(source);source=work/name
                     archive.add(source,arcname=name,recursive=False)
-            def record(path):return dict(bytes=path.stat().st_size,sha256=vm_template_inputs.sha256(path))
-            request=dict(box=box,operation_id=operation,inputs_sha256=inputs['inputs_sha256'],
+            def record(path):return dict(bytes=path.stat().st_size,sha512=vm_template_inputs.sha512(path))
+            request=dict(box=box,operation_id=operation,inputs_sha512=inputs['inputs_sha512'],
                          files={'capsule.tar':record(work/'capsule.tar'),'bootstrap-kernel':boot['kernel'],'bootstrap-initramfs':boot['initramfs']},
                          public=dict(bridge=spec['guest_spec']['vifs'][0]['bridge'],mac=spec['guest_spec']['vifs'][0]['mac']))
             (work/'request.json').write_text(json.dumps(request)+'\n')

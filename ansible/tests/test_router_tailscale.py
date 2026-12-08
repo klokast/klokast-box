@@ -57,7 +57,7 @@ class TailscaleSourceTests(unittest.TestCase):
                 subprocess.run(git + arguments, check=True, capture_output=True)
             blob = subprocess.run(git + ['rev-parse', 'HEAD:' + source.VERIFIER_SOURCE], check=True,
                                   capture_output=True, text=True).stdout.strip()
-            self.assertEqual(source.verifier_identity(repo, module), (blob, source.sha256(module)))
+            self.assertEqual(source.verifier_identity(repo, module), (blob, source.sha512(module)))
             # An installed copy elsewhere is accepted when it has the committed bytes.
             copy = repo / 'installed.py'
             copy.write_bytes(module.read_bytes())
@@ -74,7 +74,7 @@ class TailscaleSourceTests(unittest.TestCase):
                  'Tarballs': {'amd64': 'tailscale_1.102.4_amd64.tgz'}}
         version, name, checksum = source.select(json.dumps(valid).encode())
         self.assertEqual((version, name), ('1.102.4', 'tailscale_1.102.4_amd64.tgz'))
-        self.assertEqual(len(checksum), 64)
+        self.assertEqual(len(checksum), 128)
         for mutation in (
                 lambda v: v.update(Version='1.102.5'),
                 lambda v: v.update(Version='1.103.0-rc1', TarballsVersion='1.103.0-rc1'),
@@ -96,19 +96,19 @@ class TailscaleSourceTests(unittest.TestCase):
             service = components / 'tailscale-openrc'
             service.write_bytes(source.OPENRC.read_bytes())
             binaries = source.inspect_archive(path, '1.102.4')
-            self.assertEqual(binaries['tailscale_sha256'], hashlib.sha256(b'\x7fELFtailscale').hexdigest())
+            self.assertEqual(binaries['tailscale_sha512'], hashlib.sha512(b'\x7fELFtailscale').hexdigest())
             record = {'kind': 'klokast.router-tailscale-input.v1', 'version': '1.102.4',
                       'file': 'components/' + path.name, 'bytes': path.stat().st_size,
-                      'sha256': source.sha256(path), **binaries,
+                      'sha512': source.sha512(path), **binaries,
                       'openrc_file': 'components/tailscale-openrc',
-                      'openrc_sha256': source.sha256(service),
-                      'metadata_sha256': 'a' * 64, 'verifier_source_tree': 'b' * 40,
-                      'verifier_sha256': 'c' * 64, 'signature_verified': True}
+                      'openrc_sha512': source.sha512(service),
+                      'metadata_sha512': 'a' * 128, 'verifier_source_tree': 'b' * 40,
+                      'verifier_sha512': 'c' * 128, 'signature_verified': True}
             self.assertEqual(source.verify(root, record), record)
-            record['tailscaled_sha256'] = 'd' * 64
+            record['tailscaled_sha512'] = 'd' * 128
             with self.assertRaises(UpdateError):
                 source.verify(root, record)
-            record['tailscaled_sha256'] = binaries['tailscaled_sha256']
+            record['tailscaled_sha512'] = binaries['tailscaled_sha512']
             service.write_text('changed service\n')
             with self.assertRaises(UpdateError):
                 source.verify(root, record)
@@ -125,10 +125,10 @@ class TailscaleSourceTests(unittest.TestCase):
             raise tailscale_distsign.DistsignError(
                 'cannot download https://pkgs.tailscale.com/stable/x: <urlopen error timed out>')
         with tempfile.TemporaryDirectory() as temporary:
-            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)):
+            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 128)):
                 with self.assertRaises(UpdateError) as caught:
                     source.freeze(temporary, temporary, download=download, metadata=(
-                        '1.104.7', 'tailscale_1.104.7_amd64.tgz', 'c' * 64))
+                        '1.104.7', 'tailscale_1.104.7_amd64.tgz', 'c' * 128))
         self.assertIn('verification failed: cannot download https://pkgs.tailscale.com/stable/x', str(caught.exception))
         self.assertIn('timed out', str(caught.exception))
 
@@ -136,12 +136,12 @@ class TailscaleSourceTests(unittest.TestCase):
         def download(name, directory, limit):
             archive(Path(directory) / name)
             path = Path(directory) / name
-            return {'archive': name, 'bytes': path.stat().st_size, 'sha256': source.sha256(path)}
+            return {'archive': name, 'bytes': path.stat().st_size, 'sha512': source.sha512(path)}
         with tempfile.TemporaryDirectory() as temporary:
-            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 64)):
+            with patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 128)):
                 record = source.freeze(temporary, temporary, download=download, metadata=(
-                    '1.102.4', 'tailscale_1.102.4_amd64.tgz', 'c' * 64))
-            self.assertEqual((record['verifier_source_tree'], record['verifier_sha256']), ('a' * 40, 'b' * 64))
+                    '1.102.4', 'tailscale_1.102.4_amd64.tgz', 'c' * 128))
+            self.assertEqual((record['verifier_source_tree'], record['verifier_sha512']), ('a' * 40, 'b' * 128))
             self.assertEqual(source.verify(temporary, record), record)
 
 

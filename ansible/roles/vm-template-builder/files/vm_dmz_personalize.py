@@ -93,7 +93,7 @@ def finalize(value, digest, *, initialize, source=None, expected_machine=None):
     try:
         if source is not None:
             machine=source/'etc/machine-id'
-            actual=hashlib.sha256(machine.read_bytes()).hexdigest() if machine.exists() else None
+            actual=hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
             if actual != expected_machine:
                 raise RuntimeError('shared guest machine identity changed after preflight')
             saved=DATA/'platform-tailscale-state'

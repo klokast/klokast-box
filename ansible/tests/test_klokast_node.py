@@ -25,9 +25,11 @@ BUNDLE = {
         'built_images': {'nextcloud-v2-app': {'image': 'localhost/app', 'digest': 'sha256:333'},
                          'nextcloud-v2-web': {'image': 'localhost/web', 'digest': 'sha256:444'},
                          'nextcloud-v2-dmz-proxy': {'image': 'localhost/proxy', 'digest': 'sha256:555'}}}}
-# The SHA-256 of each pod that the earlier Go runner rendered from BUNDLE.
-RENDERED = {'backend': 'c83db1232a0ca88c582ae3a959d58d89b9ac3c2e9ad0e1253785d87dd6e153ea',
-            'dmz': '2359ff332371b0189acf31e28adc5c1aa61b5b5cd19be106e28e607548ed4ef0'}
+# The SHA-512 of each pod that the earlier Go runner rendered from BUNDLE.
+RENDERED = {'backend': '52e1a33a63a74d3558a66ad43e308e1a38300046017d970b2c1d9dafda58ee33'
+                        '9ff5543bf3f2140031cc781836776d7bee71feb0834d2d1836b8eada5bcc9abb',
+            'dmz': '12cf297c497bdcb4bc3fcbf0c4581cf404bfc01b66e1491b75b7b930d982a39e'
+                    'c0c2d6fb3824295591edb4e2f391e1cac047bc831981bb4f87b12c2a026f07c5'}
 
 
 def load():
@@ -92,7 +94,7 @@ class NodeTests(unittest.TestCase):
         for role, expected in RENDERED.items():
             with self.subTest(role):
                 pod = self.node.render(self.node.parse(bundle(target_role=role)))
-                self.assertEqual(hashlib.sha256(pod).hexdigest(), expected)
+                self.assertEqual(hashlib.sha512(pod).hexdigest(), expected)
         backend = self.node.render(self.node.parse(bundle())).decode()
         for needle in ('claimName: klokast-nextcloud-v2-postgres', 'claimName: klokast-nextcloud-v2-data',
                        'mountPath: /var/www/html/data', 'image: docker.io/library/postgres@sha256:111'):
@@ -143,7 +145,7 @@ class NodeTests(unittest.TestCase):
                                                  'meaning': 'ok'})
             self.assertRegex(status['finished_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
             self.assertEqual(Path(str(self.paths['pod']) + '.changed').read_text(), changed, command)
-        self.assertEqual(hashlib.sha256(self.paths['pod'].read_bytes()).hexdigest(), RENDERED['backend'])
+        self.assertEqual(hashlib.sha512(self.paths['pod'].read_bytes()).hexdigest(), RENDERED['backend'])
         self.assertEqual(self.paths['status'].stat().st_mode & 0o777, 0o640)
         self.assertTrue(self.paths['lock'].is_file())
 

@@ -33,8 +33,8 @@ def identity():
     machine = json.loads(Path('/var/lib/tailscale/tailscaled.state').read_text())['_machinekey']
     paths = ['var/lib/dhcpcd/duid', 'var/lib/dhcpcd/secret', 'etc/machine-id']
     paths += [str(p).lstrip('/') for p in Path('/etc/ssh').glob('ssh_host_*')]
-    return {'machine_key':hashlib.sha256(machine.encode()).hexdigest(),
-            'files':{p:hashlib.sha256(Path('/'+p).read_bytes()).hexdigest() for p in paths}}
+    return {'machine_key':hashlib.sha512(machine.encode()).hexdigest(),
+            'files':{p:hashlib.sha512(Path('/'+p).read_bytes()).hexdigest() for p in paths}}
 
 
 def accounts():
@@ -169,8 +169,8 @@ def main():
     args = dict(v.split('=',1) for v in Path('/proc/cmdline').read_text().split() if '=' in v)
     operation, inputs = args.get('klokast_operation',''),args.get('klokast_inputs','')
     if (os.geteuid() != 0 or not re.fullmatch('[0-9a-f]{24}',operation) or
-            not re.fullmatch('[0-9a-f]{64}',inputs) or
-            json.loads(Path('/etc/klokast-template.json').read_text()).get('inputs_sha256') != inputs or
+            not re.fullmatch('[0-9a-f]{128}',inputs) or
+            json.loads(Path('/etc/klokast-template.json').read_text()).get('inputs_sha512') != inputs or
             args.get('klokast_router_fixture') != '1' or
             Path('/sys/hypervisor/type').read_text().strip() != 'xen' or
             Path('/sys/hypervisor/uuid').read_text().strip() == '00000000-0000-0000-0000-000000000000'):
@@ -178,7 +178,7 @@ def main():
     if sys.argv[1:] == ['--network']:
         network(); return
     stage = args['klokast_router_stage']
-    result = {'kind':'klokast.router-image-fixture.v1','operation_id':operation,'inputs_sha256':inputs,
+    result = {'kind':'klokast.router-image-fixture.v1','operation_id':operation,'inputs_sha512':inputs,
               'stage':stage,'success':False,'production_data_used':False,
               'kernel_release':os.uname().release,'kernel_modules':Path('/lib/modules/'+os.uname().release).is_dir()}
     try:

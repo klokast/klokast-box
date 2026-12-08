@@ -116,7 +116,7 @@ class ResourceTestCase(unittest.TestCase):
             "app_resource_claims": ledger["claims"],
             "app_resource_effective_files": ledger["effective_files"],
             "app_resource_cleanup_scopes": [],
-            "registry_sha256": "sha256-test",
+            "registry_sha512": "sha512-test",
         }
 
     def compiled_with_podman_resource_for_run(self):
@@ -146,7 +146,7 @@ class ResourceTestCase(unittest.TestCase):
             "schema_version": 1,
             "compiler": "platform-resources",
             "compiler_version": model.COMPILER_VERSION,
-            "registry_sha256": "test",
+            "registry_sha512": "test",
             "app_resource_effective_files": ledger["effective_files"],
         }
 

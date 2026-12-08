@@ -33,7 +33,7 @@ def configuration():
     files={name:'# frozen recipe\n' for name in router_personalize.FILES}
     files.update({'etc/hostname':'boxa-router\n','etc/dnsmasq.conf':'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n',
                   'etc/klokast/overlay-ipv6.nft':'# Ops IPv6 downstream is disabled.\n'})
-    return dict(kind='klokast.router-personalization.v1',box='boxa',role='router',inputs_sha256='a'*64,files=files,
+    return dict(kind='klokast.router-personalization.v1',box='boxa',role='router',inputs_sha512='a'*128,files=files,
                 packages={name:'1-r0' for name in ('linux-virt','dhcpcd','dnsmasq','nftables')})
 
 
@@ -49,7 +49,7 @@ class Finalization(unittest.TestCase):
 
     def test_guest_requires_a_closed_recipe_and_never_copies_old_configuration(self):
         self.assertEqual(guest.validate(self.value),self.value)
-        for change in ({'source_files':{'etc/passwd':'a'*64}},{'router_storage':{'mode':'initialize','seed_id':self.operation}},
+        for change in ({'source_files':{'etc/passwd':'a'*128}},{'router_storage':{'mode':'initialize','seed_id':self.operation}},
                        {'accounts':{'neo':[1001,1001]}}):
             with self.assertRaises(RuntimeError):guest.validate(dict(self.value,**change))
         value=copy.deepcopy(self.value);value['router_configuration']['files']['root/.ssh/authorized_keys']='untrusted key'
@@ -58,15 +58,15 @@ class Finalization(unittest.TestCase):
     def test_state_ready_proof_is_bound_to_the_request_and_guest_result(self):
         request={'router_state':contract()};(self.root/'request.json').write_text(json.dumps(request))
         record={'role':'router','operation_id':self.operation,'stage':'prepared'}
-        result={'kind':'klokast.infrastructure-finalize.v1','success':True,'inputs_sha256':'b'*64,'operation_id':self.operation}
+        result={'kind':'klokast.infrastructure-finalize.v1','success':True,'inputs_sha512':'b'*128,'operation_id':self.operation}
         with patch.object(engine.t,'secure',side_effect=lambda path,*a,**kw:path),patch.object(engine.finalization,'read_slot',return_value=result):
             with self.assertRaisesRegex(RuntimeError,'retained-state contract'):
-                engine.finalization.finalizer_result(self.root,record,'b'*64)
+                engine.finalization.finalizer_result(self.root,record,'b'*128)
             self.assertFalse((self.root/'router-state-ready.json').exists())
             result['router_state']=contract()
-            engine.finalization.finalizer_result(self.root,record,'b'*64)
+            engine.finalization.finalizer_result(self.root,record,'b'*128)
         proof=json.loads((self.root/'router-state-ready.json').read_text())
-        self.assertEqual(proof,dict(request_sha256=engine.t.digest(request),contract=contract(),operation_id=self.operation,ready=True))
+        self.assertEqual(proof,dict(request_sha512=engine.t.digest(request),contract=contract(),operation_id=self.operation,ready=True))
         self.assertEqual(record['stage'],'finalized')
 
     def test_first_prepare_allocates_small_data_but_later_prepare_reuses_it(self):
@@ -84,11 +84,11 @@ class Finalization(unittest.TestCase):
                 (xen/'router.cfg').write_text('\n'.join(k+' = '+repr(v) for k,v in cfg.items()))
                 (xen/'auto/router.cfg').symlink_to('../router.cfg')
                 public=dict(self.value,image=self.operation,engine_commit='e'*40,router_source={
-                    'assignment_sha256':'c'*64,'generation_sha256':'d'*64} if migration else None)
+                    'assignment_sha512':'c'*128,'generation_sha512':'d'*128} if migration else None)
                 config=base/'config.json';config.write_text(json.dumps(public));receipt=base/'receipt.json';receipt.write_text('{}')
-                receipt_value={'files':{'inputs.json':{'profile':'router-alpine-v3'},'candidate.json':{'artifacts':{'root':{'bytes':5,'sha256':'f'*64}}},
-                                        'release-evidence.json':{'release_sha256':'f'*64}}}
-                native=SimpleNamespace(device=lambda path:path,artifact=lambda path:{'sha256':'f'*64,'bytes':5},persist=lambda:None)
+                receipt_value={'files':{'inputs.json':{'profile':'router-alpine-v3'},'candidate.json':{'artifacts':{'root':{'bytes':5,'sha512':'f'*128}}},
+                                        'release-evidence.json':{'release_sha512':'f'*128}}}
+                native=SimpleNamespace(device=lambda path:path,artifact=lambda path:{'sha512':'f'*128,'bytes':5},persist=lambda:None)
                 current={'config':{'c_info':{'uuid':cfg['uuid']},'disks':[{'pdev_path':path} for path in disks]}}
                 def owned(path,*args):return {'uuid':path.rsplit('/',1)[1]+'-identity','bytes':(2 if path==old_root else 1)*1024**3}
                 def run(argv,**kw):return SimpleNamespace(stdout=str(10*1024**3) if argv[0]=='vgs' else '')
@@ -97,9 +97,9 @@ class Finalization(unittest.TestCase):
                      patch.object(engine,'pending',return_value=[]),patch.object(engine,'image',return_value=receipt_value), \
                      patch.object(engine,'owned',side_effect=owned),patch.object(engine,'domain',return_value=current), \
                      patch.object(engine,'require_memory'),patch.object(engine,'run',side_effect=run) as commands, \
-                     patch.object(engine,'checksum',return_value='f'*64), \
+                     patch.object(engine,'checksum',return_value='f'*128), \
                      patch.object(engine,'allocate',side_effect=lambda path,size,*a:{'uuid':Path(path).name+'-identity','bytes':size}) as allocate:
-                    record=engine.prepare('boxa','router',self.operation,config,receipt,'a'*64)
+                    record=engine.prepare('boxa','router',self.operation,config,receipt,'a'*128)
                 self.assertEqual([c.args[1] for c in allocate.call_args_list],[4*1024**3,1024**3] if migration else [4*1024**3])
                 self.assertEqual([c.args[0] for c in allocate.call_args_list],
                                  ['/dev/vg0/vmupd_router_'+self.operation+'_'+name for name in (('root','data') if migration else ('root',))])
@@ -169,7 +169,7 @@ class RunnerSourceEvidence(unittest.TestCase):
     def value(self, **change):
         accounts={'agent':[1004,1004]}
         return dict({'kind':'klokast.vm-service-finalize.v1','box':'boxa','role':'air','root_partition':'',
-                     'source_files':{'etc/passwd':'a'*64,'etc/group':'b'*64},'accounts':accounts,
+                     'source_files':{'etc/passwd':'a'*128,'etc/group':'b'*128},'accounts':accounts,
                      'infrastructure_creation':{'role':'air','box':'boxa'},
                      'infrastructure_storage':{'role':'air','box':'boxa','accounts':accounts,'operation':'c'*24,
                                                'migrate':False,'initialize':False}},**change)
@@ -185,13 +185,13 @@ class RunnerSourceEvidence(unittest.TestCase):
 
     def test_the_failed_finalizer_error_reaches_the_controller(self):
         record={'role':'air','operation_id':'a'*24,'stage':'prepared'}
-        result={'kind':'klokast.infrastructure-finalize.v1','success':False,'inputs_sha256':'b'*64,'operation_id':'a'*24,
+        result={'kind':'klokast.infrastructure-finalize.v1','success':False,'inputs_sha512':'b'*128,'operation_id':'a'*24,
                 'error':'service configuration changed after preflight: etc/group'}
         with patch.object(engine.finalization,'read_slot',return_value=result):
             with self.assertRaisesRegex(RuntimeError,'finalizer failed: service configuration changed after preflight: etc/group'):
-                engine.finalization.finalizer_result(Path('/nonexistent'),record,'b'*64)
+                engine.finalization.finalizer_result(Path('/nonexistent'),record,'b'*128)
             with self.assertRaisesRegex(RuntimeError,'other inputs or another operation'):
-                engine.finalization.finalizer_result(Path('/nonexistent'),record,'c'*64)
+                engine.finalization.finalizer_result(Path('/nonexistent'),record,'c'*128)
 
 
 if __name__=='__main__':unittest.main()

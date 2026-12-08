@@ -103,7 +103,7 @@ def preserve_controller(value):
             ownership = [1000, 1000] if home.startswith('home/neo') else accounts['smith']
             os.chown(path, *ownership)
         put('etc/klokast/deployment.json', '{"schema_version":1,"lifecycle":"development"}\n')
-        return {'complete': True, 'allowlist_sha256': hashlib.sha256(json.dumps(PRESERVE).encode()).hexdigest(),
+        return {'complete': True, 'allowlist_sha512': hashlib.sha512(json.dumps(PRESERVE).encode()).hexdigest(),
                 'copied_paths': copied}
     finally:
         run(['umount', str(old)])
@@ -121,13 +121,13 @@ def main():
         raise RuntimeError('infrastructure finalization requires a networkless Xen guest')
     args = dict(v.split('=', 1) for v in Path('/proc/cmdline').read_text().split() if '=' in v)
     operation, digest = args.get('klokast_operation', ''), args.get('klokast_inputs', '')
-    if not re.fullmatch('[0-9a-f]{24}', operation) or not re.fullmatch('[0-9a-f]{64}', digest):
+    if not re.fullmatch('[0-9a-f]{24}', operation) or not re.fullmatch('[0-9a-f]{128}', digest):
         raise RuntimeError('missing finalization assignment')
-    result = {'kind': 'klokast.infrastructure-finalize.v1', 'operation_id': operation, 'inputs_sha256': digest, 'success': False}
+    result = {'kind': 'klokast.infrastructure-finalize.v1', 'operation_id': operation, 'inputs_sha512': digest, 'success': False}
     try:
         with Path('/dev/xvdb').open('rb') as stream:
             content = stream.read(65537).split(b'\0', 1)[0]
-        if len(content) > 65536 or hashlib.sha256(content).hexdigest() != digest:
+        if len(content) > 65536 or hashlib.sha512(content).hexdigest() != digest:
             raise RuntimeError('finalization configuration checksum differs')
         run(['mount', '-o', 'remount,rw', '/'])
         run(['/sbin/mdev', '-s'])

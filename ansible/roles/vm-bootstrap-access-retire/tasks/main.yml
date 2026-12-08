@@ -29,7 +29,7 @@
     {{ role_path }}/files/retire-bootstrap-access
     --host {{ inventory_hostname }}
     --bootstrap-address {{ vm_bootstrap_host }}
-    --admin-key-sha256 {{ lookup('file', vm_admin_authorized_key_file) | trim | hash('sha256') }}
+    --admin-key-sha512 {{ lookup('file', vm_admin_authorized_key_file) | trim | hash('sha512') }}
   args:
     executable: /usr/bin/python3
   changed_when: false
@@ -40,7 +40,7 @@
     that:
       - (vm_bootstrap_retire_preview.stdout | from_json).host == inventory_hostname
       - (vm_bootstrap_retire_preview.stdout | from_json).status in ['present', 'absent']
-      - (vm_bootstrap_retire_preview.stdout | from_json).state_sha256 is match('^[0-9a-f]{64}$')
+      - (vm_bootstrap_retire_preview.stdout | from_json).state_sha512 is match('^[0-9a-f]{128}$')
 
 - name: Create the protected controller receipt directory when requested
   ansible.builtin.file:
@@ -66,9 +66,9 @@
     {{ role_path }}/files/retire-bootstrap-access
     --host {{ inventory_hostname }}
     --bootstrap-address {{ vm_bootstrap_host }}
-    --admin-key-sha256 {{ lookup('file', vm_admin_authorized_key_file) | trim | hash('sha256') }}
+    --admin-key-sha512 {{ lookup('file', vm_admin_authorized_key_file) | trim | hash('sha512') }}
     --apply
-    --expected-state-sha256 {{ (vm_bootstrap_retire_preview.stdout | from_json).state_sha256 }}
+    --expected-state-sha512 {{ (vm_bootstrap_retire_preview.stdout | from_json).state_sha512 }}
   args:
     executable: /usr/bin/python3
   register: vm_bootstrap_retire_result

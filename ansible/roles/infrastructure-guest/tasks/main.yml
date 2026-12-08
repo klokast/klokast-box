@@ -44,12 +44,12 @@
           - reconcile-assignment
           - --role
           - vpn-egress
-          - --request-sha256
-          - '{{ (infrastructure_current_service.stdout | from_json).request_sha256 }}'
+          - --request-sha512
+          - '{{ (infrastructure_current_service.stdout | from_json).request_sha512 }}'
           - --runtime-state
           - running
-          - --intent-sha256
-          - '{{ infrastructure_config | to_json | hash("sha256") }}'
+          - --intent-sha512
+          - '{{ infrastructure_config | to_json | hash("sha512") }}'
       changed_when: (infrastructure_current_service.stdout | from_json).runtime != 'running'
     - name: Keep the transaction-owned VPN boot configuration
       ansible.builtin.meta: end_host

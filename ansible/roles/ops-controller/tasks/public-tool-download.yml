@@ -2,7 +2,7 @@
 - name: Inspect the cached public tool artifact
   ansible.builtin.stat:
     path: '{{ ops_public_tool_path }}'
-    checksum_algorithm: sha256
+    checksum_algorithm: sha256  # SHA-256 upstream: published release checksum
     follow: false
   register: ops_public_tool_cached
 
@@ -47,7 +47,7 @@
     - name: Hash the downloaded public artifact
       ansible.builtin.stat:
         path: '{{ ops_public_tool_temporary.path }}'
-        checksum_algorithm: sha256
+        checksum_algorithm: sha256  # SHA-256 upstream: published release checksum
       register: ops_public_tool_downloaded
     - name: Require the published SHA-256 identity before installation
       ansible.builtin.assert:

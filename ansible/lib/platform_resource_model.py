@@ -335,8 +335,8 @@ def load_yaml(path):
     return value
 
 
-def sha256_file(path):
-    digest = hashlib.sha256()
+def sha512_file(path):
+    digest = hashlib.sha512()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)

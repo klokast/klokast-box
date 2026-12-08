@@ -351,11 +351,11 @@ def nightly_health(run,box):
 def show_instance_source(instance,box):
     """Compare the Instance of one controller with the local one. Return the problems found."""
     path=Path(instance).expanduser()/'klokast-instance.json'
-    published=hashlib.sha256(path.read_bytes()).hexdigest()
+    published=hashlib.sha512(path.read_bytes()).hexdigest()
     commit=subprocess.run(['git','-C',str(path.parent),'rev-parse','--short=12','HEAD'],capture_output=True,text=True)
     local='your Instance checkout'+(' (commit '+commit.stdout.strip()+')' if commit.returncode==0 else '')
     try:
-        used=remote('smith',box+'-ops',['/usr/local/sbin/platform-source','controllers'],timeout=120).get('instance_sha256')
+        used=remote('smith',box+'-ops',['/usr/local/sbin/platform-source','controllers'],timeout=120).get('instance_sha512')
     except (RuntimeError,subprocess.SubprocessError,AttributeError) as error:
         bullet('Instance: not compared. '+box+'-ops did not report its Instance. Cause: '+str(error)[-300:])
         return [box+'-ops did not report its Instance.']

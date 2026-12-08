@@ -59,7 +59,7 @@ class RetainedIdentity(unittest.TestCase):
         with patch.object(d, 'SOURCE', self.target), patch.object(d, 'TARGET', target), \
                 patch.object(d, 'runtime_identity', side_effect=AssertionError('no old /etc')):
             receipt = d.stage(request, self.deadline)
-            final = d.finalize(request, receipt['receipt_sha256'], self.deadline)
+            final = d.finalize(request, receipt['receipt_sha512'], self.deadline)
         self.assertTrue(final['copy_verified'])
         self.assertEqual((target / 'platform-tailscale-state').read_bytes(), self.identity.read_bytes())
 
@@ -159,14 +159,14 @@ class RetainedIdentity(unittest.TestCase):
         request = copy.deepcopy(self.request)
         request['entries'][0]['type'] = 'identity-file'
         with self.assertRaises(d.CopyError):
-            d.finalize(request, self.receipt['receipt_sha256'], self.deadline)
+            d.finalize(request, self.receipt['receipt_sha512'], self.deadline)
         path = self.target / '.klokast-stage-result.json'
         receipt = json.loads(path.read_text())
         receipt['kind'] = 'klokast.vm-retained-stage-result.v1'
-        receipt['receipt_sha256'] = d.digest({k: v for k, v in receipt.items() if k != 'receipt_sha256'})
+        receipt['receipt_sha512'] = d.digest({k: v for k, v in receipt.items() if k != 'receipt_sha512'})
         path.write_bytes(d.canonical(receipt))
         with self.assertRaisesRegex(d.CopyError, 'exact operation'):
-            d.finalize(self.request, receipt['receipt_sha256'], self.deadline)
+            d.finalize(self.request, receipt['receipt_sha512'], self.deadline)
         self.assertFalse((self.target / '.klokast-final-pending').exists())
 
 

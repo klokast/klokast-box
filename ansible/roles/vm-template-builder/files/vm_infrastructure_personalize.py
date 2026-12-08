@@ -83,15 +83,15 @@ def validate(value):
     for role in ('bak','dmz','iot'):
         if role+'_inputs' in value:
             pointer=value[role+'_inputs']
-            if (value['role']!=role or not isinstance(pointer,dict) or set(pointer)!={'input_snapshot','inputs_sha256'} or
-                    not re.fullmatch('[0-9a-f]{24}',pointer['input_snapshot']) or not re.fullmatch('[0-9a-f]{64}',pointer['inputs_sha256'])):
+            if (value['role']!=role or not isinstance(pointer,dict) or set(pointer)!={'input_snapshot','inputs_sha512'} or
+                    not re.fullmatch('[0-9a-f]{24}',pointer['input_snapshot']) or not re.fullmatch('[0-9a-f]{128}',pointer['inputs_sha512'])):
                 raise RuntimeError('invalid frozen shared guest creation assignment')
     if 'vpn_inputs' in value:
         pointer=value['vpn_inputs']
         if (value['role']!='vpn-egress' or not isinstance(pointer,dict) or
-                set(pointer)!={'input_snapshot','inputs_sha256'} or
+                set(pointer)!={'input_snapshot','inputs_sha512'} or
                 not re.fullmatch('[0-9a-f]{24}',pointer['input_snapshot']) or
-                not re.fullmatch('[0-9a-f]{64}',pointer['inputs_sha256'])):
+                not re.fullmatch('[0-9a-f]{128}',pointer['inputs_sha512'])):
             raise RuntimeError('invalid frozen VPN creation input assignment')
     if replacement is not None:
         if (value['role'] != 'ops' or not isinstance(replacement, dict) or
@@ -138,7 +138,7 @@ def finalize(value, digest):
     if marker['profile'] != profile:
         raise RuntimeError('cloned image profile differs from infrastructure role')
     previous = Path('/etc/klokast-infrastructure.json')
-    if previous.exists() and json.loads(previous.read_text()) != {'config_sha256': digest, 'configuration': value}:
+    if previous.exists() and json.loads(previous.read_text()) != {'config_sha512': digest, 'configuration': value}:
         raise RuntimeError('refusing to change an existing guest assignment')
     # Raw ext4 roots grow inside the VM; dom0 never interprets the filesystem.
     run(['resize2fs', '/dev/xvda'])
@@ -186,7 +186,7 @@ def finalize(value, digest):
     services = ('networking', 'nftables', 'tailscale', 'guest-enrollment')
     for service in services:
         run(['rc-update', 'add', service, 'default'])
-    put('etc/klokast-infrastructure.json', json.dumps({'config_sha256': digest, 'configuration': value}, sort_keys=True) + '\n', 0o600)
+    put('etc/klokast-infrastructure.json', json.dumps({'config_sha512': digest, 'configuration': value}, sort_keys=True) + '\n', 0o600)
     if value.get('ops_data_uuid'):
         import vm_ops_data
         vm_ops_data.configure(value['box'], value['ops_data_uuid'], '/dev/xvde', initialize=False)

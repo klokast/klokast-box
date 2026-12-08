@@ -11,8 +11,8 @@ class RouterReleaseTests(unittest.TestCase):
     def test_historical_release_cannot_be_used_for_a_new_installation(self):
         profile = {**PROFILE, 'state_contract': 'klokast.router-state.v1'}
         value = release()
-        value['inputs']['profile_sha256'] = digest(profile)
-        reseal(value['inputs'], 'inputs_sha256')
+        value['inputs']['profile_sha512'] = digest(profile)
+        reseal(value['inputs'], 'inputs_sha512')
         reseal(value)
         with self.assertRaises(UpdateError):
             r.validate_release(value, profile, ENGINE)
@@ -23,33 +23,33 @@ class RouterReleaseTests(unittest.TestCase):
                     'replacement_ready': False,
                     'policy': {'branch-policy': 'tested-stable', 'branch-delay-days': 21,
                                'report-max-age-hours': 72, 'enabled': False, 'targets': {}}}
-        resolved = {'branch': 'v3.24', 'inputs_sha256': 'a' * 64}
+        resolved = {'branch': 'v3.24', 'inputs_sha512': 'a' * 128}
         releases = {'release_branches': [branch('v3.23'), branch('v3.24')]}
         choice = r.seal({'kind': 'klokast.router-bootstrap-input-selection.v1',
             'engine_commit': ENGINE, 'observed_at': timestamp(NOW), 'branch': 'v3.24',
-            'branch_delay_days': 21, 'schedule_sha256': digest(schedule),
-            'metadata_sha256': 'b' * 64, 'inputs_sha256': 'a' * 64,
+            'branch_delay_days': 21, 'schedule_sha512': digest(schedule),
+            'metadata_sha512': 'b' * 128, 'inputs_sha512': 'a' * 128,
             'replacement_authorized': False})
-        self.assertEqual(r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 64, NOW), choice)
-        for field, value in (('branch', 'v3.23'), ('inputs_sha256', 'c' * 64),
+        self.assertEqual(r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 128, NOW), choice)
+        for field, value in (('branch', 'v3.23'), ('inputs_sha512', 'c' * 128),
                              ('replacement_authorized', True), ('branch_delay_days', 20)):
-            changed = {key: item for key, item in choice.items() if key != 'receipt_sha256'}
+            changed = {key: item for key, item in choice.items() if key != 'receipt_sha512'}
             changed[field] = value
             with self.subTest(field=field), self.assertRaises(UpdateError):
-                r.validate_initial_selection(r.seal(changed), resolved, schedule, ENGINE, releases, 'b' * 64, NOW)
+                r.validate_initial_selection(r.seal(changed), resolved, schedule, ENGINE, releases, 'b' * 128, NOW)
         with self.assertRaises(UpdateError):
-            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'c' * 64, NOW)
+            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'c' * 128, NOW)
         with self.assertRaises(UpdateError):
             r.validate_initial_selection(choice, resolved,
                 {**schedule, 'policy': {**schedule['policy'], 'branch-delay-days': 30}},
-                ENGINE, releases, 'b' * 64, NOW)
+                ENGINE, releases, 'b' * 128, NOW)
         with self.assertRaisesRegex(UpdateError, 'stale'):
-            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 64,
+            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 128,
                                          NOW + dt.timedelta(hours=73))
         with self.assertRaisesRegex(UpdateError, 'no longer eligible'):
             r.validate_initial_selection(choice, resolved, schedule, ENGINE,
                 {'release_branches': releases['release_branches'] + [branch('v3.25')]},
-                'b' * 64, NOW)
+                'b' * 128, NOW)
 
     def test_resolver_selects_only_first_install_inputs(self):
         policy = {'branch-policy': 'tested-stable', 'branch-delay-days': 21}
@@ -93,7 +93,7 @@ class RouterReleaseTests(unittest.TestCase):
     def test_include_inputs_come_from_complete_compiler_output(self):
         row = {'node': 'boxa', 'host_role': 'router', 'kind': 'router-forward',
                'filename': 'aabbcc.nft', 'content': '# rendered rule\n'}
-        compiled = {'compiler': 'platform-resources', 'registry_sha256': 'a' * 64,
+        compiled = {'compiler': 'platform-resources', 'registry_sha512': 'a' * 128,
                     'box_configs': {'boxa': {}}, 'app_resource_effective_files': [row]}
         value = r.rendered_includes(compiled, 'boxa')
         self.assertEqual(value['/etc/klokast/app-resources/router-forward.d/aabbcc.nft'],

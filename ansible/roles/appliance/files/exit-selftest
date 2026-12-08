@@ -27,6 +27,6 @@ nft list chain inet filter forward | grep -q 'policy drop' || fail 'forward poli
 echo 1 > /proc/sys/net/ipv4/ip_forward || fail 'IPv4 forwarding cannot be enabled'
 tailscaled --version >/dev/null 2>&1 || fail 'tailscaled does not run'
 tailscale version >/dev/null 2>&1 || fail 'tailscale does not run'
-printf '{"kind":"klokast.exit-test.v1","operation_id":"%s","inputs_sha256":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
+printf '{"kind":"klokast.exit-test.v1","operation_id":"%s","inputs_sha512":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
 sync
 poweroff -f

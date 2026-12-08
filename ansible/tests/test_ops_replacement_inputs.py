@@ -79,7 +79,7 @@ class InputsTests(unittest.TestCase):
                    'vpn_runtime':{'vpn_egress_binary':str(binary),'vpn_egress_domain_list':str(domains),
                                   'vpn_egress_subscription_seed':str(seed), 'vpn_egress_subscription_mtime':'202610140900.00'}}
         work,checksum=inputs.freeze(self.repos['public'],variables,configuration_key='service_configuration')
-        record={'requested_configuration':config,'image':'a'*24,'inputs_sha256':checksum}
+        record={'requested_configuration':config,'image':'a'*24,'inputs_sha512':checksum}
         binary.write_bytes(b'changed');domains.write_text('changed');seed.unlink()
         _,saved=inputs.recover(record,configuration_key='service_configuration',image_key='service_image')
         self.assertEqual(Path(saved['vpn_runtime']['vpn_egress_binary']).read_bytes(),b'approved executable')
@@ -110,7 +110,7 @@ class InputsTests(unittest.TestCase):
                   'instance_commit': inputs.revision(self.repos['instance'])}
         variables = {'ops_replace_configuration': config, 'ops_replace_image': 'a' * 24}
         work, checksum = inputs.freeze(self.repos['public'], variables)
-        record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha256': checksum}
+        record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha512': checksum}
         for repo in self.repos.values():
             (repo / 'input').write_text('second')
             inputs.run(['git', '-C', repo, 'commit', '-qam', 'second'])
@@ -126,7 +126,7 @@ class InputsTests(unittest.TestCase):
         config = {'engine_commit': inputs.revision(self.repos['public']),
                   'instance_commit': inputs.revision(self.repos['instance'])}
         work, checksum = inputs.freeze(self.repos['public'], {'ops_replace_configuration': config, 'ops_replace_image': 'a' * 24})
-        record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha256': checksum}
+        record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha512': checksum}
         (work / 'public/input').write_text('tampered')
         with self.assertRaisesRegex(RuntimeError, 'uncommitted changes'): inputs.recover(record)
 

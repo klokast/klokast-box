@@ -90,7 +90,7 @@ def redact(text, config):
 
 
 def relay_id(name):
-    return hashlib.sha256(name.encode()).hexdigest()
+    return hashlib.sha256(name.encode()).hexdigest()  # SHA-256 label
 
 
 def test_settings(config):

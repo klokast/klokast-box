@@ -19,7 +19,7 @@ def sha(path):
     item = P(path)
     if not item.is_file() or item.is_symlink() or item.stat().st_size > 16 * 1024 * 1024:
         raise RuntimeError('machine identity file is missing or unsafe')
-    return hashlib.sha256(item.read_bytes()).hexdigest()
+    return hashlib.sha512(item.read_bytes()).hexdigest()
 def sha_optional(path):
     return sha(path) if P(path).exists() else None
 def ranges(name):
@@ -35,7 +35,7 @@ def packages():
                 fields[line[0]] = line[2:]
         if set(fields) != {'P', 'V'} or fields['P'] in value: raise RuntimeError('ambiguous APK set')
         value[fields['P']] = fields['V']
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 tail = json.loads(run(['tailscale', 'status', '--json']))['Self']
 run(['/usr/sbin/nft', '-c', '-f', '/etc/nftables.nft'])
 user = pwd.getpwnam('neo')
@@ -44,14 +44,14 @@ result = {'hostname': os.uname().nodename, 'kernel': os.uname().release,
           'xen_uuid': P('/sys/hypervisor/uuid').read_text().strip(),
           'tailscale_id': tail['ID'], 'tailscale_public_key': tail['PublicKey'],
           'tailscale_online': tail['Online'],
-          'ssh_host_sha256': {kind: sha('/etc/ssh/ssh_host_' + kind + '_key')
+          'ssh_host_sha512': {kind: sha('/etc/ssh/ssh_host_' + kind + '_key')
                               for kind in ('rsa', 'ecdsa', 'ed25519')},
           'runtime': {'uid': user.pw_uid, 'gid': user.pw_gid,
                       'subuid': ranges('subuid'), 'subgid': ranges('subgid')},
-          'packages_sha256': packages(),
-          'nftables_sha256': sha('/etc/nftables.nft'),
+          'packages_sha512': packages(),
+          'nftables_sha512': sha('/etc/nftables.nft'),
           'firewall_valid': bool(run(['/usr/sbin/nft', 'list', 'ruleset']).strip()),
-          'config_sha256': {name: sha_optional('/' + name) for name in
+          'config_sha512': {name: sha_optional('/' + name) for name in
                             ('etc/hostname','etc/hosts','etc/network/interfaces',
                              'etc/resolv.conf','etc/nftables.nft',
                              'etc/klokast/overlay-ipv6-input.nft',
@@ -65,7 +65,7 @@ record = P('/etc/klokast-personalization.json')
 if record.exists():
     item = json.loads(record.read_text())
     result['personalization'] = {key: item.get(key) for key in
-                                 ('operation_id','release_sha256','root_uuid','retained_uuid',
+                                 ('operation_id','release_sha512','root_uuid','retained_uuid',
                                   'packages_unchanged','hostname')}
     line = run(['/bin/busybox','blkid','/dev/xvdb'])
     match = re.search(r'\\bUUID="([0-9a-f-]+)"', line)

@@ -10,7 +10,9 @@ import stat
 from platform_updates import UpdateError, digest, findings
 
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}')
-HASH = re.compile(r'(?:sha256:)?[0-9a-f]{64}')
+HASH = re.compile(r'[0-9a-f]{128}')
+# A Podman image ID is an OCI digest: SHA-256, an upstream format.
+IMAGE_ID = re.compile(r'(?:sha256:)?[0-9a-f]{64}')
 UNVERIFIED = [
     'instance-retention', 'recoverable-backup', 'host-data-completeness',
     'other-container-accounts', 'filesystem-identities', 'application-configuration',
@@ -81,7 +83,7 @@ def subids(content, uid, allocation_id):
 
 def assess(fact, catalogs, host):
     result = {'kind': 'klokast.vm-storage-assessment.v1', 'adoption_ready': False,
-              'catalog_sha256': digest(catalogs), 'volumes': [], 'bind_mounts': [], 'containers': [],
+              'catalog_sha512': digest(catalogs), 'volumes': [], 'bind_mounts': [], 'containers': [],
               'runtime_identity': None, 'unverified_gates': list(UNVERIFIED), 'findings': []}
 
     def add(code, message, critical=True):
@@ -155,7 +157,7 @@ def assess(fact, catalogs, host):
         result['containers'].append({k: container.get(k) for k in
                                      ('id', 'name', 'image_id', 'infra', 'pod', 'runtime_state', 'read_only_root')})
         image_id = container.get('image_id')
-        if not isinstance(image_id, str) or not HASH.fullmatch(image_id):
+        if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
             if (container.get('infra') is True and image_id == '' and
                     isinstance(container.get('pod'), str) and re.fullmatch('[0-9a-f]{64}', container['pod'])):
                 add('storage.infra-unqualified', 'An image-less Podman infrastructure container needs a fixed pod reconstruction adapter.', False)
@@ -193,9 +195,9 @@ def assess(fact, catalogs, host):
 
 def checked_native_services(value, maintenance):
     """Validate guest observations and cross-check complete script coverage."""
-    if (not isinstance(value, dict) or set(value) != {'kind', 'health_verified', 'services', 'markers_sha256'} or
+    if (not isinstance(value, dict) or set(value) != {'kind', 'health_verified', 'services', 'markers_sha512'} or
             value['kind'] != 'klokast.vm-native-services.v1' or value['health_verified'] is not False or
-            not isinstance(value['markers_sha256'], str) or not HASH.fullmatch(value['markers_sha256']) or
+            not isinstance(value['markers_sha512'], str) or not HASH.fullmatch(value['markers_sha512']) or
             not isinstance(value['services'], list) or not 1 <= len(value['services']) <= 1024):
         raise UpdateError('native service inventory is unavailable')
     names, scripts, levels = [], {}, {}
@@ -204,7 +206,7 @@ def checked_native_services(value, maintenance):
         if len(parts) == 4 and parts[1:3] == ['etc', 'init.d'] and not parts[3].endswith('.sh'):
             scripts[parts[3]] = {k: v for k, v in item.items() if k != 'path'}
         elif parts[1:3] == ['etc', 'runlevels']:
-            if len(parts) != 5 or 'link_sha256' not in item:
+            if len(parts) != 5 or 'link_sha512' not in item:
                 raise UpdateError('native service runlevel is unsupported')
             levels.setdefault(parts[4], []).append(parts[3])
     for item in value['services']:
@@ -288,7 +290,7 @@ def checked_processes(value, services):
 
 
 def checked_unowned_tree(value, delegated):
-    fields = {'kind', 'complete', 'stable', 'data_accounted', 'roots', 'entries', 'excluded', 'metadata_sha256'}
+    fields = {'kind', 'complete', 'stable', 'data_accounted', 'roots', 'entries', 'excluded', 'metadata_sha512'}
     if (not isinstance(value, dict) or set(value) != fields or value['kind'] != 'klokast.vm-unowned-tree.v1' or
             value['complete'] is not True or value['stable'] is not True or value['data_accounted'] is not False):
         raise UpdateError('unowned directory metadata is unavailable or unstable')
@@ -298,15 +300,15 @@ def checked_unowned_tree(value, delegated):
     by_path = {}
     for row in value['entries']:
         required = {'path', 'mode', 'uid', 'gid', 'bytes', 'inode', 'links', 'mtime_ns'}
-        if (not isinstance(row, dict) or set(row) not in (required, required | {'link_sha256'}) or
+        if (not isinstance(row, dict) or set(row) not in (required, required | {'link_sha512'}) or
                 not path(row['path']) or row['path'] in by_path or
                 any(type(row[k]) is not int for k in required - {'path'}) or
                 not 0 <= row['mode'] <= 0o177777 or
                 any(not 0 <= row[k] < 2**32 for k in ('uid', 'gid')) or
                 not 0 <= row['bytes'] < 2**64 or not 0 < row['inode'] < 2**64 or
                 not 0 < row['links'] < 2**32 or not -2**63 <= row['mtime_ns'] < 2**63 or
-                stat.S_ISLNK(row['mode']) != ('link_sha256' in row) or
-                ('link_sha256' in row and (not isinstance(row['link_sha256'], str) or not HASH.fullmatch(row['link_sha256'])))):
+                stat.S_ISLNK(row['mode']) != ('link_sha512' in row) or
+                ('link_sha512' in row and (not isinstance(row['link_sha512'], str) or not HASH.fullmatch(row['link_sha512'])))):
             raise UpdateError('unowned directory metadata has an invalid entry')
         by_path[row['path']] = row
     if list(by_path) != sorted(by_path) or any(r not in by_path or not stat.S_ISDIR(by_path[r]['mode']) for r in roots):
@@ -333,18 +335,18 @@ def checked_unowned_tree(value, delegated):
         parent = boundary.rpartition('/')[0]
         if parent in by_path and boundary not in excluded:
             raise UpdateError('unowned directory inventory omitted a filesystem boundary')
-    if value['metadata_sha256'] != digest({k: value[k] for k in ('roots', 'entries', 'excluded')}):
+    if value['metadata_sha512'] != digest({k: value[k] for k in ('roots', 'entries', 'excluded')}):
         raise UpdateError('unowned directory metadata checksum differs')
     return value
 
 
-def checked_package_audit(value, database_sha256):
-    fields = {'kind', 'complete', 'stable', 'database_sha256', 'protected_paths',
+def checked_package_audit(value, database_sha512):
+    fields = {'kind', 'complete', 'stable', 'database_sha512', 'protected_paths',
               'check_permissions', 'differences', 'adoption_authorized'}
     if (not isinstance(value, dict) or set(value) != fields or value['kind'] != 'klokast.vm-package-audit.v1' or
             value['complete'] is not True or value['stable'] is not True or
-            not isinstance(database_sha256, str) or not HASH.fullmatch(database_sha256) or
-            value['database_sha256'] != database_sha256 or value['protected_paths'] != 'none' or
+            not isinstance(database_sha512, str) or not HASH.fullmatch(database_sha512) or
+            value['database_sha512'] != database_sha512 or value['protected_paths'] != 'none' or
             value['check_permissions'] is not True or value['adoption_authorized'] is not False):
         raise UpdateError('native package audit is incomplete, unstable, or has different database coverage')
     rows = value['differences']
@@ -358,24 +360,24 @@ def checked_package_audit(value, database_sha256):
 
 
 def checked_rootful_store(value):
-    fields = {'kind', 'graph_root', 'complete', 'stable', 'present', 'entries', 'metadata_sha256',
+    fields = {'kind', 'graph_root', 'complete', 'stable', 'present', 'entries', 'metadata_sha512',
               'database', 'adoption_authorized', 'custom_store_coverage', 'error'}
     if (not isinstance(value, dict) or set(value) != fields or value['kind'] != 'klokast.vm-rootful-store.v1' or
             value['graph_root'] != '/var/lib/containers/storage' or value['complete'] is not True or
             value['stable'] is not True or value['error'] is not None or type(value['present']) is not bool or
             value['adoption_authorized'] is not False or value['custom_store_coverage'] is not False or
             type(value['entries']) is not int or not 0 <= value['entries'] <= 8192 or
-            value['present'] != (value['entries'] > 0) or not isinstance(value['metadata_sha256'], str) or
-            not re.fullmatch('[0-9a-f]{64}', value['metadata_sha256'])):
+            value['present'] != (value['entries'] > 0) or not isinstance(value['metadata_sha512'], str) or
+            not re.fullmatch('[0-9a-f]{128}', value['metadata_sha512'])):
         raise UpdateError('complete stable rootful store metadata is unavailable')
     database = value['database']
     if database is not None:
         tables = {'DBConfig', 'IDNamespace', 'ContainerConfig', 'ContainerState', 'ContainerExecSession',
                   'ContainerDependency', 'ContainerVolume', 'ContainerExitCode', 'PodConfig', 'PodState',
                   'VolumeConfig', 'VolumeState'}
-        if (not value['present'] or not isinstance(database, dict) or set(database) != {'path', 'sha256', 'table_rows'} or
-                not isinstance(database['path'], str) or database['path'] not in {'db.sql', 'libpod/db.sql'} or not isinstance(database['sha256'], str) or
-                not re.fullmatch('[0-9a-f]{64}', database['sha256']) or not isinstance(database['table_rows'], dict) or
+        if (not value['present'] or not isinstance(database, dict) or set(database) != {'path', 'sha512', 'table_rows'} or
+                not isinstance(database['path'], str) or database['path'] not in {'db.sql', 'libpod/db.sql'} or not isinstance(database['sha512'], str) or
+                not re.fullmatch('[0-9a-f]{128}', database['sha512']) or not isinstance(database['table_rows'], dict) or
                 set(database['table_rows']) != tables or database['table_rows']['DBConfig'] != 1 or
                 any(type(v) is not int or not 0 <= v <= 1000000 for v in database['table_rows'].values())):
             raise UpdateError('rootful store database evidence is invalid')
@@ -393,7 +395,7 @@ def assess_host_data(fact, host):
             inventory.get('complete') is not True or inventory.get('stable') is not True or
             not isinstance(inventory.get('accounts'), list) or not inventory['accounts'] or
             any(not isinstance(inventory.get(k), list) for k in ('maintenance_files', 'unowned_paths', 'delegated_roots')) or
-            not isinstance(inventory.get('topology_sha256'), str) or not HASH.fullmatch(inventory['topology_sha256']) or
+            not isinstance(inventory.get('topology_sha512'), str) or not HASH.fullmatch(inventory['topology_sha512']) or
             type(inventory.get('entries')) is not int or not 1 <= inventory['entries'] <= 100000):
         add('host.inventory-unknown', 'Complete stable host metadata is unavailable; all host data must be accounted for before adoption.')
         return result
@@ -408,19 +410,19 @@ def assess_host_data(fact, host):
     unowned, maintenance, delegated = (inventory[k] for k in ('unowned_paths', 'maintenance_files', 'delegated_roots'))
     if (len(unowned) > 8192 or len(maintenance) > 4096 or len(delegated) > 100000 or
             any(not isinstance(v, dict) or not {'path', 'mode', 'uid', 'gid'} <= set(v) or
-                set(v) - {'path', 'mode', 'uid', 'gid', 'link_sha256'} or not path(v['path']) or
+                set(v) - {'path', 'mode', 'uid', 'gid', 'link_sha512'} or not path(v['path']) or
                 any(type(v[k]) is not int or v[k] < 0 for k in ('mode', 'uid', 'gid')) or
-                ('link_sha256' in v and (not isinstance(v['link_sha256'], str) or not HASH.fullmatch(v['link_sha256']))) for v in unowned) or
-            any(not isinstance(v, dict) or set(v) not in ({'path', 'sha256'}, {'path', 'link_sha256'}) or
-                not path(v['path']) or not isinstance(v.get('sha256', v.get('link_sha256')), str) or
-                not HASH.fullmatch(v.get('sha256', v.get('link_sha256'))) for v in maintenance) or
+                ('link_sha512' in v and (not isinstance(v['link_sha512'], str) or not HASH.fullmatch(v['link_sha512']))) for v in unowned) or
+            any(not isinstance(v, dict) or set(v) not in ({'path', 'sha512'}, {'path', 'link_sha512'}) or
+                not path(v['path']) or not isinstance(v.get('sha512', v.get('link_sha512')), str) or
+                not HASH.fullmatch(v.get('sha512', v.get('link_sha512'))) for v in maintenance) or
             any(not isinstance(v, dict) or set(v) != {'path', 'reason'} or not path(v['path']) or
                 v['reason'] not in ('mount', 'podman-store', 'unclassified-directory') for v in delegated) or
             any(len({v['path'] for v in rows}) != len(rows) for rows in (unowned, maintenance, delegated))):
         add('host.paths-unknown', 'Host metadata contains an invalid, duplicate, or excessive path inventory.')
         return result
     result['inventory'] = {k: inventory[k] for k in ('accounts', 'maintenance_files', 'unowned_paths',
-                                                   'delegated_roots', 'entries', 'topology_sha256')}
+                                                   'delegated_roots', 'entries', 'topology_sha512')}
     try:
         result['inventory']['unowned_tree'] = checked_unowned_tree(inventory.get('unowned_tree'), delegated)
         add('host.unowned-tree-unclassified', 'Unowned directory metadata is available; each file still needs an approved retention or reconstruction rule.', 'warning')
@@ -452,7 +454,7 @@ def assess_host_data(fact, host):
     add('host.accounting-unverified', 'Host files, accounts, services, timers, identities, and mounted filesystems require approved mappings; metadata is not adoption approval.')
     add('host.package-integrity-unverified', 'Package path ownership does not verify installed package contents or generated configuration.', 'warning')
     try:
-        audit = checked_package_audit(inventory.get('package_audit'), inventory.get('package_database_sha256'))
+        audit = checked_package_audit(inventory.get('package_audit'), inventory.get('package_database_sha512'))
         result['inventory']['package_audit'] = audit
         if audit['differences']:
             add('host.package-differences', 'Native APK audit found changes relative to its local database; classify each path against approved configuration before adoption.')

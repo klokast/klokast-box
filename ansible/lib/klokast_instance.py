@@ -42,8 +42,7 @@ JSON_NAME = re.compile(r'[A-Za-z_$][A-Za-z0-9_$-]*')
 PROVIDER_ID = re.compile(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
 DNS_DOMAIN = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 TAG = re.compile(r'tag:[a-z0-9][a-z0-9-]{0,62}')
-DIGEST = re.compile(r'[0-9a-f]{64}')
-SHA512 = re.compile(r'[0-9a-f]{128}')
+DIGEST = re.compile(r'[0-9a-f]{128}')
 UTC_TIME = re.compile(r'([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z')
 SECRET_ASSIGNMENT = re.compile(
     r'''(?i)['"]?(?:password|passwd|secret|token|api[_-]?key|auth[_-]?key|private[_-]?key)['"]?'''
@@ -100,7 +99,7 @@ def canonical(value):
 
 
 def digest(value):
-    return hashlib.sha256(canonical(value).encode()).hexdigest()
+    return hashlib.sha512(canonical(value).encode()).hexdigest()
 
 
 def git(root, *arguments):
@@ -799,7 +798,7 @@ def load(path):
                             command_failure.detail(error)) from error
     if repeated:
         raise InstanceError('checked ' + INSTANCE_PATH + ' changed: it repeats the key ' + repeated)
-    inputs = [{'path': INSTANCE_PATH, 'sha256': hashlib.sha256(content).hexdigest()}]
+    inputs = [{'path': INSTANCE_PATH, 'sha512': hashlib.sha512(content).hexdigest()}]
     return {'root': root, 'instance': instance, 'inputs': inputs}, report
 
 
@@ -943,7 +942,7 @@ INACTIVE_FIELDS = {
 
 
 def resolve_registry(snapshot):
-    """The resource registry of the checked Instance, with its SHA-256 and scopes.
+    """The resource registry of the checked Instance, with its SHA-512 and scopes.
 
     It reads the raw checked document: explicit empty strings, empty
     collections and false selections stay as they are. Only schema field
@@ -1010,7 +1009,7 @@ def resolve_registry(snapshot):
         scopes.extend('apps.' + app_id + '.data.' + data for data in sorted(app.get('data') or {}))
     registry = {'schema_version': 1, 'boxes': boxes, 'apps': apps,
                 'airunners': sorted(instance.get('airunners') or [])}
-    return {'registry': registry, 'registry_sha256': digest(registry), 'scopes': sorted(scopes)}
+    return {'registry': registry, 'registry_sha512': digest(registry), 'scopes': sorted(scopes)}
 
 
 def resolve_inventory(snapshot):
@@ -1069,7 +1068,7 @@ def resolve_inventory(snapshot):
     inventory.update({name: {'hosts': values} for name, values in hosts.items()})
     inventory['all']['vars'] = {'platform_magicdns_suffix': suffix}
     inventory['_meta'] = {'hostvars': hostvars}
-    return {'inventory': inventory, 'inventory_sha256': digest(inventory), 'boxes': boxes, 'airunners': runners,
+    return {'inventory': inventory, 'inventory_sha512': digest(inventory), 'boxes': boxes, 'airunners': runners,
             'scopes': sorted(['execution_inventory'] + ['deployment.control_plane.airunners.' + r for r in runners])}
 
 
@@ -1099,7 +1098,7 @@ def plan(path):
     repository = repository_state(snapshot['root'])
     _reload(path, snapshot, 'instance')
     result.update({'valid': True, 'compatible': True, 'deployable': True, 'repository': repository,
-                   'inputs': snapshot['inputs'], 'projection': projection, 'projection_sha256': digest(projection)})
+                   'inputs': snapshot['inputs'], 'projection': projection, 'projection_sha512': digest(projection)})
     return result
 
 
@@ -1241,7 +1240,7 @@ def load_observation(path, now):
         return refuse('json.invalid', 'observation is not a strict Observation v2 document')
     if observation['schema_version'] != 2:
         return refuse('schema.version', 'observation schema_version must be 2')
-    if not SHA512.fullmatch(observation['source_map_sha512']) or not SHA512.fullmatch(observation['generation_sha512']):
+    if not DIGEST.fullmatch(observation['source_map_sha512']) or not DIGEST.fullmatch(observation['generation_sha512']):
         return refuse('hash.format', 'observation hashes must be lowercase SHA-512 values')
     # The canonical form of ansible/bin/platform-map, which writes the observation.
     payload = {key: item for key, item in value.items() if key != 'generation_sha512'}
@@ -1339,7 +1338,7 @@ def doctor(instance_path, observation_path, now=None):
         result['diagnostics'] = report['diagnostics']
         return result
     projection = resolve(snapshot)
-    result.update({'inputs': snapshot['inputs'], 'projection_sha256': digest(projection)})
+    result.update({'inputs': snapshot['inputs'], 'projection_sha512': digest(projection)})
     observation, diagnostics = load_observation(observation_path, now or datetime.now(timezone.utc))
     if diagnostics:
         result['diagnostics'] = diagnostics

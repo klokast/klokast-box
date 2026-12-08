@@ -379,7 +379,7 @@ class MacCommands(unittest.TestCase):
         used={}
         def remote(user,host,argv,**kw):
             if argv==['/usr/local/sbin/platform-source','controllers']:
-                return {'instance_sha256':used.get('sha256') or __import__('hashlib').sha256(
+                return {'instance_sha512':used.get('sha512') or __import__('hashlib').sha512(
                     (Path(directory)/'klokast-instance.json').read_bytes()).hexdigest()}
             if argv==guard and (host,tuple(argv)) not in answers:
                 return authority_fixture.status(host[:-4],json.loads((Path(directory)/'klokast-instance.json').read_text()))
@@ -428,7 +428,7 @@ class MacCommands(unittest.TestCase):
             self.assertNotIn('Guardian run of',output);self.assertNotIn('LAST UPDATE',output)
             self.assertRegex(lines[-1],r'^------------- [A-Z][a-z]{2} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC -------------$')
             # Each problem is shown and makes the exit status 1.
-            credentials['boxa-ops']=False;used['sha256']='0'*64
+            credentials['boxa-ops']=False;used['sha512']='0'*128
             answers[('boxb-ops',tuple(guard))]=RuntimeError('boxb-ops: connection timed out')
             answers[('boxa-ops',(base+'vm-image-update','list'))]=[
                 {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':1794000000,'finished_at':1794000600,

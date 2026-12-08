@@ -25,7 +25,7 @@ household_vpn_mihomo_private_config_path: "{{ household_vpn_mihomo_private_root 
 household_vpn_mihomo_renderer_path: /usr/local/libexec/household-vpn-render
 household_vpn_mihomo_refresh_path: /usr/local/sbin/household-vpn-refresh
 household_vpn_mihomo_subscription_controller_artifact_path: "{{ (household_vpn_config.subscription | default({})).controller_artifact_path | default('') }}"
-household_vpn_mihomo_subscription_sha256: "{{ (household_vpn_config.subscription | default({})).sha256 | default('') }}"
+household_vpn_mihomo_subscription_sha512: "{{ (household_vpn_config.subscription | default({})).sha512 | default('') }}"
 household_vpn_mihomo_dns_listen: "0.0.0.0:53"
 household_vpn_mihomo_selector_name: "{{ (household_vpn_config.selector | default({})).name | default('KLOKAST-HOUSEHOLD-VPN') }}"
 

@@ -6,10 +6,10 @@
       - torrent_vpn_config.schema_version | default(0) | int == 1
       - torrent_vpn_config.subscription_url | default('') is match('^https?://')
       - (torrent_vpn_config.mihomo | default({})).download_url | default('') is match('^https?://')
-      - (torrent_vpn_config.mihomo | default({})).sha256 | default('') is match('^[0-9a-fA-F]{64}$')
+      - (torrent_vpn_config.mihomo | default({})).sha512 | default('') is match('^[0-9a-fA-F]{128}$')
       - (torrent_vpn_config.controller | default({})).secret | default('') | length >= 24
       - torrent_mihomo_archive_format in ['gzip', 'raw']
-      - torrent_mihomo_subscription_controller_artifact_path | length == 0 or torrent_mihomo_subscription_sha256 is match('^[0-9a-fA-F]{64}$')
+      - torrent_mihomo_subscription_controller_artifact_path | length == 0 or torrent_mihomo_subscription_sha512 is match('^[0-9a-fA-F]{128}$')
     fail_msg: "Torrent VPN private config is incomplete or invalid."
   no_log: true
 
@@ -143,7 +143,7 @@
 - name: Check controller-cached pinned Mihomo artifact
   ansible.builtin.stat:
     path: "{{ torrent_mihomo_controller_artifact_path }}"
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   delegate_to: localhost
   become: false
   register: torrent_mihomo_controller_artifact
@@ -152,8 +152,8 @@
 - name: Assert controller-cached pinned Mihomo artifact checksum
   ansible.builtin.assert:
     that:
-      - torrent_mihomo_controller_artifact.stat.checksum == torrent_vpn_config.mihomo.sha256
-    fail_msg: "Controller-cached Mihomo artifact checksum does not match pinned SHA256."
+      - torrent_mihomo_controller_artifact.stat.checksum == torrent_vpn_config.mihomo.sha512
+    fail_msg: "Controller-cached Mihomo artifact checksum does not match pinned SHA512."
   when:
     - torrent_mihomo_controller_artifact.stat.exists | default(false)
 
@@ -175,7 +175,7 @@
     owner: root
     group: root
     mode: "0644"
-    checksum: "sha256:{{ torrent_vpn_config.mihomo.sha256 }}"
+    checksum: "sha512:{{ torrent_vpn_config.mihomo.sha512 }}"
     timeout: "{{ torrent_mihomo_download_timeout }}"
   register: torrent_mihomo_download_from_url
   when:
@@ -233,7 +233,7 @@
 - name: Check controller-cached VPN subscription payload
   ansible.builtin.stat:
     path: "{{ torrent_mihomo_subscription_controller_artifact_path }}"
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   delegate_to: localhost
   become: false
   register: torrent_subscription_controller_artifact
@@ -243,7 +243,7 @@
 - name: Assert controller-cached VPN subscription payload checksum
   ansible.builtin.assert:
     that:
-      - torrent_subscription_controller_artifact.stat.checksum == torrent_mihomo_subscription_sha256
+      - torrent_subscription_controller_artifact.stat.checksum == torrent_mihomo_subscription_sha512
     fail_msg: "Controller-cached VPN subscription payload checksum does not match private config."
   no_log: true
   when:

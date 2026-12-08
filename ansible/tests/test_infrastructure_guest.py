@@ -87,7 +87,7 @@ class CloneTests(unittest.TestCase):
         artifacts = {}
         for name in ('root', 'kernel', 'initramfs'):
             content = ('synthetic-' + name).encode(); (image / name).write_bytes(content)
-            artifacts[name] = {'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest()}
+            artifacts[name] = {'bytes': len(content), 'sha512': hashlib.sha512(content).hexdigest()}
         (image / 'candidate.json').write_text(json.dumps({'box': 'boxa', 'operation_id': self.operation,
             'success': True, 'validation': 'base-boot-tested', 'artifacts': artifacts,
             'profile':'air-alpine-v1', 'packages':{'openssh-client-default':'1-r0','openssh-keygen':'1-r0'}}))
@@ -255,7 +255,7 @@ class CloneTests(unittest.TestCase):
     def runner(self):
         result = self.provision()
         self.current = {'domid': 5, 'config': {'c_info': {'uuid': result['state']['uuid']}}}
-        return {'uuid':result['state']['uuid'], 'config_sha256':result['state']['config_sha256'],
+        return {'uuid':result['state']['uuid'], 'config_sha512':result['state']['config_sha512'],
                 'test_only':True, 'fresh':True}
 
     def test_retirement_stops_the_assigned_guest_before_enrollment_cleanup(self):

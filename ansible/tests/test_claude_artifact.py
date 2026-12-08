@@ -47,13 +47,13 @@ def frozen(directory, version='2.1.311-r1'):
     (root / claude_artifact.KEY_NAME).write_bytes(claude_artifact.KEY)
     return {'version': version, 'repository': claude_artifact.REPOSITORY,
             'file': 'claude/claude-code-' + version + '.apk', 'bytes': len(data),
-            'sha256': hashlib.sha256(data).hexdigest(),
-            'index_sha256': hashlib.sha256(b'signed index').hexdigest()}
+            'sha512': hashlib.sha512(data).hexdigest(),
+            'index_sha512': hashlib.sha512(b'signed index').hexdigest()}
 
 
 class Artifact(unittest.TestCase):
     def test_pinned_key_and_versions_compare_numerically(self):
-        self.assertEqual(hashlib.sha256(claude_artifact.KEY).hexdigest(), claude_artifact.KEY_SHA256)
+        self.assertEqual(hashlib.sha512(claude_artifact.KEY).hexdigest(), claude_artifact.KEY_SHA512)
         self.assertGreater(claude_artifact.version('2.1.311-r1'), claude_artifact.version('2.1.99'))
         self.assertEqual(claude_artifact.version('2.1.311 '[:-1]), claude_artifact.version('2.1.311-r2'))
         with self.assertRaisesRegex(UpdateError, 'unsupported'):
@@ -64,7 +64,7 @@ class Artifact(unittest.TestCase):
             record = frozen(directory)
             claude_artifact.verify(directory, record)
             for change in ({'repository': 'https://example.invalid/apk'}, {'file': 'claude/other.apk'},
-                           {'sha256': '0' * 64}, {'index_sha256': '0' * 64}, {'extra': True}):
+                           {'sha512': '0' * 128}, {'index_sha512': '0' * 128}, {'extra': True}):
                 with self.assertRaises(UpdateError):
                     claude_artifact.verify(directory, dict(record, **change))
             (Path(directory) / 'claude' / claude_artifact.KEY_NAME).write_bytes(b'other key')
@@ -138,7 +138,7 @@ class BuildGuest(unittest.TestCase):
             record = frozen(inputs)
             with patch.object(guest, 'INPUT', inputs), patch.object(guest, 'ROOT', root):
                 with self.assertRaisesRegex(RuntimeError, 'checksum'):
-                    guest.install_claude(dict(record, sha256='0' * 64))
+                    guest.install_claude(dict(record, sha512='0' * 128))
                 with self.assertRaisesRegex(RuntimeError, 'identity'):
                     guest.install_claude(dict(record, version='2.1.312-r1', file=record['file']))
 

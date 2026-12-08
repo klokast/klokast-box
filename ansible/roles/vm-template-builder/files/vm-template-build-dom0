@@ -38,29 +38,29 @@ TIMEOUT = 1500
 def validate_request(work, box, operation):
     safe_file(work / "request.json", MIB)
     request = json.loads((work / "request.json").read_text(), object_pairs_hook=duplicate_fields)
-    if ((set(request) - {"app_test"}) != {"kind", "box", "operation_id", "inputs_sha256", "capsule", "bootstrap"} or
+    if ((set(request) - {"app_test"}) != {"kind", "box", "operation_id", "inputs_sha512", "capsule", "bootstrap"} or
             request["kind"] != "klokast.vm-template-build-request.v1" or
             request["box"] != box or request["operation_id"] != operation or
-            not isinstance(request["inputs_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", request["inputs_sha256"]) or
+            not isinstance(request["inputs_sha512"], str) or not re.fullmatch(r"[0-9a-f]{128}", request["inputs_sha512"]) or
             not isinstance(request["bootstrap"], dict) or set(request["bootstrap"]) != {"kernel", "initramfs"}):
         raise RuntimeError("builder request has an invalid contract")
     for name, item, maximum in (("capsule.tar", request["capsule"], 2049 * MIB),
                                 ("bootstrap-kernel", request["bootstrap"]["kernel"], 32 * MIB),
                                 ("bootstrap-initramfs", request["bootstrap"]["initramfs"], 1024 * MIB)):
-        if (not isinstance(item, dict) or set(item) != {"sha256", "bytes"} or type(item["bytes"]) is not int or
-                not 0 < item["bytes"] <= maximum or not isinstance(item["sha256"], str) or
-                not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])):
+        if (not isinstance(item, dict) or set(item) != {"sha512", "bytes"} or type(item["bytes"]) is not int or
+                not 0 < item["bytes"] <= maximum or not isinstance(item["sha512"], str) or
+                not re.fullmatch(r"[0-9a-f]{128}", item["sha512"])):
             raise RuntimeError("builder request input identity is invalid")
         path = work / name
         safe_file(path, maximum)
-        if path.stat().st_size != item["bytes"] or checksum(path) != item["sha256"]:
+        if path.stat().st_size != item["bytes"] or checksum(path) != item["sha512"]:
             raise RuntimeError("staged builder input differs from its request")
     if 'app_test' in request:
         validate_app_request(request['app_test'])
         item = request['app_test']['capsule']
         path = work / 'app-test.tar'
         safe_file(path, 257 * MIB)
-        if path.stat().st_size != item['bytes'] or checksum(path) != item['sha256']:
+        if path.stat().st_size != item['bytes'] or checksum(path) != item['sha512']:
             raise RuntimeError('staged application capsule differs from its request')
     return request
 
@@ -71,7 +71,7 @@ def configuration(work, name, identity, request, loops):
     disks += [f"phy:{loops[slot]},xvd{letter},w"
               for slot, letter in zip(SLOTS, "bcde")]
     extra = ("console=hvc0 panic=1 klokast_operation=" + request["operation_id"] +
-             " klokast_inputs=" + request["inputs_sha256"] + " klokast_capsule=" + request["capsule"]["sha256"] +
+             " klokast_inputs=" + request["inputs_sha512"] + " klokast_capsule=" + request["capsule"]["sha512"] +
              " klokast_capsule_bytes=" + str(request["capsule"]["bytes"]))
     return (f"name = {name!r}\nuuid = {identity!r}\ntype = 'pvh'\nmemory = {MEMORY}\nmaxmem = {MEMORY}\n"
             f"vcpus = 2\nkernel = {str(work / 'bootstrap-kernel')!r}\n"
@@ -82,14 +82,14 @@ def configuration(work, name, identity, request, loops):
 def read_result(work, request):
     result = read_slot(work / "result.slot")
     if (result.get("kind") != "klokast.vm-template-build-result.v1" or result.get("success") is not True or
-            result.get("inputs_sha256") != request["inputs_sha256"] or
+            result.get("inputs_sha512") != request["inputs_sha512"] or
             result.get("operation_id") != request["operation_id"] or
             result.get("tests") != {"package_closure": True, "no_machine_identity": True}):
         raise RuntimeError("isolated builder did not return a successful matching result")
     for name in ("kernel", "initramfs"):
         item = result["artifacts"][name]
-        if (set(item) != {"sha256", "bytes"} or type(item["bytes"]) is not int or
-                not 0 < item["bytes"] <= SLOTS[name] or checksum(work / (name + ".slot"), item["bytes"]) != item["sha256"]):
+        if (set(item) != {"sha512", "bytes"} or type(item["bytes"]) is not int or
+                not 0 < item["bytes"] <= SLOTS[name] or checksum(work / (name + ".slot"), item["bytes"]) != item["sha512"]):
             raise RuntimeError("guest boot output differs from its result")
     if (not isinstance(result.get("kernel_release"), str) or
             not re.fullmatch(r"[a-zA-Z0-9_.+-]+", result["kernel_release"]) or
@@ -128,7 +128,7 @@ def smoke_test(work, request, build):
     config = work / "test.cfg"
     loops = {}
     app_path = work / 'app-test.tar' if 'app_test' in request else None
-    copied_hash = hashlib.sha256()
+    copied_hash = hashlib.sha512()
     # Copy bytes only. Never interpret or mount the generated filesystem here.
     with (work / "root.slot").open("rb") as source, root.open("xb") as target:
         os.posix_fallocate(target.fileno(), 0, SLOTS["root"])
@@ -152,7 +152,7 @@ def smoke_test(work, request, build):
                  for p, letter in zip((root, result_path, *data_paths), 'abcd')]
         if app_path:
             app = request['app_test']['capsule']
-            extra = f" klokast_app_capsule={app['sha256']} klokast_app_bytes={app['bytes']}"
+            extra = f" klokast_app_capsule={app['sha512']} klokast_app_bytes={app['bytes']}"
             disks.append('phy:' + loops[app_path] + ',xvde,r')
         for artifact in ("kernel", "initramfs"):
             with (work / (artifact + ".slot")).open("r+b") as stream:
@@ -161,7 +161,7 @@ def smoke_test(work, request, build):
             f"name = {name!r}\nuuid = {identity!r}\ntype = 'pvh'\nmemory = {MEMORY}\nmaxmem = {MEMORY}\nvcpus = 2\n"
             f"kernel = {str(work / 'kernel.slot')!r}\nramdisk = {str(work / 'initramfs.slot')!r}\n"
             "extra = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw init=/usr/local/libexec/klokast-template-test "
-            f"klokast_test={request['operation_id']} klokast_inputs={request['inputs_sha256']}{extra}'\n"
+            f"klokast_test={request['operation_id']} klokast_inputs={request['inputs_sha512']}{extra}'\n"
             f"disk = {disks!r}\n"
             "vif = []\non_poweroff = 'destroy'\non_reboot = 'destroy'\non_crash = 'destroy'\n")
         write(work / "test-lifecycle.json", {"domain": name, "uuid": identity, "stage": "allocated"})
@@ -170,7 +170,7 @@ def smoke_test(work, request, build):
         value = read_slot(result_path)
         expected_tests = image_tests(build, ("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel", "retained_data_copy", "retained_data_stage", "retained_identity", "retained_partition", "personalization"))
         if (value.get("kind") != "klokast.vm-template-test-result.v1" or value.get("success") is not True or
-                value.get("operation_id") != request["operation_id"] or value.get("inputs_sha256") != request["inputs_sha256"] or
+                value.get("operation_id") != request["operation_id"] or value.get("inputs_sha512") != request["inputs_sha512"] or
                 value.get("kernel_release") != build["kernel_release"] or value.get("tests") != expected_tests):
             raise RuntimeError("candidate base boot tests failed; inspect the isolated test console")
         if app_path:
@@ -193,7 +193,7 @@ def smoke_test(work, request, build):
                                               'tailscale_offline', 'default_rootless_podman'))
         if (normal.get('kind') != 'klokast.vm-template-openrc-test.v1' or normal.get('success') is not True or
                 normal.get('operation_id') != request['operation_id'] or
-                normal.get('inputs_sha256') != request['inputs_sha256'] or
+                normal.get('inputs_sha512') != request['inputs_sha512'] or
                 normal.get('kernel_release') != build['kernel_release'] or normal.get('tests') != expected_normal):
             raise RuntimeError('candidate OpenRC boot tests failed; inspect the isolated OpenRC console')
         value['openrc_test'] = normal
@@ -215,7 +215,7 @@ def smoke_test(work, request, build):
             second = reboot.get('service_replacement', {})
             required = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
             if (reboot.get('success') is not True or reboot.get('operation_id') != request['operation_id'] or
-                    reboot.get('inputs_sha256') != request['inputs_sha256'] or
+                    reboot.get('inputs_sha512') != request['inputs_sha512'] or
                     any(proof.get('tests') != required or proof.get('production_data_used') is not False
                         for proof in (first, second)) or not first.get('boot_id') or
                     not second.get('boot_id') or first['boot_id'] == second['boot_id']):
@@ -240,7 +240,7 @@ def smoke_test(work, request, build):
                           .replace(f'disk = {disks!r}', f'disk = {stage_disks!r}')
                           .replace('init=/sbin/init klokast_openrc=1',
                                    'init=/usr/local/libexec/klokast-template-test klokast_personalize_stage=1 '
-                                   'klokast_root_sha256=' + copied_hash.hexdigest()))
+                                   'klokast_root_sha512=' + copied_hash.hexdigest()))
         lifecycle = {'domain': name, 'uuid': identity, 'openrc_domain': openrc_name, 'openrc_uuid': openrc_identity,
                      'personalize_domain': personalize_name, 'personalize_uuid': personalize_identity,
                      'profile_domain': profile_name, 'profile_uuid': profile_identity}
@@ -249,10 +249,10 @@ def smoke_test(work, request, build):
                    kind='klokast.vm-template-personalize-stage.v1', timeout=300)
         prepared = read_slot(result_path)
         if (prepared.get('kind') != 'klokast.vm-template-personalize-stage.v1' or prepared.get('success') is not True or
-                prepared.get('operation_id') != request['operation_id'] or prepared.get('inputs_sha256') != request['inputs_sha256'] or
-                prepared.get('production_data_used') is not False or prepared.get('source_root_sha256') != copied_hash.hexdigest() or
-                any(not isinstance(prepared.get(k), str) or not re.fullmatch('[0-9a-f]{64}', prepared[k])
-                    for k in ('request_sha256', 'receipt_sha256'))):
+                prepared.get('operation_id') != request['operation_id'] or prepared.get('inputs_sha512') != request['inputs_sha512'] or
+                prepared.get('production_data_used') is not False or prepared.get('source_root_sha512') != copied_hash.hexdigest() or
+                any(not isinstance(prepared.get(k), str) or not re.fullmatch('[0-9a-f]{128}', prepared[k])
+                    for k in ('request_sha512', 'receipt_sha512'))):
             raise RuntimeError('personalized test preparation failed; inspect its isolated console')
         with result_path.open('r+b') as stream:
             stream.write(b'\0' * MIB); stream.flush(); os.fsync(stream.fileno())
@@ -273,14 +273,14 @@ def smoke_test(work, request, build):
         profile_tests = image_tests(build, ('personalized_boot', 'configuration', 'retained_mount',
             'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'))
         if (profile.get('kind') != 'klokast.vm-template-personalized-test.v1' or profile.get('success') is not True or
-                profile.get('operation_id') != request['operation_id'] or profile.get('inputs_sha256') != request['inputs_sha256'] or
+                profile.get('operation_id') != request['operation_id'] or profile.get('inputs_sha512') != request['inputs_sha512'] or
                 profile.get('kernel_release') != build['kernel_release'] or profile.get('tests') != profile_tests or
                 profile.get('production_data_used') is not False or
-                any(profile.get(k) != prepared[k] for k in ('request_sha256', 'receipt_sha256'))):
+                any(profile.get(k) != prepared[k] for k in ('request_sha512', 'receipt_sha512'))):
             raise RuntimeError('personalized OpenRC boot tests failed; inspect the isolated profile console')
         value['personalized_test'] = profile
         value['personalization_stage'] = prepared
-        value["tested_root_sha256"] = copied_hash.hexdigest()
+        value["tested_root_sha512"] = copied_hash.hexdigest()
         return value
     finally:
         # boot_guest must first prove that its exact guest has gone. A failed
@@ -330,8 +330,8 @@ def execute(work, request):
             detach_loop(backing[slot], device)
             del loops[slot]
         result["boot_test"] = smoke_test(work, request, result)
-        result["artifacts"]["root"] = {"bytes": SLOTS["root"], "sha256": checksum(work / "root.slot")}
-        if result["artifacts"]["root"]["sha256"] != result["boot_test"]["tested_root_sha256"]:
+        result["artifacts"]["root"] = {"bytes": SLOTS["root"], "sha512": checksum(work / "root.slot")}
+        if result["artifacts"]["root"]["sha512"] != result["boot_test"]["tested_root_sha512"]:
             raise RuntimeError("published root image differs from the boot-tested bytes")
         result.update(kind="klokast.vm-template-candidate.v1", box=request["box"], accepted=False,
                       validation="base-boot-tested")

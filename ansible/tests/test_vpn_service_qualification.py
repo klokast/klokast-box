@@ -11,9 +11,9 @@ class VPNServiceEvidence(unittest.TestCase):
         first = {'tests':checks, 'production_data_used':False, 'boot_id':'11111111-1111-4111-8111-111111111111'}
         second = dict(first,boot_id='22222222-2222-4222-8222-222222222222')
         normal = {'service_replacement':first}
-        candidate = {'inputs_sha256':'a'*64, 'boot_test':{'operation_id':'b'*24,
+        candidate = {'inputs_sha512':'a'*128, 'boot_test':{'operation_id':'b'*24,
             'service_replacement':{'finalized':True,'invalid_groups_refused':True,'production_data_used':False},
-            'service_reboot_test':{'success':True,'operation_id':'b'*24,'inputs_sha256':'a'*64,'service_replacement':second}}}
+            'service_reboot_test':{'success':True,'operation_id':'b'*24,'inputs_sha512':'a'*128,'service_replacement':second}}}
         verify_vpn_service_qualification(candidate,normal)
         current=copy.deepcopy(candidate)
         current['boot_test']['service_replacement']['clean_root']=True
@@ -26,7 +26,7 @@ class VPNServiceEvidence(unittest.TestCase):
             if change=='missing': del boot['service_replacement']
             elif change=='failed': reboot['success']=False
             elif change=='same-boot': reboot['service_replacement']['boot_id']=first['boot_id']
-            elif change=='wrong-input': reboot['inputs_sha256']='c'*64
+            elif change=='wrong-input': reboot['inputs_sha512']='c'*128
             elif change=='missing-ownership': del reboot['service_replacement']['tests']['file_access']
             else: boot['service_replacement']['invalid_groups_refused']=False
             with self.subTest(change=change),self.assertRaises(UpdateError):

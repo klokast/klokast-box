@@ -26,7 +26,7 @@ def validate(value):
         raise RuntimeError('infrastructure finalizer target or storage differs')
     if not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
         raise RuntimeError('infrastructure finalizer requires source account evidence')
-    if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}',v) for v in value['source_files'].values()):
+    if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{128}',v) for v in value['source_files'].values()):
         raise RuntimeError('invalid infrastructure source checksum')
     return value
 
@@ -37,7 +37,7 @@ def reconstruct(value, source):
              if (p := row.split(':'))[0] in value['accounts']}
     if users != value['accounts']:
         raise RuntimeError('source infrastructure numeric accounts changed')
-    base.finalize(public, hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest())
+    base.finalize(public, hashlib.sha512(json.dumps(public, sort_keys=True).encode()).hexdigest())
     shadow = {r.split(':')[0]: r.split(':')[1] for r in (source/'etc/shadow').read_text().splitlines()}
     for name in value['accounts']:
         base.run(['chpasswd', '-e'], input=name + ':' + shadow[name] + '\n')

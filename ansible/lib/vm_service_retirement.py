@@ -36,9 +36,9 @@ def released(m, work, record):
     proof = m.read(path)
     request = m.read(work/'request.json') if record.get('kind') == 'klokast.vm-service-update.v1' else None
     if (proof.get('kind') != ('klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1') or
-            proof.get('record_sha256') != m.t.digest(record) or
-            proof.get('request_sha256') != (m.t.digest(request) if request else None) or
-            not m.t.HEX.fullmatch(proof.get('plan_sha256', ''))):
+            proof.get('record_sha512') != m.t.digest(record) or
+            proof.get('request_sha512') != (m.t.digest(request) if request else None) or
+            not m.t.HEX.fullmatch(proof.get('plan_sha512', ''))):
         raise RuntimeError('service retirement proof differs from its audit records')
     root = proof.get('root_lv')
     # A generation with a data LV (a retained role, or a gateway since its data LV) retires its root.
@@ -62,11 +62,11 @@ def released(m, work, record):
     audit = proof.get('audit_files', {})
     if audit:
         if (not request or not never_accepted(m, work, record) or
-                set(audit) != {'new.cfg'} or audit['new.cfg']['sha256'] != request['new_config_sha256']):
+                set(audit) != {'new.cfg'} or audit['new.cfg']['sha512'] != request['new_config_sha512']):
             raise RuntimeError('retired candidate audit configuration differs from its request')
         for name, expected in audit.items():
             path=work/name;m.t.secure(path,limit=m.MIB)
-            if m.checksum(path)!=expected['sha256'] or path.stat().st_size!=expected['bytes']:
+            if m.checksum(path)!=expected['sha512'] or path.stat().st_size!=expected['bytes']:
                 raise RuntimeError('retired candidate audit configuration changed')
     return True
 
@@ -108,7 +108,7 @@ def candidate_data(m, record, request, accepted_disks):
     return {}
 
 
-def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, accepted_disks=()):
+def resource(m, work, record, request=None, *, boot_sha512=None, unused=False, accepted_disks=()):
     if released(m, work, record):
         # On 2026-12-06 the retirement of two returned first migrations of
         # k001-vpn-egress released their roots and kept their new data LVs.
@@ -117,7 +117,7 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, a
         if not any(Path(path).exists() for path in created_data(request)): return None
         data = candidate_data(m, record, request, accepted_disks)
         if not data: return None
-        item = dict({k:v for k,v in proof.items() if k not in ('kind','plan_sha256')}, **data)
+        item = dict({k:v for k,v in proof.items() if k not in ('kind','plan_sha512')}, **data)
         ops_retirement.no_references(adapter(m), dict(item, root_lv=data['data_lv']))
         return item
     if request:
@@ -135,7 +135,7 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, a
         tag = 'klokast.vm-update.'+record['operation_id']+'.root'
         names = ('kernel','initramfs','new.cfg')
         expected = {Path(k).name:v for k,v in request['new_artifacts'].items()}
-        expected['new.cfg'] = {'sha256':request['new_config_sha256']}
+        expected['new.cfg'] = {'sha512':request['new_config_sha512']}
     else:
         if record.get('stage') != 'ready' or record.get('role') not in ('vpn-egress','bak','dmz','iot','ops','air'):
             raise RuntimeError('original service assignment is not ready')
@@ -144,15 +144,15 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, a
         if not tag:
             if record['role'] != 'ops' or record.get('origin') != 'legacy-adoption':
                 raise RuntimeError('original service root lacks protected ownership evidence')
-            require_legacy_identity(m, root, record.get('legacy_config_sha256'))
+            require_legacy_identity(m, root, record.get('legacy_config_sha512'))
         expected = record['artifacts']
-        if not boot_sha256: raise RuntimeError('original service boot assignment has no protected checksum')
-        expected = dict(expected, **{record['role']+'.cfg': {'sha256':boot_sha256}})
+        if not boot_sha512: raise RuntimeError('original service boot assignment has no protected checksum')
+        expected = dict(expected, **{record['role']+'.cfg': {'sha512':boot_sha512}})
     actual = m.owned(root, tag=tag)
     if actual['uuid'] != identity['uuid'] or ('bytes' in identity and actual['bytes'] != identity['bytes']):
         raise RuntimeError('retirement LV UUID or size differs')
     state = {'root_lv':root,'lv_uuid':identity['uuid'],'lv_tag':tag,'work':str(work)}
-    if not tag:state['legacy_config_sha256']=record['legacy_config_sha256']
+    if not tag:state['legacy_config_sha512']=record['legacy_config_sha512']
     ops_retirement.no_references(adapter(m), state)
     if request and unused:
         state.update(candidate_data(m, record, request, accepted_disks))
@@ -161,14 +161,14 @@ def resource(m, work, record, request=None, *, boot_sha256=None, unused=False, a
     files = {}
     for name in names:
         path = work/name; m.t.secure(path, limit=256*m.MIB)
-        if m.checksum(path) != expected[name]['sha256']:
+        if m.checksum(path) != expected[name]['sha512']:
             raise RuntimeError('service retirement boot checksum differs')
-        files[name] = {'sha256':expected[name]['sha256'],'bytes':path.stat().st_size}
+        files[name] = {'sha512':expected[name]['sha512'],'bytes':path.stat().st_size}
     # Recovery reads both staged configurations even after an unused candidate
     # disk is retired. Keep the small checked configuration as audit evidence.
     audit = {'new.cfg':files.pop('new.cfg')} if unused else {}
     return dict(state, bytes=actual['bytes'], files=files, audit_files=audit,
-                record_sha256=m.t.digest(record), request_sha256=m.t.digest(request) if request else None)
+                record_sha512=m.t.digest(record), request_sha512=m.t.digest(request) if request else None)
 
 
 def plan(m, box, role='vpn-egress'):
@@ -247,21 +247,21 @@ def plan(m, box, role='vpn-egress'):
             # Common recovery can render the same source boot definition with
             # different bytes. The legacy controller record still owns its
             # saved boot file, which must match that record's exact checksum.
-            checksum=(record.get('boot_sha256',old_request['old_config_sha256'])
-                      if role=='ops' else old_request['old_config_sha256'])
+            checksum=(record.get('boot_sha512',old_request['old_config_sha512'])
+                      if role=='ops' else old_request['old_config_sha512'])
             generations=0
             while record:
                 work=Path(record.get('work',str(original)))
                 if len(chain)>=kept or generations>0:
                     try:
-                        item=resource(m,work,record,boot_sha256=checksum)
+                        item=resource(m,work,record,boot_sha512=checksum)
                         if item:items.append(item)
                     except (RuntimeError,OSError,KeyError) as error:
                         unknown.append({'resource':str(work),'reason':str(error)})
                 record=record.get('previous') if role=='ops' else None
                 generations+=1
                 if generations>64:raise RuntimeError('controller history exceeds the retirement bound')
-                checksum=record.get('boot_sha256') if record else None
+                checksum=record.get('boot_sha512') if record else None
         else:unknown.append({'resource':str(original),'reason':'original assignment is not the recorded predecessor'})
     known=set(accepted_disks)
     known.update(path for item in items for path in (item['root_lv'],item.get('data_lv')) if path)
@@ -286,13 +286,13 @@ def apply(m, proposal):
         exists=root.exists() or root.is_symlink()
         if exists:
             m.owned(str(root),{'uuid':item['lv_uuid'],'bytes':item['bytes']},item['lv_tag'])
-            if not item['lv_tag']:require_legacy_identity(m,str(root),item.get('legacy_config_sha256'))
+            if not item['lv_tag']:require_legacy_identity(m,str(root),item.get('legacy_config_sha512'))
         audit=item.get('audit_files',{})
         for name, expected in dict(item['files'],**audit).items():
             path=work/name
             if name in audit or path.exists() or path.is_symlink():
                 m.t.secure(path,limit=256*m.MIB)
-                if m.checksum(path)!=expected['sha256'] or path.stat().st_size!=expected['bytes']:
+                if m.checksum(path)!=expected['sha512'] or path.stat().st_size!=expected['bytes']:
                     raise RuntimeError('planned service boot file changed during deletion')
         if exists:m.run(['lvremove','--yes',str(root)])
         if 'data_lv' in item:
@@ -305,8 +305,8 @@ def apply(m, proposal):
             (work/name).unlink(missing_ok=True);m.t.syncdir(work)
     ops_retirement.persist(adapter(m))
     for item in proposal['items']:
-        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'),plan_sha256=proposal['plan_sha256']))
-    return {'state':'complete','complete':True,'plan_sha256':proposal['plan_sha256'],
+        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'),plan_sha512=proposal['plan_sha512']))
+    return {'state':'complete','complete':True,'plan_sha512':proposal['plan_sha512'],
             'removed_disks':[path for v in proposal['items'] for path in (v['root_lv'],v.get('data_lv')) if path],
             'unknown_unchanged':proposal['unknown_unchanged']}
 
@@ -316,11 +316,11 @@ def retire(m, box, dry_run=False, *, role='vpn-egress'):
     pending=[p for p in directory.glob('*/plan.json') if not (p.parent/'complete.json').exists()]
     if len(pending)>1:raise RuntimeError('multiple interrupted service retirement plans require inspection')
     proposal=m.read(pending[0]) if pending else plan(m,box,role)
-    if 'plan_sha256' not in proposal:proposal['plan_sha256']=m.t.digest(proposal)
-    if proposal['box']!=box or proposal.get('role','vpn-egress')!=role or proposal['plan_sha256']!=m.t.digest({k:v for k,v in proposal.items() if k!='plan_sha256'}):
+    if 'plan_sha512' not in proposal:proposal['plan_sha512']=m.t.digest(proposal)
+    if proposal['box']!=box or proposal.get('role','vpn-egress')!=role or proposal['plan_sha512']!=m.t.digest({k:v for k,v in proposal.items() if k!='plan_sha512'}):
         raise RuntimeError('saved service deletion plan checksum differs')
     if dry_run:return dict(proposal,state='planned')
-    work=directory/proposal['plan_sha256'];work.mkdir(mode=0o700,exist_ok=True)
+    work=directory/proposal['plan_sha512'];work.mkdir(mode=0o700,exist_ok=True)
     if (work/'complete.json').exists():return m.read(work/'complete.json')
     if not (work/'plan.json').exists():m.t.store(work/'plan.json',proposal)
     result=apply(m,proposal);m.t.store(work/'complete.json',result)

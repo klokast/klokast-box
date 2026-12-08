@@ -30,7 +30,7 @@ class CandidateTests(unittest.TestCase):
         self.job = {'kind':'klokast.router-candidate-job.v1', 'mode':'replacement',
                     'box':'boxa', 'role':'router', 'operation_id':'b'*24,
                     'engine_commit':self.manifest['engine_commit'],
-                    'inputs_sha256':self.manifest['inputs_sha256'], 'kernel_release':'6.12.1-virt',
+                    'inputs_sha512':self.manifest['inputs_sha512'], 'kernel_release':'6.12.1-virt',
                     'personalization':self.request,
                     'runtime_packages':{k:v for k,v in self.request['packages'].items() if k != 'openssh'}}
 
@@ -59,8 +59,8 @@ class CandidateTests(unittest.TestCase):
         personalization_fixture.PersonalizationTests.enable_signed_overlay(self)
         result = self.prepare()
         self.assertTrue(result['identity_absent'])
-        self.assertEqual(result['overlay_source_sha256'],
-                         self.job['personalization']['overlay_ipv6']['source']['source_sha256'])
+        self.assertEqual(result['overlay_source_sha512'],
+                         self.job['personalization']['overlay_ipv6']['source']['source_sha512'])
         self.assertIn('etc/sysctl.d/91-klokast-ops-ipv6.conf', result['configuration_files'])
         self.assertEqual({path.name for path in (self.root/'etc/dnsmasq.d').iterdir()},
                          {'91-klokast-ops-ipv6.conf'})
@@ -100,7 +100,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_wrong_target_engine_manifest_mode_and_kernel_refuse(self):
         for field, value in (('box','boxb'), ('role','bak'), ('mode','adopt'),
-                             ('engine_commit','f'*40), ('inputs_sha256','f'*64),
+                             ('engine_commit','f'*40), ('inputs_sha512','f'*128),
                              ('kernel_release','../../escape')):
             saved = copy.deepcopy(self.job)
             self.job[field] = value

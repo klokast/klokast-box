@@ -30,7 +30,7 @@ def sha(path):
     p=P(path)
     if not p.exists(): return None
     if p.is_symlink() or not p.is_file(): raise RuntimeError('unsafe router identity path: '+path)
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+    return hashlib.sha512(p.read_bytes()).hexdigest()
 tail=json.loads(run(['tailscale','status','--json']))
 if tail['BackendState']!='Running' or not tail['Self']['Online']: raise RuntimeError('router Tailscale is not running')
 keys={str(p):sha(str(p)) for directory in ('/etc/ssh','/var/lib/tailscale/ssh')
@@ -64,7 +64,7 @@ files={str(p).lstrip('/'):sha(str(p)) for p in (P('/etc/network/interfaces'),P('
 files.update({str(p).lstrip('/'):sha(str(p)) for p in P('/etc/klokast').rglob('*.nft')})
 result={'identity':{'hostname':os.uname().nodename,'tailscale_id':tail['Self']['ID'],
     'tailscale_hostname':tail['Self']['HostName'],'tailscale_tags':sorted(tail['Self'].get('Tags',[])),
-    'machine_key':hashlib.sha256(machine.encode()).hexdigest(),'ssh_keys':keys,
+    'machine_key':hashlib.sha512(machine.encode()).hexdigest(),'ssh_keys':keys,
     'machine_id':sha('/etc/machine-id'),
     'duid':sha('/var/lib/dhcpcd/duid'),'privacy_secret':sha('/var/lib/dhcpcd/secret')},
     'accounts':{'neo':[pwd.getpwnam('neo').pw_uid,pwd.getpwnam('neo').pw_gid]},
@@ -72,11 +72,11 @@ result={'identity':{'hostname':os.uname().nodename,'tailscale_id':tail['Self']['
     'source_files':{},'configuration_files':files,'workloads':{},'persistent_storage':storage,
     'retained_uuid':storage['filesystem_uuid'] if storage else None,
     'kernel':os.uname().release,'kernel_modules':P('/lib/modules/'+os.uname().release).is_dir(),
-    'packages_sha256':hashlib.sha256(json.dumps(packages,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
+    'packages_sha512':hashlib.sha512(json.dumps(packages,sort_keys=True,separators=(',',':')).encode()).hexdigest(),
     'boot_id':P('/proc/sys/kernel/random/boot_id').read_text().strip(),
     'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),
     'tailscale_version':run(['tailscale','version']).splitlines()[0],
-    'tailscale_sha256':sha('/usr/local/bin/tailscale'), 'tailscaled_sha256':sha('/usr/local/sbin/tailscaled'),
+    'tailscale_sha512':sha('/usr/local/bin/tailscale'), 'tailscaled_sha512':sha('/usr/local/sbin/tailscaled'),
     'forwarding':P('/proc/sys/net/ipv4/ip_forward').read_text().strip()=='1',
     'wan':any(line.startswith('default via ') for line in run(['ip','-4','route']).splitlines()),
     'firewall':bool(run(['nft','list','ruleset'])),'online':True,'service':True}
@@ -173,7 +173,7 @@ def render(box, manifest, *, repo=REPO):
             str(repo/'ansible/playbooks/74-router-candidate-render.yml'),'--limit',box+'-router','-e','@'+str(work/'arguments.json')],
             cwd=repo,env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible/ansible.cfg')),stdout=log,stderr=log,check=True,timeout=300)
     config=json.loads((work/'personalization.json').read_text());router_personalize.validate(config)
-    if (compiled()!=policy or config['box']!=box or config['inputs_sha256']!=manifest['inputs_sha256'] or
+    if (compiled()!=policy or config['box']!=box or config['inputs_sha512']!=manifest['inputs_sha512'] or
             config['packages']!=args['router_candidate_packages'] or
             any(config['files'].get(k.lstrip('/'))!=v for k,v in includes.items())):
         raise RuntimeError('router policy changed during rendering; retry with current inputs')
@@ -197,13 +197,13 @@ def verify(before, after, state, *, unfinished=True):
             after['persistent_storage']!=dict(contract,mounted=True) or after['xen_uuid']!=state['new_uuid']):
         raise RuntimeError('router identity, service ownership or retained storage changed')
     expected=config['image_evidence']
-    if (after['kernel']!=expected['kernel_release'] or after['packages_sha256']!=expected['packages_sha256'] or
-            any(after[k]!=expected[k] for k in ('tailscale_version','tailscale_sha256','tailscaled_sha256'))):
+    if (after['kernel']!=expected['kernel_release'] or after['packages_sha512']!=expected['packages_sha512'] or
+            any(after[k]!=expected[k] for k in ('tailscale_version','tailscale_sha512','tailscaled_sha512'))):
         raise RuntimeError('router kernel, packages or upstream Tailscale differ from the qualified image')
     if unfinished:
         files=dict(config['router_configuration']['files'])
         files['etc/dnsmasq.conf']=re.sub(r'^dhcp-leasefile=.*$','dhcp-leasefile=/srv/retained/dnsmasq/dnsmasq.leases',files['etc/dnsmasq.conf'],flags=re.M)
-        expected_files={k:hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()
+        expected_files={k:hashlib.sha512(v.encode()).hexdigest() for k,v in files.items()
                         if k.endswith('.nft') or k in ('etc/network/interfaces','etc/dhcpcd.conf','etc/dnsmasq.conf')}
         if after['configuration_files']!=expected_files:
             raise RuntimeError('router configuration differs from frozen Instance policy')

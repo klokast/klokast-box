@@ -49,10 +49,10 @@ class ReplacementRebootInputsTests(unittest.TestCase):
         from platform_updates import digest
         profile = json.loads((ROOT / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
         valid = {'files': {'inputs.json': {'profile': 'ops-alpine-v1',
-                                          'profile_sha256': digest(qualify_profile(profile, repo=ROOT))}}}
+                                          'profile_sha512': digest(qualify_profile(profile, repo=ROOT))}}}
         wrapper.require_controller_recipe(valid)
         obsolete = copy.deepcopy(valid)
-        obsolete['files']['inputs.json']['profile_sha256'] = '0' * 64
+        obsolete['files']['inputs.json']['profile_sha512'] = '0' * 128
         for first, second in ((obsolete, valid), (valid, obsolete)):
             with self.subTest(first=first), tempfile.TemporaryDirectory() as directory:
                 discovery = Path(directory)
@@ -96,8 +96,8 @@ class ReplacementTests(unittest.TestCase):
         self.old['artifacts'] = {}
         for name in ('kernel', 'initramfs'):
             path = self.old_work / name; path.write_bytes(b'legacy-' + name.encode())
-            self.old['artifacts'][name] = {'bytes': path.stat().st_size, 'sha256': self.m.checksum(path)}
-        self.old['boot_sha256'] = self.m.checksum(self.old_work / 'ops.cfg')
+            self.old['artifacts'][name] = {'bytes': path.stat().st_size, 'sha512': self.m.checksum(path)}
+        self.old['boot_sha512'] = self.m.checksum(self.old_work / 'ops.cfg')
         self.m.write(self.m.BASE / 'assignment.json', self.old)
         self.live = self.guest(self.old)
         self.lvs = {self.old['root_lv']: {'lv_uuid': 'old-lv', 'lv_tags': ''}}
@@ -108,7 +108,7 @@ class ReplacementTests(unittest.TestCase):
             artifacts = {}
             for name in ('root', 'kernel', 'initramfs'):
                 content = (op + name).encode(); (directory / name).write_bytes(content)
-                artifacts[name] = dict(bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+                artifacts[name] = dict(bytes=len(content), sha512=hashlib.sha512(content).hexdigest())
             self.images[op] = {'artifacts': artifacts}
         self.config = self.root / 'configuration.json'
         self.config.write_text(json.dumps({'box': 'boxa', 'role': 'ops', 'guardian': 'boxb',
@@ -296,14 +296,14 @@ class ReplacementBoundaryTests(unittest.TestCase):
             artifacts = {}
             for name in ('root', 'kernel', 'initramfs'):
                 path = image / name; path.write_bytes(name.encode())
-                artifacts[name] = {'bytes': path.stat().st_size, 'sha256': module.checksum(path)}
+                artifacts[name] = {'bytes': path.stat().st_size, 'sha512': module.checksum(path)}
             candidate = {'success': True, 'artifacts': artifacts}
             (image / 'candidate.json').write_text(json.dumps(candidate))
             value = {'kind': 'klokast.vm-image-receipt.v1', 'box': 'boxa', 'operation_id': operation,
                      'files': {'inputs.json': {'profile': 'ops-alpine-v1'}, 'candidate.json': candidate,
                                'release-evidence.json': {'profile': 'ops-alpine-v1', 'artifacts': artifacts,
                                                          'tests': {'boot': True}}}}
-            value['receipt_sha256'] = module.digest(value)
+            value['receipt_sha512'] = module.digest(value)
             receipt = base / 'receipt.json'; receipt.write_text(json.dumps(value))
             # Complete receipt contracts have their own vm_local_images suite.
             # Here exercise the dom0 comparison and real artifact byte checks.

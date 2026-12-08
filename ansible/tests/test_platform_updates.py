@@ -52,25 +52,25 @@ class EvidenceTests(unittest.TestCase):
                              ['tailscale', 'ssh', 'neo@k001-dom0', 'sh', '-s'])
             self.assertIn('assignment-status --role dmz', command.call_args.kwargs['input'])
         accepted = dict(unmanaged, managed=True, operation_id='a' * 24,
-                        request_sha256='b' * 64, stage='complete', selection='accepted',
-                        release_sha256='c' * 64, engine_commit='d' * 40,
+                        request_sha512='b' * 128, stage='complete', selection='accepted',
+                        release_sha512='c' * 128, engine_commit='d' * 40,
                         profile='shared-alpine-v1', vm_uuid='11111111-1111-4111-8111-111111111111',
                         boot_configuration={'name': 'dmz'}, disks={'root': {}},
                         artifacts={'kernel': {}}, autostart=True, runtime='running',
-                        configuration_sha256='e' * 64, configuration_drift=False,
+                        configuration_sha512='e' * 128, configuration_drift=False,
                         autostart_drift=False)
         with patch.object(cli.subprocess, 'run', return_value=native(accepted)):
             self.assertEqual(cli.dom0_assignment_status('k001', 'dmz'), accepted)
         adopted = dict(accepted, stage='adopted', selection='recorded-previous',
-                       release_sha256=None, profile=None)
+                       release_sha512=None, profile=None)
         with patch.object(cli.subprocess, 'run', return_value=native(adopted)):
             self.assertEqual(cli.dom0_assignment_status('k001', 'dmz'), adopted)
         for changed in (
                 dict(accepted, stage='recovered'),
-                dict(accepted, release_sha256=None),
+                dict(accepted, release_sha512=None),
                 dict(accepted, configuration_drift='false'),
                 dict(accepted, command='xl destroy dmz'),
-                dict(unmanaged, release_sha256='c' * 64)):
+                dict(unmanaged, release_sha512='c' * 128)):
             with self.subTest(changed=changed), patch.object(cli.subprocess, 'run',
                                                             return_value=native(changed)):
                 with self.assertRaises(u.UpdateError):
@@ -80,7 +80,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_assignment_summary_keeps_missing_and_drifting_targets_critical(self):
         cli = load_cli()
-        complete = {'managed': True, 'stage': 'complete', 'release_sha256': 'a' * 64,
+        complete = {'managed': True, 'stage': 'complete', 'release_sha512': 'a' * 128,
                     'configuration_drift': False, 'autostart_drift': False,
                     'runtime': 'running'}
         with patch.object(cli, 'dom0_assignment_status', side_effect=[
@@ -244,7 +244,7 @@ class MirrorBranchTests(unittest.TestCase):
     def test_the_branch_comes_from_the_release_record_of_the_mirror(self):
         body = b'---\n-\n  branch: v3.25\n  version: 3.25.0\n-\n  branch: v3.25\n  version: 3.25.0\n'
         branch, checksum = self.read(body)
-        self.assertEqual(branch, 'v3.25'); self.assertEqual(len(checksum), 64)
+        self.assertEqual(branch, 'v3.25'); self.assertEqual(len(checksum), 128)
         for body, message in ((b'-\n  branch: v3.25\n-\n  branch: v3.24\n', 'one stable branch: v3.24, v3.25'),
                               (b'-\n  branch: edge\n', 'one stable branch: edge'),
                               (b'{a: [', 'not valid YAML')):
@@ -291,30 +291,30 @@ class SafetyRulesTests(unittest.TestCase):
         self.assertEqual(u.transition(accepted, "opened", NOW + dt.timedelta(hours=3))["stage"], "opened")
 
     def test_release_requires_matching_boot_artifacts(self):
-        artifacts = {v:"a"*64 for v in ("root", "kernel", "initramfs")}
+        artifacts = {v:"a"*128 for v in ("root", "kernel", "initramfs")}
         release = {"kind":"klokast.vm-release.v1", "engine_commit":"a"*40, "profile":"shared-alpine-v1", "branch":"v3.23", "architecture":"x86_64",
-                   "packages":{v:"1" for v in ("linux-virt", "tailscale", "podman")}, "artifacts":artifacts, "kernel_release":"6.12-virt", "modules_release":"6.12-virt", "inputs_sha256":"b"*64,
+                   "packages":{v:"1" for v in ("linux-virt", "tailscale", "podman")}, "artifacts":artifacts, "kernel_release":"6.12-virt", "modules_release":"6.12-virt", "inputs_sha512":"b"*128,
                    "tests":{v:True for v in ("boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity")}}
-        release["release_sha256"] = u.digest(release)
+        release["release_sha512"] = u.digest(release)
         u.validate_release(release, "a"*40, "shared-alpine-v1", artifacts)
-        for change in ({"modules_release":"old"}, {"branch":"latest-stable"}, {"engine_commit":"b"*40}, {"packages":{}}, {"tests":{}}, {"release_sha256":"0"*64}):
+        for change in ({"modules_release":"old"}, {"branch":"latest-stable"}, {"engine_commit":"b"*40}, {"packages":{}}, {"tests":{}}, {"release_sha512":"0"*128}):
             bad = {**release, **change}
             with self.subTest(change=change), self.assertRaises(u.UpdateError): u.validate_release(bad, "a"*40, "shared-alpine-v1", artifacts)
-        with self.assertRaises(u.UpdateError): u.validate_release(release, "a"*40, "shared-alpine-v1", {**artifacts, "kernel":"c"*64})
+        with self.assertRaises(u.UpdateError): u.validate_release(release, "a"*40, "shared-alpine-v1", {**artifacts, "kernel":"c"*128})
 
     def test_no_application_release_binds_full_manifest_and_records_omitted_app_tests(self):
         manifest = [{'name': name, 'version': '1-r0', 'origin': name,
                      'architecture': 'x86_64', 'file': 'packages/' + name + '-1-r0.apk',
-                     'bytes': 100, 'sha256': 'd' * 64}
+                     'bytes': 100, 'sha512': 'd' * 128}
                     for name in ('linux-virt', 'podman', 'tailscale')]
         inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40,
                   'profile': 'shared-alpine-v1', 'branch': 'v3.24',
                   'architecture': 'x86_64', 'packages': manifest}
-        inputs['inputs_sha256'] = u.digest(inputs)
+        inputs['inputs_sha512'] = u.digest(inputs)
         candidate = {'success': True, 'accepted': False,
-                     'inputs_sha256': inputs['inputs_sha256'],
+                     'inputs_sha512': inputs['inputs_sha512'],
                      'tests': {'package_closure': True, 'no_machine_identity': True},
-                     'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100}
+                     'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100}
                                    for name in ('root', 'kernel', 'initramfs')},
                      'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                      'boot_test': {'success': True, 'tests': dict.fromkeys((
@@ -330,7 +330,7 @@ class SafetyRulesTests(unittest.TestCase):
             'packages_unchanged'), True)}
         release = u.no_application_release(inputs, candidate, normal, personalized)
         self.assertEqual(release['kind'], 'klokast.vm-release.v3')
-        self.assertEqual(set(release['component_sha256']), {'candidate', 'openrc', 'personalized'})
+        self.assertEqual(set(release['component_sha512']), {'candidate', 'openrc', 'personalized'})
         self.assertNotIn('backup_restore', release['tests'])
         self.assertEqual(release['application_tests'], {'status': 'not-run', 'executed': False})
         self.assertEqual(release['package_manifest'], manifest)
@@ -339,8 +339,8 @@ class SafetyRulesTests(unittest.TestCase):
                        {'package_manifest': manifest[:-1]},
                        {'packages': {'podman': '1-r0'}},
                        {'artifacts': {'root': release['artifacts']['root']}},
-                       {'component_sha256': {**release['component_sha256'], 'openrc': '0' * 64}},
-                       {'component_sha256': {**release['component_sha256'], 'maintenance_restore': '0' * 64}},
+                       {'component_sha512': {**release['component_sha512'], 'openrc': '0' * 128}},
+                       {'component_sha512': {**release['component_sha512'], 'maintenance_restore': '0' * 128}},
                        {'kind': 'klokast.vm-release.v2'}):
             with self.subTest(change=change), self.assertRaises(u.UpdateError):
                 u.validate_no_application_release({**release, **change}, inputs, candidate,
@@ -359,7 +359,7 @@ class SafetyRulesTests(unittest.TestCase):
         legacy = u.no_application_release(inputs, old, normal, personalized, legacy=True)
         self.assertEqual(legacy['kind'], 'klokast.vm-release.v2')
         self.assertIs(legacy['tests']['backup_restore'], True)
-        self.assertEqual(legacy['component_sha256']['maintenance_restore'], u.digest({'success': True}))
+        self.assertEqual(legacy['component_sha512']['maintenance_restore'], u.digest({'success': True}))
         with self.assertRaises(u.UpdateError):
             u.no_application_release(inputs, old, normal, personalized)
         for change in ({'maintenance_restore': {'success': False}}, {'maintenance_restore': None},
@@ -374,19 +374,19 @@ class SafetyRulesTests(unittest.TestCase):
         self.assertEqual(u.image_tests(u.NO_APPLICATION_TESTS, {'linux-virt', 'podman'}), u.NO_APPLICATION_TESTS)
         self.assertEqual(u.NO_APPLICATION_TESTS - u.image_tests(u.NO_APPLICATION_TESTS, {'linux-virt'}), u.CONTAINER_TESTS)
         manifest = [{'name': name, 'version': '1-r0', 'origin': name, 'architecture': 'x86_64',
-                     'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha256': 'd' * 64}
+                     'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha512': 'd' * 128}
                     for name in ('linux-virt', 'openresolv', 'tailscale')]
         def evidence(profile, container_tests):
             inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40, 'profile': profile,
                       'branch': 'v3.24', 'architecture': 'x86_64', 'packages': manifest}
             if profile == 'air-alpine-v1':
                 inputs['codex'] = {'version': '1.2.3', 'sha256': 'f' * 64}
-            inputs['inputs_sha256'] = u.digest(inputs)
+            inputs['inputs_sha512'] = u.digest(inputs)
             def tests(names):
                 return dict.fromkeys(names if container_tests else u.image_tests(names, ()), True)
-            candidate = {'success': True, 'accepted': False, 'inputs_sha256': inputs['inputs_sha256'],
+            candidate = {'success': True, 'accepted': False, 'inputs_sha512': inputs['inputs_sha512'],
                          'tests': {'package_closure': True, 'no_machine_identity': True},
-                         'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
+                         'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS),
                                        'native_tools': {'codex_version': '1.2.3', 'codex_sha256': 'f' * 64,
@@ -401,17 +401,17 @@ class SafetyRulesTests(unittest.TestCase):
 
     def test_only_container_host_releases_require_podman(self):
         manifest = [{'name': name, 'version': '1-r0', 'origin': name, 'architecture': 'x86_64',
-                     'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha256': 'd' * 64}
+                     'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha512': 'd' * 128}
                     for name in ('linux-virt', 'openresolv', 'tailscale')]
         def evidence(profile):
             inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40, 'profile': profile,
                       'branch': 'v3.24', 'architecture': 'x86_64', 'packages': manifest}
-            inputs['inputs_sha256'] = u.digest(inputs)
+            inputs['inputs_sha512'] = u.digest(inputs)
             def tests(names):
                 return dict.fromkeys(u.image_tests(names, ()), True)
-            candidate = {'success': True, 'accepted': False, 'inputs_sha256': inputs['inputs_sha256'],
+            candidate = {'success': True, 'accepted': False, 'inputs_sha512': inputs['inputs_sha512'],
                          'tests': {'package_closure': True, 'no_machine_identity': True},
-                         'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
+                         'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS)}}
             return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
@@ -429,12 +429,12 @@ class ControllerTests(unittest.TestCase):
         cli = load_cli("platform_update_images")
         operation = 'a' * 24
         packages = [{'name': name, 'version': '1', 'origin': name, 'architecture': 'x86_64',
-                     'file': 'packages/' + name + '-1.apk', 'bytes': 100, 'sha256': 'd' * 64}
+                     'file': 'packages/' + name + '-1.apk', 'bytes': 100, 'sha512': 'd' * 128}
                     for name in ('linux-virt', 'podman', 'tailscale')]
         inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40,
                   'profile': 'shared-alpine-v1', 'branch': 'v3.23', 'architecture': 'x86_64',
                   'packages': packages}
-        inputs['inputs_sha256'] = u.digest(inputs)
+        inputs['inputs_sha512'] = u.digest(inputs)
         for mode in ('valid', 'cleanup-failed', 'diagnostic', 'missing-stage', 'failed-stage', 'missing-identity', 'failed-identity',
                      'missing-partition', 'failed-partition', 'missing-openrc', 'failed-openrc',
                      'changed-openrc-input', 'missing-openrc-cleanup', 'missing-personalization', 'failed-personalization',
@@ -451,7 +451,7 @@ class ControllerTests(unittest.TestCase):
                             candidate = cli.load(root / 'builds' / operation / 'candidate.json')
                             cli.write(Path(arguments['cleanup_result_dir']) / 'cleanup-verify.json',
                                       {'box': 'boxa', 'current': operation, 'verified': True,
-                                       'candidate_sha256': u.digest(candidate), 'artifacts': candidate['artifacts']})
+                                       'candidate_sha512': u.digest(candidate), 'artifacts': candidate['artifacts']})
                             return '{}'
                         tests = dict.fromkeys(('boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
                                                'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization'), True)
@@ -476,31 +476,31 @@ class ControllerTests(unittest.TestCase):
                             tests['backup_restore'] = True
                         candidate = {'kind': 'klokast.vm-template-candidate.v1', 'accepted': False,
                                      'success': True, 'box': 'boxa', 'validation': 'base-boot-tested',
-                                     'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
+                                     'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
                                      'packages': {row['name']: row['version'] for row in packages},
                                      'kernel_release': 'test-kernel', 'modules_release': 'test-kernel',
                                      'tests': {'package_closure': True, 'no_machine_identity': True},
-                                     'artifacts': {name: {'sha256': 'c' * 64, 'bytes': 100}
+                                     'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100}
                                                    for name in ('root', 'kernel', 'initramfs')},
                                      'boot_test': {'kind': 'klokast.vm-template-test-result.v1', 'success': True,
-                                         'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
-                                         'kernel_release': 'test-kernel', 'tested_root_sha256': 'c' * 64,
+                                         'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
+                                         'kernel_release': 'test-kernel', 'tested_root_sha512': 'c' * 128,
                                          'tests': tests}}
                         normal = {'kind': 'klokast.vm-template-openrc-test.v1', 'success': mode != 'failed-openrc',
-                                  'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
+                                  'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
                                   'kernel_release': 'test-kernel', 'tests': dict.fromkeys(('openrc_boot', 'cgroup_v2',
                                       'kernel_modules', 'tailscale_offline', 'default_rootless_podman'), True)}
-                        if mode == 'changed-openrc-input': normal['inputs_sha256'] = '0' * 64
+                        if mode == 'changed-openrc-input': normal['inputs_sha512'] = '0' * 128
                         if mode != 'missing-openrc': candidate['boot_test']['openrc_test'] = normal
                         prepared = {'kind': 'klokast.vm-template-personalize-stage.v1', 'success': True,
-                                    'operation_id': operation, 'inputs_sha256': inputs['inputs_sha256'],
-                                    'production_data_used': False, 'source_root_sha256': 'c' * 64,
-                                    'request_sha256': '1' * 64, 'receipt_sha256': '2' * 64}
+                                    'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
+                                    'production_data_used': False, 'source_root_sha512': 'c' * 128,
+                                    'request_sha512': '1' * 128, 'receipt_sha512': '2' * 128}
                         profile = {**prepared, 'kind': 'klokast.vm-template-personalized-test.v1',
                                    'kernel_release': 'test-kernel', 'success': mode != 'failed-profile',
                                    'tests': dict.fromkeys(('personalized_boot', 'configuration', 'retained_mount',
                                        'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'), True)}
-                        if mode == 'changed-profile-receipt': profile['receipt_sha256'] = '0' * 64
+                        if mode == 'changed-profile-receipt': profile['receipt_sha512'] = '0' * 128
                         candidate['boot_test']['personalization_stage'] = prepared
                         if mode != 'missing-profile': candidate['boot_test']['personalized_test'] = profile
                         if mode == 'diagnostic': candidate['boot_test']['application_test'] = {'tested': True}
@@ -517,7 +517,7 @@ class ControllerTests(unittest.TestCase):
                     return '{}'
                 with patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \
                         patch.object(cli.platform_source, 'require_local_image'), patch.object(cli, 'image_preflight'), patch.object(cli, 'command', side_effect=command), \
-                        patch.object(cli, 'mirror_stable_branch', return_value=('v3.23', 'd' * 64)) as select, \
+                        patch.object(cli, 'mirror_stable_branch', return_value=('v3.23', 'd' * 128)) as select, \
                         patch.object(cli, 'cleanup_template', return_value={'status': 'deferred' if mode == 'cleanup-failed' else 'complete',
                                      'complete': mode != 'cleanup-failed', 'retired_candidates': [], 'kept_candidates': [], 'references': [], 'unknown_unchanged': []}) as cleanup, \
                         patch.object(cli, 'clean_template_cache') as cache_cleanup, \
@@ -543,7 +543,7 @@ class ControllerTests(unittest.TestCase):
                             self.assertEqual(result['cleanup']['status'], 'not-run')
                         else:
                             release = json.loads((root / 'builds' / operation / 'release-evidence.json').read_text())
-                            self.assertEqual(result['release_evidence_sha256'], release['release_sha256'])
+                            self.assertEqual(result['release_evidence_sha512'], release['release_sha512'])
                             self.assertEqual(release['application_tests'], {'status': 'not-run', 'executed': False})
                             cleanup.assert_called_once_with('boxa', operation, root / 'builds' / operation)
                             if mode == 'cleanup-failed': cache_cleanup.assert_not_called()
@@ -556,7 +556,7 @@ class ControllerTests(unittest.TestCase):
                             reused = cli.prepare('boxa')
                             self.assertEqual(reused['state'], 'candidate-reused')
                             self.assertEqual(reused['operation_id'], operation)
-                            self.assertEqual(reused['release_evidence_sha256'], result['release_evidence_sha256'])
+                            self.assertEqual(reused['release_evidence_sha512'], result['release_evidence_sha512'])
                             capsule.assert_called_once(); bootstrap.assert_called_once()
                             cleanup.assert_called_once()
                     else:
@@ -641,7 +641,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_native_signature_failure_does_not_accept_evidence(self):
         profile = json.loads((REPO / "ansible/update-profiles/shared-alpine-v1.json").read_text())
-        with patch.object(m.alpine_mirrors, "read", return_value={"primary": "https://dl-cdn.alpinelinux.org/alpine"}), tempfile.TemporaryDirectory() as temporary, patch.object(m, "fetch_json", return_value=({"release_branches":[{"rel_branch":"v3.23"}]}, "a"*64)), patch.object(m.Path, "glob", return_value=[Path("example.pub")]), patch.object(m.shutil, "copyfile"), patch.object(m.Path, "read_bytes", return_value=b"public-key"), patch.object(m, "invoke", side_effect=u.UpdateError("signature failure")):
+        with patch.object(m.alpine_mirrors, "read", return_value={"primary": "https://dl-cdn.alpinelinux.org/alpine"}), tempfile.TemporaryDirectory() as temporary, patch.object(m, "fetch_json", return_value=({"release_branches":[{"rel_branch":"v3.23"}]}, "a"*128)), patch.object(m.Path, "glob", return_value=[Path("example.pub")]), patch.object(m.shutil, "copyfile"), patch.object(m.Path, "read_bytes", return_value=b"public-key"), patch.object(m, "invoke", side_effect=u.UpdateError("signature failure")):
             result = m.collect_branch("v3.23", temporary, profile, NOW)
             self.assertFalse(result["signature_verified"])
             self.assertIn("signature", result["error"])
@@ -659,7 +659,7 @@ class ControllerTests(unittest.TestCase):
         glob = m.Path.glob
         failure = u.UpdateError("official metadata could not be read from https://secdb.alpinelinux.org/v3.23/main.json: "
                                 "URLError: <urlopen error timed out>")
-        for name, reads in (("releases", [failure]), ("security", [({"release_branches": []}, "a" * 64), failure])):
+        for name, reads in (("releases", [failure]), ("security", [({"release_branches": []}, "a" * 128), failure])):
             with self.subTest(read=name), tempfile.TemporaryDirectory() as temporary:
                 key = Path(temporary) / "example.pub"; key.write_bytes(b"public-key")
                 with patch.object(m.alpine_mirrors, "read", return_value={"primary": "https://mirrors.ustc.edu.cn/alpine"}), \

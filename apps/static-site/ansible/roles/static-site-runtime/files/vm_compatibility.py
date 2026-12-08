@@ -43,7 +43,7 @@ def test(run, directory, selection):
     pages = {'index.html': b'klokast synthetic root\n', 'sample/index.html': b'klokast synthetic page\n'}
     for name, content in pages.items():
         (public / name).write_bytes(content)
-    expected = {name: hashlib.sha256(value).hexdigest() for name, value in pages.items()}
+    expected = {name: hashlib.sha512(value).hexdigest() for name, value in pages.items()}
     config_before = (directory / 'config.toml').read_bytes()
     # Same server settings and mounts as static-site-web-deploy.sh. Isolation
     # differs deliberately: networkless VM loopback and no boot-time cgroups.
@@ -98,7 +98,7 @@ def test(run, directory, selection):
         podman('stop', '--time', '10', 'static-site-test')
         podman('start', 'static-site-test')
         check_http()
-        if ({name: hashlib.sha256((public / name).read_bytes()).hexdigest() for name in pages} != expected or
+        if ({name: hashlib.sha512((public / name).read_bytes()).hexdigest() for name in pages} != expected or
                 (directory / 'config.toml').read_bytes() != config_before):
             raise RuntimeError('application test changed synthetic data or configuration')
     finally:

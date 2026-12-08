@@ -59,7 +59,7 @@ def main(argv=None):
         view = source.snapshot()
         commands = prepare(args, view)
         if args.dry_run:
-            result = {'dry_run': True, 'operation': args.operation, 'instance_sha256': view['instance_sha256'],
+            result = {'dry_run': True, 'operation': args.operation, 'instance_sha512': view['instance_sha512'],
                       'commands': [[str(v) for v in command] for command in commands]}
         else:
             audit_path = Path('/var/lib/klokast/apply/audit.jsonl')
@@ -73,11 +73,11 @@ def main(argv=None):
             with runtime.vm_update_installation_lock() if args.operation == "nightly" else contextlib.nullcontext():
                 for command in commands:
                     current = source.snapshot()
-                    if current['instance_sha256'] != view['instance_sha256'] or current['implementation'] != view['implementation']: raise source.SourceError('Instance changed before execution; retry Apply')
+                    if current['instance_sha512'] != view['instance_sha512'] or current['implementation'] != view['implementation']: raise source.SourceError('Instance changed before execution; retry Apply')
                     completed = subprocess.run([str(v) for v in command], cwd=source.REPO, check=False)
                     if completed.returncode: raise source.SourceError('automation failed: ' + str(command[0]))
             outcome = 'success'
-            result = {'operation': args.operation, 'result': outcome, 'instance_sha256': view['instance_sha256']}
+            result = {'operation': args.operation, 'result': outcome, 'instance_sha512': view['instance_sha512']}
         print(json.dumps(result, sort_keys=True) if args.json else 'platform-apply: ' + ('preview ready' if args.dry_run else outcome))
         return 0
     except (source.SourceError, OSError, ValueError, KeyError) as error:
@@ -87,7 +87,7 @@ def main(argv=None):
         if not args.dry_run and 'view' in locals() and 'audit_fd' in locals():
             record = {'time': dt.datetime.now(dt.timezone.utc).isoformat(), 'caller': 'smith',
                       'operation': args.operation, 'box': args.box,
-                      'instance_sha256': view['instance_sha256'], 'implementation': view['implementation'], 'result': outcome}
+                      'instance_sha512': view['instance_sha512'], 'implementation': view['implementation'], 'result': outcome}
             path = Path('/var/lib/klokast/apply/audit.jsonl')
             fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:

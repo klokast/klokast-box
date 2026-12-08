@@ -76,7 +76,7 @@ def enroll(request):
 
 
 def validate(request, attempt):
-    fields = {'kind', 'attempt_id', 'vm_uuid', 'config_sha256', 'hostname', 'tags', 'auth_key'}
+    fields = {'kind', 'attempt_id', 'vm_uuid', 'config_sha512', 'hostname', 'tags', 'auth_key'}
     if (not isinstance(request, dict) or set(request) != fields or
             request['kind'] != KIND or request['attempt_id'] != attempt or
             not isinstance(request['auth_key'], str) or
@@ -85,7 +85,7 @@ def validate(request, attempt):
     marker = json.loads(Path('/etc/klokast-infrastructure.json').read_text())
     public = marker['configuration']
     if (public['role'] not in TAGS or request['hostname'] != public['box'] + '-' + public['role'] or
-            request['tags'] != TAGS[public['role']] or request['config_sha256'] != marker['config_sha256'] or
+            request['tags'] != TAGS[public['role']] or request['config_sha512'] != marker['config_sha512'] or
             request['vm_uuid'] != Path('/sys/hypervisor/uuid').read_text().strip()):
         raise RuntimeError('enrollment-assignment-mismatch')
     return request
@@ -111,7 +111,7 @@ def main():
         if len(content) > 8192:
             raise RuntimeError('enrollment-input-too-large')
         request = validate(json.loads(content), attempt)
-        result.update(vm_uuid=request['vm_uuid'], config_sha256=request['config_sha256'])
+        result.update(vm_uuid=request['vm_uuid'], config_sha512=request['config_sha512'])
         try:
             result.update(enroll(request))
         finally:

@@ -100,7 +100,7 @@
         argv: >-
           {{ ['/usr/bin/python3', '/mnt/dom0_data/klokast-dom0-updates/helper-' ~ dom0_update_operation ~ '.py',
               dom0_update_action, '--box', dom0_update_box, '--operation', dom0_update_operation]
-             + (['--image', dom0_update_image, '--sha256', dom0_update_sha256, '--commit', dom0_update_commit]
+             + (['--image', dom0_update_image, '--sha512', dom0_update_sha512, '--commit', dom0_update_commit]
                 if dom0_update_action == 'prepare' else [])
              + (['--guests', dom0_update_guests | join(',')]
                 if dom0_update_action in ['start-guests', 'stop-guests'] else []) }}

@@ -49,9 +49,9 @@ reuses the same volume and selection. It refuses unknown disks, changed UUIDs,
 other guest attachments, dom0 mount references, and unfinished replacement.
 After an interruption, run the same command. Do not delete or format the LV.
 For an older controller without a protected assignment, first inspect its root
-LV UUID and `/etc/xen/ops.cfg` SHA-256 through Ansible on its guardian.
+LV UUID and `/etc/xen/ops.cfg` SHA-512 through Ansible on its guardian.
 Pass those exact values as `ops_data_expected_lv_uuid` and
-`ops_data_expected_config_sha256` extra variables. Setup uses the existing
+`ops_data_expected_config_sha512` extra variables. Setup uses the existing
 controller adoption checks before allocation; it never guesses ownership.
 
 On the target box's own controller, as `smith`:
@@ -161,7 +161,7 @@ Use `--profile air-alpine-v1` for a native runner image, or
 `--profile ops-alpine-v1` for a controller image. The default remains
 `shared-alpine-v1`. Each profile selects current stable Alpine and current
 packages at build time. The runner profile also resolves the current stable
-Codex musl package from the official release metadata and verifies its SHA-256
+Codex musl package from the official release metadata and verifies its SHA-512
 checksum. It also resolves current stable Claude Code from Anthropic's signed
 APK index with the pinned key. It tests native tools, unprivileged Codex
 sandbox execution and Claude Code execution without authentication or
@@ -558,7 +558,7 @@ guest declared stopped remains stopped during its nightly invocation.
 ### Configuration identity
 
 Each accepted root records two identities: its qualified image and its
-configuration identity. The configuration identity is a SHA-256 of the public
+configuration identity. The configuration identity is a SHA-512 of the public
 files that configure the root, which are the playbooks that render its files
 before boot or configure it after boot, their roles and the files that these
 roles copy, and of the declared inputs of

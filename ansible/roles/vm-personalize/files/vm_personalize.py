@@ -49,9 +49,9 @@ class PersonalizeError(RuntimeError):
 
 
 def validate(request):
-    fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'release_sha256',
-              'inputs_sha256', 'root_uuid', 'retained_uuid', 'runtime', 'files',
-              'packages', 'admin_password_hash', 'retained_receipt_sha256'}
+    fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'release_sha512',
+              'inputs_sha512', 'root_uuid', 'retained_uuid', 'runtime', 'files',
+              'packages', 'admin_password_hash', 'retained_receipt_sha512'}
     if isinstance(request, dict) and 'image_profile' in request:
         fields.add('image_profile')
         if request['image_profile'] not in ('shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
@@ -60,9 +60,9 @@ def validate(request):
             request['kind'] != 'klokast.vm-personalize.v2'):
         raise PersonalizeError('unsupported or incomplete personalization request')
     patterns = {'operation_id': r'[0-9a-f]{24}', 'box': r'[a-z0-9][a-z0-9-]{0,30}',
-                'engine_commit': r'[0-9a-f]{40}', 'release_sha256': r'[0-9a-f]{64}',
-                'inputs_sha256': r'[0-9a-f]{64}',
-                'retained_receipt_sha256': r'[0-9a-f]{64}',
+                'engine_commit': r'[0-9a-f]{40}', 'release_sha512': r'[0-9a-f]{128}',
+                'inputs_sha512': r'[0-9a-f]{128}',
+                'retained_receipt_sha512': r'[0-9a-f]{128}',
                 'root_uuid': r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
                 'retained_uuid': r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'}
     if (any(not isinstance(request[k], str) or not re.fullmatch(p, request[k]) for k, p in patterns.items()) or
@@ -158,7 +158,7 @@ def ssh_public_digest(path, kind, deadline):
                   'ecdsa': {b'ecdsa-sha2-nistp256', b'ecdsa-sha2-nistp384', b'ecdsa-sha2-nistp521'}}
     if result.returncode or not 2 <= len(fields) or len(result.stdout) > 16384 or fields[0] not in algorithms[kind]:
         raise PersonalizeError('retained SSH host key is invalid, encrypted, or has the wrong algorithm')
-    return hashlib.sha256(b' '.join(fields[:2])).hexdigest()
+    return hashlib.sha512(b' '.join(fields[:2])).hexdigest()
 
 
 def package_set():
@@ -227,7 +227,7 @@ def personalize(request, deadline):
         return result
     marker = json.loads(regular(ROOT, 'etc/klokast-template.json').read_bytes(), object_pairs_hook=unique)
     if marker != {'kind': 'klokast.vm-template-marker.v1', 'engine_commit': request['engine_commit'],
-                  'profile': request.get('image_profile', 'shared-alpine-v1'), 'inputs_sha256': request['inputs_sha256']}:
+                  'profile': request.get('image_profile', 'shared-alpine-v1'), 'inputs_sha512': request['inputs_sha512']}:
         raise PersonalizeError('cloned template provenance differs from the request')
     if package_set() != request['packages']:
         raise PersonalizeError('cloned template packages differ from the frozen set')
@@ -238,12 +238,12 @@ def personalize(request, deadline):
     if identity.stat().st_size == 0 or stat.S_IMODE(identity.stat().st_mode) != 0o600:
         raise PersonalizeError('retained Tailscale identity is absent or not private')
     final = data.read_record(regular(RETAINED, '.klokast-final-result.json'))
-    if (not isinstance(final, dict) or set(final) != {'kind', 'request_sha256', 'stage_receipt_sha256',
-            'entries', 'copy_verified', 'adoption_accepted', 'receipt_sha256'} or
+    if (not isinstance(final, dict) or set(final) != {'kind', 'request_sha512', 'stage_receipt_sha512',
+            'entries', 'copy_verified', 'adoption_accepted', 'receipt_sha512'} or
             final['kind'] not in {'klokast.vm-retained-final-result.v2', 'klokast.vm-retained-final-result.v3'} or
             final['copy_verified'] is not True or final['adoption_accepted'] is not False or
-            final['receipt_sha256'] != request['retained_receipt_sha256'] or
-            data.digest({k: v for k, v in final.items() if k != 'receipt_sha256'}) != request['retained_receipt_sha256'] or
+            final['receipt_sha512'] != request['retained_receipt_sha512'] or
+            data.digest({k: v for k, v in final.items() if k != 'receipt_sha512'}) != request['retained_receipt_sha512'] or
             not isinstance(final['entries'], dict) or final['entries'].get(IDENTITY) != data.tree(identity, deadline) or
             any((RETAINED / name).exists() or (RETAINED / name).is_symlink()
                 for name in ('.klokast-stage-pending', '.klokast-final-pending', '.klokast-copy-pending'))):
@@ -270,7 +270,7 @@ def personalize(request, deadline):
         raise PersonalizeError('generic template contains a machine home or Tailscale state')
     # The failed clone remains poisoned. Never resume partially written accounts
     # or reuse a disk after an interrupted personalization.
-    data.create_record(claim, {'operation_id': request['operation_id'], 'request_sha256': data.digest(request)})
+    data.create_record(claim, {'operation_id': request['operation_id'], 'request_sha512': data.digest(request)})
     data.run(['sync', '-f', str(ROOT)], deadline)
     files = {k: (v, FILES[k]) for k, v in request['files'].items()}
     files.update(accounts)
@@ -300,14 +300,14 @@ def personalize(request, deadline):
         raise PersonalizeError('personalization changed packages or numeric identity')
     mounted(request)
     receipt = {'kind': 'klokast.vm-personalization-result.v2', 'operation_id': request['operation_id'],
-               'request_sha256': data.digest(request), 'release_sha256': request['release_sha256'],
-               'inputs_sha256': request['inputs_sha256'], 'engine_commit': request['engine_commit'],
+               'request_sha512': data.digest(request), 'release_sha512': request['release_sha512'],
+               'inputs_sha512': request['inputs_sha512'], 'engine_commit': request['engine_commit'],
                'profile': request.get('image_profile', 'shared-alpine-v1'), 'hostname': request['box'] + '-' + request['role'],
                'root_uuid': request['root_uuid'], 'retained_uuid': request['retained_uuid'],
-               'retained_receipt_sha256': request['retained_receipt_sha256'],
-               'runtime': request['runtime'], 'files': {k: {'sha256': hashlib.sha256(regular(ROOT, k).read_bytes()).hexdigest(),
+               'retained_receipt_sha512': request['retained_receipt_sha512'],
+               'runtime': request['runtime'], 'files': {k: {'sha512': hashlib.sha512(regular(ROOT, k).read_bytes()).hexdigest(),
                                                           'mode': mode} for k, (_content, mode) in files.items()},
-               'ssh_public_sha256': ssh_public,
+               'ssh_public_sha512': ssh_public,
                'packages_unchanged': True, 'adoption_accepted': False}
     data.create_record(receipt_path, receipt)
     data.run(['sync', '-f', str(ROOT)], deadline)

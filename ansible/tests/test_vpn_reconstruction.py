@@ -136,7 +136,7 @@ class OfflineReplacementInputs(unittest.TestCase):
                 vpn.domain_list(self.profile, offline=True)
             private = self.cache / 'openclaw-vpn.yml'
             private.write_text('schema_version: 1\nenabled: true\nsubscription_url: https://subscription.example/token\n'
-                               'mihomo: {download_url: https://example.org/mihomo.gz, sha256: "' + 'a' * 64 + '"}\n')
+                               'mihomo: {download_url: https://example.org/mihomo.gz, sha512: "' + 'a' * 128 + '"}\n')
             private.chmod(0o600)
             with patch.object(vpn, 'PRIVATE', private), \
                     self.assertRaisesRegex(RuntimeError, 'pinned Mihomo archive is not cached in .*mihomo.gz'):
@@ -147,10 +147,10 @@ class OfflineReplacementInputs(unittest.TestCase):
 class RebuildAndSelection(unittest.TestCase):
     def test_same_image_rebuild_prepares_current_inputs_and_starts_clean_reconstruction(self):
         before={'root_partition':'','accounts':{'neo':[1000,1000],'vpn-egress':[102,103]},'source_files':{},'workloads':{},
-                'mihomo_sha256':'f'*64}
-        receipt={'files':{'inputs.json':{'profile_sha256':'qualified'},'release-evidence.json':{'kernel_release':'6.test','packages':{}}}}
+                'mihomo_sha512':'f'*128}
+        receipt={'files':{'inputs.json':{'profile_sha512':'qualified'},'release-evidence.json':{'kernel_release':'6.test','packages':{}}}}
         snapshot={'instance':{'boxes':{'boxa':{'routing-profile':FR}}},
-                  'rendered':{'projection':{'registry':{'boxes':{'boxa':{}}},'registry_sha256':'registry'}}}
+                  'rendered':{'projection':{'registry':{'boxes':{'boxa':{}}},'registry_sha512':'registry'}}}
         observed={'pending':[],'installed':{'image':'a'*24},'state':'complete','removed_disks':['/dev/vg0/old_root']}
         def step(box,role,action,**kwargs):
             # After the retirement, the status reports the accepted replacement.
@@ -173,11 +173,11 @@ class RebuildAndSelection(unittest.TestCase):
                 patch.object(updates.vpn_routing_runtime,'installed_air_bootstrap',return_value={}),
                 patch.object(updates.vpn_egress_provisioning,'prepare_configuration',return_value={'vpn_egress_binary':'fixture','vpn_egress_config':{}}),
                 patch.object(updates.vpn_egress_provisioning,'creation_config',return_value={'role':'vpn-egress'}),
-                patch.object(updates.inputs,'freeze',return_value=(catalog,'e'*64)),patch.object(updates.inputs,'save'),
+                patch.object(updates.inputs,'freeze',return_value=(catalog,'e'*128)),patch.object(updates.inputs,'save'),
                 patch.object(updates,'finish_frozen',return_value={'state':'complete','replaced':True}),
                 patch.object(updates.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext),
-                patch.object(updates.configuration_identity,'describe',return_value=('d'*64,{'role vm-dns':'e'*64})),
-                patch.object(updates.vpn_egress_provisioning,'replacement_service',return_value={'mihomo_sha256':'f'*64})]
+                patch.object(updates.configuration_identity,'describe',return_value=('d'*128,{'role vm-dns':'e'*128})),
+                patch.object(updates.vpn_egress_provisioning,'replacement_service',return_value={'mihomo_sha512':'f'*128})]
             with contextlib.ExitStack() as stack:
                 mocks=[stack.enter_context(p) for p in patches]
                 # The fixed discovery catalog is the existing controller-local lock path.
@@ -195,9 +195,9 @@ class RebuildAndSelection(unittest.TestCase):
             mocks[8].assert_called_once_with('boxa','vpn-egress',repair=True)
             variables=mocks[15].call_args.args[1]
             self.assertIn('vpn_creation',variables['service_configuration'])
-            self.assertEqual(variables['service_configuration']['vpn_service'],{'mihomo_sha256':'f'*64})
+            self.assertEqual(variables['service_configuration']['vpn_service'],{'mihomo_sha512':'f'*128})
             # The next update compares this recorded identity with the declared one.
-            self.assertEqual(variables['service_configuration']['configuration_sha256'],'d'*64)
+            self.assertEqual(variables['service_configuration']['configuration_sha512'],'d'*128)
             self.assertIn('vpn_runtime',variables);self.assertIn('vpn_network',variables)
             # A replacement must work while the gateway is down, so it never downloads.
             prepare=mocks[[v.attribute for v in patches].index('prepare_configuration')]
@@ -250,7 +250,7 @@ class GatewayService(unittest.TestCase):
             path = self.old / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_text(content)
         (self.old / 'usr/local/bin/mihomo').write_bytes(binary.read_bytes())
         self.value = {'box': 'boxa', 'role': 'vpn-egress', 'accounts': {'neo': [1000, 1000], 'vpn-egress': [102, 103]},
-                      'source_files': {'etc/vpn-egress/config.yml': 'a' * 64},
+                      'source_files': {'etc/vpn-egress/config.yml': 'a' * 128},
                       'vpn_service': self.service, 'vpn_storage': {'uuid': '0f4a7bd0-3d3c-4c5e-9a43-111111111111', 'initialize': True}}
 
     def install(self):
@@ -270,12 +270,12 @@ class GatewayService(unittest.TestCase):
         self.assertEqual(assembled, self.config)
         # Mihomo reads nameserver-policy in order: the subscription host matches first.
         self.assertEqual(list(assembled['dns']['nameserver-policy']), list(self.config['dns']['nameserver-policy']))
-        self.assertEqual(guest.config_digest(assembled), self.service['config_sha256'])
+        self.assertEqual(guest.config_digest(assembled), self.service['config_sha512'])
         other = dict(self.record, secret='another-controller-secret-0123456789')
-        self.assertNotEqual(guest.config_digest(guest.assemble_config(public, other)), self.service['config_sha256'])
+        self.assertNotEqual(guest.config_digest(guest.assemble_config(public, other)), self.service['config_sha512'])
         firewall = self.service['files']['etc/nftables.nft']
         self.assertIn('meta skuid 102 ', firewall); self.assertIn('ip saddr 192.168.200.1 ip daddr 192.168.200.41', firewall)
-        self.assertEqual(self.service['mihomo_sha256'], hashlib.sha256(b'\x7fELF pinned fixture').hexdigest())
+        self.assertEqual(self.service['mihomo_sha512'], hashlib.sha512(b'\x7fELF pinned fixture').hexdigest())
         self.assertTrue(guest.validate_service(self.value))
 
     def test_the_frozen_verification_keeps_the_dns_policy_order(self):

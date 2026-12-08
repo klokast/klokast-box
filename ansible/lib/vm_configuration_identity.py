@@ -78,7 +78,7 @@ RECIPE_OF = {'bak': 'shared', 'dmz': 'shared', 'iot': 'shared', 'air': 'air', 'o
 
 
 def file_digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha512(path.read_bytes()).hexdigest()
 
 
 def recipe(role, *, repo=REPO):
@@ -168,7 +168,7 @@ def declared(box, role, *, repo=REPO):
 
 
 def describe(box, role, *, repo=REPO):
-    """Return the SHA-256 that names the configuration of a new root for box-role, and the hash of each component.
+    """Return the SHA-512 that names the configuration of a new root for box-role, and the hash of each component.
 
     The component names go to the update history, so a name never holds an Instance value.
     """
@@ -188,5 +188,5 @@ def describe(box, role, *, repo=REPO):
 
 
 def compute(box, role, *, repo=REPO):
-    """Return the SHA-256 that names the configuration of a new root for box-role."""
+    """Return the SHA-512 that names the configuration of a new root for box-role."""
     return describe(box, role, repo=repo)[0]

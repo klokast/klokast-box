@@ -21,16 +21,16 @@ class ComponentTests(unittest.TestCase):
         return {'kind': 'klokast.vm-app-test-input.v1', 'app': 'static-site-web',
                 'image_ref': 'ghcr.io/static-web-server/static-web-server@sha256:' + 'a' * 64,
                 'manifest_sha256': 'a' * 64, 'image_id': 'b' * 64,
-                'archive': {'sha256': 'c' * 64, 'bytes': 100},
-                'config_sha256': 'd' * 64, 'adapter_sha256': 'e' * 64}
+                'archive': {'sha512': 'c' * 128, 'bytes': 100},
+                'config_sha512': 'd' * 128, 'adapter_sha512': 'e' * 128}
 
     def capsule(self, root, change=None):
         adapter = root / 'adapter.py'
         adapter.write_bytes(b'# approved adapter\n')
         image, config = b'opaque OCI bytes', b'[general]\n'
         selection = self.selection()
-        selection.update(archive={'sha256': hashlib.sha256(image).hexdigest(), 'bytes': len(image)},
-                         config_sha256=hashlib.sha256(config).hexdigest(), adapter_sha256=app.checksum(adapter))
+        selection.update(archive={'sha512': hashlib.sha512(image).hexdigest(), 'bytes': len(image)},
+                         config_sha512=hashlib.sha512(config).hexdigest(), adapter_sha512=app.checksum(adapter))
         entries = [('request.json', app.canonical(selection), tarfile.REGTYPE),
                    ('config.toml', config, tarfile.REGTYPE), ('image.oci', image, tarfile.REGTYPE)]
         if change:
@@ -41,12 +41,12 @@ class ComponentTests(unittest.TestCase):
                 info = tarfile.TarInfo(name)
                 info.type, info.size = kind, len(value)
                 output.addfile(info, io.BytesIO(value))
-        return capsule, adapter, selection, {'sha256': app.checksum(capsule), 'bytes': capsule.stat().st_size}
+        return capsule, adapter, selection, {'sha512': app.checksum(capsule), 'bytes': capsule.stat().st_size}
 
     def test_fixed_selection_refuses_mutable_or_foreign_images_and_bad_types(self):
         mutations = [lambda v: v.update(app='arbitrary'), lambda v: v.update(image_ref='image:latest'),
-                     lambda v: v.update(image_id='sha256:' + 'b' * 64), lambda v: v.update(config_sha256=None),
-                     lambda v: v.update(adapter_sha256=[]), lambda v: v.update(extra='shell command'),
+                     lambda v: v.update(image_id='sha256:' + 'b' * 64), lambda v: v.update(config_sha512=None),
+                     lambda v: v.update(adapter_sha512=[]), lambda v: v.update(extra='shell command'),
                      lambda v: v['archive'].update(bytes=True), lambda v: v['archive'].update(bytes=app.MAX_ARCHIVE + 1),
                      lambda v: v['archive'].update(path='/etc/shadow')]
         for mutate in mutations:
@@ -99,7 +99,7 @@ class ComponentTests(unittest.TestCase):
                 root = Path(temporary)
                 capsule, adapter, _, expected = self.capsule(root)
                 if change == 'capsule':
-                    expected['sha256'] = 'f' * 64
+                    expected['sha512'] = 'f' * 128
                 elif change == 'truncated':
                     capsule.write_bytes(b'short')
                 else:
@@ -140,7 +140,7 @@ class ComponentTests(unittest.TestCase):
             self.assertIn('--preserve-digests', calls[0])
             self.assertIn('docker://' + lock['static_site_images']['static_web_server']['pull_ref'], calls[0])
             self.assertFalse(any('podman' in c or 'build' in c for c in calls))
-            self.assertEqual(result['selection']['adapter_sha256'], app.checksum(
+            self.assertEqual(result['selection']['adapter_sha512'], app.checksum(
                 REPO / 'apps/static-site/ansible/roles/static-site-runtime/files/vm_compatibility.py'))
 
     def test_prepare_rejects_changed_archive_manifest(self):

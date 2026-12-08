@@ -66,7 +66,7 @@ def qualify_profile(profile, *, repo):
                          'router/templates/interfaces.j2',
                          'router/templates/dhcpcd.conf.j2', 'router/templates/dnsmasq.conf.j2',
                          'router/templates/nftables.nft.j2')
-    return dict(profile, recipe_sha256=digest({name: hashlib.sha256(
+    return dict(profile, recipe_sha512=digest({name: hashlib.sha512(
         (Path(repo) / 'ansible/roles' / name).read_bytes()).hexdigest() for name in recipe_files}))
 
 

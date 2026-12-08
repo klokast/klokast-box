@@ -38,7 +38,7 @@ class AccountTests(unittest.TestCase):
                       'runner_files': {'etc/gitconfig': '[user]\n', 'etc/claude-code/managed-settings.json': '{}',
                                    'etc/klokast/dns-filter.nft': 'destroy table inet klokast_dns\n',
                                    'etc/network/if-up.d/10-klokast-dns': '#!/bin/sh\n'}}
-            content = json.dumps(config).encode(); digest = hashlib.sha256(content).hexdigest()
+            content = json.dumps(config).encode(); digest = hashlib.sha512(content).hexdigest()
             for name, value in {
                 'sys/hypervisor/type': b'xen\n',
                 'sys/hypervisor/uuid': b'12345678-1234-1234-1234-123456789abc\n',

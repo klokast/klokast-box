@@ -11,21 +11,21 @@ import json
 import re
 
 
-HASH = re.compile(r"[0-9a-f]{64}\Z")
+HASH = re.compile(r"[0-9a-f]{128}\Z")
 BOX = re.compile(r"[a-z0-9][a-z0-9-]{0,30}\Z")
 INTERFACE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,14}\Z")
 FIELDS = {"kind", "box", "peer_box", "delegated_prefix", "router_next_hop",
-          "freebox_gateway_id_sha256", "delegation_slot", "authority_state_sha256",
-          "repair_receipt_sha256", "intent_sha256", "source_sha256"}
+          "freebox_gateway_id_sha512", "delegation_slot", "authority_state_sha512",
+          "repair_receipt_sha512", "intent_sha512", "source_sha512"}
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+    return hashlib.sha512(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":")).encode()).hexdigest()
 
 
 def stable_next_hop(box):
-    value = int.from_bytes(hashlib.sha256(("klokast-overlay-ipv6:" + box).encode("ascii")).digest()[:8], "big")
+    value = int.from_bytes(hashlib.sha256(("klokast-overlay-ipv6:" + box).encode("ascii")).digest()[:8], "big")  # SHA-256 label
     value &= ~(1 << 57)
     value |= 1 << 56
     return str(ipaddress.IPv6Address(int(ipaddress.IPv6Address("fe80::")) | value))
@@ -42,10 +42,10 @@ def validate_source(source, box):
             type(source.get("delegation_slot")) is not int or
             not 1 <= source["delegation_slot"] <= 7 or
             any(not isinstance(source.get(name), str) or not HASH.fullmatch(source[name]) for name in (
-                "freebox_gateway_id_sha256", "authority_state_sha256", "repair_receipt_sha256",
-                "intent_sha256", "source_sha256")) or
-            source["source_sha256"] != digest({key: value for key, value in source.items()
-                                               if key != "source_sha256"})):
+                "freebox_gateway_id_sha512", "authority_state_sha512", "repair_receipt_sha512",
+                "intent_sha512", "source_sha512")) or
+            source["source_sha512"] != digest({key: value for key, value in source.items()
+                                               if key != "source_sha512"})):
         raise ValueError("signed router IPv6 source has an invalid box, field, or digest")
     try:
         prefix = ipaddress.IPv6Network(source["delegated_prefix"], strict=True)

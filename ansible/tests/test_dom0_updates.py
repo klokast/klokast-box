@@ -38,7 +38,7 @@ class Dom0Updates(unittest.TestCase):
         if unsafe: data[unsafe] = b'unsafe'
         metadata = {'kind': 'klokast.dom0-bundle.v1', 'branch': 'v3.24',
                     'offline_reconstruction_verified': qualified,
-                    'files': {name: {'bytes': len(value), 'sha256': hashlib.sha256(value).hexdigest()}
+                    'files': {name: {'bytes': len(value), 'sha512': hashlib.sha512(value).hexdigest()}
                               for name, value in data.items()}}
         data['bundle.json'] = json.dumps(metadata).encode()
         if change: data['boot/xen.gz'] = b'changed bytes!!!!'
@@ -61,7 +61,7 @@ class Dom0Updates(unittest.TestCase):
                 target = root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(b'old bytes')
-                records['tailscale/' + relative] = {'sha256': self.native.sha(source)}
+                records['tailscale/' + relative] = {'sha512': self.native.sha(source)}
             bundle = {'files': records}
             bad = generation / 'tailscale/etc/init.d/tailscale'
             bad.write_bytes(b'changed')
@@ -94,8 +94,8 @@ class Dom0Updates(unittest.TestCase):
             self.assertEqual(service.stat().st_mode & 0o777, 0o755)
 
     def test_upstream_daemon_and_installed_hashes_must_match_selected_release(self):
-        record = {'version': '1.104.7', 'tailscale_sha256': 'a',
-                  'tailscaled_sha256': 'b', 'openrc_sha256': 'c'}
+        record = {'version': '1.104.7', 'tailscale_sha512': 'a',
+                  'tailscaled_sha512': 'b', 'openrc_sha512': 'c'}
         for hashes, version, passes in ((['a', 'b', 'c'], '1.104.7-test', True),
                                         (['a', 'b', 'c'], '1.102.0', False),
                                         (['a', 'wrong', 'c'], '1.104.7', False)):
@@ -136,7 +136,7 @@ class Dom0Updates(unittest.TestCase):
                 with self.subTest(options=options), self.assertRaises(RuntimeError):
                     self.native.inspect_bundle(path, checksum)
             self.bundle(path)
-            with self.assertRaises(RuntimeError): self.native.inspect_bundle(path, '0' * 64)
+            with self.assertRaises(RuntimeError): self.native.inspect_bundle(path, '0' * 128)
 
     def test_bundle_symlink_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -348,8 +348,8 @@ class Dom0Updates(unittest.TestCase):
             previous = root / 'dom0-builds' / ('a' * 24); previous.mkdir(parents=True)
             result = root / 'request'; result.mkdir()
             saved = {'state': 'bundle-built', 'box': 'boxa', 'operation_id': 'a' * 24,
-                     'bundle': {'sha256': 'b' * 64, 'bytes': 1024}}
-            frozen = {'profile_sha256': 'c' * 64, 'branch': 'v3.24',
+                     'bundle': {'sha512': 'b' * 128, 'bytes': 1024}}
+            frozen = {'profile_sha512': 'c' * 128, 'branch': 'v3.24',
                       'packages': [{'name': 'test', 'version': '1-r0'}]}
             (previous / 'build-result.json').write_text(json.dumps(saved))
             (previous / 'inputs.json').write_text(json.dumps(frozen))
@@ -873,7 +873,7 @@ class DeclaredGuests(unittest.TestCase):
 
     def run_stage(self, results, online, seconds=None, held=frozenset()):
         published, actions = [], []
-        def step(box, operation, action, directory, image=None, sha256=None, guests=()):
+        def step(box, operation, action, directory, image=None, sha512=None, guests=()):
             actions.append((action, list(guests))); return results.pop(0)
         clock = iter(range(0, 100000, 60))
         with tempfile.TemporaryDirectory() as directory, \

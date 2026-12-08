@@ -12,7 +12,7 @@ def main():
     args = base.parameters()
     base.require_disks()
     result = dict(kind='klokast.vm-template-build-result.v1', success=False,
-                  operation_id=args['klokast_operation'], inputs_sha256=args['klokast_inputs'])
+                  operation_id=args['klokast_operation'], inputs_sha512=args['klokast_inputs'])
     loops = []
     try:
         manifest = base.unpack(args)

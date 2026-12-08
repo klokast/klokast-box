@@ -132,7 +132,7 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
 # Public download hosts of Platform tools that China blocks or poisons on the
 # direct path. Where a domain list selects the VPN, they use the VPN and VPN
 # DNS even when the list omits them. Their content is checked by signature or
-# by a frozen SHA-256. A new entry needs evidence that the direct path fails.
+# by a frozen SHA-512. A new entry needs evidence that the direct path fails.
 PLATFORM_DOWNLOAD_HOSTS = (
     'pkgs.tailscale.com',  # signed Tailscale archives for image builds
     # community.general archives: galaxy.ansible.com redirects to this bucket.
@@ -209,7 +209,7 @@ def relay_provider(url):
     # Interval zero: Mihomo starts no download timer and no retry timer. The relay
     # check renews the list; see doc/vpn-egress.md#relay-check.
     return {'type': 'http', 'url': url,
-            'path': './proxies/' + hashlib.sha256(url.encode()).hexdigest() + '.yaml',
+            'path': './proxies/' + hashlib.sha256(url.encode()).hexdigest() + '.yaml',  # SHA-256 label
             'interval': 0, 'proxy': 'DIRECT', 'size-limit': SUBSCRIPTION_SIZE_LIMIT,
             'header': {'User-Agent': [SUBSCRIPTION_USER_AGENT]},
             'exclude-type': RELAY_EXCLUDED_TYPES,
@@ -298,7 +298,7 @@ def record_bytes(subscription_url, secret):
 
 def config_digest(config):
     """The checksum that the networkless finalizer compares (vm_vpn_reconstruct.config_digest)."""
-    return hashlib.sha256(json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(config, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
 def public_config(config):

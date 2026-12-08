@@ -37,8 +37,8 @@ def preserve_identity(source, target, *, tailscale_source=None, require_ssh=True
         if new.is_symlink(): raise RuntimeError('new image identity path is a link')
         shutil.copy2(old, new)
         os.chown(new, old.stat().st_uid, old.stat().st_gid)
-        checksum = hashlib.sha256(old.read_bytes()).hexdigest()
-        if hashlib.sha256(new.read_bytes()).hexdigest() != checksum:
+        checksum = hashlib.sha512(old.read_bytes()).hexdigest()
+        if hashlib.sha512(new.read_bytes()).hexdigest() != checksum:
             raise RuntimeError('VM identity copy failed verification')
         copied[name] = checksum
     return copied

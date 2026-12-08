@@ -35,7 +35,7 @@ for directory, target in (('etc/ssh', 'identity/ssh'), ('var/lib/tailscale/ssh',
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def validate(value):
@@ -123,7 +123,7 @@ def snapshot(root, contract, *, retained=False):
 
 
 def evidence(files):
-    return {name: {'sha256': hashlib.sha256(content).hexdigest(), 'bytes': len(content),
+    return {name: {'sha512': hashlib.sha512(content).hexdigest(), 'bytes': len(content),
                    'uid': info.st_uid, 'gid': info.st_gid, 'mode': stat.S_IMODE(info.st_mode)}
             for name, (content, info) in files.items()}
 
@@ -161,8 +161,8 @@ def record(data):
         raise RuntimeError('router retained-state marker is invalid')
     validate(value['contract'])
     for name, proof in value['files'].items():
-        if (not isinstance(proof, dict) or set(proof) != {'sha256', 'bytes', 'uid', 'gid', 'mode'} or
-                not isinstance(proof.get('sha256'), str) or not re.fullmatch('[0-9a-f]{64}', proof['sha256']) or
+        if (not isinstance(proof, dict) or set(proof) != {'sha512', 'bytes', 'uid', 'gid', 'mode'} or
+                not isinstance(proof.get('sha512'), str) or not re.fullmatch('[0-9a-f]{128}', proof['sha512']) or
                 any(type(proof[k]) is not int for k in ('bytes', 'uid', 'gid', 'mode')) or
                 not 0 <= proof['bytes'] <= FILES[name][1] or not 0 <= proof['mode'] <= 0o777):
             raise RuntimeError('router retained-state file evidence is invalid')
@@ -453,7 +453,7 @@ def reconstruct(value, source, *, root=Path('/')):
     config = value['router_configuration']
     router_personalize.validate(config)
     marker = json.loads(read(root, 'etc/klokast-template.json', 65536)[0])
-    if (marker.get('profile') != 'router-alpine-v3' or marker.get('inputs_sha256') != config['inputs_sha256'] or
+    if (marker.get('profile') != 'router-alpine-v3' or marker.get('inputs_sha512') != config['inputs_sha512'] or
             router_personalize.packages(root) != config['packages']):
         raise RuntimeError('router reconstruction differs from its frozen image inputs')
     users = read(root, 'etc/passwd', 65536)[0].decode().splitlines()

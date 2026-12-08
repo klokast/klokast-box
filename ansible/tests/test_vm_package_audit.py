@@ -12,7 +12,7 @@ class PackageAudit(unittest.TestCase):
     def setUp(self):
         self.collector = load_collector()
         self.database = 'P:synthetic\nV:1-r0\n'
-        self.sha = hashlib.sha256(self.database.encode()).hexdigest()
+        self.sha = hashlib.sha512(self.database.encode()).hexdigest()
 
     def collect(self, outputs, databases=None):
         with patch.object(self.collector, 'text', side_effect=databases or [self.database, self.database]), \
@@ -58,7 +58,7 @@ class PackageAudit(unittest.TestCase):
     def test_controller_rejects_forged_coverage_and_error_rows(self):
         value, _ = self.collect([{'rc': 0, 'stdout': 'm var/lib/\n'}] * 2)
         for key, replacement in (('complete', False), ('stable', False), ('adoption_authorized', True),
-                                 ('database_sha256', 'f' * 64), ('protected_paths', 'default'),
+                                 ('database_sha512', 'f' * 128), ('protected_paths', 'default'),
                                  ('check_permissions', False), ('extra', True),
                                  ('differences', [{'code': 'e', 'path': '/etc/hosts'}]),
                                  ('differences', [{'code': 'U', 'path': '/etc/hosts'}] * 2)):

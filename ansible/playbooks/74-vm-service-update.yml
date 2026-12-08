@@ -149,8 +149,8 @@
               - '{{ service_stage.path }}/config.json'
               - --receipt
               - '{{ service_stage.path }}/receipt.json'
-              - --inputs-sha256
-              - '{{ service_inputs_sha256 | default("") }}'
+              - --inputs-sha512
+              - '{{ service_inputs_sha512 | default("") }}'
           async: 3900
           # The window stops the VPN gateway, which carries the path of this
           # controller to dom0: start it and do not wait. See doc/vpn-egress.md#gateway-replacement.

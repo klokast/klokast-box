@@ -8,7 +8,7 @@ from platform_update_metadata import newest_stable_branch
 
 PROFILE = 'router-alpine-v2'
 RELEASE = 'klokast.router-release.v2'
-HASH = re.compile(r'[0-9a-f]{64}')
+HASH = re.compile(r'[0-9a-f]{128}')
 NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9+_.-]*')
 VERSION = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9+_.~-]*')
 BOX = re.compile(r'[a-z0-9][a-z0-9-]{0,30}')
@@ -18,7 +18,7 @@ def match(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
-def seal(value, field='receipt_sha256'):
+def seal(value, field='receipt_sha512'):
     if field in value:
         raise UpdateError('cannot seal a record that already has a checksum')
     return {**value, field: digest(value)}
@@ -29,20 +29,20 @@ def closed(value, fields, label):
         raise UpdateError(label + ' has missing or unknown fields')
 
 
-def verify_seal(value, field='receipt_sha256'):
+def verify_seal(value, field='receipt_sha512'):
     if (not isinstance(value, dict) or not match(HASH, value.get(field)) or
             value[field] != digest({k: v for k, v in value.items() if k != field})):
         raise UpdateError('record checksum does not match its contents')
 
 
-def validate_initial_selection(selection, resolved, schedule, engine, releases, metadata_sha256, now):
+def validate_initial_selection(selection, resolved, schedule, engine, releases, metadata_sha512, now):
     """Bind a first-install input choice to the checked-in bootstrap defaults.
 
     This validates the saved choice. The issuer must still check current
     upstream eligibility and native release evidence before using it.
     """
-    closed(selection, 'kind engine_commit observed_at branch branch_delay_days schedule_sha256 '
-           'metadata_sha256 inputs_sha256 replacement_authorized receipt_sha256',
+    closed(selection, 'kind engine_commit observed_at branch branch_delay_days schedule_sha512 '
+           'metadata_sha512 inputs_sha512 replacement_authorized receipt_sha512',
            'router first-install selection')
     verify_seal(selection)
     policy = schedule.get('policy') if isinstance(schedule, dict) else None
@@ -56,11 +56,11 @@ def validate_initial_selection(selection, resolved, schedule, engine, releases, 
             type(policy.get('report-max-age-hours')) is not int or
             not 24 <= policy['report-max-age-hours'] <= 168 or
             selection['branch_delay_days'] != policy['branch-delay-days'] or
-            selection['schedule_sha256'] != digest(schedule) or
-            not match(HASH, metadata_sha256) or selection['metadata_sha256'] != metadata_sha256 or
+            selection['schedule_sha512'] != digest(schedule) or
+            not match(HASH, metadata_sha512) or selection['metadata_sha512'] != metadata_sha512 or
             not isinstance(resolved, dict) or selection['branch'] != resolved.get('branch') or
-            not match(HASH, selection['inputs_sha256']) or
-            selection['inputs_sha256'] != resolved.get('inputs_sha256')):
+            not match(HASH, selection['inputs_sha512']) or
+            selection['inputs_sha512'] != resolved.get('inputs_sha512')):
         raise UpdateError('router first-install choice differs from the verified policy or frozen inputs')
     branch_number(selection['branch'])
     if not isinstance(now, dt.datetime) or now.tzinfo is None:
@@ -102,13 +102,13 @@ def validate_profile(profile, *, historical=False):
 def validate_inputs(inputs, profile, engine, *, historical=False):
     """Check receipt structure; native APK must separately verify payload bytes."""
     validate_profile(profile, historical=historical)
-    closed(inputs, 'kind engine_commit profile profile_sha256 branch architecture world repositories '
-           'keys indexes packages tailscale inputs_sha256', 'router inputs')
-    verify_seal(inputs, 'inputs_sha256')
+    closed(inputs, 'kind engine_commit profile profile_sha512 branch architecture world repositories '
+           'keys indexes packages tailscale inputs_sha512', 'router inputs')
+    verify_seal(inputs, 'inputs_sha512')
     branch_number(inputs['branch'])
     if (not match(re.compile(r'[0-9a-f]{40}'), engine) or inputs['engine_commit'] != engine or
             inputs['kind'] != 'klokast.vm-template-inputs.v1' or inputs['profile'] != PROFILE or
-            inputs['profile_sha256'] != digest(profile) or inputs['architecture'] != 'x86_64' or
+            inputs['profile_sha512'] != digest(profile) or inputs['architecture'] != 'x86_64' or
             inputs['world'] != sorted(profile['packages']) or
             not alpine_mirrors.valid_repositories(inputs['repositories'], inputs['branch'])):
         raise UpdateError('router inputs differ from the engine, profile, or repositories')
@@ -124,10 +124,10 @@ def validate_inputs(inputs, profile, engine, *, historical=False):
         raise UpdateError('router package closure is missing or too large')
     names = []
     for p in packages:
-        closed(p, 'name version origin architecture file bytes sha256', 'router package')
+        closed(p, 'name version origin architecture file bytes sha512', 'router package')
         if (not match(NAME, p['name']) or not match(VERSION, p['version']) or
                 not match(NAME, p['origin']) or p['architecture'] not in ('x86_64', 'noarch') or
-                not match(HASH, p['sha256']) or type(p['bytes']) is not int or
+                not match(HASH, p['sha512']) or type(p['bytes']) is not int or
                 not 0 < p['bytes'] <= 512 * 1024 * 1024 or
                 p['file'] != 'packages/' + p['name'] + '-' + p['version'] + '.apk'):
             raise UpdateError('router package has an invalid identity')
@@ -142,16 +142,16 @@ def effective_inputs(inputs):
     # APK index changes, signing-key rotation, and an announcement alone do not
     # change installed bytes. Engine and profile changes do affect the recipe.
     component = inputs['tailscale']
-    return digest({**{k: inputs[k] for k in ('engine_commit', 'profile', 'profile_sha256',
+    return digest({**{k: inputs[k] for k in ('engine_commit', 'profile', 'profile_sha512',
                                            'branch', 'architecture', 'world', 'packages')},
-                   'tailscale': {k: component[k] for k in ('version', 'sha256',
-                                                           'tailscale_sha256', 'tailscaled_sha256',
-                                                           'openrc_sha256')}})
+                   'tailscale': {k: component[k] for k in ('version', 'sha512',
+                                                           'tailscale_sha512', 'tailscaled_sha512',
+                                                           'openrc_sha512')}})
 
 
 def validate_release(receipt, profile, engine, *, historical=False):
     closed(receipt, 'kind profile engine_commit inputs kernel_release artifacts generic_tests '
-           'runtime_packages runtime_tests receipt_sha256', 'router release')
+           'runtime_packages runtime_tests receipt_sha512', 'router release')
     verify_seal(receipt)
     validate_inputs(receipt['inputs'], profile, engine, historical=historical)
     if (receipt['kind'] != RELEASE or receipt['profile'] != PROFILE or
@@ -177,7 +177,7 @@ def validate_release(receipt, profile, engine, *, historical=False):
 def rendered_includes(compiled, box):
     """Select reconstructable files from compiler output, never a running router."""
     if (not isinstance(compiled, dict) or compiled.get('compiler') != 'platform-resources' or
-            not match(HASH, compiled.get('registry_sha256')) or
+            not match(HASH, compiled.get('registry_sha512')) or
             not isinstance(compiled.get('box_configs'), dict) or box not in compiled['box_configs'] or
             not isinstance(compiled.get('app_resource_effective_files'), list)):
         raise UpdateError('router include inspection requires complete current resource compiler output')

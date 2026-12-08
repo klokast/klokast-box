@@ -83,13 +83,13 @@ def source_fixture(view):
                 value = dict(registry) if operation == 'registry' else {'projection': inventory}
                 value.update(valid=True, kind='klokast.' + operation + '.v1')
                 value['inputs'] = [{'path': 'klokast-instance.json',
-                    'sha256': hashlib.sha256((instance / 'klokast-instance.json').read_bytes()).hexdigest()}]
+                    'sha512': hashlib.sha512((instance / 'klokast-instance.json').read_bytes()).hexdigest()}]
                 return json.dumps(value)
         raise AssertionError('source fixture refuses unrecognized command: ' + repr(args))
 
     # The real guard computes the authority of the simulated controller from the view Instance.
     status = guard(view).status()
-    built = {'commit': registry['engine']['commit'], 'dirty': False, 'source_sha256': 'a' * 64}
+    built = {'commit': registry['engine']['commit'], 'dirty': False, 'source_sha512': 'a' * 128}
     with ExitStack() as stack:
         for target, name, value in (
                 (source, 'INSTANCE', instance), (source, 'REPO', view),
@@ -116,7 +116,7 @@ def main(program):
             stream.write(json.dumps(stable(payload, view), sort_keys=True) + '\n')
 
     def digest(value):
-        return hashlib.sha256(json.dumps(stable(value, view), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return hashlib.sha512(json.dumps(stable(value, view), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
     def input_digest(path):
         path = Path(path)
@@ -126,7 +126,7 @@ def main(program):
             relative = str(item.relative_to(path)) if path.is_dir() else item.name
             # The same input in another view has the same key.
             text = stable(item.read_bytes().decode('utf-8', 'surrogateescape'), view)
-            value.append((relative, hashlib.sha256(text.encode('utf-8', 'surrogateescape')).hexdigest()))
+            value.append((relative, hashlib.sha512(text.encode('utf-8', 'surrogateescape')).hexdigest()))
         return digest(value)
 
     if program in ('doas', 'sudo'):
@@ -161,7 +161,7 @@ def main(program):
             raise SystemExit('absence fixture refuses unrecognized Tailscale operation')
         content = sys.stdin.read() if not sys.stdin.isatty() else ''
         content = stable(content, view)
-        record('runtime-dispatch', {'args': argv, 'stdin_sha256': hashlib.sha256(content.encode()).hexdigest()})
+        record('runtime-dispatch', {'args': argv, 'stdin_sha512': hashlib.sha512(content.encode()).hexdigest()})
         return
     if program == 'ansible-playbook':
         inventories, variables, playbooks = [], [], []
@@ -173,7 +173,7 @@ def main(program):
                 variables.append(Path(value[1:]).read_text() if value.startswith('@') else value)
             if arg.endswith(('.yml', '.yaml')) and '/playbooks/' in arg:
                 path = Path(arg)
-                playbooks.append(dict(path=str(path), sha256=hashlib.sha256(stable(path.read_text(), view).encode()).hexdigest()))
+                playbooks.append(dict(path=str(path), sha512=hashlib.sha512(stable(path.read_text(), view).encode()).hexdigest()))
         if not inventories or not playbooks:
             raise SystemExit('absence fixture requires actual inventory and playbook inputs')
         sources = inventories[1::2]
@@ -196,7 +196,7 @@ def main(program):
             temporary.write_text(json.dumps(graph))
             os.replace(temporary, cached)
         record('runtime-dispatch', {'args': argv, 'playbooks': playbooks,
-               'variables_sha256': digest(variables), 'inventory_sha256': digest(graph)})
+               'variables_sha512': digest(variables), 'inventory_sha512': digest(graph)})
         return
     raise SystemExit('unrecognized absence fixture program: ' + program)
 

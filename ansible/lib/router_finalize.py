@@ -33,7 +33,7 @@ def validate_packages(before, after, world):
         raise ValueError('router finalization changed a frozen runtime package or retained first-contact OpenSSH')
 
 
-def finalize(root, manifest, *, enrolled_accounts=None, runtime_packages=None, enrolled_state_sha256=None):
+def finalize(root, manifest, *, enrolled_accounts=None, runtime_packages=None, enrolled_state_sha512=None):
     """Remove first-contact tools offline, optionally preserving enrolled state.
 
     The caller must stop the initial router and prove management access before
@@ -58,9 +58,9 @@ def finalize(root, manifest, *, enrolled_accounts=None, runtime_packages=None, e
             if path.exists() or path.is_symlink():
                 raise ValueError('router finalization refuses unsupported enrolled state')
         retained = router_state.evidence(router_state.enrolled_snapshot(root, **enrolled_accounts))
-        if router_personalize.digest(retained) != enrolled_state_sha256:
+        if router_personalize.digest(retained) != enrolled_state_sha512:
             raise ValueError('router finalization enrolled state differs from the recorded bootstrap state')
-    elif runtime_packages is not None or enrolled_state_sha256 is not None:
+    elif runtime_packages is not None or enrolled_state_sha512 is not None:
         raise ValueError('router finalization runtime selection requires enrolled state evidence')
     installed = router_personalize.packages(root)
     resumed = retained is not None and installed == runtime_packages
