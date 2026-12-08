@@ -1,9 +1,13 @@
 """Same-machine workspace checkpoints; native history remains on retained storage."""
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
+import sys
 import time
 
 import codex_workspace as workspace
@@ -194,9 +198,13 @@ def checkpoint(operation):
                 fenced.get('claude_background',[])!=background or
                 any(workspace.claude_transcript(sid) for sid in unused)):
             raise RuntimeError('Claude Code discussions changed while fencing; retry when they are idle')
-        saved={'phase':'closing','workspace':value}
+        saved={'phase':'closing','workspace':value,'boot_id':current_boot()}
         if background:saved['claude_background']=background
         atomic(path,saved)
+        # This checkpoint replaces the live record of this boot, and the
+        # records of earlier boots wait for the next login; see record.
+        with live_lock():
+            consume(saved['boot_id']);(live()/(saved['boot_id']+'.json')).unlink(missing_ok=True)
         # The previous start receipt describes the previous checkpoint. If it
         # stays, restore only verifies the new workspace and never starts it.
         discard_previous_start(path.parent)
@@ -275,18 +283,158 @@ def select_image_package():
     atomic(settings,value)
 
 
+# The live record of each boot: the workspace that returns after an unplanned
+# stop, for example a power cut. See doc/airunner.md#unplanned-stop.
+def live():
+    return workspace.ROOT/'live'
+
+
+RUNLEVEL=Path('/run/openrc/softlevel')
+UUID=re.compile('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+def current_boot():
+    boot=workspace.BOOT_ID.read_text().strip()
+    if not UUID.fullmatch(boot):raise RuntimeError('unsupported boot ID: '+boot[:40])
+    return boot
+
+
+def recovery_operation(boot):
+    """The workspace operation that restores the record of `boot`."""
+    return boot.replace('-','')[:24]
+
+
+@contextlib.contextmanager
+def live_lock():
+    live().mkdir(parents=True,exist_ok=True,mode=0o700)
+    fd=os.open(live()/'.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    try:
+        deadline=time.monotonic()+20
+        while True:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except BlockingIOError:
+                if time.monotonic()>=deadline:raise RuntimeError('another writer holds the workspace record lock for 20 seconds: '+str(live()/'.lock'))
+                time.sleep(0.1)
+        yield
+    finally:os.close(fd)
+
+
+def hook_event(text):
+    """The pane change of a Claude Code SessionStart or SessionEnd hook, or None when there is none."""
+    value=json.loads(text)
+    sid,event=value.get('session_id'),value.get('hook_event_name')
+    if not isinstance(sid,str) or not UUID.fullmatch(sid):raise RuntimeError('the Claude Code hook gave no session ID')
+    pane=os.environ.get('TMUX_PANE','')
+    if event=='SessionStart':
+        return {'started':{pane:sid} if re.fullmatch('%[0-9]{1,6}',pane) else {},'ended':set()}
+    # 'other' is a signal, for example the stop of the VM: the discussion stays in the record.
+    if event=='SessionEnd' and value.get('reason')!='other':
+        return {'started':{},'ended':{sid}}
+    return None
+
+
+def record(hook=None):
+    """Write the workspace of this boot to the live record. Return whether it was written.
+
+    A planned stop owns the workspace from its checkpoint until the old VM
+    stops, and a shutdown ends each client: neither changes the record.
+    """
+    from air_workspace import closure
+    boot=current_boot()
+    held=closure()
+    if held:
+        saved=workspace.ROOT/'workspaces'/held['operation']/'image.json'
+        if saved.exists() and json.loads(saved.read_text()).get('boot_id')==boot:return False
+    if RUNLEVEL.exists() and RUNLEVEL.read_text().strip() in ('shutdown','reboot'):return False
+    change={'started':{},'ended':set()}
+    if hook is not None:
+        change=hook_event(hook)
+        if change is None:return False
+    with live_lock():
+        value=workspace.inventory(recovery_operation(boot),record=change)
+        atomic(live()/(boot+'.json'),{'boot_id':boot,'workspace':value})
+    return True
+
+
+def consume(boot):
+    """Turn the records of earlier boots into pending workspace saves. Hold live_lock."""
+    found=[p for p in live().glob('*.json') if p.stem!=boot]
+    for path in sorted(found,key=lambda p:p.stat().st_mtime):
+        saved=json.loads(path.read_text())
+        target=workspace.ROOT/'workspaces'/saved['workspace']['operation']/'image.json'
+        # Never replace a save: a resumed recovery keeps its own state.
+        if not target.exists():
+            atomic(target,{'phase':'closed','stop':'unplanned','boot_id':saved['boot_id'],'workspace':saved['workspace']})
+        path.unlink()
+
+
+def unopened(value):
+    """The saved workspace without the discussions that cannot or need not start again.
+
+    A discussion that already runs stays where it is, and a Claude Code
+    session without a conversation has nothing to resume: their panes
+    restore as shells.
+    """
+    claude=workspace.claude_live();codex=workspace.live_writers() if value['discussions'] else set()
+    value=json.loads(json.dumps(value))
+    for s in value['sessions']:
+        for w in s['windows']:
+            for p in w['panes']:
+                if p.get('claude') and (p['claude'] in claude or not workspace.claude_transcript(p['claude'])):
+                    del p['claude']
+                if p['discussion'] in codex:p['discussion']=None
+    panes=[p for s in value['sessions'] for w in s['windows'] for p in w['panes']]
+    value['claude']=sorted(p['claude'] for p in panes if p.get('claude'))
+    value['discussions']=sorted(p['discussion'] for p in panes if p['discussion'])
+    return value
+
+
+def recover():
+    """Start again the workspace of a boot that ended without a planned checkpoint.
+
+    A failed start keeps its save and is not repeated; the error names the
+    discussions to open with their native resume command.
+    """
+    boot=current_boot()
+    with live_lock():consume(boot)
+    restored=[]
+    for path in sorted((workspace.ROOT/'workspaces').glob('*/image.json')):
+        saved=json.loads(path.read_text())
+        if saved.get('stop')!='unplanned' or saved['phase']!='closed':continue
+        value=unopened(saved['workspace'])
+        windows=sum(len(s['windows']) for s in value['sessions'])
+        if windows:
+            print('air workspace: starting again the %d tmux windows and %d discussions that were open when boot %s '
+                  'stopped without a checkpoint' % (windows,len(value['claude'])+len(value['discussions']),saved['boot_id']),
+                  file=sys.stderr,flush=True)
+            try:
+                workspace.restore(value,value['operation'])
+            except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
+                saved['phase']='failed';saved['error']=str(error);atomic(path,saved)
+                ids=value['claude']+value['discussions']
+                raise RuntimeError('the workspace of boot '+saved['boot_id']+' did not start again: '+str(error)+
+                                   '. Its save: '+str(path)+('. Open its discussions with claude --resume or codex resume: '+
+                                   ', '.join(ids) if ids else '')) from error
+            restored.append(value['operation'])
+        saved['phase']='restored';atomic(path,saved)
+    return {'restored':restored}
+
+
 def main():
     import argparse
-    p=argparse.ArgumentParser();p.add_argument('action',choices=('inspect','checkpoint','restore'))
-    p.add_argument('--operation');args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('action',choices=('inspect','checkpoint','restore','record','recover'))
+    p.add_argument('--operation');p.add_argument('--claude-hook',action='store_true');args=p.parse_args()
+    if args.action=='record':
+        # A hook gives its event on stdin; tmux hooks give none.
+        print(json.dumps({'recorded':record(sys.stdin.read(65536) if args.claude_hook else None)}));return
+    if args.action=='recover':
+        print(json.dumps(recover()));return
     if args.action!='inspect':
-        import re
         if not args.operation or not re.fullmatch('[0-9a-f]{24}',args.operation):raise RuntimeError('invalid image workspace operation')
     print(json.dumps(inspect() if args.action=='inspect' else globals()[args.action](args.operation)))
 
 
 if __name__=='__main__':
-    import sys
     try:main()
     except (RuntimeError,OSError,ValueError,KeyError,subprocess.SubprocessError) as error:
         print('AIR image workspace: '+str(error),file=sys.stderr);sys.exit(1)

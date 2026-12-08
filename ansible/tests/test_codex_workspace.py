@@ -17,7 +17,7 @@ import codex_workspace as workspace
 # A fixed boot of this test run; a restore receipt of another boot is stale.
 BOOT_DIRECTORY=tempfile.TemporaryDirectory()
 workspace.BOOT_ID=Path(BOOT_DIRECTORY.name)/'boot_id'
-workspace.BOOT_ID.write_text('boot-a\n')
+workspace.BOOT_ID.write_text('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n')
 
 
 class WorkspaceIdentity(unittest.TestCase):
@@ -103,7 +103,7 @@ class Restore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
             stage='restore-'+operation[:12]+'-0'
-            (directory/'restored.json').write_text(json.dumps({'phase':'starting','operation':operation,'boot_id':'boot-a',
+            (directory/'restored.json').write_text(json.dumps({'phase':'starting','operation':operation,'boot_id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
                 'discussions':['one'],'sessions':[{'name':'main','stage':stage}]}))
             with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value={'one'}), \
                     patch.object(workspace,'tmux',return_value=Mock(returncode=0)) as tmux, \
@@ -119,7 +119,7 @@ class Restore(unittest.TestCase):
     def test_partial_native_start_never_creates_another_workspace(self):
         with tempfile.TemporaryDirectory() as d:
             operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
-            (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'boot-a','discussions':['one','two'],'sessions':[]}))
+            (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','discussions':['one','two'],'sessions':[]}))
             with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value={'one'}), \
                     patch.object(workspace,'tmux') as tmux:
                 with self.assertRaisesRegex(RuntimeError,'partial native start'):
@@ -130,7 +130,7 @@ class Restore(unittest.TestCase):
         for command,attached in (('vim','0'),('bash','1')):
             with self.subTest(command=command,attached=attached),tempfile.TemporaryDirectory() as d:
                 operation='a'*24;root=Path(d);directory=root/'workspaces'/operation;directory.mkdir(parents=True)
-                (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'boot-a','discussions':['one'],'sessions':[]}))
+                (directory/'restored.json').write_text(json.dumps({'phase':'starting','boot_id':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','discussions':['one'],'sessions':[]}))
                 def tmux(*args,**kw):
                     return Mock(returncode=0,stdout=command+'\n' if args[0]=='list-panes' else attached+'\n')
                 with patch.object(workspace,'ROOT',root),patch.object(workspace,'live_writers',return_value=set()), \
@@ -158,7 +158,7 @@ class Restore(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError,'activation reached'):workspace.restore(value,operation)
                 verify.assert_not_called()
                 started=json.loads((directory/'restored.json').read_text())
-                self.assertEqual((started['phase'],started['boot_id']),('starting','boot-a'))
+                self.assertEqual((started['phase'],started['boot_id']),('starting','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'))
 
 
 class WorkspaceShape(unittest.TestCase):

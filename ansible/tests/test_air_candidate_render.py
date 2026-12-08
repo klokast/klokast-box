@@ -76,6 +76,10 @@ class RunnerRender(unittest.TestCase):
         self.assertEqual(settings['permissions']['allow'], ['Bash(tailscale ssh smith@k001-ops:*)',
                                                             'Bash(tailscale ssh smith@k002-ops:*)'])
         self.assertEqual(settings['env']['DISABLE_AUTOUPDATER'], '1')
+        # Each session start and end writes the live workspace record of the runner.
+        for event in ('SessionStart', 'SessionEnd'):
+            self.assertEqual(settings['hooks'][event], [{'hooks': [{
+                'type': 'command', 'timeout': 30, 'command': '/usr/local/bin/klokast-air-workspace record --claude-hook'}]}])
         personalize.validate_runner_files({'role': 'air', 'runner_files': files})
 
 class RunnerFileValidation(unittest.TestCase):

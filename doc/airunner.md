@@ -169,7 +169,8 @@ to another runner, and no runner trusts data from another runner. `kk air`
 opens the [preferred runner](#preferred-runner), or the runner that
 `kk air --box BOX` selects; it skips a [closed](#runner-closure) runner. An
 image replacement saves the workspace of its runner and restores it on the
-same runner.
+same runner. After an [unplanned stop](#unplanned-stop), the first login
+restores it.
 
 ### Preferred runner
 
@@ -292,6 +293,37 @@ reopen them with `codex resume` or `claude --resume`. Scheduled AIR work skips
 a closed runner and cannot retire its recovery generation. The MacBook and
 runner update clients use the same controller transaction; see
 [runner commands](../klokast-ops/runbooks/07-codex-on-ops.md#air-image-updates).
+
+### Unplanned stop
+
+A power cut, a crash or a stop outside a controller operation makes no
+checkpoint. For this case, each boot keeps a live record of its workspace in
+`~/.local/state/klokast/handoffs/live/BOOT_ID.json`. The record has the
+checkpoint format. Events write it as `agent`; no process runs between them:
+
+- The tmux hooks of `/etc/tmux.conf` write it when a session, window or pane
+  starts, ends, moves, or changes its name or layout.
+- The `SessionStart` and `SessionEnd` hooks of the Claude Code managed settings
+  write it when a conversation starts, resumes, clears or ends. A start gives
+  the session of its pane before the client writes its PID record. An end by
+  the user removes the session; an end by a signal (`other`) changes nothing.
+- A Codex discussion is recorded only at a tmux event, because Codex has no
+  session hook.
+
+The record does not change while the closure of a planned checkpoint holds the
+workspace in the same boot, or while OpenRC runs the `shutdown` or `reboot`
+runlevel. A planned checkpoint deletes the record of its boot.
+
+At the first workspace open after the boot, `klokast-air-workspace open` turns
+the record of each earlier boot into a save in
+`workspaces/OPERATION/image.json` with `stop: unplanned`, then starts that
+workspace with the [checkpoint](#workspace-checkpoint) restore. OPERATION is the
+first 24 hexadecimal digits of the stopped boot ID. A Claude Code session
+without a conversation, and a discussion that already runs, restore as a shell.
+A failed start records `phase: failed`, prints the error with the session IDs
+to open with `claude --resume` or `codex resume`, and leaves a plain shell. The
+next login does not repeat it. A planned checkpoint also turns a record of an
+earlier boot into such a save, so the next login restores it.
 
 ## Retained home
 

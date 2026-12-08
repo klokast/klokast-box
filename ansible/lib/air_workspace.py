@@ -18,6 +18,7 @@ import uuid
 STATE = Path('/var/lib/klokast/air')
 REPO = Path('/home/agent/src/klokast/klokast-box')
 CLAUDE=Path('/home/agent/.claude')
+IMAGE_WORKSPACE='/usr/local/lib/klokast-air/air_image_workspace.py'
 
 
 def run(argv, *, user=False, check=True, timeout=15):
@@ -263,7 +264,7 @@ def status():
 def image_idle():
     value=status()
     try:
-        probe=run(['python3','/usr/local/lib/klokast-air/air_image_workspace.py','inspect'],user=True,check=False,timeout=90)
+        probe=run(['python3',IMAGE_WORKSPACE,'inspect'],user=True,check=False,timeout=90)
         # Report the native refusal itself; it names the discussion to finish.
         if probe.returncode:raise RuntimeError(probe.stderr.strip().removeprefix('AIR image workspace: ')[-400:] or
                                                'workspace inspection failed')
@@ -283,7 +284,7 @@ def image_idle():
 def image_action(action,operation):
     if os.geteuid()!=0:raise RuntimeError('image workspace action requires controller maintenance')
     if not operation or not re.fullmatch('[0-9a-f]{24}',operation):raise RuntimeError('invalid image workspace operation')
-    return json.loads(run(['python3','/usr/local/lib/klokast-air/air_image_workspace.py',action,
+    return json.loads(run(['python3',IMAGE_WORKSPACE,action,
                            '--operation',operation],user=True,timeout=180).stdout)
 
 
@@ -382,8 +383,10 @@ def release(operation):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['status', 'open', 'complete', 'image-idle', 'image-restore', 'image-begin'])
+    parser.add_argument('action', choices=['status', 'open', 'complete', 'image-idle', 'image-restore', 'image-begin',
+                                           'record'])
     parser.add_argument('--reconnect', action='store_true')
+    parser.add_argument('--claude-hook', action='store_true')
     parser.add_argument('--operation')
     parser.add_argument('--owner', choices=sorted(OWNERS))
     args = parser.parse_args(argv)
@@ -400,8 +403,18 @@ def main(argv=None):
                                        ' finishes. Check it on the MacBook: kk status')
                 if not value['available']:
                     raise RuntimeError('runner workspace is not ready')
+                # A boot that ended without a planned checkpoint left its workspace
+                # in the live record; see doc/airunner.md#unplanned-stop.
+                if subprocess.call(['python3', IMAGE_WORKSPACE, 'recover'], stdout=subprocess.DEVNULL):
+                    raise RuntimeError('the workspace of the previous boot did not start again; '
+                                       'the error above names its discussions')
                 # mosh-server on musl passes no LANG, and a non-UTF-8 client draws each non-ASCII cell as '_'.
                 return subprocess.call(['tmux', '-u', 'new-session', '-A', '-s', 'main', '-c', str(REPO)])
+        elif args.action == 'record':
+            # The tmux and Claude Code hooks of the image call this as agent.
+            if os.geteuid() != pwd.getpwnam('agent').pw_uid:
+                raise RuntimeError('record the workspace as agent')
+            os.execvp('python3', ['python3', IMAGE_WORKSPACE, 'record'] + (['--claude-hook'] if args.claude_hook else []))
         elif args.action == 'status':
             print(json.dumps(status()))
         elif args.action == 'image-restore':

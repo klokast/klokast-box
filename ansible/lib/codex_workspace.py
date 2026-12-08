@@ -109,8 +109,13 @@ def match_discussion(title,cwd,threads):
     return candidates[0]['id']
 
 
-def inventory(operation,session=None,frozen=()):
-    """The tmux sessions, windows and panes, and the discussion that each agent pane resumes."""
+def inventory(operation,session=None,frozen=(),record=None):
+    """The tmux sessions, windows and panes, and the discussion that each agent pane resumes.
+
+    With `record`, the result is the live record of an unplanned stop: see
+    recorded_claude. The restore after that stop decides which conversation
+    still exists, and an agent pane outside the retained home restores as a shell.
+    """
     result=tmux('list-panes','-a','-F',
         '#{session_name}\t#{window_index}\t#{window_name}\t#{window_layout}\t#{window_active}\t#{pane_index}\t#{pane_id}\t#{pane_current_command}\t#{pane_current_path}\t#{pane_title}\t#{pane_active}\t#{window_width}\t#{window_height}'
         '\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}',check=False)
@@ -139,15 +144,18 @@ def inventory(operation,session=None,frozen=()):
             agent=command in ('codex','claude')
             if not Path(cwd).is_dir() or not Path(cwd).resolve().is_relative_to(Path('/home/agent')):
                 # Only the runner home is retained. A shell pane restores in the home.
-                if agent:raise RuntimeError('workspace directory is outside the runner home')
-                cwd='/home/agent'
+                if agent and record is None:raise RuntimeError('workspace directory is outside the runner home')
+                cwd='/home/agent';command=''
             sid=match_discussion(title,cwd,threads) if command=='codex' else None
             if sid:selected.append(sid)
             current=sessions.setdefault(name,{'name':name,'windows':{}})
             window=current['windows'].setdefault(index,{'index':int(index),'name':wname,'layout':layout,
                 'active':active=='1','width':int(width),'height':int(height),'panes':[]})
             pane={'index':int(pindex),'source_pane':pid,'cwd':cwd,'discussion':sid,'active':pactive=='1','cell':cell}
-            if command=='claude':
+            if command=='claude' and record is not None:
+                sid=recorded_claude(pid,rows,clients,record)
+                if sid:pane['claude']=sid;claude.append(sid)
+            elif command=='claude':
                 client,sid=claude_discussion(pid,rows,clients)
                 if sid:
                     pane['claude']=sid;claude.append(sid)
@@ -183,6 +191,23 @@ def claude_discussion(pane,rows,clients):
     for sid in (claude_parked(client.get('parked')),client['session']):
         if sid and claude_transcript(sid):return client['session'],sid
     return client['session'],None
+
+
+def recorded_claude(pane,rows,clients,record):
+    """The session of the Claude Code client in a pane, for the live record of an unplanned stop.
+
+    `record` holds the hook input: `started` maps a pane to the session that
+    starts in it, before the client writes its PID record; `ended` holds a
+    session that the user ends, while its client and record still exist.
+    """
+    if pane in record['started']:
+        sid=record['started'][pane]
+    else:
+        parent=int(tmux('display-message','-p','-t',pane,'#{pane_pid}').stdout.strip())
+        found=pane_clients(parent,rows,'claude')
+        client=clients.get(found[0],{}) if len(found)==1 else {}
+        sid=claude_parked(client.get('parked')) or client.get('session')
+    return None if sid in record['ended'] else sid
 
 
 def claude_parked(job):

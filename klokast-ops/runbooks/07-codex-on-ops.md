@@ -305,3 +305,7 @@ background. A pane with another program restores as a shell. Idle Claude Code
 background sessions and clients outside tmux are not restarted: `claude agents`
 lists the stopped background sessions, and `claude --resume` opens them.
 Shell-local variables and running process memory are not restored.
+
+After a power cut or another stop without a checkpoint, the first login
+restores the windows and discussions that were open at the stop; see
+[unplanned stop](../../doc/airunner.md#unplanned-stop).
