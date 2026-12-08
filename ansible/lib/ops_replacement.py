@@ -11,12 +11,20 @@ import subprocess
 import sys
 import tempfile
 
+import command_failure
+
 REPO = Path(__file__).resolve().parents[2]
 
 
 def command(argv, *, timeout=120, stdin=None):
-    return subprocess.check_output([str(v) for v in argv], input=stdin, text=True, timeout=timeout, cwd=REPO,
-                                   env=dict(os.environ, ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg")))
+    argv = [str(v) for v in argv]
+    result = subprocess.run(argv, input=stdin, text=True, timeout=timeout, cwd=REPO, capture_output=True,
+                            env=dict(os.environ, ANSIBLE_CONFIG=str(REPO / "ansible/ansible.cfg")))
+    if result.returncode:
+        # ansible writes the cause of an unreachable host to stdout; detail() keeps it.
+        raise RuntimeError(argv[0] + ' failed on ' + socket.gethostname().split('.')[0] + ': ' +
+                           command_failure.detail(result))
+    return result.stdout
 
 
 def require_controller_recipe(receipt):

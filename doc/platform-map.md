@@ -279,8 +279,7 @@ running, or marked in overrides with `expect_ops: true`.
 The [user VM model](architecture.md#box-usr-slug) requires dedicated,
 user-specific VMs. Only declared dedicated user VMs are expected.
 
-The `<box>-iot` VM is a standard future workload substrate, but it currently
-hosts no app workloads in this deployment. App-scoped diagnostics should limit
+The `<box>-iot` VM is a standard workload substrate. App-scoped diagnostics should limit
 checks to roles that carry declared resources; an idle or unreachable `iot`
 role is not evidence for unrelated app failures unless that app targets `iot`.
 When private or applied resource state declares a shared guest `stopped`, the

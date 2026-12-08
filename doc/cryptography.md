@@ -328,11 +328,18 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    violation.
 3. **SHA-512 digests: rollout.** The code uses SHA-512 for each digest that
    the Platform chooses. The human decided on 2026-12-08 that no host is
-   compromised. Thus the change has no conversion: the new code reads only
-   SHA-512 records, and each record that a host keeps is written again from
-   its current bytes. No rollback goes to an image from before the change.
-   Rebuild each image, update each dom0, router and VM, and run the full
-   Platform check on each box. Record the progress in the operations journal.
+   compromised, and that the update history is not kept. On that date, the
+   update history and the shared guests `bak`, `dmz` and `iot` were removed
+   from both boxes. A one-time step wrote each kept dom0 record again: with
+   the SHA-512 of its preimage when the preimage existed, else with a legacy
+   seal, `SHA-512("klokast-sha256-legacy\0" + old SHA-256 value)`. A seal
+   binds the record to its old SHA-256 value; it is as strong as SHA-256.
+   No code reads SHA-256 records. The one-time steps and the original
+   records are on the platform owner in
+   `~/private/klokast/sha512-conversion/` and in
+   `/mnt/dom0_data/klokast-sha256-records.tar` on each dom0. The next
+   replacement of each guest and dom0 writes records without seals. After
+   that, delete these copies and this item.
 4. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
    and cannot apply the client policy. Retire it.
 5. **MacBook.** `kk` gives the policy options on each SSH command that it

@@ -8,6 +8,8 @@ import socket
 import stat
 import subprocess
 
+import command_failure
+
 INSTANCE = Path('/home/smith/private/klokast/instance')
 REPO = Path('/home/smith/src/klokast/klokast-box')
 MODE = Path('/etc/klokast/deployment.json')
@@ -54,7 +56,8 @@ def command(argv):
                             env={key: value for key, value in os.environ.items()
                                  if key not in {'PYTHONPATH', 'PYTHONHOME'}})
     if result.returncode:
-        raise SourceError('command failed: ' + str(argv[0]) + ': ' + result.stderr[-2048:].strip())
+        # klokast check writes its findings to stdout; detail() keeps them when stderr is empty.
+        raise SourceError('command failed: ' + str(argv[0]) + ': ' + command_failure.detail(result))
     return result.stdout
 
 
