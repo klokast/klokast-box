@@ -16,7 +16,7 @@ SOURCE = REPO / 'apps/nextcloud-v2/node/klokast-node'
 BUNDLE = {
     'schema_version': 1, 'app': 'nextcloud-v2', 'operation': 'install', 'target_box': 'boxa',
     'target_role': 'backend', 'site_role': 'active',
-    'placement': {'active_master': 'boxa', 'passive_backup': 'boxb'}, 'resource_grant_sha256': 'abc',
+    'placement': {'active_master': 'boxa', 'passive_backup': 'boxb'}, 'resource_grant_sha512': 'abc',
     'runtime': {'pod_name': 'nextcloud-v2', 'podman_user': 'neo', 'backend_http_bind': '192.168.100.10',
                 'backend_http_port': 8080},
     'images': {
@@ -67,7 +67,7 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(self.node.parse(bundle())['site_role'], 'active')
         for field, invalid in {'app': 'other', 'schema_version': 2, 'operation': '', 'runtime_state': 'unknown',
                                'target_role': 'ops', 'site_role': 'unknown',
-                               'placement': {'active_master': 'boxa'}, 'resource_grant_sha256': '',
+                               'placement': {'active_master': 'boxa'}, 'resource_grant_sha512': '',
                                'timeout_seconds': 1.5, 'wipe_data': 'true', 'runtime': [],
                                'placement_extra': None}.items():
             with self.subTest(field):
@@ -81,7 +81,7 @@ class NodeTests(unittest.TestCase):
             with self.assertRaises(self.node.NodeError):
                 self.node.parse(raw)
         # A remove needs no placement or grant, and null fields keep their empty value.
-        self.node.parse(bundle(operation='remove', placement=None, resource_grant_sha256=None))
+        self.node.parse(bundle(operation='remove', placement=None, resource_grant_sha512=None))
 
     def test_redactions_name_secret_keys_only(self):
         raw = b'{"password":"x","nested":{"token":"y","list":[{"Auth_Key":"z"}]},"ok":"z"}'
@@ -134,11 +134,11 @@ class NodeTests(unittest.TestCase):
             self.assertEqual(self.run_node(command, 'nextcloud-v2'), (0, ''))
             status = self.status()
             self.assertEqual(list(status), ['schema_version', 'app', 'command', 'operation', 'ok', 'state',
-                                            'started_at', 'finished_at', 'desired_sha256'] +
-                             (['pod_spec_sha256'] if command != 'remove' else []) + ['handler'])
+                                            'started_at', 'finished_at', 'desired_sha512'] +
+                             (['pod_spec_sha512'] if command != 'remove' else []) + ['handler'])
             self.assertEqual((status['app'], status['command'], status['ok'], status['state'], status['operation']),
                              ('nextcloud-v2', command, True, 'ok', 'install'))
-            self.assertEqual(status['desired_sha256'], hashlib.sha256(bundle()).hexdigest())
+            self.assertEqual(status['desired_sha512'], hashlib.sha512(bundle()).hexdigest())
             self.assertEqual(status['handler'], {'path': str(self.paths['handlers'] / command), 'exit_code': 0,
                                                  'meaning': 'ok'})
             self.assertRegex(status['finished_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
@@ -151,7 +151,7 @@ class NodeTests(unittest.TestCase):
         self.node.atomic_write(self.paths['desired'], bundle(runtime_state='stopped'), 0o640)
         self.handler('apply', 'exit 0')
         self.assertEqual(self.run_node('apply', 'nextcloud-v2'), (0, ''))
-        self.assertNotIn('pod_spec_sha256', self.status())
+        self.assertNotIn('pod_spec_sha512', self.status())
         self.assertFalse(self.paths['pod'].exists())
 
     def test_invalid_desired_state_is_recorded_before_any_handler(self):

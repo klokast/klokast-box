@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import controller_credentials as credentials
 
 KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixture boxa-ops'
-SAFE = {'present': True, 'safe': True, 'client_id_sha256': 'a' * 64}
+SAFE = {'present': True, 'safe': True, 'client_id_sha512': 'a' * 128}
 
 
 class Fake:

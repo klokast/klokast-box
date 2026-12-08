@@ -46,7 +46,7 @@ Subcommands:
 - `inventory`: emit Ansible dynamic inventory JSON. The script also accepts
   Ansible's direct `--list` and `--host <name>` calls.
 - `export-observation`: read an existing mapper summary and write the narrow,
-  redacted Observation v1 JSON document to standard output. It does not refresh
+  redacted Observation v2 JSON document to standard output. It does not refresh
   facts or change state.
 
 Create observation files with an owner-only umask because hostnames and

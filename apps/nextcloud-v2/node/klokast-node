@@ -24,11 +24,11 @@ DEFAULT_TIMEOUT = 600
 SECRET_WORDS = ('password', 'token', 'secret', 'private_key', 'auth_key')
 MEANINGS = {0: 'ok', 10: 'validation-error', 20: 'drift', 30: 'transient-error', 40: 'permanent-error'}
 FIELDS = {'schema_version': int, 'app': str, 'operation': str, 'runtime_state': str, 'target_box': str,
-          'target_role': str, 'site_role': str, 'placement': dict, 'resource_grant_sha256': str,
+          'target_role': str, 'site_role': str, 'placement': dict, 'resource_grant_sha512': str,
           'wipe_data': bool, 'images': dict, 'runtime': dict, 'timeout_seconds': int}
 TYPE_NAMES = {int: 'an integer', str: 'a string', bool: 'a boolean', dict: 'an object'}
 STATUS_FIELDS = ('schema_version', 'app', 'command', 'operation', 'ok', 'state', 'started_at', 'finished_at',
-                 'desired_sha256', 'pod_spec_sha256', 'handler', 'redactions')
+                 'desired_sha512', 'pod_spec_sha512', 'handler', 'redactions')
 HANDLER_FIELDS = ('path', 'exit_code', 'meaning', 'stdout', 'stderr')
 VOLUMES = {'postgres': 'klokast-nextcloud-v2-postgres', 'redis': 'klokast-nextcloud-v2-redis',
            'html': 'klokast-nextcloud-v2-html', 'config': 'klokast-nextcloud-v2-config',
@@ -189,8 +189,8 @@ def stamp():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def sha256(data):
-    return hashlib.sha256(data).hexdigest()
+def sha512(data):
+    return hashlib.sha512(data).hexdigest()
 
 
 def lock(path):
@@ -243,8 +243,8 @@ def parse(raw):
     if bundle['operation'] != 'remove':
         if not bundle['placement'].get('active_master') or not bundle['placement'].get('passive_backup'):
             raise NodeError('placement active_master and passive_backup are required')
-        if not bundle['resource_grant_sha256']:
-            raise NodeError('resource_grant_sha256 is required')
+        if not bundle['resource_grant_sha512']:
+            raise NodeError('resource_grant_sha512 is required')
     return bundle
 
 
@@ -342,7 +342,7 @@ def write_status(path, status):
     handler = {key: status['handler'][key] for key in HANDLER_FIELDS
                if key in status['handler'] and (key not in ('stdout', 'stderr') or status['handler'][key])}
     document = {key: handler if key == 'handler' else status[key] for key in STATUS_FIELDS
-                if key in status and (key not in ('pod_spec_sha256', 'redactions') or status[key])}
+                if key in status and (key not in ('pod_spec_sha512', 'redactions') or status[key])}
     try:
         atomic_write(path, (json.dumps(document, indent=2, ensure_ascii=False) + '\n').encode(), 0o640)
     except OSError as error:
@@ -358,12 +358,12 @@ def fail(path, status, error):
     raise error
 
 
-def previous_pod_sha256(path):
+def previous_pod_sha512(path):
     try:
         value = json.loads(path.read_bytes())
     except (FileNotFoundError, ValueError):
         return ''  # No earlier status, or an invalid one, counts as a changed pod specification.
-    return value.get('pod_spec_sha256', '') if isinstance(value, dict) else ''
+    return value.get('pod_spec_sha512', '') if isinstance(value, dict) else ''
 
 
 def text(data):
@@ -415,7 +415,7 @@ def execute(command, location):
     except OSError as error:
         raise NodeError('read desired bundle: ' + str(error)) from error
     status = {'schema_version': 1, 'app': APP, 'command': command, 'operation': '', 'ok': False,
-              'state': 'started', 'started_at': started, 'finished_at': stamp(), 'desired_sha256': sha256(raw),
+              'state': 'started', 'started_at': started, 'finished_at': stamp(), 'desired_sha512': sha512(raw),
               'handler': {'path': '', 'exit_code': 0, 'meaning': ''}, 'redactions': redactions(raw)}
     try:
         bundle = parse(raw)
@@ -430,7 +430,7 @@ def execute(command, location):
         except NodeError as error:
             status['state'], status['handler']['meaning'] = 'render-error', str(error)
             fail(location['status'], status, error)
-        status['pod_spec_sha256'] = sha256(pod)
+        status['pod_spec_sha512'] = sha512(pod)
         if command == 'apply':
             try:
                 atomic_write(location['pod'], pod, 0o640)
@@ -438,7 +438,7 @@ def execute(command, location):
                 status['state'], status['handler']['meaning'] = 'render-write-error', str(error)
                 fail(location['status'], status, NodeError('write ' + str(location['pod']) + ': ' + str(error)))
     changed = rendered and not (command == 'apply' and
-                                previous_pod_sha256(location['status']) == status['pod_spec_sha256'])
+                                previous_pod_sha512(location['status']) == status['pod_spec_sha512'])
     handler, timed_out = run_handler(location['handlers'] / command, {
         'KLOKAST_APP': APP, 'KLOKAST_DESIRED_PATH': str(location['desired']),
         'KLOKAST_RENDERED_KUBE_PATH': str(location['pod']), 'KLOKAST_POD_SPEC_CHANGED': str(changed).lower(),

@@ -37,7 +37,7 @@ for path in sys.argv[1:]:
         with open(path) as stream:
             found = re.findall(r'^TS_OAUTH_CLIENT_ID=["\x27]?([^"\x27\s]+)', stream.read(), re.M)
         if len(found) == 1:
-            value['client_id_sha256'] = hashlib.sha256(found[0].encode()).hexdigest()
+            value['client_id_sha512'] = hashlib.sha512(found[0].encode()).hexdigest()
     result[path] = value
 print(json.dumps(result))
 '''
@@ -101,7 +101,7 @@ def tailscale_items(files, hostname):
             if state == 'ok' and path == DEVICES and not own_tailnet(result.stdout):
                 state, detail = 'failed', 'the client lists the devices of another tailnet, not of ' + hostname
             items.append(item(identifier, True, state, detail,
-                              client_id_sha256=observed.get('client_id_sha256', '')))
+                              client_id_sha512=observed.get('client_id_sha512', '')))
     return items
 
 

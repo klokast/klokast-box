@@ -48,7 +48,7 @@
     - name: Inspect the installed recovery implementation
       ansible.builtin.stat:
         path: /usr/local/sbin/{{ item }}
-        checksum_algorithm: sha256
+        checksum_algorithm: sha512
       loop: [vm-update-transaction, vm_update_engine.py, vm_update_native.py]
       register: service_recovery_files
     - name: Start recovery implementation comparison
@@ -56,7 +56,7 @@
         service_recovery_changed: false
     - name: Compare all installed recovery implementation files
       ansible.builtin.set_fact:
-        service_recovery_changed: "{{ service_recovery_changed or item.stat.checksum | default('') != lookup('file', '../roles/vm-update-recovery/files/' ~ item.item, rstrip=False) | hash('sha256') }}"
+        service_recovery_changed: "{{ service_recovery_changed or item.stat.checksum | default('') != lookup('file', '../roles/vm-update-recovery/files/' ~ item.item, rstrip=False) | hash('sha512') }}"
       loop: '{{ service_recovery_files.results }}'
       loop_control:
         label: '{{ item.item }}'

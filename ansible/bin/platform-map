@@ -736,7 +736,7 @@ def load_state(path: Path) -> dict[str, Any]:
 
 
 def observation_error(message: str) -> None:
-    die(f"cannot export Observation v1: {message}")
+    die(f"cannot export Observation v2: {message}")
 
 
 def strict_string_list(value: Any, path: str) -> list[str]:
@@ -776,7 +776,7 @@ def xen_guest_names(value: Any, path: str, directory: str) -> list[str]:
 
 def canonical_observation_hash(payload: dict[str, Any]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-    return hashlib.sha256(canonical).hexdigest()
+    return hashlib.sha512(canonical).hexdigest()
 
 
 def export_observation(path: Path) -> dict[str, Any]:
@@ -879,14 +879,14 @@ def export_observation(path: Path) -> dict[str, Any]:
     boxes.sort(key=lambda item: item["hostname_prefix"])
 
     observation = {
-        "schema_version": 1,
+        "schema_version": 2,
         "observed_at": observed_at,
         "source_controller": source_controller,
-        "source_map_sha256": hashlib.sha256(source_bytes).hexdigest(),
+        "source_map_sha512": hashlib.sha512(source_bytes).hexdigest(),
         "tailnet_machines": machines,
         "boxes": boxes,
     }
-    observation["generation_sha256"] = canonical_observation_hash(observation)
+    observation["generation_sha512"] = canonical_observation_hash(observation)
     return observation
 
 
@@ -1175,7 +1175,7 @@ def build_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--host", default=None, help="Ansible dynamic inventory host query")
     inventory.set_defaults(func=cmd_inventory)
 
-    observation = subcommands.add_parser("export-observation", help="export a redacted Observation v1 JSON document")
+    observation = subcommands.add_parser("export-observation", help="export a redacted Observation v2 JSON document")
     observation.add_argument("--file", type=Path, required=True, help="existing mapper summary JSON file")
     observation.set_defaults(func=cmd_export_observation)
     return parser

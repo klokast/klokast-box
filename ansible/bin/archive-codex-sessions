@@ -160,7 +160,7 @@ import sys
 
 archive_dir, source_machine, source_user, created_at, updated_at, source_deleted, delete_requested = sys.argv[1:8]
 codex_dir = os.path.join(archive_dir, "codex")
-sha_path = os.path.join(archive_dir, "SHA256SUMS")
+sha_path = os.path.join(archive_dir, "SHA512SUMS")
 manifest_path = os.path.join(archive_dir, "manifest.json")
 source_list_path = os.path.join(archive_dir, "source-files.nul")
 source_text_path = os.path.join(archive_dir, "source-files.txt")
@@ -191,7 +191,7 @@ regular_files.sort()
 
 with open(sha_path, "w", encoding="utf-8") as sha_file:
     for rel, path, _size in regular_files:
-        digest = hashlib.sha256()
+        digest = hashlib.sha512()
         with open(path, "rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
@@ -352,7 +352,7 @@ assert_controller_locus
 require_command ssh
 require_command rsync
 require_command python3
-require_command sha256sum
+require_command sha512sum
 
 umask 077
 mkdir -p "$DEST_PARENT"
@@ -403,7 +403,7 @@ printf 'Writing archive manifest and checksums...\n'
 write_archive_metadata "$INCOMING" false "$([ "$DELETE_SOURCE" -eq 1 ] && printf true || printf false)"
 
 printf 'Verifying archive checksums...\n'
-(cd "$INCOMING" && sha256sum -c SHA256SUMS >/dev/null)
+(cd "$INCOMING" && sha512sum -c SHA512SUMS >/dev/null)
 
 printf 'Publishing archive atomically...\n'
 mv "$INCOMING" "$DEST"
@@ -419,7 +419,7 @@ if [ "$DELETE_SOURCE" -eq 1 ]; then
   fi
   rm -f "$AFTER_DELETE_LIST" "$DEST/source-files-after-delete.txt"
   write_archive_metadata "$DEST" true true
-  (cd "$DEST" && sha256sum -c SHA256SUMS >/dev/null)
+  (cd "$DEST" && sha512sum -c SHA512SUMS >/dev/null)
 fi
 
 printf '\narchive-codex-sessions completed.\n'

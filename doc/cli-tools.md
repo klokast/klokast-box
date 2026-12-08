@@ -35,7 +35,7 @@ supported commands. Execution authority follows
 | `klokast init` | trusted local host | Creates and stages a new offline Instance Specification v1 repository from one complete strict JSON instance file. It does not create a commit or remote. |
 | `klokast check` | trusted local host | Performs an offline, non-mutating validation of a standalone Instance Specification v1 repository. |
 | `klokast plan` | trusted local host | Validates Instance desired state and shows an advisory preview. Optional observations check runtime health. The preview does not apply changes or create execution authority. See [Instance desired state](klokast-instance-specification.md). |
-| `klokast doctor` | trusted local host | Compares the Instance with one Observation v1 document and reports health findings. It changes no state. |
+| `klokast doctor` | trusted local host | Compares the Instance with one Observation v2 document and reports health findings. It changes no state. |
 | `klokast inventory` | controller | Prints, as JSON, the Ansible host graph that the Instance declares. `platform-inventory` and controller replacement read it. |
 | `klokast registry` | controller | Prints, as JSON, the resource registry that the Instance declares, with its SHA-256 and scopes. `platform-source` and `platform-registry` read it. |
 

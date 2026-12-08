@@ -249,7 +249,7 @@
       - sh
       - -lc
       - >-
-        command -v bash curl go lb python3 scp sha256sum sha512sum ssh tailscale tailscaled tar xorriso >/dev/null &&
+        command -v bash curl go lb python3 scp sha512sum ssh tailscale tailscaled tar xorriso >/dev/null &&
         test -x /src/klokast/apps/bootstrap-iso-debian/build-bootstrap-iso.sh &&
         test -x /src/klokast/apps/bootstrap-iso-debian/build-alpine-seed.sh &&
         test -f /src/klokast/apps/bootstrap-iso-debian/portal/go.mod

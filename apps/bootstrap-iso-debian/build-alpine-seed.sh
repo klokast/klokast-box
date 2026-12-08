@@ -87,7 +87,6 @@ fi
 
 require_cmd curl
 require_cmd tar
-require_cmd sha256sum
 require_cmd sha512sum
 require_cmd xorriso
 
@@ -129,7 +128,6 @@ tarball="${output_dir}/alpine-standard-${release}-${arch}.tar.gz"
 tar -C "${extract_dir}" -czf "$tarball" .
 (
   cd "$output_dir"
-  sha256sum "alpine-standard-${release}-${arch}.tar.gz" >"alpine-standard-${release}-${arch}.tar.gz.sha256"
   sha512sum "alpine-standard-${release}-${arch}.tar.gz" >"alpine-standard-${release}-${arch}.tar.gz.sha512"
 )
 

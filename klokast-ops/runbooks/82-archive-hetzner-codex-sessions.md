@@ -58,7 +58,7 @@ The archive is written under:
 /home/smith/private/klokast/codex-archives/<source>/<timestamp>/
 ```
 
-The wrapper pulls into a `.incoming` directory, writes `SHA256SUMS` and
+The wrapper pulls into a `.incoming` directory, writes `SHA512SUMS` and
 `manifest.json`, verifies the checksums, atomically publishes the archive, and
 only then deletes the exact source files listed in `source-files.nul`.
 
@@ -96,7 +96,7 @@ On the controller:
 
 ```sh
 cd /home/smith/private/klokast/codex-archives/codex/<timestamp>
-sha256sum -c SHA256SUMS
+sha512sum -c SHA512SUMS
 find . -type d ! -perm 0755 -print
 find . -type f ! -perm 0644 -print
 test ! -e codex/auth.json

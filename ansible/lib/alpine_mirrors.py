@@ -174,7 +174,7 @@ def indexes(mirror, branch, directory, seconds, minimum, head=False):
         data = output.read_bytes()
         if len(data) < HEAD or data[:2] != b'\x1f\x8b':
             raise RuntimeError('mirror returned a non-APK index response')
-        total += len(data); digests.append(hashlib.sha256(data[:HEAD]).hexdigest())
+        total += len(data); digests.append(hashlib.sha512(data[:HEAD]).hexdigest())
     return total, digests
 
 

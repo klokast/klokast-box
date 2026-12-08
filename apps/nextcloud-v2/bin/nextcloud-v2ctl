@@ -118,12 +118,12 @@ if marker.exists():
 PY
 }
 
-grant_sha256() {
+grant_sha512() {
     python3 - "$resource_grant" <<'PY'
 import hashlib
 import sys
 from pathlib import Path
-print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+print(hashlib.sha512(Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 }
 
@@ -173,7 +173,7 @@ PY
 desired_bundle() {
     local operation=$1 box=$2 role=$3 site_role=$4 wipe=${5:-false}
     local grant_hash
-    grant_hash="$(grant_sha256)"
+    grant_hash="$(grant_sha512)"
     local runtime_state
     if [[ "$operation" == remove ]]; then
         runtime_state=stopped
@@ -205,7 +205,7 @@ print(json.dumps({
         "active_master": active,
         "passive_backup": passive,
     },
-    "resource_grant_sha256": grant_hash,
+    "resource_grant_sha512": grant_hash,
     "wipe_data": wipe == "true",
     "images": json.loads(os.environ["IMAGE_LOCK_JSON"]),
     "runtime": {
@@ -308,7 +308,7 @@ cmd_build_images() {
         die "build-images must run on ${builder} as smith"
     fi
     command -v podman >/dev/null 2>&1 || die "podman is required on the builder"
-    command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required on the builder"
+    command -v sha512sum >/dev/null 2>&1 || die "sha512sum is required on the builder"
     local alpine_mirror
     alpine_mirror="$(python3 - "$REPO_ROOT/ansible/lib" <<'PY'
 import sys
@@ -372,7 +372,7 @@ PY
         archive_path="${output_dir}/${archive}"
         podman save --format oci-archive -o "$archive_path" "${image}:nextcloud-v2"
         image_id="$(podman image inspect --format '{{.Id}}' "${image}:nextcloud-v2")"
-        archive_sha="$(sha256sum "$archive_path" | awk '{print $1}')"
+        archive_sha="$(sha512sum "$archive_path" | awk '{print $1}')"
         updates+=("${name}|${image_id}|${archive_sha}")
     done <<< "$build_plan"
     python3 - "$APP_DIR/images.lock.yml" "${updates[@]}" <<'PY'
@@ -386,7 +386,7 @@ lock = yaml.safe_load(path.read_text(encoding="utf-8"))
 for item in sys.argv[2:]:
     name, digest, archive_sha = item.split("|", 2)
     lock["built_images"][name]["digest"] = digest
-    lock["built_images"][name]["archive_sha256"] = archive_sha
+    lock["built_images"][name]["archive_sha512"] = archive_sha
 path.write_text(yaml.safe_dump(lock, sort_keys=False), encoding="utf-8")
 PY
     printf 'nextcloud-v2ctl: exported OCI archives under %s and updated images.lock.yml\n' "$output_dir"

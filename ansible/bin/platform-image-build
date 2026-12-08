@@ -203,7 +203,7 @@ def ensure_controller(box=None):
 
 
 def ensure_tools():
-    missing = [tool for tool in ("podman", "sha256sum", "tailscale") if shutil.which(tool) is None]
+    missing = [tool for tool in ("podman", "sha512sum", "tailscale") if shutil.which(tool) is None]
     if missing:
         die("missing required tool(s): " + ", ".join(missing))
 
@@ -237,8 +237,8 @@ def copy_context(source, dest):
     shutil.copytree(source, dest, dirs_exist_ok=True, symlinks=False, ignore=ignore)
 
 
-def sha256_file(path):
-    digest = hashlib.sha256()
+def sha512_file(path):
+    digest = hashlib.sha512()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
@@ -249,7 +249,7 @@ def update_lock(manifest_path, manifest, updates):
     for image_id, values in updates.items():
         target = manifest["built_images"][image_id]
         target["digest"] = values["image_id"]
-        target["archive_sha256"] = values["archive_sha256"]
+        target["archive_sha512"] = values["archive_sha512"]
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
 
 
@@ -288,10 +288,10 @@ def build_images(args, manifest_path, manifest, specs):
             tmp_archive.unlink()
         run(["podman", "save", "--format", "oci-archive", "-o", str(tmp_archive), spec["image"]])
         tmp_archive.replace(archive)
-        archive_sha = sha256_file(archive)
+        archive_sha = sha512_file(archive)
         image_id = output(["podman", "image", "inspect", "--format", "{{.Id}}", spec["image"]])
-        updates[spec["id"]] = {"image_id": image_id, "archive_sha256": archive_sha}
-        print(f"{args.app}:{spec['id']} built {spec['image']} archive={archive} sha256={archive_sha}")
+        updates[spec["id"]] = {"image_id": image_id, "archive_sha512": archive_sha}
+        print(f"{args.app}:{spec['id']} built {spec['image']} archive={archive} sha512={archive_sha}")
     update_lock(manifest_path, manifest, updates)
 
 
@@ -327,8 +327,8 @@ def load_images(args, manifest, specs):
         archive = artifact_path(args, spec)
         if not archive.is_file():
             die(f"missing OCI archive for {args.app}:{spec['id']}: {archive}; run build first")
-        expected = ((manifest.get("built_images") or {}).get(spec["id"]) or {}).get("archive_sha256")
-        actual = sha256_file(archive)
+        expected = ((manifest.get("built_images") or {}).get(spec["id"]) or {}).get("archive_sha512")
+        actual = sha512_file(archive)
         if expected and expected != actual:
             die(f"archive sha mismatch for {args.app}:{spec['id']}: lock={expected} actual={actual}")
         sha = expected or actual
@@ -342,7 +342,7 @@ image="$4"
 dest="$HOME/.cache/klokast-oci/$app"
 mkdir -p "$dest"
 cd "$dest"
-printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+printf '%s  %s\n' "$sha" "$archive" | sha512sum -c -
 podman load -i "$archive"
 podman image exists "$image"
 """
@@ -356,12 +356,12 @@ def verify_images(args, manifest, specs):
     host = target_host(args.box, args.target_role, args.magicdns_suffix)
     for spec in specs:
         archive = artifact_path(args, spec)
-        expected = ((manifest.get("built_images") or {}).get(spec["id"]) or {}).get("archive_sha256")
+        expected = ((manifest.get("built_images") or {}).get(spec["id"]) or {}).get("archive_sha512")
         if not archive.is_file():
             die(f"missing OCI archive for {args.app}:{spec['id']}: {archive}")
-        actual = sha256_file(archive)
+        actual = sha512_file(archive)
         if not expected:
-            die(f"missing archive_sha256 in lock for {args.app}:{spec['id']}")
+            die(f"missing archive_sha512 in lock for {args.app}:{spec['id']}")
         if expected != actual:
             die(f"archive sha mismatch for {args.app}:{spec['id']}: lock={expected} actual={actual}")
         script = """

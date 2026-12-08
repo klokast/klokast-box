@@ -335,7 +335,7 @@
 - name: Inspect checked and installed Apply toolchain components
   ansible.builtin.stat:
     path: "{{ item.path }}"
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   loop:
     - {name: controller_guard_source, path: "{{ ops_controller_check_repo_path }}/ansible/roles/ops-controller/files/klokast-controller-guard"}
     - {name: controller_guard_installed, path: /usr/local/sbin/klokast-controller-guard}

@@ -36,6 +36,5 @@ exit
 klokast-bootstrap-debian-trixie-amd64.iso
 alpine-standard-3.23.3-x86_64.tar.gz
 
-alpine-standard-3.23.3-x86_64.tar.gz.sha256
 alpine-standard-3.23.3-x86_64.tar.gz.sha512
 klokast-bootstrap-debian-trixie-amd64.iso.sha512

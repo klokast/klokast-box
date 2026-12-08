@@ -143,7 +143,7 @@ class PlatformMapTest(unittest.TestCase):
         first = self.mod.export_observation(path)
         second = self.mod.export_observation(path)
         self.assertEqual(first, second)
-        self.assertEqual(first["source_map_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(first["source_map_sha512"], hashlib.sha512(path.read_bytes()).hexdigest())
         self.assertEqual(first["boxes"][0]["configured_guests"], ["bak", "router"])
         self.assertEqual(first["boxes"][0]["autostart_guests"], ["router"])
         self.assertEqual(first["boxes"][0]["running_guests"], ["router"])
@@ -151,7 +151,7 @@ class PlatformMapTest(unittest.TestCase):
         for sensitive in ("private-user", "192.0.2.10", "Private", "private-container", "private-volume", "desired-state", "/private/path"):
             self.assertNotIn(sensitive, encoded)
         unhashed = dict(first)
-        generation = unhashed.pop("generation_sha256")
+        generation = unhashed.pop("generation_sha512")
         self.assertEqual(generation, self.mod.canonical_observation_hash(unhashed))
 
     def test_observation_export_rejects_duplicate_tailnet_identity(self):

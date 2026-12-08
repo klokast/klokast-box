@@ -162,9 +162,9 @@ row. Review the table when a listed event occurs.
 | Cloudflare edge: the public TLS of Nextcloud and of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Medium | Cloudflare | Cloudflare permits one key exchange and one cipher suite for each zone. The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. |
 | Upstream release signatures | Alpine APK: RSA. Claude Code APK: RSA-4096. Debian, Tailscale and Docker apt repositories: OpenPGP. Tailscale archives ([`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py)): Ed25519 over a BLAKE2s-256 digest and the length. | Medium: a forged release signature installs code. | Each upstream | The upstream signs with ML-DSA. Verification stays mandatory: without it, security decreases. |
 | Connector commit signatures (planned; see [connectors](connectors.md#trust)) | `ecdsa-sha2-nistp384` SSH signature (CNSA 1.0) | Medium: no post-quantum signature. A forged signature installs connector code in the VMs of its application. | OpenSSH, connector maintainers | OpenSSH releases an ML-DSA key type that `ssh-keygen -Y sign` uses; then the connector maintainers change their keys. |
-| Upstream digest formats | SHA-256 where the upstream format sets it, for example OCI image digests and published release checksums | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
+| Upstream digest formats | SHA-256 where the upstream format sets it, for example OCI image digests, published release checksums ([`public-tool-download.yml`](../ansible/roles/ops-controller/tasks/public-tool-download.yml)) and the GitHub release asset digest of Codex ([`codex_artifact.py`](../ansible/lib/codex_artifact.py)) | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
 | Git object names | SHA-1 with collision detection | Low | Git, GitHub | GitHub hosts SHA-256 repositories. |
-| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py` | None: these derive MAC address octets and guest resource names. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
+| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py`. SHA-256 in the ops uplink MAC of both `group_vars/vm_dom0.yml` files, the rule file name in `ansible/lib/routing_profile.py`, the relay name in `vpn-egress-relays` and the box order in `klokast-dev/lib/air.py` | None: these derive MAC addresses, file names, guest resource names and a sort order. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
 | Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. Freebox login: HMAC-SHA1. | Low: the NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | Vendor | The vendor changes the firmware. |
 | WebSocket handshake | SHA-1 (RFC 6455) | None: a protocol constant | IETF | Never. |
 
@@ -269,6 +269,8 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 - Console hash checks accept only `$6$`. The dom0 health check warns on
   another hash. The unused lbu cipher setting and the Hetzner SSH file are
   removed.
+- No Platform code runs `sha256sum`. The Codex archives, the bootstrap ISO
+  release, the Alpine ISO check and the built OCI archives use SHA-512.
 - restic is removed from Immich and Nextcloud. The installs remove the restic
   files, the backup hooks, the SFTP listener and key, and the Podman secret.
   The restic repositories stay until the human decides about them.
@@ -325,11 +327,16 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
    violation.
 3. **SHA-512 digests.** Change the SHA-256 records that the Platform chooses
-   to SHA-512: `sha256sum` in 8 files, and `hashlib.sha256` in 87 Platform
-   files (253 lines), for example evidence checksums, build identifiers and
-   manifests. First mark each use that an upstream format sets; that use goes
-   to the upstream digest exception. Change a record and its readers in one
-   step, with each install and rollback path.
+   to SHA-512, for example evidence checksums, build identifiers and
+   manifests. The test lists each file that still makes a SHA-256 digest
+   (`SHA-256 digest`). A use that an upstream format sets goes to the upstream
+   digest exception, and a label goes to the labels exception. Change a
+   record and its readers in one step, with each install and rollback path.
+   A record that a host keeps across an update (for example the accepted
+   dom0 generation, router state receipts and retained data receipts) is read
+   by the next version of the code. For such a record, the new code first
+   verifies the SHA-256 value that the old code wrote, then writes the
+   SHA-512 value. Remove this conversion when each host has the new record.
 4. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
    and cannot apply the client policy. Retire it.
 5. **MacBook.** `kk` gives the policy options on each SSH command that it

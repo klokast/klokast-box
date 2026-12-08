@@ -573,8 +573,8 @@ def observation(two=False):
         machines += [('boxb-' + role, {'dom0': 'tag:dom0', 'ops': 'tag:ops'}.get(role, 'tag:vm'))
                      for role in ('bak', 'dmz', 'dom0', 'iot', 'ops', 'router')]
         boxes.append('boxb')
-    return {'schema_version': 1, 'observed_at': '2026-08-10T12:00:00Z', 'source_controller': 'boxa-ops',
-            'source_map_sha256': 'b' * 64,
+    return {'schema_version': 2, 'observed_at': '2026-08-10T12:00:00Z', 'source_controller': 'boxa-ops',
+            'source_map_sha512': 'b' * 128,
             'tailnet_machines': [{'hostname': name, 'online': True, 'tags': [tag]} for name, tag in sorted(machines)],
             'boxes': [{'hostname_prefix': box, 'dom0_reachable': True, 'xen_available': True,
                        'running_guests': list(guests), 'configured_guests': list(guests),
@@ -587,8 +587,8 @@ def machine(value, hostname):
 
 class DoctorTests(Case):
     def write(self, value):
-        value = {key: item for key, item in value.items() if key != 'generation_sha256'}
-        value['generation_sha256'] = hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+        value = {key: item for key, item in value.items() if key != 'generation_sha512'}
+        value['generation_sha512'] = hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':'),
                                                                ensure_ascii=True).encode()).hexdigest()
         path = self.directory() / 'observation.json'
         path.write_text(json.dumps(value, separators=(',', ':')))
@@ -604,7 +604,7 @@ class DoctorTests(Case):
         result = self.doctor(path, root=root)
         self.assertTrue(result['valid'] and result['healthy'], result)
         self.assertEqual(result['summary']['drift'], 0)
-        self.assertEqual(len(result['observation_generation_sha256']), 64)
+        self.assertEqual(len(result['observation_generation_sha512']), 128)
         with (root / instance.INSTANCE_PATH).open('a') as stream:
             stream.write('\n')
         self.assertTrue(self.doctor(path, root=root)['healthy'])
@@ -671,7 +671,7 @@ class DoctorTests(Case):
             'duplicate-machine': (lambda o: o['tailnet_machines'].append(o['tailnet_machines'][0]), 'identity.duplicate'),
             'duplicate-box': (lambda o: o['boxes'].append(o['boxes'][0]), 'identity.duplicate'),
             'missing-boxes': (lambda o: o.pop('boxes'), 'schema.required'),
-            'version': (lambda o: o.update(schema_version=2), 'schema.version'),
+            'version': (lambda o: o.update(schema_version=1), 'schema.version'),
             'wrong-type': (lambda o: machine(o, 'boxa-ops').update(online='true'), 'json.invalid'),
         }
         for name, (change, code) in cases.items():
@@ -697,7 +697,7 @@ class DoctorTests(Case):
         path.write_text(path.read_text().replace('"online":true', '"online":false', 1))
         self.assertIn('hash.mismatch', codes(self.doctor(path, root=root)))
         path = self.write(observation())
-        path.write_text(path.read_text().replace('"schema_version":1', '"schema_version":1,"private_value":"must-not-leak"'))
+        path.write_text(path.read_text().replace('"schema_version":2', '"schema_version":2,"private_value":"must-not-leak"'))
         result = self.doctor(path, root=root)
         self.assertIn('json.invalid', codes(result))
         self.assertNotIn('must-not-leak', json.dumps(result))

@@ -43,6 +43,7 @@ PROVIDER_ID = re.compile(r'[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?')
 DNS_DOMAIN = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+')
 TAG = re.compile(r'tag:[a-z0-9][a-z0-9-]{0,62}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
+SHA512 = re.compile(r'[0-9a-f]{128}')
 UTC_TIME = re.compile(r'([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z')
 SECRET_ASSIGNMENT = re.compile(
     r'''(?i)['"]?(?:password|passwd|secret|token|api[_-]?key|auth[_-]?key|private[_-]?key)['"]?'''
@@ -1134,7 +1135,7 @@ def inventory(path):
 # Doctor
 
 OBSERVATION_FIELDS = {'schema_version': int, 'observed_at': str, 'source_controller': str,
-                      'source_map_sha256': str, 'tailnet_machines': list, 'boxes': list, 'generation_sha256': str}
+                      'source_map_sha512': str, 'tailnet_machines': list, 'boxes': list, 'generation_sha512': str}
 MACHINE_FIELDS = {'hostname': str, 'online': bool, 'tags': list}
 BOX_FIELDS = {'hostname_prefix': str, 'dom0_reachable': bool, 'xen_available': bool, 'running_guests': list,
               'configured_guests': list, 'autostart_guests': list}
@@ -1237,16 +1238,16 @@ def load_observation(path, now):
     try:
         value, observation = _observation_document(content)
     except ValueError:
-        return refuse('json.invalid', 'observation is not a strict Observation v1 document')
-    if observation['schema_version'] != 1:
-        return refuse('schema.version', 'observation schema_version must be 1')
-    if not DIGEST.fullmatch(observation['source_map_sha256']) or not DIGEST.fullmatch(observation['generation_sha256']):
-        return refuse('hash.format', 'observation hashes must be lowercase SHA-256 values')
+        return refuse('json.invalid', 'observation is not a strict Observation v2 document')
+    if observation['schema_version'] != 2:
+        return refuse('schema.version', 'observation schema_version must be 2')
+    if not SHA512.fullmatch(observation['source_map_sha512']) or not SHA512.fullmatch(observation['generation_sha512']):
+        return refuse('hash.format', 'observation hashes must be lowercase SHA-512 values')
     # The canonical form of ansible/bin/platform-map, which writes the observation.
-    payload = {key: item for key, item in value.items() if key != 'generation_sha256'}
-    actual = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'),
+    payload = {key: item for key, item in value.items() if key != 'generation_sha512'}
+    actual = hashlib.sha512(json.dumps(payload, sort_keys=True, separators=(',', ':'),
                                        ensure_ascii=True).encode('ascii')).hexdigest()
-    if actual != observation['generation_sha256']:
+    if actual != observation['generation_sha512']:
         return refuse('hash.mismatch', 'observation generation hash does not match its content')
     observed = utc_time(observation['observed_at'])
     if observed is None:
@@ -1347,7 +1348,7 @@ def doctor(instance_path, observation_path, now=None):
     result.update({'valid': True, 'healthy': not findings, 'findings': findings,
                    'observation_source': observation['source_controller'],
                    'observed_at': observation['observed_at'],
-                   'observation_generation_sha256': observation['generation_sha256'],
+                   'observation_generation_sha512': observation['generation_sha512'],
                    'summary': {'checks': checks, 'passed': checks - len(findings), 'drift': len(findings)}})
     return result
 

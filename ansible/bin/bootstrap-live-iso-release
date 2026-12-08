@@ -62,10 +62,6 @@ hash_field() {
   awk 'NR == 1 { print $1 }' "$1"
 }
 
-sha256_of() {
-  sha256sum "$1" | awk '{ print $1 }'
-}
-
 sha512_of() {
   sha512sum "$1" | awk '{ print $1 }'
 }
@@ -188,7 +184,6 @@ write_manifest() {
       "architecture": "${DEBIAN_ARCH}",
       "built_or_first_observed_complete_at_utc": "${ISO_BUILT_AT_UTC}",
       "size_bytes": ${ISO_SIZE_BYTES},
-      "sha256": "${ISO_SHA256}",
       "sha512": "${ISO_SHA512}"
     },
     {
@@ -198,7 +193,6 @@ write_manifest() {
       "architecture": "${ALPINE_ARCH}",
       "built_or_first_observed_complete_at_utc": "${SEED_BUILT_AT_UTC}",
       "size_bytes": ${SEED_SIZE_BYTES},
-      "sha256": "${SEED_SHA256}",
       "sha512": "${SEED_SHA512}"
     }
   ]
@@ -264,7 +258,6 @@ require_cmd gh
 require_cmd git
 require_cmd grep
 require_cmd python3
-require_cmd sha256sum
 require_cmd sha512sum
 require_cmd strings
 require_cmd wc
@@ -298,9 +291,7 @@ verify_sidecar_sha512 "$SEED_NAME" "$SEED_NAME.sha512"
 artifact_secret_scan "$ISO_NAME" "$ISO_NAME"
 artifact_secret_scan "$SEED_NAME" "$SEED_NAME"
 
-ISO_SHA256="$(sha256_of "$ISO_NAME")"
 ISO_SHA512="$(sha512_of "$ISO_NAME")"
-SEED_SHA256="$(sha256_of "$SEED_NAME")"
 SEED_SHA512="$(sha512_of "$SEED_NAME")"
 ISO_SIZE_BYTES="$(size_bytes "$ISO_NAME")"
 SEED_SIZE_BYTES="$(size_bytes "$SEED_NAME")"
@@ -318,10 +309,6 @@ ALPINE_ARCH="$(printf '%s\n' "$SEED_NAME" | sed -n 's/^alpine-standard-\([0-9][0
   printf '%s  %s\n' "$ISO_SHA512" "$ISO_NAME"
   printf '%s  %s\n' "$SEED_SHA512" "$SEED_NAME"
 } >"$ASSET_DIR/SHA512SUMS"
-{
-  printf '%s  %s\n' "$ISO_SHA256" "$ISO_NAME"
-  printf '%s  %s\n' "$SEED_SHA256" "$SEED_NAME"
-} >"$ASSET_DIR/SHA256SUMS"
 printf '%s  %s\n' "$ISO_SHA512" "$ISO_NAME" >"$ASSET_DIR/$ISO_NAME.sha512"
 printf '%s  %s\n' "$SEED_SHA512" "$SEED_NAME" >"$ASSET_DIR/$SEED_NAME.sha512"
 
@@ -368,7 +355,6 @@ gh release create "$TAG" \
   "$SOURCE_DIR_ABS/$SEED_NAME" \
   "$ASSET_DIR/$ISO_NAME.sha512" \
   "$ASSET_DIR/$SEED_NAME.sha512" \
-  "$ASSET_DIR/SHA256SUMS" \
   "$ASSET_DIR/SHA512SUMS" \
   "$MANIFEST_PATH"
 

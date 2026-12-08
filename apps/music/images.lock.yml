@@ -19,4 +19,4 @@ built_images:
     build_args:
       ALPINE_IMAGE: alpine
     digest: ""
-    archive_sha256: ""
+    archive_sha512: ""

@@ -57,7 +57,7 @@
   changed_when: "'updated' in diskless_seed_checksum_download.stdout"
 
 - name: Check whether the Alpine standard ISO already matches its checksum
-  ansible.builtin.command: "sha256sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
+  ansible.builtin.command: "sha512sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
   args:
     chdir: "{{ alpine_diskless_seed_remote_directory }}"
   register: diskless_seed_existing_iso_checksum
@@ -111,7 +111,7 @@
   changed_when: true
 
 - name: Verify the Alpine standard ISO checksum
-  ansible.builtin.command: "sha256sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
+  ansible.builtin.command: "sha512sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
   args:
     chdir: "{{ alpine_diskless_seed_remote_directory }}"
   changed_when: false

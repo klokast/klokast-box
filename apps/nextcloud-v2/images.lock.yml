@@ -33,23 +33,23 @@ built_images:
     archive: nextcloud-v2-app.oci.tar
     image: localhost/klokast/nextcloud-v2-app
     digest: ""
-    archive_sha256: ""
+    archive_sha512: ""
   nextcloud-v2-web:
     context: images/nextcloud-v2-web
     archive: nextcloud-v2-web.oci.tar
     image: localhost/klokast/nextcloud-v2-web
     digest: ""
-    archive_sha256: ""
+    archive_sha512: ""
   nextcloud-v2-dmz-proxy:
     context: images/nextcloud-v2-dmz-proxy
     archive: nextcloud-v2-dmz-proxy.oci.tar
     image: localhost/klokast/nextcloud-v2-dmz-proxy
     digest: ""
-    archive_sha256: ""
+    archive_sha512: ""
   nextcloud-v2-cloudflared:
     optional: true
     context: images/nextcloud-v2-dmz-proxy
     archive: nextcloud-v2-cloudflared.oci.tar
     image: docker.io/cloudflare/cloudflared
     digest: ""
-    archive_sha256: ""
+    archive_sha512: ""

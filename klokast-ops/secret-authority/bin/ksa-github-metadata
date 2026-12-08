@@ -117,7 +117,7 @@ def blocked(until):
 
 def request(name, credential, cache):
     now = int(time.time())
-    identity = hashlib.sha256(credential.encode()).hexdigest()
+    identity = hashlib.sha512(credential.encode()).hexdigest()
     if cache.get('credential') != identity:
         cache = {}
     if cache.get('retry_at', 0) > now:

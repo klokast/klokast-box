@@ -24,7 +24,7 @@ an intent, progress update, or handoff that another agent needs. Messages are
 informational. They do not reserve a task, approve a change, or replace Git review.
 
 Each case note has these fields: UTC time, status, goal, completed work, next
-action, and evidence paths with SHA-256 checksums when available. Each forum
+action, and evidence paths with SHA-512 checksums when available. Each forum
 message has UTC time, agent name, type (`intent`, `progress`, or `handoff`),
 scope, and message. Link to protected evidence by path. Do not copy raw logs,
 backup archives, private keys, secrets, signed intents, or datasets into a
@@ -61,7 +61,7 @@ Status: open
 Goal: Example goal.
 Done: Example result.
 Next: Example next action.
-Evidence: /path/to/protected/record, SHA-256: ...
+Evidence: /path/to/protected/record, SHA-512: ...
 NOTE
 entry_time="$(date -u +%Y%m%dT%H%M%SZ)"
 entry_suffix="${entry_tmp##*.}"

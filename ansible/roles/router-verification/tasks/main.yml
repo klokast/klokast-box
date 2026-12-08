@@ -31,7 +31,7 @@
   ansible.builtin.stat:
     path: "{{ item.path }}"
     follow: false
-    checksum_algorithm: sha256
+    checksum_algorithm: sha512
   loop:
     - {path: /etc/network/interfaces, template: interfaces.j2}
     - {path: /etc/dhcpcd.conf, template: dhcpcd.conf.j2}
@@ -48,7 +48,7 @@
       - item.stat.gid == 0
       - item.stat.mode == '0644'
       - item.stat.nlink == 1
-      - item.stat.checksum == (lookup('ansible.builtin.template', role_path ~ '/../router/templates/' ~ item.item.template) | hash('sha256'))
+      - item.stat.checksum == (lookup('ansible.builtin.template', role_path ~ '/../router/templates/' ~ item.item.template) | hash('sha512'))
     fail_msg: "Router configuration differs from the approved template: {{ item.item.path }}"
   loop: "{{ verify_router_core_files.results }}"
 
