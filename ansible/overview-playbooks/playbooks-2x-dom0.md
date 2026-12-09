@@ -100,7 +100,9 @@ and guest replacement require it.
   and enable it. Remove the retired legacy router boot chain. Persist these
   files with `lbu`, then verify that the archive contains the common boot chain
   and contains neither the legacy chain nor `/mnt/dom0_data`. Then remove the
-  legacy router stores; see
+  records of the retired controller uplink migration
+  (`klokast-infrastructure/ops/network.json`, `router-network.json`,
+  `network-tools/`) and the legacy router stores; see
   [provisioning and boot recovery](../../doc/platform-updates.md#provisioning-and-boot-recovery).
 - The helper requires a running Xen dom0. Thus this phase runs after the Xen
   reboot of phase 24, not in phase 23. The oneshot starts at the next dom0 boot.

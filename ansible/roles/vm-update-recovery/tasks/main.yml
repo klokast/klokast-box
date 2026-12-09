@@ -126,6 +126,14 @@
     '
   changed_when: false
 
+# The controller uplink migration wrote these records and tools. Since the
+# controller is behind the router of its box, no code reads them.
+- name: Remove the records of the retired controller uplink migration
+  ansible.builtin.file:
+    path: '/mnt/dom0_data/klokast-infrastructure/ops/{{ item }}'
+    state: absent
+  loop: [network.json, router-network.json, network-tools]
+
 - name: Remove the retired legacy router data
   ansible.builtin.include_tasks: retire-router-legacy-data.yml
   vars:

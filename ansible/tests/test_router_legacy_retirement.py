@@ -50,6 +50,12 @@ class LegacyRouterRetirement(unittest.TestCase):
         for command in ('xl list -l', 'losetup -a', '/proc/mounts', '/etc/xen', '/etc/conf.d/xendomains'):
             self.assertIn(command, check)
 
+    def test_uplink_migration_records_go_only_below_the_ops_record_store(self):
+        task = self.tasks[self.names.index('Remove the records of the retired controller uplink migration')]
+        self.assertEqual(task['ansible.builtin.file'],
+                         {'path': '/mnt/dom0_data/klokast-infrastructure/ops/{{ item }}', 'state': 'absent'})
+        self.assertEqual(task['loop'], ['network.json', 'router-network.json', 'network-tools'])
+
     @unittest.skipUnless(shutil.which('awk'), 'requires awk')
     def test_archive_check_refuses_each_legacy_entry(self):
         script = self.tasks[self.names.index('Verify the persisted recovery boot chain and data exclusion')]
