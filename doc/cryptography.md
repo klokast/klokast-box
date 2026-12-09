@@ -387,7 +387,10 @@ has two phases:
 2. When both dom0s run the phase 1 code, writers stop writing the field.
 
 Done: phase 1 of the self-seals, of the operation identity and of the
-plan binding.
+plan binding, and phase 1 of the Xen configuration digests in the VM
+update engine. Open: the boot configuration digests of the ops and air
+assignments (`boot_sha512`), of the finalizer guest and of the
+retirement plans.
 
 ### Encryption between kernels
 

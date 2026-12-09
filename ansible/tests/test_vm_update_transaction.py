@@ -386,35 +386,6 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.tx().recover(), 'adopted')
         self.assertFalse(self.assignment_status()['configuration_drift'])
 
-    def test_stage_adoption_requires_exact_live_source_before_recording(self):
-        self.prepare_old_only_adoption()
-        request = dict(self.request, box='k001', role='dmz')
-        self.request = request
-        old = (self.work / 'old.cfg').read_text().replace('name = "bak"', 'name = "dmz"')
-        (self.xen / 'dmz.cfg').write_text(old)
-        (self.work / 'old.cfg').write_text(old)
-        request['old_config_sha512'] = hashlib.sha512(old.encode()).hexdigest()
-        request['operation_id'] = 'b' * 24
-        source = {'dom0': 'k001-dom0', 'runtime': 'running', 'autostart': True,
-                  'vm_uuid': request['old_uuid'], 'configuration_sha512': request['old_config_sha512'],
-                  'disks': request['old_disks'], 'artifacts': request['old_artifacts']}
-        with patch.object(t, 'source_status', return_value={**source, 'disks': {}}), \
-                patch.object(t, 'invoke') as invoke:
-            with self.assertRaisesRegex(t.Refused, 'source changed'):
-                t.stage_adoption(request)
-            invoke.assert_not_called()
-            self.assertFalse((self.base / 'operations' / request['operation_id']).exists())
-        with patch.object(t, 'source_status', return_value=source), \
-                patch.object(t, 'invoke', return_value={'stage': 'adopted'}) as invoke:
-            self.assertEqual(t.stage_adoption(request), {'stage': 'adopted'})
-            invoke.assert_called_once_with(request['operation_id'], 'adopt')
-        staged = self.base / 'operations' / request['operation_id']
-        self.assertEqual(t.read(staged / 'request.json'), request)
-        self.assertEqual((staged / 'old.cfg').read_text(), old)
-        for bad in (dict(request, box='k003'), dict(request, role='bak')):
-            with self.assertRaisesRegex(t.Refused, 'approved no-application target'):
-                t.stage_adoption(bad)
-
     def test_adoption_records_old_generation_without_switching_guest(self):
         self.prepare_adoption()
         before_uuid = self.backend.running
@@ -822,8 +793,20 @@ class Transactions(unittest.TestCase):
 
     def test_wrong_configuration_and_changed_disk_are_rejected(self):
         with (self.work / 'new.cfg').open('a') as stream: stream.write('print("unsafe")\n')
-        with self.assertRaisesRegex(t.Refused, 'checksum'): self.tx()
+        # The staged file is the configuration; its parser refuses unknown lines.
+        with self.assertRaises(t.Refused): self.tx()
         with self.assertRaises(t.Refused): t.configuration('import os\n', 'bak', self.request['old_uuid'])
+
+    def test_request_without_configuration_digests_arms(self):
+        # A reader ignores them (doc/cryptography.md#digest-removal).
+        for key in ('policy_sha512', 'old_config_sha512', 'new_config_sha512'):
+            del self.request[key]
+        t.store(self.work / 'request.json', self.request)
+        self.tx().arm()
+        self.assertEqual(self.tx().journal['stage'], 'armed')
+        (self.xen / 'bak.cfg').write_text((self.work / 'old.cfg').read_text() + '# changed\n')
+        with self.assertRaisesRegex(t.Refused, 'changed before arm'):
+            (self.work / 'journal.json').unlink(); (self.base / 'active/bak.json').unlink(); self.tx().arm()
 
     def test_candidate_must_have_explicit_uuid_before_old_guest_stops(self):
         path = self.work / 'new.cfg'

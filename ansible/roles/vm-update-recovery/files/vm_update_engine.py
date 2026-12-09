@@ -97,6 +97,10 @@ def pointer_operation(value):
     return value['operation_id']
 
 
+# The request still carries these from older controllers; no reader checks them.
+CONFIG_DIGESTS = frozenset({'policy_sha512', 'old_config_sha512', 'new_config_sha512'})
+
+
 def required_checks(request):
     """Return the controller checks that a candidate must pass before acceptance."""
     if request['role'] == 'router':
@@ -165,7 +169,9 @@ class Transaction:
                 raise Refused('persistent service disks require a role with retained data')
         self.replacement_seconds = r.get('replacement_seconds', 1800) if isinstance(r, dict) else 1800
         self.recovery_seconds = r.get('recovery_seconds', 1800) if isinstance(r, dict) else 1800
-        if (not isinstance(r, dict) or set(r) != fields or r['kind'] not in
+        # A reader ignores the configuration digests (doc/cryptography.md#digest-removal):
+        # the staged old.cfg and new.cfg are the configuration.
+        if (not isinstance(r, dict) or set(r) - CONFIG_DIGESTS != fields - CONFIG_DIGESTS or r['kind'] not in
                 {'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', *SERVICE_KINDS, 'klokast.vm-adoption.v1'} or
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
@@ -174,8 +180,7 @@ class Transaction:
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
-        for key in (('policy_sha512', 'old_config_sha512', 'qualification_sha512', 'source_evidence_sha512')
-                    if adoption else ('policy_sha512', 'old_config_sha512', 'new_config_sha512', 'release_sha512')):
+        for key in (('qualification_sha512', 'source_evidence_sha512') if adoption else ('release_sha512',)):
             if not isinstance(r[key], str) or not HEX.fullmatch(r[key]):
                 raise Refused('transaction has an invalid checksum')
         for key in (('old_uuid',) if adoption else ('old_uuid', 'new_uuid')):
@@ -191,8 +196,6 @@ class Transaction:
         self.configs = {}
         for side in (('old',) if adoption else ('old', 'new')):
             content = secure(work / (side + '.cfg')).read_bytes()
-            if hashlib.sha512(content).hexdigest() != r[side + '_config_sha512']:
-                raise Refused('staged Xen configuration checksum differs')
             config, paths = configuration(content.decode(), r['role'], r[side + '_uuid'])
             if side == 'new' and config.get('uuid') != r['new_uuid']:
                 raise Refused('candidate configuration requires its exact recorded UUID')
@@ -213,6 +216,10 @@ class Transaction:
                         not isinstance(item['sha512'], str) or not HEX.fullmatch(item['sha512']) or
                         type(item['bytes']) is not int or not 0 < item['bytes'] <= 512 * 1024 * 1024):
                     raise Refused('boot artifact identity is incomplete')
+
+    def staged(self, side):
+        """The staged Xen configuration of one side."""
+        return secure(self.work / (side + '.cfg')).read_bytes()
 
     def _check_retained_disks(self):
         """Check that the one retained data disk is separate from each OS root."""
@@ -352,7 +359,7 @@ class Transaction:
                       'profile': release['profile'],
                       'selection': self.selection(side),
                       'release_sha512': release['release_sha512'],
-                      'source_config_sha512': self.request[side + '_config_sha512']}
+                      'source_config_sha512': self.request.get(side + '_config_sha512')}
         # Alpine xendomains extracts double-quoted names with sed. Render
         # name explicitly so autostart recognizes an already recovered guest.
         return ('# klokast-provenance: ' + canonical(provenance) + '\n' +
@@ -452,8 +459,7 @@ class Transaction:
             require_router_assignment(self.request)
         pointer = BASE / 'active' / (self.request['role'] + '.json')
         previous_assignment, fenced = self._previous_assignment()
-        active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
-        if hashlib.sha512(active).hexdigest() != self.request['old_config_sha512']:
+        if secure(XEN / (self.request['role'] + '.cfg')).read_bytes() != self.staged('old'):
             raise Refused('live Xen definition changed before arm')
         guest = self.guest()
         if fenced:
@@ -497,7 +503,7 @@ class Transaction:
                 if (self.request['old_uuid'] != holder.request[side + '_uuid'] or
                         self.request['old_disks'] != holder.request[side + '_disks'] or
                         self.request['old_artifacts'] != holder.request[side + '_artifacts'] or
-                        self.request['old_config_sha512'] != hashlib.sha512(holder.assignment_content(side)).hexdigest() or
+                        self.staged('old') != holder.assignment_content(side) or
                         (not fenced and self.request['autostart'] != (older.runtime_intent()['runtime_state'] == 'running'))):
                     raise Refused('old generation differs from the protected previous assignment')
                 if self.request['role'] == 'router' and holder.request['router_state'] != self.request['router_state'] and side == 'new':
@@ -525,8 +531,7 @@ class Transaction:
             if (existing.name != older.request['role'] + '.json' or
                     not older.journal or older.journal['stage'] not in FINISHED):
                 raise Refused('another guest transaction is not complete')
-        active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
-        if hashlib.sha512(active).hexdigest() != self.request['old_config_sha512']:
+        if secure(XEN / (self.request['role'] + '.cfg')).read_bytes() != self.staged('old'):
             raise Refused('live Xen definition changed before adoption')
         link = XEN / 'auto' / (self.request['role'] + '.cfg')
         if not link.is_symlink() or os.readlink(link) not in {'../' + link.name, str(XEN / link.name)}:
@@ -1101,43 +1106,6 @@ def source_status(role, native=None):
                           for path, value in disks.items()},
                 'disk_mappings': {path: vdev for (_device, vdev, _write), path in expected.items()},
                 'artifacts': artifacts, 'autostart': autostart, 'runtime': 'running'}
-
-
-def stage_adoption(request):
-    """Stage only the exact running old source, then publish its assignment."""
-    if (not isinstance(request, dict) or request.get('kind') != 'klokast.vm-adoption.v1' or
-            not isinstance(request.get('operation_id'), str) or not OP.fullmatch(request['operation_id']) or
-            request.get('role') not in {'dmz', 'iot'} or request.get('box') not in {'k001', 'k002'} or
-            (request['box'], request['role']) not in {('k001', 'dmz'), ('k002', 'dmz'), ('k002', 'iot')}):
-        raise Refused('adoption request must select one approved no-application target')
-    work = BASE / 'operations' / request['operation_id']
-    if work.exists() or work.is_symlink():
-        with current_assignment(request['role']) as existing:
-            if (existing is None or existing.work != work or existing.request != request or
-                    existing.journal['stage'] != 'adopted'):
-                raise Refused('adoption operation ID exists without the same durable assignment')
-            report = assignment_report(existing)
-            if report['configuration_drift'] or report['autostart_drift'] or report['runtime'] != 'running':
-                raise Refused('recorded old VM generation has drifted')
-            return existing.journal
-    source = source_status(request['role'])
-    if (source['dom0'] != request['box'] + '-dom0' or source['runtime'] != 'running' or
-            source['autostart'] is not True or request.get('autostart') is not True or
-            request.get('old_uuid') != source['vm_uuid'] or
-            request.get('old_config_sha512') != source['configuration_sha512'] or
-            request.get('old_disks') != source['disks'] or
-            request.get('old_artifacts') != source['artifacts']):
-        raise Refused('adoption source changed from the signed controller request')
-    work.mkdir(mode=0o700)
-    syncdir(work.parent)
-    content = secure(XEN / (request['role'] + '.cfg')).read_bytes()
-    if hashlib.sha512(content).hexdigest() != request['old_config_sha512']:
-        raise Refused('Xen definition changed while staging adoption')
-    atomic(work / 'old.cfg', content)
-    store(work / 'request.json', request)
-    # Validate the closed request before it can publish a role pointer.
-    Transaction(work)
-    return invoke(request['operation_id'], 'adopt')
 
 
 def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, native=None):
