@@ -491,8 +491,7 @@ def require_qualification(candidate):
             release.get('architecture') != candidate['scope'][1] or
             release.get('artifacts') != candidate['record']['artifacts'] or
             not isinstance(release.get('component_sha512'), dict) or
-            release.get('component_sha512', {}).get('candidate') != digest(candidate['record']) or
-            release.get('release_sha512') != digest({k: v for k, v in release.items() if k != 'release_sha512'})):
+            release.get('component_sha512', {}).get('candidate') != digest(candidate['record'])):
         raise Refused('candidate has no matching controller qualification')
 
 

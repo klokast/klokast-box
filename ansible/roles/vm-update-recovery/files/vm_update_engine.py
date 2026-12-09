@@ -973,8 +973,7 @@ def replacement_source_status(role, native=None):
         machine = personalized.get('request', {})
         receipt = final.get('receipt', {})
         if (prepared.get('operation_id') != operation or prepared.get('box') != tx.request['box'] or
-                prepared.get('role') != role or prepared.get('receipt_sha512') !=
-                digest({k: v for k, v in prepared.items() if k != 'receipt_sha512'}) or
+                prepared.get('role') != role or
                 personalized.get('mode') != 'personalize' or personalized.get('operation_id') != operation or
                 machine.get('kind') != 'klokast.vm-personalize.v2' or machine.get('operation_id') != operation or
                 machine.get('box') != tx.request['box'] or machine.get('role') != role or
@@ -983,10 +982,8 @@ def replacement_source_status(role, native=None):
                 final.get('success') is not True or final.get('mode') != 'finalize' or
                 final.get('operation_id') != operation or receipt.get('copy_verified') is not True or
                 receipt.get('kind') != 'klokast.vm-retained-final-result.v3' or
-                receipt.get('receipt_sha512') != digest({k: v for k, v in receipt.items() if k != 'receipt_sha512'}) or
                 machine.get('retained_receipt_sha512') != receipt.get('receipt_sha512') or
                 release.get('release_sha512') != assignment['release_sha512'] or
-                release.get('release_sha512') != digest({k: v for k, v in release.items() if k != 'release_sha512'}) or
                 machine.get('release_sha512') != release['release_sha512'] or
                 machine.get('packages') != release.get('packages') or
                 machine.get('inputs_sha512') != release.get('inputs_sha512')):

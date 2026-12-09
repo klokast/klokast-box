@@ -98,16 +98,20 @@ def export_receipt(builds, box, operation):
     return result
 
 
+def unsealed(receipt):
+    """The receipt without receipt_sha512, which a reader ignores (doc/cryptography.md#digest-removal)."""
+    return {k: v for k, v in receipt.items() if k != 'receipt_sha512'}
+
+
 def import_receipt(builds, box, receipt):
-    if (set(receipt) != {'kind', 'box', 'operation_id', 'files', 'receipt_sha512'} or
-            receipt['kind'] != 'klokast.vm-image-receipt.v1' or receipt['box'] != box or
-            receipt['receipt_sha512'] != digest({k: v for k, v in receipt.items() if k != 'receipt_sha512'})):
-        raise UpdateError('image receipt envelope or checksum is invalid')
+    if (not isinstance(receipt, dict) or set(unsealed(receipt)) != {'kind', 'box', 'operation_id', 'files'} or
+            receipt['kind'] != 'klokast.vm-image-receipt.v1' or receipt['box'] != box):
+        raise UpdateError('image receipt envelope is invalid')
     operation, files = receipt['operation_id'], receipt['files']
     validate(box, operation, files)
     destination = builds / operation
     if destination.exists() or destination.is_symlink():
-        if export_receipt(builds, box, operation) != receipt:
+        if unsealed(export_receipt(builds, box, operation)) != unsealed(receipt):
             raise UpdateError('image receipt conflicts with retained local evidence; original files preserved')
         return operation
     temporary = Path(tempfile.mkdtemp(prefix='.receipt-', dir=builds))

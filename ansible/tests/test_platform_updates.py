@@ -297,7 +297,7 @@ class SafetyRulesTests(unittest.TestCase):
                    "tests":{v:True for v in ("boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity")}}
         release["release_sha512"] = u.digest(release)
         u.validate_release(release, "a"*40, "shared-alpine-v1", artifacts)
-        for change in ({"modules_release":"old"}, {"branch":"latest-stable"}, {"engine_commit":"b"*40}, {"packages":{}}, {"tests":{}}, {"release_sha512":"0"*128}):
+        for change in ({"modules_release":"old"}, {"branch":"latest-stable"}, {"engine_commit":"b"*40}, {"packages":{}}, {"tests":{}}):
             bad = {**release, **change}
             with self.subTest(change=change), self.assertRaises(u.UpdateError): u.validate_release(bad, "a"*40, "shared-alpine-v1", artifacts)
         with self.assertRaises(u.UpdateError): u.validate_release(release, "a"*40, "shared-alpine-v1", {**artifacts, "kernel":"c"*128})

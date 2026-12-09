@@ -337,8 +337,8 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    The router retained-state markers and the private Mihomo pin got the
    SHA-512 of their files. No code reads SHA-256 records. On 2026-12-08 each
    guest except `k002-air`, and the k001 dom0, were replaced from SHA-512
-   code; the nightly runs passed. Open: the k002 dom0 update, which needs an
-   idle `k002-air`, and the `k002-air` replacement. Then delete
+   code; the nightly runs passed. On 2026-12-09 `k002-air` and the k002 dom0
+   were replaced from SHA-512 code. Open: delete
    `/mnt/dom0_data/klokast-sha256-records.tar` on k002-dom0, the one-time
    steps in `~/private/klokast/sha512-conversion/` on both controllers, and
    this item.
@@ -359,6 +359,34 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    (rule 2). Issue the certificate with a P-384 key on a P-384 chain.
 8. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
    uses the policy algorithms.
+
+### Digest removal
+
+A digest stays only for a named attacker and trust boundary: an upstream
+input against a signature or a pin, or a transfer check of a file just
+copied. A digest of a record that the same host writes and reads stops no
+attacker, because whoever can write the record can compute the digest again.
+On 2026-12-09 the human approved the removal of four digest families from
+the dom0 records:
+
+- self-seals: a record that holds the digest of its own content, for example
+  `receipt_sha512` of an image receipt and `release_sha512` of a release
+  record;
+- operation identity: `request_sha512`, `checks_sha512` and `intent_sha512`
+  of the VM update engine. The operation ID and the record content replace
+  them;
+- the `plan_sha512` that binds an apply step to its plan;
+- the Xen configuration digests. A content comparison replaces them.
+
+The controller and each dom0 run code of different commits, and a dom0 that
+returns to its previous generation runs the previous engine. Thus each family
+has two phases:
+
+1. Readers stop the check and accept a record with or without the field.
+   Writers do not change.
+2. When both dom0s run the phase 1 code, writers stop writing the field.
+
+Done: phase 1 of the self-seals.
 
 ### Encryption between kernels
 

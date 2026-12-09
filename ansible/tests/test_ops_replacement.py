@@ -303,7 +303,7 @@ class ReplacementBoundaryTests(unittest.TestCase):
                      'files': {'inputs.json': {'profile': 'ops-alpine-v1'}, 'candidate.json': candidate,
                                'release-evidence.json': {'profile': 'ops-alpine-v1', 'artifacts': artifacts,
                                                          'tests': {'boot': True}}}}
-            value['receipt_sha512'] = module.digest(value)
+            # A reader ignores receipt_sha512 (doc/cryptography.md#digest-removal): this receipt has none.
             receipt = base / 'receipt.json'; receipt.write_text(json.dumps(value))
             # Complete receipt contracts have their own vm_local_images suite.
             # Here exercise the dom0 comparison and real artifact byte checks.

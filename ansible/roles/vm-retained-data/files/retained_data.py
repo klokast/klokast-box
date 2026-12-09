@@ -554,8 +554,7 @@ def finalize(request, stage_receipt_sha512, deadline):
             {'kind', 'request_sha512', 'entries', 'adoption_accepted', 'receipt_sha512'} or
             staged['kind'] != staged_kind(request, 'stage') or
             staged['adoption_accepted'] is not False or staged['request_sha512'] != digest(request) or
-            staged['receipt_sha512'] != stage_receipt_sha512 or
-            digest({k: v for k, v in staged.items() if k != 'receipt_sha512'}) != stage_receipt_sha512):
+            staged['receipt_sha512'] != stage_receipt_sha512):
         raise CopyError('stage receipt does not match this exact operation and mapping')
     if measure_entries(request, deadline, TARGET) != staged['entries']:
         raise CopyError('staged destination changed before final sync')

@@ -31,8 +31,7 @@ def read(path):
 def image(box, operation, receipt):
     value = read(receipt)
     if (value.get('kind') != 'klokast.vm-image-receipt.v1' or value.get('box') != box or
-            value.get('operation_id') != operation or value.get('receipt_sha512') !=
-            t.digest({k: v for k, v in value.items() if k != 'receipt_sha512'})):
+            value.get('operation_id') != operation):
         raise RuntimeError('service image receipt identity differs')
     vm_local_images.validate(box, operation, value['files'])
     candidate = read(IMAGES / operation / 'candidate.json')

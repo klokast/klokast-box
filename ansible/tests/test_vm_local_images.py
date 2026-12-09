@@ -254,18 +254,24 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(UpdateError, 'conflict'): images.import_receipt(self.destination, 'boxa', changed)
         self.assertEqual(images.export_receipt(self.destination, 'boxa', operation), self.receipt)
 
-    def test_bad_checksum_incomplete_cleanup_and_extra_files_refuse(self):
-        for change in ('checksum', 'cleanup', 'extra', 'candidate', 'operation'):
+    def test_incomplete_cleanup_and_extra_files_refuse(self):
+        for change in ('cleanup', 'extra', 'candidate', 'operation'):
             bad = copy.deepcopy(self.receipt)
-            if change == 'checksum': bad['receipt_sha512'] = '0' * 128
             if change == 'cleanup': bad['files']['lifecycle.json']['stage'] = 'running'
             if change == 'extra': bad['files']['secret.json'] = {}
             if change == 'candidate': bad['files']['candidate.json']['box'] = 'boxb'
             if change == 'operation': bad['operation_id'] = '../escape'
-            if change != 'checksum': bad['receipt_sha512'] = digest({k: v for k, v in bad.items() if k != 'receipt_sha512'})
+            bad['receipt_sha512'] = digest({k: v for k, v in bad.items() if k != 'receipt_sha512'})
             with self.subTest(change=change), self.assertRaises((UpdateError, ValueError)):
                 images.import_receipt(self.destination, 'boxa', bad)
         self.assertEqual(list(self.destination.iterdir()), [])
+
+    def test_receipt_seal_is_ignored(self):
+        # A reader ignores receipt_sha512 (doc/cryptography.md#digest-removal).
+        unsealed = {k: v for k, v in self.receipt.items() if k != 'receipt_sha512'}
+        for receipt in (unsealed, {**self.receipt, 'receipt_sha512': '0' * 128}):
+            with self.subTest(sealed='receipt_sha512' in receipt):
+                self.assertEqual(images.import_receipt(self.destination, 'boxa', receipt), self.fixture.old)
 
     def test_symlink_partial_directory_and_interrupted_write_preserve_original(self):
         operation = self.fixture.old

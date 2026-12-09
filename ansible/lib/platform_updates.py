@@ -286,8 +286,6 @@ def validate_release(release, engine, profile, artifact_hashes):
     tests = {"boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity"}
     if not isinstance(release["tests"], dict) or set(release["tests"]) != tests or any(v is not True for v in release["tests"].values()):
         raise UpdateError("release compatibility tests are incomplete or failed")
-    if release["release_sha512"] != digest({k: v for k, v in release.items() if k != "release_sha512"}):
-        raise UpdateError("release manifest checksum differs")
 
 
 BASE_BUILD_TESTS = frozenset(("package_closure", "no_machine_identity"))
@@ -535,10 +533,6 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
             any(value is not True for value in release["tests"].values()) or
             release["component_sha512"] != component_digests(candidate, normal, personalized, maintenance)):
         raise UpdateError("no-application release test evidence is incomplete")
-    if (not isinstance(release["release_sha512"], str) or
-            release["release_sha512"] != digest({k: v for k, v in release.items()
-                                                if k != "release_sha512"})):
-        raise UpdateError("no-application release checksum differs")
 
 
 def check_dependencies(target, dependencies):
