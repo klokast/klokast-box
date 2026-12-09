@@ -197,7 +197,8 @@ class Retirement(unittest.TestCase):
         record['new_disks'][data]=identity
         request=self.m.read(work/'request.json')
         request.update(role=role,old_disks=record['old_disks'],new_disks=record['new_disks'],
-            retained_disks={data:identity},old_config_sha512=self.m.checksum(original/(role+'.cfg')))
+            retained_disks={data:identity})
+        (work/'old.cfg').write_text((original/(role+'.cfg')).read_text())
         self.t.store(work/'service.json',record);self.t.store(work/'request.json',request)
         self.m.status=lambda *args,**kwargs:{'assignment':dict(self.assignment),'pending':[],'installed':record}
         return root,data,identity,record,original
@@ -219,18 +220,17 @@ class Retirement(unittest.TestCase):
     def test_recovered_controller_source_uses_its_original_boot_file_evidence(self):
         root,data,identity,_,original=self.original_infrastructure()
         record=self.m.read(original/'assignment.json')
-        record['boot_sha512']=self.m.checksum(original/'ops.cfg')
+        record['boot_config']=(original/'ops.cfg').read_text()
         self.t.store(original/'assignment.json',record)
         work,_=self.records[0]
-        request=self.m.read(work/'request.json');request['old_config_sha512']='f'*128
-        self.t.store(work/'request.json',request)
+        (work/'old.cfg').write_text('the same source rendered with other bytes')
         result=retirement.retire(self.m,'boxa',role='ops')
         self.assertEqual(result['removed_disks'],[root])
         self.assertEqual(self.volumes[data]['identity'],identity)
 
     def test_controller_saved_boot_file_must_match_its_own_record(self):
         root,_,_,_,original=self.original_infrastructure()
-        record=self.m.read(original/'assignment.json');record['boot_sha512']='f'*128
+        record=self.m.read(original/'assignment.json');record['boot_config']='other content'
         self.t.store(original/'assignment.json',record)
         result=retirement.retire(self.m,'boxa',role='ops')
         self.assertEqual(result['removed_disks'],[])
@@ -397,6 +397,27 @@ class Retirement(unittest.TestCase):
         (work/'new.cfg').write_text('changed after root deletion')
         with self.assertRaisesRegex(RuntimeError,'audit configuration changed'):
             retirement.released(self.m,work,record)
+
+    def test_proof_from_before_the_stored_content_keeps_its_digest_check(self):
+        work,record,_,_,_=self.abandoned_infrastructure()
+        retirement.retire(self.m,'boxa',role='ops')
+        proof=self.m.read(work/'retired.json');config=work/'new.cfg'
+        self.assertEqual(proof['audit_files']['new.cfg']['content'],config.read_text())
+        proof['audit_files']['new.cfg']={'sha512':self.m.checksum(config),'bytes':config.stat().st_size}
+        self.t.store(work/'retired.json',proof)
+        self.assertTrue(retirement.released(self.m,work,record))
+        config.write_text('changed after root deletion')
+        with self.assertRaisesRegex(RuntimeError,'audit configuration changed'):
+            retirement.released(self.m,work,record)
+
+    def test_plan_holds_the_configuration_content_and_apply_refuses_a_change(self):
+        proposal=retirement.retire(self.m,'boxa',True)
+        item=proposal['items'][0];work=Path(item['work'])
+        self.assertEqual(item['files']['new.cfg'],{'content':(work/'new.cfg').read_text(),'bytes':(work/'new.cfg').stat().st_size})
+        self.assertIn('sha512',item['files']['kernel'])
+        (work/'new.cfg').write_text('changed after the plan')
+        with self.assertRaisesRegex(RuntimeError,'boot file changed during deletion'):
+            retirement.apply(self.m,proposal)
 
     def test_recovery_record_change_stops_saved_controller_cleanup(self):
         work,record,_,data,_=self.abandoned_infrastructure()

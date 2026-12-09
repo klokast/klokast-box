@@ -60,12 +60,12 @@ def released(m, work, record):
             raise RuntimeError('retired service boot file remains; preserve image references')
     audit = proof.get('audit_files', {})
     if audit:
-        if (not request or not never_accepted(m, work, record) or
-                set(audit) != {'new.cfg'} or audit['new.cfg']['sha512'] != request['new_config_sha512']):
+        if not request or not never_accepted(m, work, record) or set(audit) != {'new.cfg'}:
             raise RuntimeError('retired candidate audit configuration differs from its request')
         for name, expected in audit.items():
             path=work/name;m.t.secure(path,limit=m.MIB)
-            if m.checksum(path)!=expected['sha512'] or path.stat().st_size!=expected['bytes']:
+            # A proof holds the configuration content. A proof from before that holds its digest.
+            if (path.read_text()!=expected['content'] if 'content' in expected else m.checksum(path)!=expected['sha512']) or path.stat().st_size!=expected['bytes']:
                 raise RuntimeError('retired candidate audit configuration changed')
     return True
 
@@ -107,7 +107,7 @@ def candidate_data(m, record, request, accepted_disks):
     return {}
 
 
-def resource(m, work, record, request=None, *, boot_sha512=None, unused=False, accepted_disks=()):
+def resource(m, work, record, request=None, *, boot_config=None, unused=False, accepted_disks=()):
     if released(m, work, record):
         # On 2026-12-06 the retirement of two returned first migrations of
         # k001-vpn-egress released their roots and kept their new data LVs.
@@ -134,7 +134,6 @@ def resource(m, work, record, request=None, *, boot_sha512=None, unused=False, a
         tag = 'klokast.vm-update.'+record['operation_id']+'.root'
         names = ('kernel','initramfs','new.cfg')
         expected = {Path(k).name:v for k,v in request['new_artifacts'].items()}
-        expected['new.cfg'] = {'sha512':request['new_config_sha512']}
     else:
         if record.get('stage') != 'ready' or record.get('role') not in ('vpn-egress','bak','dmz','iot','ops','air'):
             raise RuntimeError('original service assignment is not ready')
@@ -145,8 +144,7 @@ def resource(m, work, record, request=None, *, boot_sha512=None, unused=False, a
                 raise RuntimeError('original service root lacks protected ownership evidence')
             require_legacy_identity(m, root, record.get('legacy_config_sha512'))
         expected = record['artifacts']
-        if not boot_sha512: raise RuntimeError('original service boot assignment has no protected checksum')
-        expected = dict(expected, **{record['role']+'.cfg': {'sha512':boot_sha512}})
+        if not boot_config: raise RuntimeError('original service boot assignment has no protected boot configuration')
     actual = m.owned(root, tag=tag)
     if actual['uuid'] != identity['uuid'] or ('bytes' in identity and actual['bytes'] != identity['bytes']):
         raise RuntimeError('retirement LV UUID or size differs')
@@ -160,6 +158,14 @@ def resource(m, work, record, request=None, *, boot_sha512=None, unused=False, a
     files = {}
     for name in names:
         path = work/name; m.t.secure(path, limit=256*m.MIB)
+        if name.endswith('.cfg'):
+            # The staged candidate configuration is its own record; an original
+            # boot file must match the content that its assignment holds.
+            content = path.read_text()
+            if boot_config is not None and content != boot_config:
+                raise RuntimeError('service retirement boot configuration differs')
+            files[name] = {'content':content,'bytes':path.stat().st_size}
+            continue
         if m.checksum(path) != expected[name]['sha512']:
             raise RuntimeError('service retirement boot checksum differs')
         files[name] = {'sha512':expected[name]['sha512'],'bytes':path.stat().st_size}
@@ -245,22 +251,22 @@ def plan(m, box, role='vpn-egress'):
             old_request=m.read(chain[-1][0]/'request.json')
             # Common recovery can render the same source boot definition with
             # different bytes. The legacy controller record still owns its
-            # saved boot file, which must match that record's exact checksum.
-            checksum=(record.get('boot_sha512',old_request['old_config_sha512'])
-                      if role=='ops' else old_request['old_config_sha512'])
+            # saved boot file, which must match that record's exact content.
+            source=m.t.secure(chain[-1][0]/'old.cfg').read_text()
+            boot=record.get('boot_config',source) if role=='ops' else source
             generations=0
             while record:
                 work=Path(record.get('work',str(original)))
                 if len(chain)>=kept or generations>0:
                     try:
-                        item=resource(m,work,record,boot_sha512=checksum)
+                        item=resource(m,work,record,boot_config=boot)
                         if item:items.append(item)
                     except (RuntimeError,OSError,KeyError) as error:
                         unknown.append({'resource':str(work),'reason':str(error)})
                 record=record.get('previous') if role=='ops' else None
                 generations+=1
                 if generations>64:raise RuntimeError('controller history exceeds the retirement bound')
-                checksum=record.get('boot_sha512') if record else None
+                boot=record.get('boot_config') if record else None
         else:unknown.append({'resource':str(original),'reason':'original assignment is not the recorded predecessor'})
     known=set(accepted_disks)
     known.update(path for item in items for path in (item['root_lv'],item.get('data_lv')) if path)
@@ -291,7 +297,8 @@ def apply(m, proposal):
             path=work/name
             if name in audit or path.exists() or path.is_symlink():
                 m.t.secure(path,limit=256*m.MIB)
-                if m.checksum(path)!=expected['sha512'] or path.stat().st_size!=expected['bytes']:
+                # A configuration entry holds the file content; an artifact entry its image checksum.
+                if (path.read_text()!=expected['content'] if 'content' in expected else m.checksum(path)!=expected['sha512']) or path.stat().st_size!=expected['bytes']:
                     raise RuntimeError('planned service boot file changed during deletion')
         if exists:m.run(['lvremove','--yes',str(root)])
         if 'data_lv' in item:

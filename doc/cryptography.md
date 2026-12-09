@@ -376,7 +376,8 @@ the dom0 records:
   of the VM update engine. The operation ID and the record content replace
   them;
 - the `plan_sha512` that binds an apply step to its plan;
-- the Xen configuration digests. A content comparison replaces them.
+- the Xen configuration digests. A content comparison replaces them. When a
+  record must hold the expected file, it holds the file content.
 
 The controller and each dom0 run code of different commits, and a dom0 that
 returns to its previous generation runs the previous engine. Thus each family
@@ -388,9 +389,11 @@ has two phases:
 
 Done: phase 1 of the self-seals, of the operation identity and of the
 plan binding, and phase 1 of the Xen configuration digests in the VM
-update engine. Open: the boot configuration digests of the ops and air
-assignments (`boot_sha512`), of the finalizer guest and of the
-retirement plans.
+update engine. The ops assignment (`boot_config`), the finalizer record,
+and the retirement plans and proofs hold the boot configuration content.
+The controller copies this code to dom0 for each run, thus it has no
+second phase. A retirement proof from before keeps its digest, and the
+readers check that digest.
 
 ### Encryption between kernels
 

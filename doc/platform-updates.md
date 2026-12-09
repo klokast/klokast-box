@@ -735,7 +735,7 @@ Each accepted service replacement deletes the older roots of that role. Only
 the current accepted root stays, because recovery after acceptance rebuilds
 a root and does not select an older one. Retain the boot evidence of the
 current root; persistent data is excluded from generation retirement.
-Checked deletion plans bind LV UUIDs, ownership, boot checksums and live
+Checked deletion plans bind LV UUIDs, ownership, boot files and live
 references before removal. Incomplete operations and unknown resources stay.
 Interrupted cleanup resumes its recorded plan. Retired image references are
 released, but audit evidence stays; accepted replay cannot restore references.

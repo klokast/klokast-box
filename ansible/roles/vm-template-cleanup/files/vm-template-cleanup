@@ -152,13 +152,14 @@ def service_retired(work, record):
         # Each service role retires an abandoned or failed candidate with this audit copy.
         journal=read(work/'journal.json') if request and (work/'journal.json').exists() else {}
         if (not request or not (record.get('stage') == 'abandoned' or journal.get('stage') == 'failed') or
-                set(audit) != {'new.cfg'} or audit['new.cfg']['sha512'] != request.get('new_config_sha512') or
-                'new.cfg' in proof.get('files',{})):
+                set(audit) != {'new.cfg'} or 'new.cfg' in proof.get('files',{})):
             raise Refused('retired candidate audit configuration differs from its request')
         if journal.get('stage') not in ('recovered', 'failed'):
             raise Refused('retired candidate lacks matching recovery evidence')
-        path=work/'new.cfg';info=safe(path,maximum=1024*1024)
-        if info.st_size != audit['new.cfg']['bytes'] or hashlib.sha512(path.read_bytes()).hexdigest() != audit['new.cfg']['sha512']:
+        path=work/'new.cfg';info=safe(path,maximum=1024*1024);recorded=audit['new.cfg']
+        # A proof holds the configuration content. A proof from before that holds its digest.
+        if info.st_size != recorded['bytes'] or (path.read_text() != recorded['content'] if 'content' in recorded else
+                                                 hashlib.sha512(path.read_bytes()).hexdigest() != recorded['sha512']):
             raise Refused('retired candidate audit configuration changed')
     for name in ('kernel','initramfs','new.cfg','bak.cfg','dmz.cfg','iot.cfg','vpn-egress.cfg','router.cfg','ops.cfg','air.cfg'):
         if name in audit:continue

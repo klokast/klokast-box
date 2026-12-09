@@ -1,6 +1,5 @@
 """Adopt only the exact completed infrastructure assignment into common updates."""
 from pathlib import Path
-import hashlib
 
 
 def recovered_service(engine, box, role, assignment):
@@ -46,10 +45,10 @@ def source(engine, box, role):
     root = assignment.get('root_lv', '/dev/vg0/lv_' + role)
     work = Path(assignment.get('work', str(base)))
     config = work / (role + '.cfg')
-    boot = engine.checksum(config)
-    if assignment.get('boot_sha512', boot) != boot:
-        raise RuntimeError('protected infrastructure boot checksum differs')
-    if engine.t.secure(engine.t.XEN / (role + '.cfg')).read_bytes() != engine.t.secure(config).read_bytes():
+    boot = engine.t.secure(config).read_text()
+    if assignment.get('boot_config', boot) != boot:
+        raise RuntimeError('protected infrastructure boot configuration differs')
+    if engine.t.secure(engine.t.XEN / (role + '.cfg')).read_text() != boot:
         raise RuntimeError('installed infrastructure boot file differs from its assignment')
     for name in ('kernel','initramfs'):
         artifact=engine.t.Native().artifact(str(work/name))
@@ -66,16 +65,17 @@ def source(engine, box, role):
     parsed, paths = engine.t.configuration(config.read_text(), role, assignment['uuid'])
     if set(paths) != set(disks): raise RuntimeError('infrastructure disks differ from the protected assignment')
     return {'assignment_sha512': engine.t.digest(assignment), 'uuid': assignment['uuid'],
-            'disks': disks, 'boot_sha512': boot,
+            'disks': disks, 'boot_config': boot,
             'data_uuid': data['filesystem_uuid'] if data else None}
 
 
 def require(engine, box, role, config, old_uuid, disks, boot):
+    """BOOT is the content of the installed Xen configuration."""
     expected = config.get('infrastructure_source')
     if expected is not None:
         if not config.get('migrate_root_data') or source(engine, box, role) != expected:
             raise RuntimeError('infrastructure migration source changed or was not selected explicitly')
-        if expected['uuid'] != old_uuid or expected['disks'] != disks or expected['boot_sha512'] != boot:
+        if expected['uuid'] != old_uuid or expected['disks'] != disks or expected['boot_config'].encode() != boot:
             raise RuntimeError('infrastructure migration no longer selects its assigned disks and boot file')
     else:
         with engine.t.current_assignment(role, lock_held=True) as tx:
@@ -83,7 +83,7 @@ def require(engine, box, role, config, old_uuid, disks, boot):
             holder, side = (tx.published() or (tx, None)) if stage in ('complete', 'recovered', 'failed') else (tx, None)
             if (side is None or holder.request[side + '_uuid'] != old_uuid or
                     holder.request[side + '_disks'] != disks or
-                    hashlib.sha512(holder.assignment_content(side)).hexdigest() != boot):
+                    holder.assignment_content(side) != boot):
                 raise RuntimeError('infrastructure replacement requires its complete, recovered or failed common assignment')
     if len(disks) == 2 and config['before']['retained_uuid'] is None:
         raise RuntimeError('infrastructure data attachment has no verified filesystem identity')

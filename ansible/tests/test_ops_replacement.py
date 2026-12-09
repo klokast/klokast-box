@@ -97,7 +97,7 @@ class ReplacementTests(unittest.TestCase):
         for name in ('kernel', 'initramfs'):
             path = self.old_work / name; path.write_bytes(b'legacy-' + name.encode())
             self.old['artifacts'][name] = {'bytes': path.stat().st_size, 'sha512': self.m.checksum(path)}
-        self.old['boot_sha512'] = self.m.checksum(self.old_work / 'ops.cfg')
+        self.old['boot_config'] = (self.old_work / 'ops.cfg').read_text()
         self.m.write(self.m.BASE / 'assignment.json', self.old)
         self.live = self.guest(self.old)
         self.lvs = {self.old['root_lv']: {'lv_uuid': 'old-lv', 'lv_tags': ''}}
@@ -153,6 +153,17 @@ class ReplacementTests(unittest.TestCase):
     def resume(self): return self.m.replace('boxa', operation=self.state()['operation_id'], action='resume')
     def accept(self): return self.m.replace('boxa', operation=self.state()['operation_id'], action='accept')
     def rollback(self): return self.m.replace('boxa', operation=self.state()['operation_id'], action='rollback')
+
+    def test_boot_check_compares_the_recorded_configuration_content(self):
+        self.m.require_boot(self.old)
+        cfg = self.old_work / 'ops.cfg'
+        cfg.write_text(cfg.read_text() + 'memory = 8192\n')
+        with self.assertRaisesRegex(RuntimeError, 'boot configuration changed'):
+            self.m.require_boot(self.old)
+        old_record = {k: v for k, v in self.old.items() if k != 'boot_config'}
+        old_record['boot_sha512'] = 'f' * 128
+        with self.assertRaisesRegex(RuntimeError, 'no recorded boot configuration'):
+            self.m.require_boot(old_record)
 
     def test_two_successive_generations_retain_old_disks_and_replay_without_restart(self):
         for image in ('a' * 24, 'b' * 24):

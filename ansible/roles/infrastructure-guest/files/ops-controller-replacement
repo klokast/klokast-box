@@ -69,6 +69,12 @@ def same_device(left, right):
     return stat.S_ISBLK(a.st_mode) and stat.S_ISBLK(b.st_mode) and a.st_rdev == b.st_rdev
 
 
+def boot_text(path):
+    """Read a Xen boot configuration. A record stores this text, not a digest of it."""
+    safe_file(path, MIB)
+    return path.read_text()
+
+
 def require_boot(state):
     work = Path(state['work'])
     for name in ('kernel', 'initramfs'):
@@ -76,8 +82,9 @@ def require_boot(state):
         expected = state['artifacts'][name]
         if checksum(work / name) != expected['sha512'] or (work / name).stat().st_size != expected['bytes']:
             raise RuntimeError('recorded controller boot artifact changed; preserve both generations')
-    safe_file(work / 'ops.cfg', MIB)
-    if checksum(work / 'ops.cfg') != state['boot_sha512']:
+    if 'boot_config' not in state:
+        raise RuntimeError('controller assignment has no recorded boot configuration; it predates the stored content')
+    if boot_text(work / 'ops.cfg') != state['boot_config']:
         raise RuntimeError('recorded controller boot configuration changed')
 
 
@@ -140,7 +147,7 @@ def adopt(box, expected_lv, expected_config):
              'stage': 'ready', 'origin': 'legacy-adoption', 'root_lv': str(LEGACY_DISK),
              'root_partition': '3', 'lv_uuid': expected_lv, 'uuid': identity,
              'legacy_config_sha512': expected_config, 'work': str(work), 'artifacts': artifacts,
-             'boot_sha512': checksum(work / 'ops.cfg')}
+             'boot_config': boot_text(work / 'ops.cfg')}
     require_live(state)
     write(path, state)
     return {'changed': True, 'state': state}
@@ -381,7 +388,7 @@ def replace(box, image_id=None, config_path=None, receipt=None, operation=None, 
     if state['stage'] == 'finalized':
         cfg = work / 'ops.cfg'
         cfg.write_text(infra.configuration(work, 'ops', dict(state, bridge='br-ops'))); cfg.chmod(0o600)
-        state['boot_sha512'] = checksum(cfg)
+        state['boot_config'] = boot_text(cfg)
         # Write before any normal boot. An uncertain boot is a private-write
         # boundary, even if no domain is visible after a controller disconnect.
         state['stage'] = 'boot-requested'; write(pending, state)

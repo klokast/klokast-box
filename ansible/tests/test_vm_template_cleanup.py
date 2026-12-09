@@ -137,6 +137,15 @@ class Cleanup(unittest.TestCase):
                 self.assertTrue(c.service_retired(work,record))
                 self.assertEqual(before,{p:p.read_bytes() for p in work.iterdir()})
 
+    def test_retired_candidate_audit_with_stored_content(self):
+        _,work,record,_,proof=self.retired_candidate()
+        config=work/'new.cfg'
+        proof['audit_files']={'new.cfg':{'content':config.read_text(),'bytes':config.stat().st_size}}
+        (work/'retired.json').write_bytes(c.canonical(proof))
+        self.assertTrue(c.service_retired(work,record))
+        config.write_text('changed audit')
+        with self.assertRaisesRegex(c.Refused,'audit configuration changed'):c.service_retired(work,record)
+
     def test_retired_candidate_audit_rejects_changes_symlinks_and_accepted_generation(self):
         _,work,record,_,proof=self.retired_candidate()
         config=work/'new.cfg';original=config.read_bytes()

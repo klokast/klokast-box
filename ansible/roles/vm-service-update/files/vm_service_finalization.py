@@ -76,7 +76,7 @@ def finalizer_result(work, state, digest):
 def resume_finalizer(work, state):
     saved = state.get('finalizer')
     if not saved: return False
-    if checksum(work / 'finalize.cfg') != saved['config_sha512']:
+    if (work / 'finalize.cfg').read_text() != saved.get('config'):
         raise RuntimeError('recorded service finalizer configuration changed')
     if not resume_guest(work,saved['name'],saved['uuid'],
             {'operation_id':state['operation_id'],'inputs_sha512':saved['inputs_sha512']},
@@ -147,8 +147,9 @@ def finalize(work, state):
                         'phy:' + loops['result'] + ',xvdc,w', 'phy:' + old[0] + ',xvdd,r'],
                'on_reboot': 'destroy', 'on_crash': 'destroy'}
         if clean or vpn: cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
-        t.atomic(work / 'finalize.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in cfg.items()) + '\n').encode())
-        state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha512':digest,'config_sha512':checksum(work/'finalize.cfg')}
+        text = '\n'.join(k + ' = ' + repr(v) for k, v in cfg.items()) + '\n'
+        t.atomic(work / 'finalize.cfg', text.encode())
+        state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha512':digest,'config':text}
         write(work / 'service.json',state)
         boot_guest(work, name, identity, work / 'finalize.cfg', {'operation_id': state['operation_id'], 'inputs_sha512': digest},
                    kind='klokast.infrastructure-finalize.v1', timeout=1800)

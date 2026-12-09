@@ -171,7 +171,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
         router = role == 'router'
         infrastructure = role in roles.INFRASTRUCTURE
         if infrastructure:
-            vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, hashlib.sha512(old_content).hexdigest())
+            vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, old_content)
         if router:
             t.router_contract(config.get('router_state'), box)
             if len(disks) != 2 or config.get('router_source') is not None:

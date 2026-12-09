@@ -45,7 +45,7 @@ def save(driver, state, pending):
     driver.write(driver.BASE / 'assignment.json', state)
     if pending is not None:
         # Accepted replay must keep the data attachment and revised boot file.
-        pending.update(data_volume=state['data_volume'], boot_sha512=state['boot_sha512'])
+        pending.update(data_volume=state['data_volume'], boot_config=state['boot_config'])
         driver.write(driver.BASE / 'replacement.json', pending)
 
 
@@ -66,7 +66,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
     state.setdefault('work', str(driver.BASE))
     work = Path(state['work'])
     cfg = work / 'ops.cfg'
-    state.setdefault('boot_sha512', driver.checksum(cfg))
+    state.setdefault('boot_config', driver.boot_text(cfg))
     driver.require_disk(state)
     current = driver.domain('ops')
     if current is None: raise RuntimeError('retained data setup requires the running assigned controller')
@@ -99,7 +99,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
                 value['bytes'] = requested; value.pop('resize_bytes', None)
                 save(driver, state, pending)
             return {'changed': True, 'data_volume': value}
-        if pending is not None and (pending.get('data_volume') != value or pending.get('boot_sha512') != state['boot_sha512']):
+        if pending is not None and (pending.get('data_volume') != value or pending.get('boot_config') != state['boot_config']):
             if not dry_run: save(driver, state, pending)
         return {'changed': False, 'data_volume': value}
     if value is None:
@@ -114,8 +114,8 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
             raise RuntimeError('controller boot attachment differs from its assignment')
         value = {'path': DEVICE, 'bytes': size_gib * SIZE, 'filesystem_uuid': str(uuid.uuid4()),
                  'tag': 'klokast-ops-data-' + uuid.uuid4().hex[:24], 'lv_uuid': None,
-                 'stage': 'allocated', 'old_boot_sha512': state['boot_sha512'],
-                 'old_live_boot_sha512': driver.checksum(driver.XEN / 'ops.cfg')}
+                 'stage': 'allocated', 'old_boot_config': state['boot_config'],
+                 'old_live_boot_config': driver.boot_text(driver.XEN / 'ops.cfg')}
         state['data_volume'] = value
         if dry_run: return {'changed': True, 'data_volume': value}
         save(driver, state, pending)
@@ -142,7 +142,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
     boot = driver.config_values(cfg)
     expected = 'phy:' + DEVICE + ',xvdb,w'
     if expected not in boot['disk']:
-        if driver.checksum(cfg) != value['old_boot_sha512']:
+        if driver.boot_text(cfg) != value['old_boot_config']:
             raise RuntimeError('controller boot file changed during data attachment')
         boot['disk'].append(expected)
         temporary = cfg.with_name('.ops-data.cfg')
@@ -151,10 +151,10 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
             stream.write(''.join(key + ' = ' + repr(item) + '\n' for key, item in boot.items()))
             stream.flush(); os.fsync(stream.fileno())
         os.replace(temporary, cfg)
-    new_hash = driver.checksum(cfg)
-    if driver.checksum(driver.XEN / 'ops.cfg') not in (value['old_live_boot_sha512'], new_hash):
+    new_boot = driver.boot_text(cfg)
+    if driver.boot_text(driver.XEN / 'ops.cfg') not in (value['old_live_boot_config'], new_boot):
         raise RuntimeError('live controller boot file changed during data attachment')
-    state['boot_sha512'] = new_hash
+    state['boot_config'] = new_boot
     if value['stage'] == 'allocated': value['stage'] = 'attached'
     save(driver, state, pending)
     driver.run(['vgcfgbackup', 'vg0'])

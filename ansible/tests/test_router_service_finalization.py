@@ -162,6 +162,12 @@ class Finalization(unittest.TestCase):
         self.assertNotIn('bootstrap_dns',payload)
         self.assertEqual(payload['router_storage'],{'mode':'attach','seed_id':self.operation})
         self.assertEqual(record['stage'],'finalized')
+        # The record holds the finalizer configuration itself, not a digest of it.
+        self.assertEqual(record['finalizer']['config'],(work/'finalize.cfg').read_text())
+        self.assertNotIn('config_sha512',record['finalizer'])
+        (work/'finalize.cfg').write_text((work/'finalize.cfg').read_text()+"memory = 8192\n")
+        with self.assertRaisesRegex(RuntimeError,'finalizer configuration changed'):
+            f.resume_finalizer(work,record)
 
 
 class RunnerSourceEvidence(unittest.TestCase):

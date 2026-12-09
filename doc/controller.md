@@ -156,7 +156,7 @@ reads, its audit records, and retained data. The unused root and kernel
 artifacts can be removed to make space for a new attempt.
 
 Retirement records an exact plan before deletion and verifies disk UUIDs,
-ownership, boot checksums, and absence of guest, mount, and loop references.
+ownership, boot files, and absence of guest, mount, and loop references.
 An untagged legacy controller root requires its protected adoption record and
 unchanged LV UUID. New ownership tags stop its retirement. Unknown resources
 stay in place. Keep immutable common audit records and checked retirement

@@ -82,8 +82,27 @@ class InfrastructureAuthority(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'has no guardian'):service.target(view,'boxa','ops')
         self.assertEqual(service.target(view,'boxb','dmz'),'running')
 
+    def test_infrastructure_source_compares_the_recorded_boot_content(self):
+        import tempfile
+        from types import SimpleNamespace
+        import vm_infrastructure_source as source
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);base=root/'klokast-infrastructure'/'ops';base.mkdir(parents=True)
+            xen=root/'xen';xen.mkdir();text="name = 'ops'\n"
+            for directory in (base,xen):(directory/'ops.cfg').write_text(text)
+            assignment={'box':'boxa','role':'ops','stage':'ready','uuid':'u','lv_uuid':'lv',
+                        'artifacts':{'kernel':'k','initramfs':'i'},'boot_config':text}
+            (base/'assignment.json').write_text(json.dumps(assignment))
+            t=SimpleNamespace(BASE=root/'klokast-vm-updates',XEN=xen,secure=lambda path:path,digest=lambda value:'d',
+                              Native=lambda:SimpleNamespace(artifact=lambda path:'k' if path.endswith('kernel') else 'i'),
+                              configuration=lambda content,role,identity:({},['/dev/vg0/lv_ops']))
+            engine=SimpleNamespace(t=t,read=lambda path:json.loads(path.read_text()),owned=lambda path,*a:{'uuid':'lv'})
+            self.assertEqual(source.source(engine,'boxa','ops')['boot_config'],text)
+            for directory in (base,xen):(directory/'ops.cfg').write_text(text+'memory = 8192\n')
+            with self.assertRaisesRegex(RuntimeError,'boot configuration differs'):
+                source.source(engine,'boxa','ops')
+
     def test_recovered_infrastructure_uses_the_verified_old_generation(self):
-        import hashlib
         from types import SimpleNamespace
         import vm_infrastructure_source as source
         disks={'/dev/vg0/old-root':{'uuid':'root-id','bytes':8192}}
@@ -92,12 +111,12 @@ class InfrastructureAuthority(unittest.TestCase):
             assignment_content=lambda side: b'old boot' if side=='old' else b'new boot')
         tx.published=lambda: (tx,'old') if tx.journal['stage'] in ('recovered','failed') else None
         engine=SimpleNamespace(t=SimpleNamespace(current_assignment=lambda *a,**k: contextlib.nullcontext(tx)))
-        boot=hashlib.sha512(b'old boot').hexdigest()
+        boot=b'old boot'
         config={'infrastructure_source':None,'before':{'retained_uuid':None}}
         source.require(engine,'boxa','ops',config,'old',disks,boot)
-        for identity, selected, checksum in (('candidate',disks,boot),('old',{},boot),('old',disks,'0'*128)):
+        for identity, selected, content in (('candidate',disks,boot),('old',{},boot),('old',disks,b'other boot')):
             with self.assertRaisesRegex(RuntimeError,'recovered or failed common assignment'):
-                source.require(engine,'boxa','ops',config,identity,selected,checksum)
+                source.require(engine,'boxa','ops',config,identity,selected,content)
         # A failed operation selects the last accepted generation, its old side.
         tx.journal['stage']='failed'
         source.require(engine,'boxa','ops',config,'old',disks,boot)
