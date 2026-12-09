@@ -14,6 +14,7 @@ kk boots [MACHINE...]
 kk update BOX-ROLE [--detach]
 kk update --cancel ID
 kk update --all
+kk update --list [-n N]
 kk reboot BOX-dom0 [--detach]
 kk restart BOX-ROLE
 kk vpn list [--box BOX]
@@ -206,6 +207,27 @@ end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A 
 after its final check, then saves, replaces and restores the idle workspace. The public checkout of each
 controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).
+
+Use `kk update --list` to see the update and reboot jobs of the last 4 days,
+newest first. The list includes the machine updates of the nightly runs and of
+the update plans. Use `-n N` to see the `N` newest jobs, of any age. Each
+controller keeps its manual jobs and the records of the last 10 runs of each
+nightly run kind and box. Times are in UTC. `BY` is `manual`, `nightly` or
+`plan` (`kk update --all`). A queued machine update has no start time yet.
+Use the ID with `kk update --cancel ID`. Use `kk status TARGET` or
+`kk log TARGET` to read the full error text of a job.
+
+```text
+ID                        MACHINE    START       TIME   BY       DURATION  STATUS
+63176545f09350219288be8b  k002-air   2026-12-09  01:00  nightly  -         On-going: preparing and verifying the replacement image
+9a3e17c4b05d28f6e1a4c903  k002-dmz   2026-12-09  00:31  nightly  29min     Success
+041ccd154114f0e0c2e150bb  k001-air   2026-12-08  12:00  manual   24min     Failed: image build failed: ...
+5f0c2a81d94be7130c6a77e2  k001-iot   2026-12-07  16:08  plan     5min      Cancelled: cancelled on request before k001-iot changed
+c19e5d2a7b4f08e63a91d0b5  k001-air   -           -      plan     -         Skipped: the run ended before this update started
+```
+
+When a controller does not answer, the command shows the jobs of the other
+controllers, names the controller and its error, and exits with status 1.
 
 Use `kk update --all` to update every declared machine. The command starts
 an [update plan](../doc/architecture.md#update-plans) on the platform owner,

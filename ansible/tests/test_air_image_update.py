@@ -268,8 +268,8 @@ class MacCommands(unittest.TestCase):
         return value
     def test_missing_or_unknown_target_names_the_status_command(self):
         import contextlib,io
-        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all. List the machines with `kk status`'),
-                                  (['update','boxa-air','--list'],'unrecognized arguments: --list'),
+        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all or --list. List the machines with `kk status`'),
+                                  (['update','boxa-air','--list'],'--list lists the jobs of all machines; name no target'),
                                   (['update','boxa-air','--status'],'unrecognized arguments: --status'),
                                   (['promote','boxb-ops'],"invalid choice: 'promote'")):
             error=io.StringIO()
@@ -647,9 +647,42 @@ class ControllerJobs(unittest.TestCase):
             {'target':'boxb-bak','operation':'e'*24,'state':'interrupted','created_at':5,'detail':'checking the lock'},
             {'target':'boxb-iot','operation':'d'*24,'state':'updating','created_at':4,'detail':'preparing the image'}])
         self.job.cycle.source.require_controller.assert_called()
+
+    def test_history_lists_each_job_and_each_machine_update_of_the_kept_runs(self):
+        directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()
+        (directory/'image-job.json').write_text(json.dumps(dict(operation='a'*24,box='boxa',role='dom0',state='complete',
+                                                                reboot=True,created_at=1.5,changed_at=9.5)))
+        # An ended run has its kept record and its latest record; the history names each machine update once.
+        ended={'id':'b'*24,'kind':'owner','box':'boxa','state':'complete','started':'2026-12-05T01:00:00Z','machines':[
+            {'target':'boxa-dmz','job':'c'*24,'state':'complete','started':'2026-12-05T01:00:05Z','finished':'2026-12-05T01:29:05Z'}]}
+        for name in ('20261205T010000.000000Z-owner-boxa.json','owner-boxa.json'):(self.nightly/name).write_text(json.dumps(ended))
+        # An older kept run of a plan; a newer run replaced its latest record.
+        older=dict(ended,id='d'*24,plan='e'*24,started='2026-12-04T01:00:00Z',machines=[
+            {'target':'boxa-bak','job':'f'*24,'state':'failed','error':'image build failed','started':'2026-12-04T01:00:05Z',
+             'finished':'2026-12-04T01:05:05Z'}])
+        (self.nightly/'20261204T010000.000000Z-owner-boxa.json').write_text(json.dumps(older))
+        # A running guardian run whose process ended: the history shows its updates as interrupted.
+        stopped={'id':'1'*24,'kind':'guardian','box':'boxb','state':'running','pid':0,'started':'2026-12-06T02:00:00Z','machines':[
+            {'target':'boxb-ops','job':'2'*24,'state':'running','started':'2026-12-06T02:00:05Z'},
+            {'target':'boxb-dom0','job':'3'*24,'state':'queued'}]}
+        (self.nightly/'guardian-boxb.json').write_text(json.dumps(stopped))
+        rows=sorted(self.job.history(),key=lambda row:row['operation'])
+        self.assertEqual(rows,[
+            {'target':'boxb-ops','operation':'2'*24,'state':'interrupted','by':'nightly','run_started':1796522400,
+             'detail':'','created_at':1796522405},
+            {'target':'boxb-dom0','operation':'3'*24,'state':'interrupted','by':'nightly','run_started':1796522400,'detail':''},
+            {'target':'boxa-dom0','operation':'a'*24,'state':'complete','created_at':1,'finished_at':9,'detail':'','reboot':True,'by':'manual'},
+            {'target':'boxa-dmz','operation':'c'*24,'state':'complete','by':'nightly','run_started':1796432400,'detail':'',
+             'created_at':1796432405,'finished_at':1796434145},
+            {'target':'boxa-bak','operation':'f'*24,'state':'failed','by':'plan','run_started':1796346000,'detail':'image build failed',
+             'created_at':1796346005,'finished_at':1796346305}])
+        (self.nightly/'owner-boxa.json').write_text('{')
+        with self.assertRaisesRegex(ValueError,'owner-boxa.json: Expecting'):self.job.history()
+
     def test_list_command_accepts_no_selector(self):
         tool=str(Path(__file__).resolve().parents[1]/'bin/vm-image-update')
-        for arguments,message in ((['list','--box','boxa'],'list accepts no'),(['status'],'status needs --box and --role')):
+        for arguments,message in ((['list','--box','boxa'],'list accepts no'),(['history','--role','air'],'history accepts no'),
+                                  (['status'],'status needs --box and --role')):
             result=subprocess.run([sys.executable,tool,*arguments],capture_output=True,text=True)
             self.assertEqual(result.returncode,2);self.assertIn(message,result.stderr)
 

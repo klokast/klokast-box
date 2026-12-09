@@ -336,6 +336,70 @@ class UpdateAll(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 
+class UpdateList(unittest.TestCase):
+    """kk update --list prints the jobs of all controllers, newest first: those of the last 4 days, or the N newest."""
+    NOW=1796522400  # 2026-12-06 02:00 UTC
+    JOBS={'k001':[
+            {'target':'k001-dom0','operation':'a'*24,'state':'complete','created_at':NOW-3600,'finished_at':NOW-3600+4380,
+             'detail':'','reboot':True,'by':'manual'},
+            {'target':'k001-bak','operation':'b'*24,'state':'failed','created_at':NOW-5*86400,'finished_at':NOW-5*86400+60,
+             'detail':'too old','by':'manual'}],
+          'k002':[
+            {'target':'k002-air','operation':'c'*24,'state':'running','by':'nightly','run_started':NOW-600,'created_at':NOW-300,
+             'detail':''},
+            {'target':'k002-iot','operation':'d'*24,'state':'cancelled','by':'plan','run_started':NOW-7200,'created_at':NOW-7000,
+             'finished_at':NOW-6700,'detail':'job '+'d'*24+' was cancelled on request before k002-iot changed'},
+            {'target':'k002-dmz','operation':'e'*24,'state':'failed','by':'nightly','run_started':NOW-600,'created_at':NOW-590,
+             'finished_at':NOW-580,'detail':'image build failed:\n  '+'x'*300},
+            {'target':'k002-bak','operation':'f'*24,'state':'queued','by':'nightly','run_started':NOW-600,'detail':''}]}
+
+    def run_list(self,argv,unreachable=()):
+        calls=[]
+        def remote(user,host,command,**kwargs):
+            calls.append((host,command[1:]))
+            if host[:-4] in unreachable:raise RuntimeError(host+': ssh: connect to host '+host+': Connection refused')
+            return self.JOBS[host[:-4]]
+        out=io.StringIO();err=io.StringIO()
+        with patch.object(client,'declared_controllers',return_value=['k001','k002']),patch.object(client,'remote',side_effect=remote), \
+                patch.object(client.time,'time',return_value=self.NOW),contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+            code=client.main(['--instance','instance','update','--list',*argv])
+        return code,out.getvalue(),err.getvalue(),calls
+
+    def test_list_shows_the_jobs_of_the_last_four_days_newest_first(self):
+        code,out,err,calls=self.run_list([])
+        self.assertEqual((code,err),(0,''))
+        self.assertEqual(calls,[('k001-ops',['history']),('k002-ops',['history'])])
+        lines=out.splitlines()
+        self.assertEqual(lines[0].split(),['ID','MACHINE','START','TIME','BY','DURATION','STATUS'])
+        self.assertEqual([line.split()[0] for line in lines[1:]],['c'*24,'e'*24,'f'*24,'a'*24,'d'*24])
+        self.assertEqual(lines[1].split(),['c'*24,'k002-air','2026-12-06','01:55','nightly','-','On-going'])
+        self.assertEqual(lines[2].split()[1:6],['k002-dmz','2026-12-06','01:50','nightly','<1min'])
+        self.assertIn('Failed: image build failed: '+'x'*177+'...',lines[2])
+        self.assertEqual(lines[3].split(),['f'*24,'k002-bak','-','-','nightly','-','Queued'])
+        self.assertEqual(lines[4].split()[1:7],['k001-dom0','2026-12-06','01:00','manual','reboot','1h13min'])
+        # The status names the ID of its row once.
+        self.assertTrue(lines[5].endswith('5min      Cancelled: cancelled on request before k002-iot changed'),lines[5])
+
+    def test_n_lists_the_newest_jobs_of_any_age(self):
+        code,out,_err,_calls=self.run_list(['-n','6'])
+        self.assertEqual(code,0)
+        self.assertEqual(out.splitlines()[-1].split()[0],'b'*24)
+        code,out,_err,_calls=self.run_list(['-n','1'])
+        self.assertEqual(len(out.splitlines()),2)
+
+    def test_an_unreachable_controller_is_named_with_its_error(self):
+        code,out,err,_calls=self.run_list([],unreachable=('k002',))
+        self.assertEqual(code,1)
+        self.assertEqual([line.split()[0] for line in out.splitlines()[1:]],['a'*24])
+        self.assertIn('kk update: the jobs of k002-ops are not shown: k002-ops: ssh: connect to host k002-ops: Connection refused',err)
+
+    def test_list_refuses_a_target_and_n_without_list(self):
+        for argv in (['update','--list','k001-air'],['update','k001-air','-n','3'],['update','--list','-n','0'],
+                     ['update','--list','--all']):
+            with self.assertRaises(SystemExit),contextlib.redirect_stderr(io.StringIO()):
+                client.main(['--instance','instance',*argv])
+
+
 class VpnList(unittest.TestCase):
     """kk vpn list: see doc/vpn-egress.md#manual-relay-selection."""
     SERVERS=[dict(id='1'*64,name='JP 01',delay=None),dict(id='2'*64,name='SG \x1b[31m01\u202e',delay=95),

@@ -1045,6 +1045,58 @@ def update_all(args):
     return 0
 
 
+LIST_DAYS=4
+JOB_STATES={'complete':'Success','updating':'On-going','running':'On-going','waiting':'Waiting','queued':'Queued',
+            'failed':'Failed','interrupted':'Interrupted','cancelled':'Cancelled','skipped':'Skipped'}
+
+
+def duration(seconds):
+    minutes=max(0,int(seconds))//60
+    return '<1min' if minutes<1 else '%dmin'%minutes if minutes<60 else '%dh%02dmin'%divmod(minutes,60)
+
+
+def job_status(job):
+    """The STATUS column: the state of the job and its reason or error on one line."""
+    state=str(job.get('state'));detail=' '.join(str(job.get('detail') or '').split())
+    # The ID column names the job once; a nightly cancel reason starts with the same ID.
+    detail=detail.removeprefix('job '+str(job.get('operation'))+' was ')
+    text=JOB_STATES.get(state,state.capitalize())
+    return text+(': '+(detail if len(detail)<=200 else detail[:197]+'...') if detail else '')
+
+
+def update_list(args):
+    """Print the update and reboot jobs and the nightly machine updates of all controllers, newest first.
+
+    Without -n, print those of the last LIST_DAYS days. A queued machine update has no start; it sorts at the start of its run.
+    """
+    rows=[];problems=[]
+    for box in declared_controllers(args.instance):
+        host=box+'-ops'
+        try:
+            jobs=remote('smith',host,[REMOTE_REPO+'/ansible/bin/vm-image-update','history'],timeout=60)
+            if not isinstance(jobs,list) or any(not isinstance(j,dict) for j in jobs):raise RuntimeError(host+' returned an invalid job list')
+            rows+=jobs
+        except (RuntimeError,subprocess.SubprocessError) as error:
+            problems.append('the jobs of '+host+' are not shown: '+str(error))
+    order=lambda job:job.get('created_at') or job.get('run_started') or 0
+    rows.sort(key=order,reverse=True)
+    if args.n is None:
+        since=time.time()-LIST_DAYS*86400;rows=[j for j in rows if order(j)>=since]
+    else:rows=rows[:args.n]
+    if rows:
+        lines=[('ID','MACHINE','START','TIME','BY','DURATION','STATUS')]
+        for job in rows:
+            start=utc(job.get('created_at')).split() if type(job.get('created_at')) is int else ['-','-']
+            took=(duration(job['finished_at']-job['created_at']) if type(job.get('finished_at')) is int and
+                  type(job.get('created_at')) is int else '-')
+            by=str(job.get('by') or 'manual')+(' reboot' if job.get('reboot') else '')
+            lines.append((str(job.get('operation')),str(job.get('target')),*start,by,took,job_status(job)))
+        table(lines)
+    else:print('No update job in the last %d days.'%LIST_DAYS if args.n is None else 'No update job.')
+    for problem in problems:print('kk update: '+problem,file=sys.stderr)
+    return 1 if problems else 0
+
+
 def cancel_job(instance,identifier):
     """Request the stop of the job, nightly run or nightly machine update IDENTIFIER on the controller that has it.
 
@@ -1155,6 +1207,8 @@ def main(argv=None):
     g.add_argument('--detach',action='store_true',help='request the update and return without following progress')
     g.add_argument('--cancel',metavar='ID',help='stop the job, the nightly run or the nightly machine update ID before it changes a machine; an update that changes its machine continues')
     g.add_argument('--all',action='store_true',help='start the update plan of all declared machines on the controllers, or join the plan that runs; kk log -f follows it')
+    g.add_argument('--list',action='store_true',help='list the update and reboot jobs and the nightly machine updates of the last %d days, newest first'%LIST_DAYS)
+    u.add_argument('-n',type=int,metavar='N',help='with --list: list the N newest jobs, of any age')
     r=sub.add_parser('reboot',help='reboot one dom0 on its accepted boot generation and verify it, like an update; restart its failed reboot job. kk update --cancel ID stops a reboot job')
     r.prog='kk reboot'
     r.add_argument('target',metavar='BOX-dom0')
@@ -1173,7 +1227,10 @@ def main(argv=None):
     v.add_argument('--box',metavar='BOX',help='the box of the gateway; needed when several boxes have a gateway')
     args=parser.parse_args(argv)
     if args.action=='update' and args.cancel is not None and args.target:u.error('--cancel ID selects the job by its ID; name no target')
-    if args.action=='update' and args.cancel is None and bool(args.all)==bool(args.target):u.error('name one BOX-ROLE target, or use --all. '+LIST_HINT)
+    if args.action=='update' and args.n is not None and (not args.list or args.n<1):u.error('-n N needs --list and a number of 1 or more')
+    if args.action=='update' and args.list and args.target:u.error('--list lists the jobs of all machines; name no target')
+    if args.action=='update' and args.cancel is None and not args.list and bool(args.all)==bool(args.target):
+        u.error('name one BOX-ROLE target, or use --all or --list. '+LIST_HINT)
     try:
         if args.action=='setup' or (args.action=='status' and args.update_time):
             if args.action=='status' and args.target:raise ValueError('--update-time cannot accompany a status target')
@@ -1185,6 +1242,7 @@ def main(argv=None):
             print('Nightly updates: '+result['time']+' UTC'+(' (default)' if result.get('default') else ''))
             return 0
         if args.action=='update' and args.cancel is not None:return cancel_job(args.instance,args.cancel)
+        if args.action=='update' and args.list:return update_list(args)
         if args.action=='update':return update_all(args) if args.all else image_update(args)
         if args.action=='reboot':return dom0_reboot(args)
         if args.action=='status':return status_command(args.instance,args.target)

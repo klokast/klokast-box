@@ -89,22 +89,34 @@ def save(path,record):
 ENDED=('complete','cancelled','failed')
 
 
-def latest():
-    """List the latest job of each target, with its start and, when it ended, its end."""
-    cycle.source.require_controller()
-    found={}
-    for path in cycle.ROOT.glob('*/image-job.json'):
-        record=json.loads(path.read_text());key=(record['box'],record.get('role','air'))
-        if key not in found or record['created_at']>found[key]['created_at']:found[key]=record
+def jobs():
+    """Return each job of this controller, with its start and, when it ended, its end."""
     rows=[]
-    for (box,role),record in sorted(found.items()):
+    for path in cycle.ROOT.glob('*/image-job.json'):
+        record=json.loads(path.read_text())
         # A waiting or updating record without its worker process was interrupted.
         state=record['state'] if record['state'] in ENDED or running(record['operation']) else 'interrupted'
         # save() writes changed_at at each state change, so an ended job keeps the time at which it ended.
         ended={'finished_at':int(record['changed_at'])} if state in ENDED and 'changed_at' in record else {}
-        rows.append(dict(target=box+'-'+role,operation=record['operation'],state=state,created_at=int(record['created_at']),**ended,
-            detail=str(record.get('error') or record.get('reason') or '')[:500],**({'reboot':True} if record.get('reboot') else {})))
+        rows.append(dict(target=record['box']+'-'+record.get('role','air'),operation=record['operation'],state=state,
+            created_at=int(record['created_at']),**ended,detail=str(record.get('error') or record.get('reason') or '')[:500],
+            **({'reboot':True} if record.get('reboot') else {})))
     return rows
+
+
+def latest():
+    """List the latest job of each target, with its start and, when it ended, its end."""
+    cycle.source.require_controller()
+    found={}
+    for row in jobs():
+        if row['target'] not in found or row['created_at']>found[row['target']]['created_at']:found[row['target']]=row
+    return [found[target] for target in sorted(found)]
+
+
+def history():
+    """List each job of this controller and each machine update of its kept nightly and plan runs (kk update --list)."""
+    cycle.source.require_controller()
+    return [dict(row,by='manual') for row in jobs()]+nightly_runs.machine_updates()
 
 
 def kind(reboot):

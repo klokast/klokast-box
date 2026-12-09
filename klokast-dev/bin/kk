@@ -15,6 +15,7 @@ Usage:
   kk update BOX-ROLE [--detach]
   kk update --cancel ID
   kk update --all
+  kk update --list [-n N]
   kk reboot BOX-dom0 [--detach]
   kk restart BOX-ROLE
   kk vpn list [--box BOX]
@@ -37,6 +38,7 @@ Run update or reboot again to restart an interrupted or failed job; follow a run
 update refuses a machine that a job or a nightly run updates now or later, and names the IDs to cancel.
 Use update --cancel ID to stop a job, a nightly run, or one update of a nightly run before it changes a machine.
 Use update --all to start the update plan of all declared machines on the controllers; the dom0 updates reboot the boxes.
+Use update --list to list the update and reboot jobs of the last 4 days, newest first, with their IDs; -n N lists the N newest jobs.
 Use log to show the events of all boxes, or of one box or machine; log -f follows them, without a new request, and log --all saves them in one file.
 The controller of a box updates its VMs; the guardian of the box updates its ops VM and its dom0.
 Use reboot BOX-dom0 to reboot a box on its current boot generation, with the same checks as update.

@@ -893,7 +893,10 @@ completed image build stays available for a later request. Read the job with
 `vm-image-update status --box BOX --role ROLE`; it shows `cancel_requested`
 until the job stops.
 `vm-image-update list` shows the latest job of each target: its state, its
-start and, when it ended, its end.
+start and, when it ended, its end. `vm-image-update history` shows each job and
+each machine update of the kept nightly and plan run records in the same form,
+with `by` set to `manual`, `nightly` or `plan`; the MacBook
+[`kk update --list`](../klokast-dev/README.md#runner-and-maintenance-commands) reads it.
 Its private record and log are in
 `~/private/klokast/air-maintenance/OPERATION_ID/`. `vm-image-update start`
 [selects the job](../klokast-dev/README.md#runner-and-maintenance-commands)
