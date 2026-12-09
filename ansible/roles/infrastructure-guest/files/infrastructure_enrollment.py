@@ -5,7 +5,7 @@ import re
 import secrets
 import time
 
-from xen_build_runtime import (attach_loop, checksum, detach_loop, domain, loop_devices,
+from xen_build_runtime import (attach_loop, detach_loop, domain, loop_devices,
                                read_slot, require_identity, run, safe_directory, safe_file, write)
 
 RUNTIME = Path('/run/klokast-guest-enrollment')
@@ -144,7 +144,6 @@ def enroll(work, state, permanent_config, key):
         config += "extra += ' klokast_enrollment=" + state['enrollment_attempt'] + "'\non_reboot = 'destroy'\n"
         boot = path / 'boot.cfg'
         boot.write_text(config); boot.chmod(0o600)
-        state['enrollment_boot_sha512'] = checksum(boot)
         write(work / 'assignment.json', state)
         run(['xl', 'create', boot])
     deadline = time.monotonic() + 300
@@ -176,7 +175,7 @@ def enroll(work, state, permanent_config, key):
                     raise RuntimeError('keyless enrollment probe did not stop; preserve the guest')
                 time.sleep(1)
         cleanup(state)
-        for field in ('enrollment_attempt', 'enrollment_result', 'enrollment_boot_sha512'):
+        for field in ('enrollment_attempt', 'enrollment_result'):
             state.pop(field, None)
         write(work / 'assignment.json', state)
         return {'changed': True, 'action': 'key-required', 'state': state}
