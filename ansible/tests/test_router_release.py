@@ -4,7 +4,7 @@ import datetime as dt
 import unittest
 
 from router_release_fixtures import r, PROFILE, ENGINE, NOW, branch, release, reseal
-from platform_updates import UpdateError, digest, timestamp
+from platform_updates import UpdateError, digest
 
 
 class RouterReleaseTests(unittest.TestCase):
@@ -17,39 +17,6 @@ class RouterReleaseTests(unittest.TestCase):
         with self.assertRaises(UpdateError):
             r.validate_release(value, profile, ENGINE)
         r.validate_release(value, profile, ENGINE, historical=True)
-
-    def test_first_install_choice_binds_policy_inputs_and_fresh_metadata(self):
-        schedule = {'kind': 'klokast.vm-update-schedule.v1', 'enabled': False,
-                    'replacement_ready': False,
-                    'policy': {'branch-policy': 'tested-stable', 'branch-delay-days': 21,
-                               'report-max-age-hours': 72, 'enabled': False, 'targets': {}}}
-        resolved = {'branch': 'v3.24', 'inputs_sha512': 'a' * 128}
-        releases = {'release_branches': [branch('v3.23'), branch('v3.24')]}
-        choice = r.seal({'kind': 'klokast.router-bootstrap-input-selection.v1',
-            'engine_commit': ENGINE, 'observed_at': timestamp(NOW), 'branch': 'v3.24',
-            'branch_delay_days': 21, 'schedule_sha512': digest(schedule),
-            'metadata_sha512': 'b' * 128, 'inputs_sha512': 'a' * 128,
-            'replacement_authorized': False})
-        self.assertEqual(r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 128, NOW), choice)
-        for field, value in (('branch', 'v3.23'), ('inputs_sha512', 'c' * 128),
-                             ('replacement_authorized', True), ('branch_delay_days', 20)):
-            changed = {key: item for key, item in choice.items() if key != 'receipt_sha512'}
-            changed[field] = value
-            with self.subTest(field=field), self.assertRaises(UpdateError):
-                r.validate_initial_selection(r.seal(changed), resolved, schedule, ENGINE, releases, 'b' * 128, NOW)
-        with self.assertRaises(UpdateError):
-            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'c' * 128, NOW)
-        with self.assertRaises(UpdateError):
-            r.validate_initial_selection(choice, resolved,
-                {**schedule, 'policy': {**schedule['policy'], 'branch-delay-days': 30}},
-                ENGINE, releases, 'b' * 128, NOW)
-        with self.assertRaisesRegex(UpdateError, 'stale'):
-            r.validate_initial_selection(choice, resolved, schedule, ENGINE, releases, 'b' * 128,
-                                         NOW + dt.timedelta(hours=73))
-        with self.assertRaisesRegex(UpdateError, 'no longer eligible'):
-            r.validate_initial_selection(choice, resolved, schedule, ENGINE,
-                {'release_branches': releases['release_branches'] + [branch('v3.25')]},
-                'b' * 128, NOW)
 
     def test_resolver_selects_only_first_install_inputs(self):
         policy = {'branch-policy': 'tested-stable', 'branch-delay-days': 21}
