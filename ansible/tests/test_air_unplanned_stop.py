@@ -1,5 +1,6 @@
 """The live workspace record of a runner and its restore after an unplanned stop."""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -145,6 +146,36 @@ class Record(Base):
         # After the reboot, the restore of the planned checkpoint is the workspace of the new boot.
         (folder / 'image.json').write_text(json.dumps({'phase': 'closed', 'boot_id': EARLIER}))
         with patch.object(workspace, 'inventory', return_value=saved_workspace(BOOT)):
+            self.assertTrue(image.record())
+
+    def hold(self, name):
+        """Lock a file of the live directory as another writer does."""
+        image.live().mkdir(parents=True, exist_ok=True)
+        fd = os.open(image.live() / name, os.O_RDWR | os.O_CREAT); self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_a_tmux_event_merges_into_the_writer_that_waits(self):
+        # A restore makes many tmux events at once; the waiting writer takes its inventory after them.
+        self.hold('.waiting')
+        with patch.object(workspace, 'inventory') as inventory:
+            self.assertFalse(image.record())
+        inventory.assert_not_called()
+
+    def test_a_claude_code_hook_never_merges(self):
+        # Its session is in the hook input only.
+        self.hold('.waiting')
+        hook = json.dumps({'session_id': SESSION, 'hook_event_name': 'SessionStart'})
+        with patch.dict(os.environ, TMUX_PANE='%7'), \
+                patch.object(workspace, 'inventory', return_value=saved_workspace(BOOT, SESSION)) as inventory:
+            self.assertTrue(image.record(hook))
+        self.assertEqual(inventory.call_args.kwargs['record']['started'], {'%7': SESSION})
+
+    def test_the_writer_lets_the_next_event_wait_before_its_inventory(self):
+        def inventory(*args, **kwargs):
+            # An event during this inventory can be missing from it, so its writer must wait.
+            self.hold('.waiting')
+            return saved_workspace(BOOT)
+        with patch.object(workspace, 'inventory', side_effect=inventory):
             self.assertTrue(image.record())
 
 

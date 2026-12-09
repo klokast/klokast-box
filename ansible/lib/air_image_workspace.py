@@ -305,18 +305,36 @@ def recovery_operation(boot):
 
 
 @contextlib.contextmanager
-def live_lock():
+def live_lock(merge=False):
+    """Hold the lock of the live record. Yield whether this writer holds it.
+
+    A tmux event gives no data, so one writer that takes its inventory after
+    the event records it. A restore makes many events at once: with `merge`,
+    a writer yields False when another `merge` writer waits for the lock and
+    has not taken its inventory yet. Without this, the writers waited in a
+    queue on a busy runner for more than 20 seconds.
+    """
     live().mkdir(parents=True,exist_ok=True,mode=0o700)
     fd=os.open(live()/'.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    waiting=None
     try:
+        if merge:
+            waiting=os.open(live()/'.waiting',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+            try:fcntl.flock(waiting,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False;return
         deadline=time.monotonic()+20
         while True:
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
             except BlockingIOError:
                 if time.monotonic()>=deadline:raise RuntimeError('another writer holds the workspace record lock for 20 seconds: '+str(live()/'.lock'))
                 time.sleep(0.1)
-        yield
-    finally:os.close(fd)
+        # The next event after this point needs a new inventory: let its writer wait.
+        if waiting is not None:os.close(waiting);waiting=None
+        yield True
+    finally:
+        os.close(fd)
+        if waiting is not None:os.close(waiting)
 
 
 def hook_event(text):
@@ -350,7 +368,9 @@ def record(hook=None):
     if hook is not None:
         change=hook_event(hook)
         if change is None:return False
-    with live_lock():
+    # A Claude Code hook gives the session that starts or ends; no other writer has it.
+    with live_lock(merge=hook is None) as writer:
+        if not writer:return False
         value=workspace.inventory(recovery_operation(boot),record=change)
         atomic(live()/(boot+'.json'),{'boot_id':boot,'workspace':value})
     return True

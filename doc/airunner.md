@@ -314,6 +314,11 @@ A hook writes nothing when it succeeds, because tmux shows the output of a
 hook in the pane and Claude Code adds it to the conversation. A failed tmux
 hook shows its error text in the pane.
 
+One writer at a time holds `live/.lock`. A workspace restore makes many tmux
+events at once, so a tmux hook stops when another tmux hook waits for the lock
+(`live/.waiting`): that writer takes its inventory after the event. A Claude
+Code hook always waits, because only its input names its session.
+
 The record does not change while the closure of a planned checkpoint holds the
 workspace in the same boot, or while OpenRC runs the `shutdown` or `reboot`
 runlevel. A planned checkpoint deletes the record of its boot.
