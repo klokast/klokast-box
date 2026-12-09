@@ -30,6 +30,8 @@ kk --help
 `PATH` is the local private Instance worktree. Set `KLOKAST_INSTANCE` to use
 that worktree by default. An explicit `--instance PATH` takes precedence.
 Application, runner and maintenance commands require this selection. Help, `doctor`, and `setup` do not.
+`kk COMMAND --help`, for example `kk update --help`, shows the options and the
+output columns of one command. This file is the full reference.
 
 Each command that reads the Instance first fetches its GitHub `main`, so that
 it never answers from a stale worktree. A clean worktree that is behind is

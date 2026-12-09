@@ -51,6 +51,8 @@ Use setup to update this checkout and configure the MacBook.
 Use setup --controller BOX-ops to install the missing credentials of one controller.
 Use doctor to check MacBook prerequisites.
 Use doctor --install to install supported missing MacBook prerequisites.
+Use COMMAND --help, for example update --help, to show the options of one command; it needs no Instance.
+The full reference is klokast-dev/README.md.
 EOF
 }
 
@@ -68,6 +70,22 @@ current_instance() {
   need_command python3
   need_command git
   python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/instance_current.py" "$1" || exit 2
+}
+
+# The help of a command reads no Instance, so it needs no worktree and no network.
+asks_help() {
+  local argument
+  for argument in "$@"; do
+    case "$argument" in -h|--help) return 0 ;; esac
+  done
+  return 1
+}
+
+# Check the Instance before a command, except before its help.
+command_instance() {
+  local instance="$1"
+  shift
+  asks_help "$@" || current_instance "$instance"
 }
 
 platform_interface() {
@@ -427,22 +445,22 @@ main() {
       ;;
     air)
       shift
-      current_instance "$instance"
+      command_instance "$instance" "$@"
       need_command python3
       exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/air.py" --instance "$instance" "$@"
       ;;
     log)
       shift
-      current_instance "$instance"
+      command_instance "$instance" "$@"
       need_command python3
       exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/log_client.py" --instance "$instance" "$@"
       ;;
-    update) shift; current_instance "$instance"; platform_interface "$instance" update "$@" ;;
-    reboot) shift; current_instance "$instance"; platform_interface "$instance" reboot "$@" ;;
-    restart) shift; current_instance "$instance"; platform_interface "$instance" restart "$@" ;;
-    vpn) shift; current_instance "$instance"; platform_interface "$instance" vpn "$@" ;;
-    status) shift; current_instance "$instance"; platform_interface "$instance" status "$@" ;;
-    boots) shift; current_instance "$instance"; platform_interface "$instance" boots "$@" ;;
+    update) shift; command_instance "$instance" "$@"; platform_interface "$instance" update "$@" ;;
+    reboot) shift; command_instance "$instance" "$@"; platform_interface "$instance" reboot "$@" ;;
+    restart) shift; command_instance "$instance" "$@"; platform_interface "$instance" restart "$@" ;;
+    vpn) shift; command_instance "$instance" "$@"; platform_interface "$instance" vpn "$@" ;;
+    status) shift; command_instance "$instance" "$@"; platform_interface "$instance" status "$@" ;;
+    boots) shift; command_instance "$instance" "$@"; platform_interface "$instance" boots "$@" ;;
     app)
       shift
       [ "$#" -gt 0 ] || die 'app needs an application name. List the declared applications with: kk status'

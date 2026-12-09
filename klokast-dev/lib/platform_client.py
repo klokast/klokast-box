@@ -1050,6 +1050,23 @@ JOB_STATES={'complete':'Success','updating':'On-going','running':'On-going','wai
             'failed':'Failed','interrupted':'Interrupted','cancelled':'Cancelled','skipped':'Skipped'}
 
 
+UPDATE_EPILOG="""\
+columns of --list:
+  ID        the job ID; stop the job with `kk update --cancel ID`
+  START     the start date of the job; TIME, its start time in UTC; - for a queued update
+  BY        manual, nightly, or plan (`kk update --all`); a `kk reboot` job shows manual reboot
+  DURATION  the time from the start to the end; - while the job runs
+  STATUS    the state and its reason or error, cut at 200 characters;
+            `kk status TARGET` and `kk log TARGET` show the full text
+
+examples:
+  kk update k001-air        update k001-air and follow the job
+  kk update --list -n 20    list the 20 newest jobs
+
+Full reference: klokast-dev/README.md#runner-and-maintenance-commands
+"""
+
+
 def duration(seconds):
     minutes=max(0,int(seconds))//60
     return '<1min' if minutes<1 else '%dmin'%minutes if minutes<60 else '%dh%02dmin'%divmod(minutes,60)
@@ -1201,9 +1218,12 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance',default=os.environ.get('KLOKAST_INSTANCE',''))
     sub=parser.add_subparsers(dest='action',required=True)
-    u=sub.add_parser('update',help='request a safe VM image replacement or restart the failed job of BOX-ROLE; refuse a machine that a job or a nightly run updates')
+    u=sub.add_parser('update',help='request a safe VM image replacement or restart the failed job of BOX-ROLE; refuse a machine that a job or a nightly run updates',
+                     description='Update one machine, all machines, or stop or list update jobs.',epilog=UPDATE_EPILOG,
+                     formatter_class=argparse.RawDescriptionHelpFormatter)
     u.prog='kk update'
-    u.add_argument('target',nargs='?',metavar='BOX-ROLE');g=u.add_mutually_exclusive_group()
+    u.add_argument('target',nargs='?',metavar='BOX-ROLE',help='the machine to update, for example k001-air or k001-dom0. '+LIST_HINT)
+    g=u.add_mutually_exclusive_group()
     g.add_argument('--detach',action='store_true',help='request the update and return without following progress')
     g.add_argument('--cancel',metavar='ID',help='stop the job, the nightly run or the nightly machine update ID before it changes a machine; an update that changes its machine continues')
     g.add_argument('--all',action='store_true',help='start the update plan of all declared machines on the controllers, or join the plan that runs; kk log -f follows it')

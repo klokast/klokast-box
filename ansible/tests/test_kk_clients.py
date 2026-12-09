@@ -125,6 +125,16 @@ sys.exit(int(os.environ.get("KLOKAST_TEST_EXIT", "0")))
         self.rejected(self.run_kk('--bogus', select=False), 'unknown wrapper option')
         self.rejected(self.run_kk('app', 'sample-tool', select=False), 'select a private Instance')
 
+    def test_command_help_needs_no_instance(self):
+        for command in (['update', '--list', '-h'], ['update', '--help'], ['reboot', '-h'], ['restart', '-h'],
+                        ['vpn', '-h'], ['status', '-h'], ['boots', '-h'], ['log', '-h'], ['air', '-h']):
+            result = self.run_kk(*command, select=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.startswith('usage: kk ' + command[0]), result.stdout)
+        self.assertIn('columns of --list:', self.run_kk('update', '-h', select=False).stdout)
+        # Without help, the command still needs the Instance.
+        self.rejected(self.run_kk('update', '--list', select=False), 'select a private Instance')
+
     def test_undeclared_and_absent_apps_do_not_execute(self):
         self.rejected(self.run_kk('app', 'other', 'command'), 'not declared in Instance')
         self.value['apps']['sample-tool']['desired-state'] = 'absent'

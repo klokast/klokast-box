@@ -159,7 +159,7 @@ def attach(box):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Open the remote main tmux workspace over Mosh.')
+    parser = argparse.ArgumentParser(prog='kk air',description='Open the remote main tmux workspace over Mosh.')
     parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''))
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--box')
