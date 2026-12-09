@@ -153,7 +153,7 @@ def show(targets):
     """Return the boot history of the selected machines, or of all declared machines. Any controller can read it."""
     declared = machine_status.machines(platform_source.snapshot()['instance'])
     unknown = sorted(set(targets) - set(declared))
-    if unknown: raise RuntimeError(', '.join(unknown) + ': not a declared machine. List the machines with: kk status')
+    if unknown: raise RuntimeError(', '.join(unknown) + ': not a declared machine. List the machines with `kk status`')
     selected = [target for target in declared if not targets or target in targets]
     hosts = sorted({dom0_of(target) for target in selected})
     def read(host):

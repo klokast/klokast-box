@@ -399,13 +399,13 @@ class UpdatePlanTests(NightlyFixture):
     def test_a_failed_guardian_run_stops_the_chain(self):
         chain = self.guardian_steps('boxb', {'state': 'failed', 'error': 'boxb-ops did not start'})
         self.assertEqual(chain['state'], 'stopped')
-        self.assertIn('Correct the cause, then run kk update --all again', chain['reason'])
+        self.assertIn('Correct the cause, then run `kk update --all` again', chain['reason'])
         self.mock_command.assert_not_called()
 
     def test_a_handoff_that_does_not_start_is_recorded(self):
         self.mock_command.side_effect = RuntimeError('nightly command failed: tailscale')
         chain = self.guardian_steps('boxb', {'state': 'complete'})
-        self.assertEqual(chain['state'], 'failed'); self.assertIn('Run kk update --all again', chain['error'])
+        self.assertEqual(chain['state'], 'failed'); self.assertIn('Run `kk update --all` again', chain['error'])
 
     def test_the_driver_starts_the_other_owners_then_runs_its_own_work_in_order(self):
         self.view = view('boxa', ('boxa', 'boxb'))
@@ -791,8 +791,8 @@ class NightlyEventTests(NightlyFixture):
         code, state = self.scheduled('--guardian')
         messages = self.messages()
         self.assertEqual(code, 0, messages)
-        self.assertRegex(messages[0], r'^boxb: started the guardian run ([0-9a-f]{24}), which updates the ops VM; run log ' +
-                         str(state) + r'/[0-9T.]+Z-guardian-boxb\.log\. Cancel it: kk update --cancel \1$')
+        self.assertRegex(messages[0], r'^boxb: started the guardian run, which updates the ops VM; run log ' +
+                         str(state) + r'/[0-9T.]+Z-guardian-boxb\.log\. Cancel it with `kk update --cancel [0-9a-f]{24}`$')
         self.assertEqual(messages[-1], 'boxb: the guardian run ended: complete')
 
     def test_the_owner_run_records_the_steps_after_the_updates(self):
@@ -848,9 +848,9 @@ class NightlyCancelTests(NightlyFixture):
             self.assertIsNone(nightly_runs.pending('boxa-bak', self.state))
             run, entry = nightly_runs.pending('boxa-iot', self.state)
             self.assertEqual(nightly_runs.describe(run, entry),
-                             'the nightly owner run ' + 'c' * 24 + ' of boxa, which started at 2026-12-06T01:00:00Z, will update '
-                             'boxa-iot as job ' + 'f' * 24 + '. Cancel this update: kk update --cancel ' + 'f' * 24 +
-                             '. Cancel the whole nightly run: kk update --cancel ' + 'c' * 24)
+                             'the nightly owner run of boxa, which started at 2026-12-06T01:00:00Z, will update '
+                             'boxa-iot. Cancel this update with `kk update --cancel ' + 'f' * 24 +
+                             '`. Cancel the whole nightly run with `kk update --cancel ' + 'c' * 24 + '`')
             # An update that changes its machine runs to its end; an ended one has nothing to stop.
             with self.assertRaisesRegex(RuntimeError, 'job ' + 'e' * 24 + ' already changes boxa-dmz and cannot stop safely'):
                 nightly_runs.cancel('e' * 24, self.state)

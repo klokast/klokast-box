@@ -148,9 +148,9 @@ def start(box,role='air',reboot=False):
     # The client prints the request with the controller time, like each stage.
     if not previous:return dict(record,request='new',requested_at=time.time())
     if not launched:
-        raise RuntimeError('not started: '+kind(record.get('reboot'))+' job '+operation+' of '+target+' is '+str(record['state'])+
-                           ' ('+str(record.get('progress') or record.get('reason') or 'no detail')+'). Follow it: kk log -f '+target+
-                           '. Cancel it: kk update --cancel '+operation)
+        raise RuntimeError('not started: the '+kind(record.get('reboot'))+' job of '+target+' is '+str(record['state'])+
+                           ' ('+str(record.get('progress') or record.get('reason') or 'no detail')+'). Follow it with `kk log -f '+target+
+                           '`. Cancel it with `kk update --cancel '+operation+'`')
     return dict(record,request='restarted',previous='failed' if previous['state']=='failed' else 'interrupted',requested_at=time.time())
 
 
@@ -272,7 +272,7 @@ def cancel(operation):
             if saved.exists() and json.loads(saved.read_text()).get('vm_operation'):
                 raise RuntimeError('the '+target+' job resumes a recorded VM operation and cannot stop safely; let it finish')
             if changes_target(directory,record):
-                raise RuntimeError('the '+target+' job already changes the '+thing+' and cannot stop safely; follow it: kk status '+target)
+                raise RuntimeError('the '+target+' job already changes the '+thing+' and cannot stop safely; follow it with `kk status '+target+'`')
             if not running(record['operation']):
                 record.update(state='cancelled',reason='cancelled on request; the job was not running');save(path,record)
                 return record
@@ -498,7 +498,7 @@ def worker(box,operation,role='air'):
             return
         except IdleTimeout as busy:
             record.update(state='cancelled',reason='stopped after %d minutes: %s. The update did not change the VM. '
-                          'When the runner is idle, start a new job: kk update %s'%(IDLE_WAIT//60,busy,target));save(path,record)
+                          'When the runner is idle, start a new job with `kk update %s`'%(IDLE_WAIT//60,busy,target));save(path,record)
             return
         except Restart:
             pass

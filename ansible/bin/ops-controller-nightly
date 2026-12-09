@@ -665,7 +665,7 @@ def guardian_steps(args, result, updates):
             result['chain'] = chain(args.box, args.plan, result)
         except Exception as error:
             traceback.print_exc()
-            result['chain'] = {'state': 'failed', 'error': describe(error) + '. Run kk update --all again'}
+            result['chain'] = {'state': 'failed', 'error': describe(error) + '. Run `kk update --all` again'}
         value = result['chain']
         if value['state'] == 'handed off':
             text = value['controller'] + '-ops now replaces ' + value['next'] + '-ops and updates ' + value['next'] + '-dom0'
@@ -686,7 +686,7 @@ def chain(box, plan, result):
     """
     if result.get('state') == 'failed':
         return {'state': 'stopped', 'reason': 'the guardian run of ' + box + ' failed, so ' + box + '-ops does not '
-                'update the next box. Correct the cause, then run kk update --all again'}
+                'update the next box. Correct the cause, then run `kk update --all` again'}
     if nightly_runs.cancelled(result.get('id'), None, STATE):
         return {'state': 'stopped', 'reason': 'the guardian run of ' + box + ' was cancelled on request, so ' + box +
                 '-ops does not update the next box'}
@@ -907,8 +907,9 @@ def main(argv=None):
     running = lambda: inputs.save(STATE / record_name(kind, args.box), dict(result, state='running', pid=os.getpid()))
     running()
     work = ('the ops VM and the dom0' if args.dom0 else 'the ops VM') if args.guardian else 'the VMs'
-    events.record(args.box, 'started the ' + kind + ' run ' + result['id'] + (' of update plan ' + args.plan if args.plan else '') +
-                  ', which updates ' + work + '; run log ' + str(log_path) + '. Cancel it: kk update --cancel ' + result['id'])
+    # The cancel command names the run ID once.
+    events.record(args.box, 'started the ' + kind + ' run' + (' of update plan ' + args.plan if args.plan else '') +
+                  ', which updates ' + work + '; run log ' + str(log_path) + '. Cancel it with `kk update --cancel ' + result['id'] + '`')
     updates = MachineUpdates(result, running)
     with log_path.open('x') as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         # subprocesses also inherit these descriptors; wait for their actual completion.

@@ -49,7 +49,7 @@ def platform_machines():
 def outside(machine):
     """Explain why a machine is not in the platform scope of this controller."""
     return (machine + ' is not a declared machine of the boxes that ' + local_machine() +
-            ' owns. The owner of its box keeps its logs: run kk log files there. List them with: kk log files')
+            ' owns. The owner of its box keeps its logs: run `kk log files` there. List them with `kk log files`')
 
 
 def playbook(action, machines, log, path=None):

@@ -164,12 +164,12 @@ The controller starts no second update of a machine. It refuses the request
 when a job of the target waits or runs, or when a nightly run updates the target
 now or has it in its queue. Before the request, `kk update` prints the nightly
 runs that run now on the controllers, with the state of each of their machine
-updates, and says if each run includes the target. A refusal names the job and
-the commands to follow it and to cancel it, for example:
+updates, and says if each run includes the target. A refusal gives the commands
+to cancel the job and the run, for example:
 
 ```text
 2026-12-06T01:31:02Z macbook kk: k002-ops runs the nightly owner run 5f0c2a81d94be7130c6a77e2 of k002, which started at 2026-12-06T01:00:04Z: k002-bak complete, k002-dmz running, k002-iot queued, k002-vpn-egress queued, k002-air queued
-2026-12-06T01:31:02Z macbook kk: not started: this run will update k002-air as job 9a3e17c4b05d28f6e1a4c903. Cancel this update: kk update --cancel 9a3e17c4b05d28f6e1a4c903. Cancel the whole nightly run: kk update --cancel 5f0c2a81d94be7130c6a77e2
+2026-12-06T01:31:02Z macbook kk: not started: this run will update k002-air. Cancel this update with `kk update --cancel 9a3e17c4b05d28f6e1a4c903`. Cancel the whole nightly run with `kk update --cancel 5f0c2a81d94be7130c6a77e2`
 ```
 
 Otherwise the controller selects the job of the request. If its worker stopped, or if the latest job of
@@ -180,18 +180,18 @@ the restarted job then abandons the transaction, keeps its disks, and makes a
 new attempt. Otherwise the controller starts a new job.
 Each output line has the [event log form](#events-and-log-files-with-kk-log),
 and its time comes from the controller clock.
-The first line names the controller and the job, and gives the
+The first line names the controller and the target, and gives the
 commands to follow and to stop the job, for example:
 
 ```text
-2026-11-30T12:00:43Z k002-ops k001-air: restarting the failed update job 041ccd154114f0e0c2e150bb. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop the job before it changes k001-air: kk update --cancel 041ccd154114f0e0c2e150bb
+2026-11-30T12:00:43Z k002-ops k001-air: failed update restarted. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop job before it changes k001-air with `kk update --cancel 041ccd154114f0e0c2e150bb`
 ```
 
 `kk update BOX-ROLE` retries a job after a failure without a second job. After
 an uncertain SSH delivery, a new request names the job that runs.
 To follow a job again after Ctrl-C, use `kk log -f BOX-ROLE`: it never
 requests an update, also when the job ended. Use `kk update --cancel ID`, with
-the job ID of the first line, to stop a job that you
+the job ID that the first line gives, to stop a job that you
 requested by mistake, for example for the wrong machine. The ID selects the
 job, so the command never stops another job. The stop is safe but
 not instant: the job ends its current stage, for example the image build and

@@ -331,7 +331,7 @@ def clean(machine, apply=False, prefix='', now=None):
 def check(machine, path, prefix=''):
     """Return the scanned record of one file that may leave the machine."""
     if not path.startswith('/') or os.path.normpath(path) != path or os.path.realpath(path) != path:
-        raise ValueError('use the exact absolute path that kk log files MACHINE shows')
+        raise ValueError('use the exact absolute path that `kk log files MACHINE` shows')
     _, _, rows, _ = scan(machine, prefix)
     match = [r for r in rows if r['path'] == path]
     if not match: raise ValueError('not a log file that the retention policy lists: ' + path)

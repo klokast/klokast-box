@@ -96,7 +96,7 @@ class ImageUpdate(unittest.TestCase):
         for line in ('- State: stopped by its health check',
                      '- Stopped at 2026-11-13 05:59 because it cannot work: CUPS queue: queue epson is absent',
                      '- Power on the printer, then run: `kk restart k001-air`',
-                     '- Warning: k001-air is stopped until you power on the printer. Then run: kk restart k001-air'):
+                     '- Warning: k001-air is stopped until you power on the printer. Then run `kk restart k001-air`'):
             self.assertIn(line,out.splitlines())
         self.assertNotIn('No problem found',out)
         # A failed stop needs attention.
@@ -124,7 +124,7 @@ class ImageUpdate(unittest.TestCase):
             {'target':'k001-vpn-egress','failed':[],'warnings':[],'error':'no answer'}]}}
         issues,notes=client.nightly_health(run,'k001')
         self.assertEqual(issues,['Nightly health check of k001-air: Workspace: tmux is missing','Nightly health check of k001-vpn-egress: no answer'])
-        self.assertEqual(notes,['k002-print is stopped until you power on the printer. Then run: kk restart k002-print'])
+        self.assertEqual(notes,['k002-print is stopped until you power on the printer. Then run `kk restart k002-print`'])
         self.assertEqual(client.nightly_health({'health':{'state':'complete','machines':[{'target':'k002-exit'}]}},'k001'),([],[]))
         self.assertEqual(client.nightly_health({'health':{'state':'failed','error':'no answer'}},'k001'),
                          (['The nightly health checks of k001-ops failed: no answer'],[]))
@@ -146,9 +146,9 @@ class ImageUpdate(unittest.TestCase):
         self.assertEqual(code,0)
         # The start is one log line that ends with the commands to follow and to stop the job.
         start=out.splitlines()[0]
-        self.assertRegex(start,r'^- k\d+-ops k001-air: started update job c{24}\. Ctrl-C or closing the terminal does not stop the job\. '
+        self.assertRegex(start,r'^- k\d+-ops k001-air: update started\. Ctrl-C or closing the terminal does not stop the job\. '
                          r'Follow progress with `kk log -f k001-air`\. '
-                         r'Stop the job before it changes k001-air: kk update --cancel c{24}$')
+                         r'Stop job before it changes k001-air with `kk update --cancel c{24}`$')
         self.assertEqual(out.count('active: waiting; busy processes: 2. Let the work on k001-air finish\n'),1)
         self.assertNotIn('attached clients',out)
         self.assertIn('Waiting: checking that no other update work is ongoing',out)
@@ -192,9 +192,9 @@ class ImageUpdate(unittest.TestCase):
         code,out,_calls=self.run_update([],[dict(operation='c'*24,box='k001',state='updating',reason='x',request='restarted',previous='failed'),
             dict(operation='c'*24,box='k001',state='failed',error='AIR became busy')])
         self.assertEqual(code,1);self.assertIn('Failed: AIR became busy',out)
-        self.assertIn(' k001-ops k001-air: restarting the failed update job '+'c'*24+'. ',out)
-        self.assertTrue(out.splitlines()[-1].endswith(' kk: inspect: kk status k001-air and kk log k001-air. '
-                                                      'Fix the cause before a new request: kk update k001-air'))
+        self.assertIn(' k001-ops k001-air: failed update restarted. ',out)
+        self.assertTrue(out.splitlines()[-1].endswith(' kk: inspect with `kk status k001-air` and `kk log k001-air`. '
+                                                      'Fix the cause before a new request: `kk update k001-air`'))
         self.assertNotIn('--resume',out)
 
     def test_detach_and_status_do_not_follow(self):

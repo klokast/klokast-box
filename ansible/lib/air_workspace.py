@@ -322,7 +322,7 @@ def detach_clients():
     result=run(['tmux','-u','list-clients','-F','#{client_name}'],user=True,check=False)
     if result.returncode:return 0
     message=(socket.gethostname().split('.')[0]+' is being updated, so the tmux workspace closed. '
-             'It returns when the update ends. Check it on the MacBook: kk status')
+             'It returns when the update ends. Check it on the MacBook with `kk status`')
     clients=[name for name in result.stdout.splitlines() if re.fullmatch('[A-Za-z0-9/._-]{1,128}',name)]
     for name in clients:
         run(['tmux','-u','detach-client','-t',name,'-E','printf "%s\\n" '+shlex.quote(message)],user=True,check=False)
@@ -400,7 +400,7 @@ def main(argv=None):
                 if value.get('reservation'):
                     # The saved workspace returns when the dom0 or runner update ends.
                     raise RuntimeError('the tmux workspace stays closed until '+closed_by(value['reservation'])+
-                                       ' finishes. Check it on the MacBook: kk status')
+                                       ' finishes. Check it on the MacBook with `kk status`')
                 if not value['available']:
                     raise RuntimeError('runner workspace is not ready')
                 # A boot that ended without a planned checkpoint left its workspace

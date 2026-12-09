@@ -145,9 +145,9 @@ class MacCommands(unittest.TestCase):
     def test_repeated_request_names_the_job_that_the_controller_selected(self):
         import argparse,contextlib,io
         args=argparse.Namespace(instance='/fixture',target='boxa-air',detach=True);at=time.time()-7
-        for answer,line in (({'request':'restarted','previous':'failed'},'restarting the failed update job '+'b'*24),
-                            ({'request':'restarted','previous':'interrupted'},'restarting the interrupted update job '+'b'*24),
-                            ({'request':'new'},'started update job '+'b'*24)):
+        for answer,line in (({'request':'restarted','previous':'failed'},'failed update restarted'),
+                            ({'request':'restarted','previous':'interrupted'},'interrupted update restarted'),
+                            ({'request':'new'},'update started')):
             with patch.object(self.client,'declared_boxes',return_value=['boxa']),patch.object(self.client,'executor',return_value='boxb'), \
                     patch.object(self.client,'show_nightly',return_value=False), \
                     patch.object(self.client,'remote',return_value=dict(answer,state='waiting',operation='b'*24,requested_at=at)) as remote, \
@@ -158,17 +158,17 @@ class MacCommands(unittest.TestCase):
             first=output.getvalue().splitlines()[0]
             self.assertEqual(first,time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(at))+' boxb-ops boxa-air: '+line+
                              '. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f boxa-air`. '
-                             'Stop the job before it changes boxa-air: kk update --cancel '+'b'*24)
+                             'Stop job before it changes boxa-air with `kk update --cancel '+'b'*24+'`')
     def test_a_nightly_run_that_updates_the_target_stops_the_request_before_the_start(self):
         import argparse,contextlib,io
         run={'id':'c'*24,'kind':'owner','box':'boxa','started':'2026-12-06T01:00:00Z',
              'machines':[{'target':'boxa-bak','job':'d'*24,'state':'complete'},{'target':'boxa-dmz','job':'e'*24,'state':'running'},
                          {'target':'boxa-iot','job':'f'*24,'state':'queued'}]}
         for target,code,lines in (
-                ('boxa-iot',1,['not started: this run will update boxa-iot as job '+'f'*24+'. Cancel this update: kk update --cancel '+'f'*24+
-                               '. Cancel the whole nightly run: kk update --cancel '+'c'*24]),
-                ('boxa-dmz',1,['not started: this run updates boxa-dmz now as job '+'e'*24+'. Cancel this update: kk update --cancel '+'e'*24+
-                               '. Cancel the whole nightly run: kk update --cancel '+'c'*24]),
+                ('boxa-iot',1,['not started: this run will update boxa-iot. Cancel this update with `kk update --cancel '+'f'*24+
+                               '`. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`']),
+                ('boxa-dmz',1,['not started: this run updates boxa-dmz now. Cancel this update with `kk update --cancel '+'e'*24+
+                               '`. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`']),
                 ('boxa-bak',0,['boxa-bak is not part of this run']),('boxa-ops',0,['boxa-ops is not part of this run'])):
             calls=[]
             def remote(user,host,argv,**kwargs):
@@ -268,7 +268,7 @@ class MacCommands(unittest.TestCase):
         return value
     def test_missing_or_unknown_target_names_the_status_command(self):
         import contextlib,io
-        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all. List the machines with: kk status'),
+        for arguments,message in ((['update'],'name one BOX-ROLE target, or use --all. List the machines with `kk status`'),
                                   (['update','boxa-air','--list'],'unrecognized arguments: --list'),
                                   (['update','boxa-air','--status'],'unrecognized arguments: --status'),
                                   (['promote','boxb-ops'],"invalid choice: 'promote'")):
@@ -665,8 +665,8 @@ class ControllerJobs(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as refused:self.job.start('boxa')
                 launch.assert_not_called()
                 self.job.inputs.update_checkout.assert_not_called()
-        self.assertEqual(str(refused.exception),'not started: update job '+'a'*24+' of boxa-air is updating (image build: run the boot tests). '
-                         'Follow it: kk log -f boxa-air. Cancel it: kk update --cancel '+'a'*24)
+        self.assertEqual(str(refused.exception),'not started: the update job of boxa-air is updating (image build: run the boot tests). '
+                         'Follow it with `kk log -f boxa-air`. Cancel it with `kk update --cancel '+'a'*24+'`')
         self.assertEqual([p.name for p in self.job.cycle.ROOT.iterdir() if p.is_dir()],['a'*24])
     def test_a_request_refuses_a_target_that_a_running_nightly_run_updates_now_or_later(self):
         import subprocess,sys
@@ -676,9 +676,9 @@ class ControllerJobs(unittest.TestCase):
             'started':'2026-12-06T01:00:00Z','machines':[{'target':'boxa-dmz','job':'d'*24,'state':'complete'},
                                                          {'target':'boxa-air','job':'e'*24,'state':'queued'}]}))
         with patch.object(self.job.subprocess,'Popen') as launch:
-            with self.assertRaisesRegex(RuntimeError,'^not started: the nightly owner run '+'c'*24+' of boxa, which started at '
-                                        '2026-12-06T01:00:00Z, will update boxa-air as job '+'e'*24+r'\. Cancel this update: kk update --cancel '+
-                                        'e'*24+r'\. Cancel the whole nightly run: kk update --cancel '+'c'*24+'$'):
+            with self.assertRaisesRegex(RuntimeError,'^not started: the nightly owner run of boxa, which started at '
+                                        '2026-12-06T01:00:00Z, will update boxa-air\\. Cancel this update with `kk update --cancel '+
+                                        'e'*24+'`\\. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`$'):
                 self.job.start('boxa','air')
             launch.assert_not_called()
             # A machine that the run updated already, or that it does not update, starts.
@@ -1104,7 +1104,7 @@ class PendingImageJob(unittest.TestCase):
                 saved=json.loads(path.read_text())
                 self.assertEqual(saved['state'],'cancelled')
                 self.assertEqual(saved['reason'],'stopped after 15 minutes: Discussions or other work on boxa-air are active '
-                    '[7 claude (parent 6)]. The update did not change the VM. When the runner is idle, start a new job: kk update boxa-air')
+                    '[7 claude (parent 6)]. The update did not change the VM. When the runner is idle, start a new job with `kk update boxa-air`')
 
     def test_runner_busy_again_before_the_image_step_waits_again_within_the_bound(self):
         import vm_image_update as job

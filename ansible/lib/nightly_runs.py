@@ -68,10 +68,11 @@ def pending(target, state=None):
 def describe(record, entry):
     """Name the machine update ENTRY of the running run RECORD, and how to cancel it or the run."""
     work = 'updates ' + entry['target'] + ' now' if entry['state'] == 'running' else 'will update ' + entry['target']
-    return ('the nightly ' + str(record.get('kind')) + ' run ' + str(record.get('id')) + ' of ' + str(record.get('box')) +
-            ', which started at ' + str(record.get('started')) + ', ' + work + ' as job ' + str(entry.get('job')) +
-            '. Cancel this update: kk update --cancel ' + str(entry.get('job')) +
-            '. Cancel the whole nightly run: kk update --cancel ' + str(record.get('id')))
+    # Each cancel command names its ID once.
+    return ('the nightly ' + str(record.get('kind')) + ' run of ' + str(record.get('box')) +
+            ', which started at ' + str(record.get('started')) + ', ' + work +
+            '. Cancel this update with `kk update --cancel ' + str(entry.get('job')) +
+            '`. Cancel the whole nightly run with `kk update --cancel ' + str(record.get('id')) + '`')
 
 
 @contextlib.contextmanager
@@ -110,7 +111,7 @@ def cancel(identifier, state=None):
                     raise RuntimeError('job ' + identifier + ' of ' + target + ' is ' + str(entry.get('state')) + '; nothing to cancel')
                 if entry.get('changing'):
                     raise RuntimeError('job ' + identifier + ' already changes ' + target + ' and cannot stop safely; '
-                                       'follow it: kk log -f ' + target)
+                                       'follow it with `kk log -f ' + target + '`')
             marker(identifier, state).touch()
             return record, entry
     return None

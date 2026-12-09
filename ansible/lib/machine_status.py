@@ -405,7 +405,7 @@ def appliance_spec(target):
     role = target.rsplit('-', 1)[-1]
     specs = [spec for spec in resource_plan()['app_vm_specs']
              if spec['app'] == APPLIANCES[role] and spec['node_hostname'] == target]
-    if len(specs) != 1: raise RuntimeError(target + ' is not a declared machine. List the machines with: kk status')
+    if len(specs) != 1: raise RuntimeError(target + ' is not a declared machine. List the machines with `kk status`')
     return specs[0]
 
 
@@ -466,7 +466,7 @@ def restart(target):
     if appliance_spec(target).get('runtime_state', 'running') != 'running':
         raise RuntimeError(target + ' is declared stopped in the Instance')
     if not appliance_record(target)['health_stop']:
-        raise RuntimeError(target + ' was not stopped by the health check, so kk restart does not start it. See: kk status ' + target)
+        raise RuntimeError(target + ' was not stopped by the health check, so `kk restart` does not start it. See `kk status ' + target + '`')
     appliance_power(target, 'start')
     deadline = time.monotonic() + BOOT_GRACE + 30
     while time.monotonic() < deadline:
@@ -529,7 +529,7 @@ def report(target=None):
     if target and target.rsplit('-', 1)[-1] in APPLIANCES and target not in declared:
         return dict(appliance(target), observed_at=int(time.time()))
     if target:
-        if target not in declared: raise RuntimeError(target + ' is not a declared machine. List the machines with: kk status')
+        if target not in declared: raise RuntimeError(target + ' is not a declared machine. List the machines with `kk status`')
         row = observe(target, declared[target])
         histories, role = row.get('history', {}), role_of(target)
         if row['state'] == 'reachable' and role != 'dom0':

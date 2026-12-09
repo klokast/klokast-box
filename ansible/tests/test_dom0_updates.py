@@ -911,7 +911,7 @@ class DeclaredGuests(unittest.TestCase):
         done = self.done(running=['bak', 'ops'], autostart=['bak', 'ops'])
         warnings, _published, actions = self.run_stage([done], lambda: {'boxa-bak', 'boxa-ops'}, held={'print', 'exit'})
         self.assertEqual(actions, [('start-guests', ['bak', 'ops'])])
-        self.assertEqual(warnings, ['boxa-print stays stopped: its health check stopped it. Restart it with: kk restart boxa-print'])
+        self.assertEqual(warnings, ['boxa-print stays stopped: its health check stopped it. Restart it with `kk restart boxa-print`'])
 
     def test_autostart_links_are_compared_with_the_declaration(self):
         done = self.done(autostart=['bak', 'old', 'ops'])

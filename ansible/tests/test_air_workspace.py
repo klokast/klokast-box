@@ -339,7 +339,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual([argv[:5] for argv in detach],[['tmux','-u','detach-client','-t','/dev/pts/3'],
                                                        ['tmux','-u','detach-client','-t','/dev/pts/7']])
         self.assertEqual(detach[0][5:],['-E','printf "%s\\n" \'k002-air is being updated, so the tmux workspace closed. '
-                                       'It returns when the update ends. Check it on the MacBook: kk status\''])
+                                       'It returns when the update ends. Check it on the MacBook with `kk status`\''])
         self.assertTrue(all(c.kwargs=={'user':True,'check':False} for c in run.call_args_list))
         # Without a tmux server there is no client; the stop ends any other connection.
         with patch.object(workspace,'run',return_value=subprocess.CompletedProcess([],1,'','no server running')):

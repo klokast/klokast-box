@@ -53,8 +53,8 @@ class ManualDom0(unittest.TestCase):
         lines = output.splitlines()
         self.assertEqual([line.split(' ', 2)[2] for line in lines[:2]],
                          ['kk: Checking that no agent session is open on boxa-air.', 'kk: All checks passed.'])
-        self.assertIn('- boxb-ops boxa-dom0: started update job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
-                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update --cancel ' + OPERATION, lines)
+        self.assertIn('- boxb-ops boxa-dom0: update started. Ctrl-C or closing the terminal does not stop the job. '
+                      'Follow progress with `kk log -f boxa-dom0`. Stop job before it changes boxa-dom0 with `kk update --cancel ' + OPERATION + '`', lines)
         self.assertNotIn('UTC', output)
 
     def test_reboot_uses_the_same_checks_and_requests_a_reboot_job(self):
@@ -75,8 +75,8 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual(code, 0, output.getvalue())
         self.assertIn('dom0-preflight', calls[1][1])
         self.assertEqual(calls[2][1][1:], ['start', '--box', 'boxa', '--role', 'dom0', '--reboot'])
-        self.assertIn('- boxb-ops boxa-dom0: started reboot job ' + OPERATION + '. Ctrl-C or closing the terminal does not stop the job. '
-                      'Follow progress with `kk log -f boxa-dom0`. Stop the job before it changes boxa-dom0: kk update --cancel ' + OPERATION,
+        self.assertIn('- boxb-ops boxa-dom0: reboot started. Ctrl-C or closing the terminal does not stop the job. '
+                      'Follow progress with `kk log -f boxa-dom0`. Stop job before it changes boxa-dom0 with `kk update --cancel ' + OPERATION + '`',
                       output.getvalue().splitlines())
 
     def test_a_nightly_run_that_updates_the_dom0_stops_the_request_before_its_checks(self):
@@ -135,7 +135,7 @@ class ManualDom0(unittest.TestCase):
         self.assertNotIn('dom0-preflight', json.dumps(calls))
         self.assertEqual(calls[1][1:], ['start', '--box', 'boxa', '--role', 'dom0'])
         self.assertEqual(calls[2][1:], ['status', '--box', 'boxa', '--role', 'dom0', '--operation', OPERATION])
-        self.assertIn(' boxb-ops boxa-dom0: restarting the failed update job ' + OPERATION + '. ', output)
+        self.assertIn(' boxb-ops boxa-dom0: failed update restarted. ', output)
         self.assertIn('\n1970-01-01T00:00:01Z boxb-ops boxa-dom0: Waiting for boxa-dom0\n', output)
         # The image shows once, after the stage of the job.
         self.assertIn(' boxb-ops boxa-dom0: Update of boxa-dom0 is complete; image ' + 'd' * 24 + '\n', output)

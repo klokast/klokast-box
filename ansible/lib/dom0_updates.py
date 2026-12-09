@@ -190,7 +190,7 @@ def reconcile_guests(box, operation, directory, view, reboot):
                                                          sorted(result['failed'].items())) +
                            ' on ' + host + '. Full log on the controller: ' + str(directory / 'start-guests.log') + '.' +
                            resume)
-    warnings = ['%s stays stopped: its health check stopped it. Restart it with: kk restart %s' % (name, name) for name in held]
+    warnings = ['%s stays stopped: its health check stopped it. Restart it with `kk restart %s`' % (name, name) for name in held]
     started = [guests[name] for name in result['started']]
     if started:
         progress('started ' + ', '.join(started) + ', which Xen did not start at boot')

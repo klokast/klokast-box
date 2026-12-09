@@ -128,7 +128,7 @@ def closed_reason(status):
     held = status.get('reservation') or {}
     kind = {'air': 'runner replacement', 'dom0': 'dom0 update'}.get(held.get('owner'), 'controller')
     return ('closed for {} operation {}; it opens again when that operation ends. '
-            'Check it with: kk status').format(kind, held.get('operation', 'unknown'))
+            'Check it with `kk status`').format(kind, held.get('operation', 'unknown'))
 
 
 def choose(order, explicit=None, inspect=probe):
@@ -151,7 +151,7 @@ def choose(order, explicit=None, inspect=probe):
 
 def attach(box):
     if not shutil.which('mosh'):
-        raise ValueError('Mosh is missing; run kk doctor --install')
+        raise ValueError('Mosh is missing; run `kk doctor --install`')
     print('Connecting to ' + box + '-air (tmux main)', flush=True)
     # Mosh invokes OpenSSH, including the operator device's existing config.
     return subprocess.run(['mosh', '--ssh=ssh -o ConnectTimeout=8', 'agent@' + box + '-air',
@@ -186,7 +186,7 @@ def main(argv=None):
                     len(status['busy_pids']), detail))
             return 0
         if not shutil.which('mosh'):
-            raise ValueError('Mosh is missing; run kk doctor --install')
+            raise ValueError('Mosh is missing; run `kk doctor --install`')
         return attach(choose(order, args.box))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
         print('kk air: ' + str(error), file=sys.stderr)

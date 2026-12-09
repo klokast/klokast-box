@@ -85,7 +85,7 @@ REPEAT_SECONDS=120
 # A long stage prints its current playbook task at most this often.
 TASK_SECONDS=60
 ROLES=('air','bak','dmz','iot','router','vpn-egress','ops')
-LIST_HINT='List the machines with: kk status'
+LIST_HINT='List the machines with `kk status`'
 
 
 def table(rows):
@@ -344,7 +344,7 @@ def nightly_health(run,box):
             issues.append('Nightly health check of '+target+': '+str(problem)[-200:])
         stop=machine.get('health_stop')
         if isinstance(stop,dict):
-            notes.append(target+' is stopped until you '+str(stop.get('restart_requires'))+'. Then run: kk restart '+target)
+            notes.append(target+' is stopped until you '+str(stop.get('restart_requires'))+'. Then run `kk restart '+target+'`')
     return issues,notes
 
 
@@ -604,7 +604,7 @@ def machine_report(controller,target,machine,jobs=None):
         if machine.get('restarted'):bullet('The restart did not make it usable, so the health check stopped it again.')
         action=str(stop.get('restart_requires'))
         help_lines.append(action[:1].upper()+action[1:]+', then run: `kk restart '+target+'`')
-        notes.append(target+' is stopped until you '+action+'. Then run: kk restart '+target)
+        notes.append(target+' is stopped until you '+action+'. Then run `kk restart '+target+'`')
     packages=machine.get('packages') if isinstance(machine.get('packages'),list) else []
     if state in ('appliance','stopped-health'):
         bullet('Login: none. The packages come from the record of the image build on the dom0.')
@@ -807,17 +807,18 @@ def stopped_following(target,work):
 
 def announce(record,target,controller,work):
     """Print one line that names the controller and the selected job, then how to follow and stop it."""
+    # The cancel command names the job ID once.
     operation=str(record.get('operation'))
-    if record.get('request')=='restarted':head='restarting the '+str(record.get('previous') or 'failed')+' '+work+' job '+operation
-    else:head='started '+work+' job '+operation
+    if record.get('request')=='restarted':head=str(record.get('previous') or 'failed')+' '+work+' restarted'
+    else:head=work+' started'
     text=(head+'. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f '+target+'`. '
-          'Stop the job before it changes '+target+': kk update --cancel '+operation)
+          'Stop job before it changes '+target+' with `kk update --cancel '+operation+'`')
     say_at(record.get('requested_at'),controller+'-ops '+target,text)
 
 
 def ended(code,target,work):
     # The line above names the cause. The same request without a fix fails again; see AGENTS.md#root-causes-not-retries.
-    if code:say('inspect: kk status '+target+' and kk log '+target+'. Fix the cause before a new request: kk '+work+' '+target)
+    if code:say('inspect with `kk status '+target+'` and `kk log '+target+'`. Fix the cause before a new request: `kk '+work+' '+target+'`')
     return code
 
 
@@ -850,7 +851,7 @@ def dom0_update(args,box,reboot=False):
 
 def dom0_reboot(args):
     box,role=update_target(args.instance,args.target)
-    if role!='dom0':raise ValueError('kk reboot accepts only a BOX-dom0 target. To replace a VM, use: kk update '+args.target)
+    if role!='dom0':raise ValueError('kk reboot accepts only a BOX-dom0 target. To replace a VM, use `kk update '+args.target+'`')
     return dom0_update(args,box,reboot=True)
 
 
@@ -895,9 +896,10 @@ def show_nightly(instance,target=None):
             if mine is None:
                 say(target+' is not part of this run');continue
             busy=True
+            # Each cancel command names its ID once.
             say('not started: this run '+('updates '+target+' now' if mine['state']=='running' else 'will update '+target)+
-                ' as job '+str(mine.get('job'))+'. Cancel this update: kk update --cancel '+str(mine.get('job'))+
-                '. Cancel the whole nightly run: kk update --cancel '+str(run.get('id')))
+                '. Cancel this update with `kk update --cancel '+str(mine.get('job'))+
+                '`. Cancel the whole nightly run with `kk update --cancel '+str(run.get('id'))+'`')
     return busy
 # A dom0 update reboots a box and its controller; the display waits this long for an answer.
 PLAN_CONTACT_SECONDS=45*60
@@ -975,7 +977,7 @@ def update_all(args):
         return 130
     if plan_failed(driver,runs):
         say('update plan '+plan+' ended, but some parts did not complete; see the lines above. '
-            'Inspect: kk status. Correct the cause, then run kk update --all again')
+            'Inspect with `kk status`. Correct the cause, then run `kk update --all` again')
         return 1
     say('update plan '+plan+' is complete')
     return 0
@@ -988,7 +990,7 @@ def cancel_job(instance,identifier):
     update; a machine update stops at its next check, at the latest before it changes its machine.
     """
     if not re.fullmatch('[0-9a-f]{24}',identifier or ''):
-        raise ValueError('--cancel needs an ID of 24 hexadecimal characters, as kk update and kk log show it')
+        raise ValueError('--cancel needs an ID of 24 hexadecimal characters, as `kk update` and `kk log` show it')
     unread=[]
     for box in sorted(authority(instance)['controllers']):
         try:record=remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','cancel','--operation',identifier],timeout=240)
@@ -1026,7 +1028,7 @@ def follow_cancel(controller,operation,record):
             say('stopped following. The cancel request stays; the job stops before it changes '+target+
                 '. Follow progress with `kk log -f '+target+'`');return 130
         if code:
-            say('the job did not stop. Inspect: kk status '+target);return code
+            say('the job did not stop. Inspect with `kk status '+target+'`');return code
     else:show_stage(record,controller+'-ops '+target,describe(record,target))
     say('request it again: kk '+('reboot' if record.get('reboot') else 'update')+' '+target)
     return 0
