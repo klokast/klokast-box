@@ -310,6 +310,10 @@ checkpoint format. Events write it as `agent`; no process runs between them:
 - A Codex discussion is recorded only at a tmux event, because Codex has no
   session hook.
 
+A hook writes nothing when it succeeds, because tmux shows the output of a
+hook in the pane and Claude Code adds it to the conversation. A failed tmux
+hook shows its error text in the pane.
+
 The record does not change while the closure of a planned checkpoint holds the
 workspace in the same boot, or while OpenRC runs the `shutdown` or `reboot`
 runlevel. A planned checkpoint deletes the record of its boot.

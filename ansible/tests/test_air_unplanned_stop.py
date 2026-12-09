@@ -280,7 +280,19 @@ class ImageHooks(unittest.TestCase):
                                  'window-renamed', 'window-layout-changed', 'session-renamed', 'session-closed'})
         for line in conf.splitlines():
             if line.startswith('set-hook'):
-                self.assertTrue(line.endswith('"run-shell -b \'/usr/local/bin/klokast-air-workspace record\'"'), line)
+                # -E shows the error text of a failed hook; tmux drops it without -E.
+                self.assertTrue(line.endswith('"run-shell -b -E \'/usr/local/bin/klokast-air-workspace record\'"'), line)
+
+    def test_a_record_writes_nothing_to_the_pane_or_the_conversation(self):
+        # tmux showed {"recorded": true} in the pane at each event (2026-12-09).
+        for argv, hook in ((['record'], None), (['record', '--claude-hook'], '{"hook_event_name": "SessionEnd"}')):
+            with patch.object(sys, 'argv', ['klokast-air-workspace'] + argv), \
+                    patch.object(image, 'record', return_value=True) as record, \
+                    patch('sys.stdin', io.StringIO(hook or '')), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                image.main()
+            record.assert_called_once_with(hook)
+            self.assertEqual(out.getvalue(), '', argv)
 
 
 if __name__ == '__main__':

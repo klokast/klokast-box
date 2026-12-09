@@ -425,8 +425,9 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('action',choices=('inspect','checkpoint','restore','record','recover'))
     p.add_argument('--operation');p.add_argument('--claude-hook',action='store_true');args=p.parse_args()
     if args.action=='record':
-        # A hook gives its event on stdin; tmux hooks give none.
-        print(json.dumps({'recorded':record(sys.stdin.read(65536) if args.claude_hook else None)}));return
+        # A hook gives its event on stdin; tmux hooks give none. Nothing goes to stdout:
+        # tmux shows the output of a hook in the pane, and Claude Code adds it to the conversation.
+        record(sys.stdin.read(65536) if args.claude_hook else None);return
     if args.action=='recover':
         print(json.dumps(recover()));return
     if args.action!='inspect':
