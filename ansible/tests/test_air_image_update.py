@@ -427,6 +427,30 @@ class MacCommands(unittest.TestCase):
                 self.assertIn(line,lines)
             self.assertNotIn('Guardian run of',output);self.assertNotIn('LAST UPDATE',output)
             self.assertRegex(lines[-1],r'^------------- [A-Z][a-z]{2} \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC -------------$')
+            # One section shows only its own table and reads only the state that it shows.
+            def section(name):
+                with patch.object(self.client.air,'probe',side_effect=lambda box:probes[box]) as probe, \
+                        patch.object(self.client.controller_setup,'report',side_effect=report) as setup:
+                    output=io.StringIO()
+                    with contextlib.redirect_stdout(output),contextlib.redirect_stderr(output):
+                        code=self.client.main(['--instance',directory,'status',name])
+                return code,output.getvalue(),probe.called,setup.called
+            code,output,probed,setup=section('machines');lines=output.splitlines()
+            self.assertEqual((code,probed,setup),(0,False,False),output)
+            self.assertEqual(lines[0],'---------------------- kk status machines ----------------------')
+            self.assertEqual([line for line in lines if line.startswith('# ')],['# Machines','# Help','# Summary'])
+            self.assertIn('boxa-dmz   3.24.4  143       2026-11-14 03:10  2026-11-14 03:40  update complete',lines)
+            self.assertIn('- `kk status` for all sections: machines, credentials, applications, controllers, runners',lines)
+            self.assertEqual(lines[-3],'- No problem found.')
+            with patch.object(self.client,'remote') as remote_call:
+                code,output,probed,setup=section('runners')
+            self.assertEqual((code,probed,setup),(0,True,False),output);remote_call.assert_not_called()
+            self.assertEqual([line for line in output.splitlines() if line.startswith('# ')],['# Runners','# Help','# Summary'])
+            # An application with the name of a section would hide the section or the application.
+            value['apps']['runners']={'desired-state':'absent'};(Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
+            code,output,_probed,_setup=section('runners')
+            self.assertEqual(code,2);self.assertIn('the Instance application runners has the name of the status section runners',output)
+            del value['apps']['runners'];(Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
             # Each problem is shown and makes the exit status 1.
             credentials['boxa-ops']=False;used['sha512']='0'*128
             answers[('boxb-ops',tuple(guard))]=RuntimeError('boxb-ops: connection timed out')
@@ -482,6 +506,13 @@ class MacCommands(unittest.TestCase):
             answers[('boxb-ops',tuple(guard))]=dict(authority_fixture.status('boxb',value),owned_boxes=['boxb','boxc'])
             code,output=run(directory);self.assertEqual(code,1)
             self.assertIn('boxb-ops reads another controller authority than your Instance checkout.',output)
+            # A section alone that reads the controllers names the cause of an unreachable controller.
+            answers[('boxb-ops',tuple(guard))]=RuntimeError('boxb-ops: connection timed out')
+            output=io.StringIO()
+            with contextlib.redirect_stdout(output),contextlib.redirect_stderr(output):
+                code=self.client.main(['--instance',directory,'status','machines'])
+            self.assertEqual(code,1);self.assertIn('- boxb-ops is unreachable. Cause: boxb-ops: connection timed out',output.getvalue().splitlines())
+            self.assertIn('  - boxb-ops is unreachable.',output.getvalue().splitlines())
     def test_old_controller_placement_names_the_checkout_to_update(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'klokast-instance.json'

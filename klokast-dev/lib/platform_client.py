@@ -1,6 +1,7 @@
 """MacBook commands for Platform updates, reboots, status and boot history."""
 import argparse
 import calendar
+import functools
 import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
@@ -259,75 +260,124 @@ def read_updates(value,reachable):
     return latest,unread,issues,warnings,help_lines,logs,causes
 
 
-def platform_status(instance):
-    """Print a read-only report, from machines to operations and attention points."""
-    banner('kk status')
-    value,controller_rows,reachable,issues,causes=controller_states(instance)
-    # The Machines table shows the result of the last update of each machine.
-    updates,unread,found,warning_notes,help_lines,logs,update_causes=read_updates(value,reachable)
-    issues+=found
-    section('Machines')
-    drift=None
-    # Any controller can read the machines; the platform owner answers first.
-    reader=value['platform_owner'] if value['platform_owner'] in reachable else (reachable[0] if reachable else None)
-    if reader is None:bullet('Not shown: no controller answered.')
-    else:
+STATUS_SECTIONS=('machines','credentials','applications','controllers','runners')
+
+
+class Status:
+    """The problems, warnings and help of one status report. Each section reads only the state that it shows,
+    and each shared read occurs at most once."""
+
+    def __init__(self,instance):
+        self.instance=instance;self.issues=[];self.warnings=[];self.help_lines=[];self.logs=[]
+
+    @functools.cached_property
+    def controllers(self):
+        """The guard of each declared controller. Its problems join the report at the first read."""
+        value,rows,reachable,issues,causes=controller_states(self.instance)
+        self.issues+=issues
+        return value,rows,reachable,causes
+
+    @functools.cached_property
+    def machine_list(self):
+        """The machine list and the drift, as (report, None) or (None, error)."""
+        value,_rows,reachable,_causes=self.controllers
+        # Any controller can read the machines; the platform owner answers first.
+        reader=value['platform_owner'] if value['platform_owner'] in reachable else (reachable[0] if reachable else None)
+        if reader is None:return None,'no controller answered.'
         try:
             report=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','list'],timeout=180)
-            issues+=show_machines(report,value,updates,unread);drift=report.get('drift')
-            if report.get('drift_error'):
-                issues.append('The running VMs and containers are not compared with the declaration.')
-                bullet('Not compared with the declaration: '+str(report['drift_error'])[-300:])
-        except (RuntimeError,subprocess.SubprocessError,TypeError,AttributeError) as error:
-            issues.append('The machine list is not shown.');bullet('Not shown: '+str(error)[-300:])
-    for cause in update_causes:bullet(cause)
-    section('Credentials')
-    for box in declared_controllers(instance):
-        print('\n## '+box+'-ops\n',flush=True)
-        if box not in reachable:bullet('Not shown: the controller is unreachable.');continue
+            if not isinstance(report,dict):raise RuntimeError('invalid machine list from '+reader+'-ops')
+            return report,None
+        except (RuntimeError,subprocess.SubprocessError) as error:return None,str(error)[-300:]
+
+    def machines(self):
+        value,_rows,reachable,_causes=self.controllers
+        # The Machines table shows the result of the last update of each machine.
+        updates,unread,found,warnings,help_lines,logs,causes=read_updates(value,reachable)
+        self.issues+=found;self.warnings+=warnings;self.help_lines+=help_lines;self.logs+=logs
+        report,error=self.machine_list
         try:
-            entries=controller_setup.report(box+'-ops')
-            rows=[(controller_setup.mark(entry),controller_setup.LABELS.get(entry['id'],entry['id']),entry['detail'])
-                  for entry in entries['items']]
-            if rows:table([('STATE','CREDENTIAL','DETAIL'),*rows])
-            if not entries['ready']:
-                issues.append(box+'-ops misses a required credential.')
-                help_lines.append('`kk setup --controller '+box+'-ops` for missing credentials')
-        except controller_setup.SetupError as error:
-            issues.append('The credentials of '+box+'-ops are not shown.');bullet('Not shown: '+str(error)[-300:])
-    section('Applications')
-    show_applications(instance)
-    issues+=show_containers(drift)
-    section('Controllers')
-    table(controller_rows)
-    for cause in causes:bullet(cause)
-    for box in reachable:issues+=show_instance_source(instance,box)
-    section('Runners')
-    try:runners=air.declarations(instance)[1]
-    except ValueError as error:runners=[];issues.append('The runners are not shown.');bullet('Not shown: '+str(error))
-    rows=[('TARGET','STATE','WORKSPACE','CLIENTS','WORK','DETAIL')]
-    for box in runners:
-        status=air.probe(box)
-        if status.get('error'):
-            issues.append(box+'-air is unreachable.')
-            rows.append((box+'-air','unreachable','unknown','-','-',status['error']));continue
-        workspace='present' if status['workspace'] else 'none'
-        detail=[]
-        if not status['available']:
-            detail.append(air.unavailable_reason(status));issues.append(box+'-air is unavailable: '+detail[-1]+'.')
-        if status['maintenance']:detail.append(air.closed_reason(status))
-        rows.append((box+'-air','available' if status['available'] else 'unavailable',workspace,str(status['attached']),
-                     str(len(status['busy_pids'])),'; '.join(detail)))
-    if runners:table(rows)
+            if report is None:raise RuntimeError(error)
+            self.issues+=show_machines(report,value,updates,unread)
+            if report.get('drift_error'):
+                self.issues.append('The running VMs are not compared with the declaration.')
+                bullet('VMs not compared with the declaration: '+str(report['drift_error'])[-300:])
+        except (RuntimeError,TypeError,AttributeError) as failure:
+            self.issues.append('The machine list is not shown.');bullet('Not shown: '+str(failure)[-300:])
+        for cause in causes:bullet(cause)
+
+    def credentials(self):
+        _value,_rows,reachable,_causes=self.controllers
+        for box in declared_controllers(self.instance):
+            print('\n## '+box+'-ops\n',flush=True)
+            if box not in reachable:bullet('Not shown: the controller is unreachable.');continue
+            try:
+                entries=controller_setup.report(box+'-ops')
+                rows=[(controller_setup.mark(entry),controller_setup.LABELS.get(entry['id'],entry['id']),entry['detail'])
+                      for entry in entries['items']]
+                if rows:table([('STATE','CREDENTIAL','DETAIL'),*rows])
+                if not entries['ready']:
+                    self.issues.append(box+'-ops misses a required credential.')
+                    self.help_lines.append('`kk setup --controller '+box+'-ops` for missing credentials')
+            except controller_setup.SetupError as error:
+                self.issues.append('The credentials of '+box+'-ops are not shown.');bullet('Not shown: '+str(error)[-300:])
+
+    def applications(self):
+        show_applications(self.instance)
+        report,error=self.machine_list
+        error=error or report.get('drift_error')
+        if error:
+            self.issues.append('The running containers are not compared with the declaration.')
+            bullet('Containers not compared with the declaration: '+str(error)[-300:])
+        else:self.issues+=show_containers(report.get('drift'))
+
+    def controllers_section(self):
+        _value,rows,reachable,causes=self.controllers
+        table(rows)
+        for cause in causes:bullet(cause)
+        for box in reachable:self.issues+=show_instance_source(self.instance,box)
+
+    def runners(self):
+        try:runners=air.declarations(self.instance)[1]
+        except ValueError as error:
+            self.issues.append('The runners are not shown.');bullet('Not shown: '+str(error));return
+        rows=[('TARGET','STATE','WORKSPACE','CLIENTS','WORK','DETAIL')]
+        for box in runners:
+            status=air.probe(box)
+            if status.get('error'):
+                self.issues.append(box+'-air is unreachable.')
+                rows.append((box+'-air','unreachable','unknown','-','-',status['error']));continue
+            workspace='present' if status['workspace'] else 'none'
+            detail=[]
+            if not status['available']:
+                detail.append(air.unavailable_reason(status));self.issues.append(box+'-air is unavailable: '+detail[-1]+'.')
+            if status['maintenance']:detail.append(air.closed_reason(status))
+            rows.append((box+'-air','available' if status['available'] else 'unavailable',workspace,str(status['attached']),
+                         str(len(status['busy_pids'])),'; '.join(detail)))
+        if runners:table(rows)
+
+
+def platform_status(instance,only=None):
+    """Print a read-only report, from machines to operations and attention points, or only its section ONLY."""
+    banner('kk status'+(' '+only if only else ''))
+    report=Status(instance)
+    for name in [only] if only else STATUS_SECTIONS:
+        section(name.capitalize())
+        getattr(report,'controllers_section' if name=='controllers' else name)()
+    # The Controllers section names the cause of each unreachable controller; the other sections that read
+    # the controllers name it here when they are shown alone.
+    if only in ('machines','credentials','applications'):
+        for cause in report.controllers[3]:bullet(cause)
     section('Help')
     bullet('`kk status TARGET` for details')
-    for line in help_lines:bullet(line)
-    if logs:
+    if only:bullet('`kk status` for all sections: '+', '.join(STATUS_SECTIONS))
+    for line in report.help_lines:bullet(line)
+    if report.logs:
         bullet('Relevant full logs:')
-        for log in logs:print('  - `'+log+'`')
-    summary(issues,warning_notes)
+        for log in report.logs:print('  - `'+log+'`')
+    summary(report.issues,report.warnings)
     report_footer()
-    return 1 if issues else 0
+    return 1 if report.issues else 0
 
 
 def nightly_health(run,box):
@@ -473,6 +523,18 @@ def show_machines(report,value,updates,unread):
                 for v in (report.get('drift') or {}).get('vms') or []]
     for line in undeclared:bullet(line)
     return [str(m.get('target'))+' is unreachable ('+str(m.get('error'))[-200:]+').' for m in failed]+undeclared
+
+
+def status_command(instance,target):
+    """Print the full report, one of its sections, or the details of one machine or application."""
+    if target is None:return platform_status(instance)
+    if target not in STATUS_SECTIONS:return target_status(instance,target)
+    # A section name never matches BOX-ROLE. An application with that name would be unreachable, so refuse it.
+    for name,_state,_client in applications(instance):
+        if target in (name,application_name(name)):
+            raise ValueError('the Instance application '+name+' has the name of the status section '+target+
+                             '; rename the application. Sections: '+', '.join(STATUS_SECTIONS))
+    return platform_status(instance,target)
 
 
 def target_status(instance,target):
@@ -1098,8 +1160,9 @@ def main(argv=None):
     r.add_argument('target',metavar='BOX-dom0')
     r.add_argument('--detach',action='store_true',help='request the reboot and return without following progress')
     setup=sub.add_parser('setup');setup.add_argument('--update-time',required=True)
-    t=sub.add_parser('status',help='show the machines, the applications and the unfinished operations, or the details of TARGET')
-    t.prog='kk status';t.add_argument('target',nargs='?',metavar='TARGET',help='a machine (BOX-ROLE or BOX-dom0) or an application')
+    t=sub.add_parser('status',help='show the machines, the applications and the unfinished operations, one section of them, or the details of TARGET')
+    t.prog='kk status';t.add_argument('target',nargs='?',metavar='SECTION | TARGET',
+                                      help='a section ('+', '.join(STATUS_SECTIONS)+'), a machine (BOX-ROLE or BOX-dom0) or an application')
     t.add_argument('--update-time',action='store_true')
     s=sub.add_parser('restart',help='start a VM that its health check stopped, after you fixed its cause')
     s.prog='kk restart';s.add_argument('target',metavar='BOX-ROLE')
@@ -1124,7 +1187,7 @@ def main(argv=None):
         if args.action=='update' and args.cancel is not None:return cancel_job(args.instance,args.cancel)
         if args.action=='update':return update_all(args) if args.all else image_update(args)
         if args.action=='reboot':return dom0_reboot(args)
-        if args.action=='status':return target_status(args.instance,args.target) if args.target else platform_status(args.instance)
+        if args.action=='status':return status_command(args.instance,args.target)
         if args.action=='boots':return boot_history(args)
         if args.action=='restart':return restart(args)
         if args.action=='vpn':return vpn_list(args)

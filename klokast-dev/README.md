@@ -9,7 +9,7 @@ Run `kk` from the public source checkout on the operator MacBook:
 ```text
 kk [--instance PATH] COMMAND [ARGUMENTS...]
 kk app APPLICATION COMMAND [ARGUMENTS...]
-kk status [TARGET]
+kk status [SECTION | TARGET]
 kk boots [MACHINE...]
 kk update BOX-ROLE [--detach]
 kk update --cancel ID
@@ -252,6 +252,13 @@ for example `kk app APPLICATION promote BOX`. See
 
 Use `kk status` for a read-only summary. The report starts with Machines,
 then Credentials, Applications, Controllers and Runners.
+Use `kk status SECTION` to show only one of these sections, for example
+`kk status machines`. SECTION is `machines`, `credentials`, `applications`,
+`controllers` or `runners`. The command reads only the state that the section
+shows, and its Help and Summary contain only the items of that section. A
+section that reads the controllers also names the cause of each unreachable
+controller. An Instance application cannot have the name of a section: the
+command refuses it.
 Applications shows one column per declared box, from Instance placement.
 `present` identifies an active placement; `passive` identifies a standby in an
 active-passive placement. Other boxes show `absent`. These are declarations,
