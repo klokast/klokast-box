@@ -245,7 +245,13 @@ Claude Code client's own PID record, bound to the process start time, reports
 its session, its status and the background job of a parked conversation; a
 missing or reused record blocks. Claude Code writes the status after the first
 turn, so a client without a status blocks only when it has a conversation: a
-transcript with a user message.
+transcript with a user message. A client with status `waiting` blocks only
+when its transcript has a user or assistant message from its start time or
+later. A turn writes its user message first. Without such a message, the client
+waits on a dialog before its first turn, for example "Resume this
+conversation?" for a long conversation after a [workspace
+restore](#workspace-checkpoint). That dialog sends no request. The checkpoint
+closes the client, and the restore opens the dialog again.
 
 Replacement can proceed as soon as the live checks report idle. Recent use does
 not impose a delay. Before a stop, recheck activity on the target runner under

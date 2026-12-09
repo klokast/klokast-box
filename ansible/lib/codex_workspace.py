@@ -6,6 +6,7 @@ natively from the retained home. Discussions never leave their runner.
 """
 import json
 import contextlib
+from datetime import datetime
 import os
 from pathlib import Path
 import re
@@ -235,6 +236,33 @@ def claude_transcript(sid):
                         continue  # A partly written line does not hide the others.
         except OSError:
             continue
+    return False
+
+
+def claude_message_since(sid,started):
+    """A transcript entry of a message at or after `started` (milliseconds): a turn of the client that started then.
+
+    A turn writes its user message first. A resumed client that runs no turn
+    appends only entries without a timestamp. An entry whose time cannot be
+    read counts as a message.
+    """
+    for path in (HOME.parent/'.claude/projects').glob('*/'+sid+'.jsonl'):
+        try:
+            with path.open('rb') as stream:
+                for line in stream:
+                    if b'"type":"user"' not in line and b'"type":"assistant"' not in line:continue
+                    try:
+                        entry=json.loads(line)
+                    except ValueError:
+                        continue  # A partly written line does not hide the others.
+                    if not isinstance(entry,dict) or entry.get('type') not in ('user','assistant'):continue
+                    try:
+                        if datetime.fromisoformat(entry['timestamp']).timestamp()*1000<started:continue
+                    except (KeyError,TypeError,ValueError):
+                        pass
+                    return True
+        except OSError:
+            return True
     return False
 
 

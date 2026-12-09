@@ -28,9 +28,15 @@ def claude_idle(client):
 
     Without a status, a client with a conversation can run its first turn.
     A client without one, for example on the session picker, has nothing to lose.
+    A client that waits but wrote no message since it started has started no
+    turn: it shows a dialog before its first message, for example "Resume this
+    conversation?" after a workspace restore. Its pane restores it again.
     """
-    return bool(client['session']) and (client['status']=='idle' or
-        client['status']=='unknown' and not workspace.claude_transcript(client['session']))
+    if not client['session']:return False
+    if client['status']=='idle':return True
+    if client['status']=='unknown':return not workspace.claude_transcript(client['session'])
+    return (client['status']=='waiting' and client.get('started') is not None and
+            not workspace.claude_message_since(client['session'],client['started']))
 
 
 def inspect_claude(kind='interactive'):

@@ -171,16 +171,17 @@ def claude_clients(rows,home=CLAUDE):
         if not row['owned'] or row.get('state')=='Z' or not argv or Path(argv[0]).name!='claude':continue
         path=home/'sessions'/(str(pid)+'.json')
         if claude_helper(argv) and not os.path.lexists(path):continue
-        client={'session':None,'status':'unknown','cwd':None,'kind':None,'parked':None}
+        client={'session':None,'status':'unknown','cwd':None,'kind':None,'parked':None,'started':None}
         try:
             if not path.is_symlink() and path.is_file() and path.stat().st_size<=65536:
                 record=json.loads(path.read_text())
                 if (record.get('pid')==pid and str(record.get('procStart'))==row.get('start') and
                         record.get('kind') in ('interactive','bg') and isinstance(record.get('cwd'),str) and
                         str(uuid.UUID(record.get('sessionId','')))==record['sessionId']):
-                    parked=record.get('parkedJobId')
+                    parked=record.get('parkedJobId');started=record.get('startedAt')
                     client={'session':record['sessionId'],'status':str(record.get('status') or 'unknown'),'cwd':record['cwd'],
-                            'kind':record['kind'],'parked':parked if isinstance(parked,str) and re.fullmatch('[0-9a-f]{8}',parked) else None}
+                            'kind':record['kind'],'parked':parked if isinstance(parked,str) and re.fullmatch('[0-9a-f]{8}',parked) else None,
+                            'started':started if type(started) is int and started>0 else None}
         except (OSError,ValueError,TypeError,AttributeError):
             pass
         clients[pid]=client

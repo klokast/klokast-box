@@ -160,7 +160,7 @@ class RunnerActivity(unittest.TestCase):
             home = Path(directory)
             self.client(home, 52, start='3', kind='bg')
             clients = air_workspace.claude_clients(rows, home)
-        self.assertEqual(clients, {52: {'session': SESSION, 'status': 'idle', 'cwd': '/home/agent/repo', 'kind': 'bg', 'parked': None}})
+        self.assertEqual(clients, {52: {'session': SESSION, 'status': 'idle', 'cwd': '/home/agent/repo', 'kind': 'bg', 'parked': None, 'started': None}})
         self.assertFalse(air_workspace.claude_helper(['claude', 'daemon', 'stop']))
 
     def test_claimed_spare_with_its_title_in_argv0_is_a_background_client(self):
@@ -179,7 +179,7 @@ class RunnerActivity(unittest.TestCase):
                 self.client(home, 52, status=status, start='3', kind='bg')
                 clients = air_workspace.claude_clients(rows, home)
                 self.assertEqual(clients, {52: {'session': SESSION, 'status': status, 'cwd': '/home/agent/repo',
-                                                'kind': 'bg', 'parked': None}})
+                                                'kind': 'bg', 'parked': None, 'started': None}})
                 with patch('air_workspace.processes', return_value=rows), \
                         patch('air_workspace.claude_clients', return_value=clients), \
                         patch.object(image, 'tmux_panes', return_value=[]):
@@ -220,8 +220,14 @@ class RunnerActivity(unittest.TestCase):
             self.client(home, 41, start='1')  # A reused PID cannot inherit another record.
             clients = air_workspace.claude_clients(rows, home)
         self.assertEqual(clients[40], {'session': SESSION, 'status': 'idle', 'cwd': '/home/agent/repo', 'kind': 'interactive',
-                                       'parked': None})
+                                       'parked': None, 'started': None})
         self.assertEqual(clients[41]['status'], 'unknown')
+        # The start time is a positive integer of milliseconds.
+        for value, started in ((1796812092779, 1796812092779), ('1', None), (True, None), (0, None)):
+            with tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                self.client(home, 40, startedAt=value)
+                self.assertEqual(air_workspace.claude_clients(rows, home)[40]['started'], started)
         # The agent view names the background job of its conversation; only a job ID is accepted.
         for job, parked in (('7f7056d5', '7f7056d5'), ('../../x', None), (7, None)):
             with tempfile.TemporaryDirectory() as directory:
@@ -251,6 +257,25 @@ class RunnerActivity(unittest.TestCase):
                     patch.object(workspace, 'claude_transcript', return_value=transcript), \
                     patch('air_workspace.claude_clients', return_value={40: {'session': SESSION, 'status': status, 'kind': 'interactive'}}):
                 self.assertEqual(image.inspect_claude(), [SESSION])
+        # A client that waits before its first message, for example on the
+        # "Resume this conversation?" dialog after a restore, has started no turn.
+        waiting = {'session': SESSION, 'status': 'waiting', 'kind': 'interactive', 'started': 1000}
+        for message, started, idle in ((False, 1000, True), (True, 1000, False), (False, None, False)):
+            with patch('air_workspace.processes', return_value={}), patch.object(image, 'tmux_panes', return_value=[]), \
+                    patch.object(workspace, 'claude_message_since', return_value=message) as since, \
+                    patch('air_workspace.claude_clients', return_value={40: dict(waiting, started=started)}):
+                if idle:
+                    self.assertEqual(image.inspect_claude(), [SESSION])
+                    since.assert_called_once_with(SESSION, 1000)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'PID 40 \\(no tmux window\\) is waiting'):
+                        image.inspect_claude()
+        # A busy client always runs a turn.
+        with patch('air_workspace.processes', return_value={}), patch.object(image, 'tmux_panes', return_value=[]), \
+                patch.object(workspace, 'claude_message_since', return_value=False), \
+                patch('air_workspace.claude_clients', return_value={40: dict(waiting, status='busy')}):
+            with self.assertRaisesRegex(RuntimeError, 'PID 40 \\(no tmux window\\) is busy'):
+                image.inspect_claude()
         with patch('air_workspace.processes', return_value={}), patch.object(image, 'tmux_panes', return_value=[]), \
                 patch('air_workspace.claude_clients', return_value={40: {'session': None, 'status': 'unknown', 'kind': None}}):
             with self.assertRaisesRegex(RuntimeError, 'PID 40 \\(no tmux window\\) has no session record'):
@@ -361,6 +386,20 @@ class Workspace(unittest.TestCase):
                 patch('air_workspace.processes', return_value=rows), patch('air_workspace.claude_clients', return_value=clients):
             value = workspace.inventory('a' * 24)
         self.assertEqual(value['claude'], [SESSION])
+
+    def test_a_message_since_the_client_start_is_a_turn(self):
+        start = 1796812092779  # 2026-12-09T10:28:12.779Z
+        self.assertFalse(workspace.claude_message_since(SESSION, start))
+        # A resumed client appends entries without a timestamp; older messages are not its turns.
+        self.transcript(SESSION, '{"type":"user","timestamp":"2026-12-08T23:41:50.000Z","message":{}}\n'
+                                 '{"type":"assistant","timestamp":"2026-12-08T23:41:57.967Z","message":{}}\n'
+                                 '{"type":"cost-state"}\n{"type":"user","mess\n')
+        self.assertFalse(workspace.claude_message_since(SESSION, start))
+        for entry in ('{"type":"user","timestamp":"2026-12-09T10:28:12.779Z","message":{}}',
+                      '{"type":"assistant","timestamp":"2026-12-09T11:00:00Z","message":{}}',
+                      '{"type":"user","message":{}}', '{"type":"user","timestamp":"later","message":{}}'):
+            self.transcript(SESSION, entry + '\n')
+            self.assertTrue(workspace.claude_message_since(SESSION, start), entry)
 
     def test_a_conversation_is_a_transcript_with_a_user_message(self):
         self.assertFalse(workspace.claude_transcript(SESSION))
