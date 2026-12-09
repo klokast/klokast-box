@@ -35,10 +35,9 @@ def released(m, work, record):
     if not path.exists(): return False
     proof = m.read(path)
     request = m.read(work/'request.json') if record.get('kind') == 'klokast.vm-service-update.v1' else None
-    if (proof.get('kind') != ('klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1') or
-            proof.get('record_sha512') != m.t.digest(record) or
-            proof.get('request_sha512') != (m.t.digest(request) if request else None) or
-            not m.t.HEX.fullmatch(proof.get('plan_sha512', ''))):
+    # The proof is in the directory of its operation; a reader ignores its
+    # record, request and plan digests (doc/cryptography.md#digest-removal).
+    if proof.get('kind') != ('klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'):
         raise RuntimeError('service retirement proof differs from its audit records')
     root = proof.get('root_lv')
     # A generation with a data LV (a retained role, or a gateway since its data LV) retires its root.
@@ -317,8 +316,8 @@ def retire(m, box, dry_run=False, *, role='vpn-egress'):
     if len(pending)>1:raise RuntimeError('multiple interrupted service retirement plans require inspection')
     proposal=m.read(pending[0]) if pending else plan(m,box,role)
     if 'plan_sha512' not in proposal:proposal['plan_sha512']=m.t.digest(proposal)
-    if proposal['box']!=box or proposal.get('role','vpn-egress')!=role or proposal['plan_sha512']!=m.t.digest({k:v for k,v in proposal.items() if k!='plan_sha512'}):
-        raise RuntimeError('saved service deletion plan checksum differs')
+    if proposal['box']!=box or proposal.get('role','vpn-egress')!=role:
+        raise RuntimeError('saved service deletion plan belongs to another box or role')
     if dry_run:return dict(proposal,state='planned')
     work=directory/proposal['plan_sha512'];work.mkdir(mode=0o700,exist_ok=True)
     if (work/'complete.json').exists():return m.read(work/'complete.json')

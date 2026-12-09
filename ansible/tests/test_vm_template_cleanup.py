@@ -67,7 +67,11 @@ class Cleanup(unittest.TestCase):
         (work/'kernel').write_text('unexpected boot file')
         with self.assertRaisesRegex(c.Refused,'boot files remain'):c.service_retired(work,record)
         (work/'kernel').unlink()
+        # The proof is in the directory of its operation; a reader ignores its digests
+        # (doc/cryptography.md#digest-removal).
         proof['record_sha512']='c'*128;(work/'retired.json').write_text(json.dumps(proof))
+        self.assertTrue(c.service_retired(work,record))
+        proof['kind']='klokast.other-generation-retired.v1';(work/'retired.json').write_text(json.dumps(proof))
         with self.assertRaisesRegex(c.Refused,'proof differs'):c.service_retired(work,record)
 
     def test_retired_gateway_with_a_data_lv_is_proven_by_its_root(self):
@@ -284,7 +288,7 @@ class Cleanup(unittest.TestCase):
     def test_preparation_cleanup_keeps_unused_qualified_candidates_until_selection(self):
         proposal = c.plan('a', self.ids[0], set(), preserve_qualified=True)
         self.assertEqual(proposal['kept_candidates'], self.ids)
-        result = c.apply(proposal, proposal['plan_sha512'])
+        result = c.apply(proposal)
         self.assertEqual(result['retired_candidates'], [])
         for operation in self.ids:
             self.assertTrue((self.base / 'candidates' / operation / 'root').exists())
@@ -293,7 +297,7 @@ class Cleanup(unittest.TestCase):
         # cleanup releases the other images, while the installed disk retains its own.
         final = c.plan('a', self.ids[-1], {self.ids[0]})
         self.assertEqual(final['kept_candidates'], [self.ids[0], self.ids[-1]])
-        self.assertEqual(c.apply(final, final['plan_sha512'])['retired_candidates'], self.ids[1:-1])
+        self.assertEqual(c.apply(final)['retired_candidates'], self.ids[1:-1])
 
     def test_two_image_qualification_retains_both_until_matching_cleanup_proof(self):
         with patch.object(c, 'BASE', self.base / 'templates'), patch.object(c, 'safe'):
@@ -334,7 +338,7 @@ class Cleanup(unittest.TestCase):
         retained = self.base / 'candidates' / self.ids[1] / 'candidate.json'
         original = retained.read_bytes()
         plan = c.plan('a', self.ids[-1], {self.ids[1]})
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertTrue(result['complete'])
         self.assertIn(self.ids[0], result['retired_candidates'])
         self.assertNotIn(self.ids[1], result['retired_candidates'])
@@ -346,7 +350,7 @@ class Cleanup(unittest.TestCase):
         value = c.read(path); value['box'] = 'another-box'
         path.write_bytes(c.canonical(value))
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertFalse(result['complete'])
         self.assertNotIn(self.ids[0], result['retired_candidates'])
 
@@ -364,7 +368,7 @@ class Cleanup(unittest.TestCase):
         self.legacy_copy(self.ids[0])
         (self.base / 'candidates' / self.ids[0] / 'root').write_bytes(b'corrupt')
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertFalse(result['complete'])
         self.assertNotIn(self.ids[0], result['retired_candidates'])
 
@@ -398,7 +402,7 @@ class Cleanup(unittest.TestCase):
 
     def test_apply_keeps_audit_and_one_generation(self):
         plan = c.plan('a', self.ids[-1], set())
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertTrue(result['complete'])
         self.assertEqual(sorted(p.name for p in (self.base / 'candidates').iterdir()), self.ids[-1:])
         self.assertEqual(result['retired_candidates'], self.ids[:-1])
@@ -412,7 +416,7 @@ class Cleanup(unittest.TestCase):
         (self.base / 'candidates' / self.ids[1] / 'unknown').touch()
         plan = c.plan('a', self.ids[-1], set())
         self.assertEqual({v['operation_id'] for v in plan['unknown_unchanged']}, set(self.ids[:2]))
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertFalse(result['complete'])
         self.assertEqual(result['retired_candidates'], [self.ids[2]])
 
@@ -436,7 +440,7 @@ class Cleanup(unittest.TestCase):
         plan = c.plan('a', self.ids[-1], set())
         self.assertEqual([v['operation_id'] for v in plan['failed_builds']], ['a' * 24, 'b' * 24])
         self.assertFalse(plan['unknown_unchanged'])
-        result = c.apply(plan, plan['plan_sha512'])
+        result = c.apply(plan)
         self.assertTrue(result['complete'])
         self.assertEqual(result['failed_builds'], ['a' * 24, 'b' * 24])
         self.assertEqual(sorted(p.name for p in cleaned.iterdir()), ['lifecycle.json', 'request.json'])
@@ -448,7 +452,7 @@ class Cleanup(unittest.TestCase):
             plan = c.plan('a', self.ids[-1], set())
             self.assertFalse(plan['failed_builds'])
             self.assertEqual([v['operation_id'] for v in plan['unknown_unchanged']], [name])
-            self.assertFalse(c.apply(plan, plan['plan_sha512'])['complete'])
+            self.assertFalse(c.apply(plan)['complete'])
             self.assertTrue((work / 'capsule.tar').exists())
             for path in sorted(work.iterdir()): path.unlink()
             work.rmdir()
@@ -458,9 +462,9 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(c.plan('a', self.ids[-1], {'a' * 24})['failed_builds'])
         plan = c.plan('a', self.ids[-1], set())
         with patch.object(c, 'references', return_value={'a' * 24}), self.assertRaisesRegex(c.Refused, 'reference'):
-            c.apply(plan, plan['plan_sha512'])
+            c.apply(plan)
         (work / 'capsule.tar').write_bytes(b'changed')
-        with self.assertRaises(c.Damaged): c.apply(plan, plan['plan_sha512'])
+        with self.assertRaises(c.Damaged): c.apply(plan)
         self.assertEqual((work / 'capsule.tar').read_bytes(), b'changed')
 
     def test_incomplete_lifecycle_is_not_cleanup_authority(self):
@@ -479,12 +483,11 @@ class Cleanup(unittest.TestCase):
         self.assertFalse(plan['unknown_unchanged'])
         self.assertTrue(next(v for v in plan['removals'] if v['operation_id'] == self.ids[0])['retire_candidate'])
 
-    def test_changed_plan_or_artifact_refuses_deletion(self):
+    def test_changed_artifact_refuses_deletion(self):
         plan = c.plan('a', self.ids[-1], set())
-        with self.assertRaises(c.Refused): c.apply(plan, 'f' * 128)
         root = self.base / 'candidates' / self.ids[0] / 'root'
         root.write_bytes(b'changed')
-        with self.assertRaises(c.Refused): c.apply(plan, plan['plan_sha512'])
+        with self.assertRaises(c.Refused): c.apply(plan)
         self.assertTrue(root.exists())
         self.assertTrue((self.base / 'cleanup' / plan['plan_sha512'] / 'plan.json').exists())
 
@@ -527,19 +530,19 @@ class Cleanup(unittest.TestCase):
             if path.name == 'initramfs' and self.ids[0] in str(path): raise OSError('interrupted')
             return original(path, expected)
         with patch.object(c, 'checked_file', side_effect=interrupt), self.assertRaises(OSError):
-            c.apply(plan, plan['plan_sha512'])
+            c.apply(plan)
         next_plan = c.plan('a', self.ids[-1], set())
         self.assertIn(self.ids[0], {v['operation_id'] for v in next_plan['unknown_unchanged']})
         self.assertTrue((self.base / 'candidates' / self.ids[-1] / 'root').exists())
         saved = c.pending_plan('a', self.ids[-1])
         self.assertEqual(saved, plan)
-        self.assertTrue(c.apply(saved, saved['plan_sha512'])['complete'])
-        self.assertTrue(c.apply(saved, saved['plan_sha512'])['complete'])
+        self.assertTrue(c.apply(saved)['complete'])
+        self.assertTrue(c.apply(saved)['complete'])
 
     def test_new_reference_blocks_partial_plan_replay(self):
         plan = c.plan('a', self.ids[-1], set())
         with patch.object(c, 'references', return_value={self.ids[0]}), self.assertRaisesRegex(c.Refused, 'reference'):
-            c.apply(plan, plan['plan_sha512'])
+            c.apply(plan)
         self.assertTrue((self.base / 'candidates' / self.ids[0] / 'root').exists())
 
     def test_interruption_during_plan_publication_deletes_no_image(self):
@@ -549,10 +552,10 @@ class Cleanup(unittest.TestCase):
             if destination.name == 'plan.json': raise OSError('publication interrupted')
             return original(source, destination)
         with patch.object(c.os, 'replace', side_effect=fail), self.assertRaises(OSError):
-            c.apply(proposal, proposal['plan_sha512'])
+            c.apply(proposal)
         self.assertTrue(all((self.base / 'candidates' / image / 'root').exists() for image in self.ids))
         self.assertIsNone(c.pending_plan('a', self.ids[-1]))
-        self.assertTrue(c.apply(proposal, proposal['plan_sha512'])['complete'])
+        self.assertTrue(c.apply(proposal)['complete'])
 
     def test_unknown_transaction_refuses_cleanup(self):
         updates = self.base / 'production'; (updates / 'operations').mkdir(parents=True)
@@ -579,14 +582,14 @@ class Cleanup(unittest.TestCase):
                 patch.object(c, 'command', return_value='[{"domid":0}]'):
             referenced = c.references()
         self.assertIn(self.ids[1], referenced)
-        result = c.apply(c.plan('a', self.ids[-1], referenced), c.plan('a', self.ids[-1], referenced)['plan_sha512'])
+        result = c.apply(c.plan('a', self.ids[-1], referenced))
         self.assertNotIn(self.ids[1], result['retired_candidates'])
         self.assertEqual(before, {p: p.read_bytes() for p in updates.rglob('*.json')})
 
     def test_pending_or_changed_recovery_refuses_cleanup(self):
         updates, work = self.recovery_fixture()
         journal = c.read(work / 'journal.json')
-        for change in ({'stage': 'accepted'}, {'request_sha512': 'f' * 128}, {'old_shutdown_pending': True}):
+        for change in ({'stage': 'accepted'}, {'old_shutdown_pending': True}):
             (work / 'journal.json').write_bytes(c.canonical(dict(journal, **change)))
             with patch.object(c, 'UPDATES', updates), self.assertRaisesRegex(c.Refused, 'pending or invalid'):
                 c.recovery_references()

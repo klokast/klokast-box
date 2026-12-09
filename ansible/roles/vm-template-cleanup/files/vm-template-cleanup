@@ -143,8 +143,7 @@ def service_retired(work, record):
                     [root] if (record.get('role') in ('bak','dmz','iot','router','ops','air') or 'retained_disks' in request)
                     and root in record['new_disks'] else list(record['new_disks']))
     if (proof.get('kind') != expected_kind or record.get('role') not in ('vpn-egress','bak','dmz','iot','router','ops','air') or
-            proof.get('record_sha512') != digest(record) or proof.get('request_sha512') != (digest(request) if request else None) or
-            not HASH.fullmatch(proof.get('plan_sha512','')) or expected_roots != [proof.get('root_lv')]):
+            expected_roots != [proof.get('root_lv')]):
         raise Refused('retired service proof differs; preserve image references')
     disk=Path(proof['root_lv'])
     if disk.exists() or disk.is_symlink():raise Refused('retired service LV name exists again; preserve images')
@@ -156,7 +155,7 @@ def service_retired(work, record):
                 set(audit) != {'new.cfg'} or audit['new.cfg']['sha512'] != request.get('new_config_sha512') or
                 'new.cfg' in proof.get('files',{})):
             raise Refused('retired candidate audit configuration differs from its request')
-        if journal.get('stage') not in ('recovered', 'failed') or journal.get('request_sha512') != digest(request):
+        if journal.get('stage') not in ('recovered', 'failed'):
             raise Refused('retired candidate lacks matching recovery evidence')
         path=work/'new.cfg';info=safe(path,maximum=1024*1024)
         if info.st_size != audit['new.cfg']['bytes'] or hashlib.sha512(path.read_bytes()).hexdigest() != audit['new.cfg']['sha512']:
@@ -176,7 +175,7 @@ def failed_source(operation):
     for _ in range(64):
         work = UPDATES / 'operations' / operation
         request, journal = read(work / 'request.json'), read(work / 'journal.json')
-        if journal.get('stage') != 'failed' or journal.get('request_sha512') != digest(request):
+        if journal.get('stage') != 'failed':
             raise Refused('a failed operation names a predecessor that did not fail; preserve images')
         if not journal.get('old_fenced'):
             return request
@@ -207,7 +206,6 @@ def recovery_references():
         request, journal = read(work / 'request.json'), read(work / 'journal.json')
         if (request.get('operation_id') != work.name or request.get('kind') not in
                 {'klokast.vm-adoption.v1', 'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', 'klokast.vm-switch.v4', 'klokast.vm-switch.v5'} or
-                journal.get('request_sha512') != digest(request) or
                 journal.get('stage') not in ('adopted', 'complete', 'recovered', 'failed') or
                 journal.get('old_shutdown_pending') is True):
             raise Refused('pending or invalid VM transaction; preserve templates')
@@ -242,8 +240,7 @@ def recovery_references():
         if value.get('operation_id') in retired_requests - recovered_retirements:
             raise Refused('current VM assignment selects a retired generation; preserve images')
         request = requests.get(value.get('operation_id'))
-        if (request is None or value.get('request_sha512') != digest(request) or
-                path.name != request.get('role', '') + '.json'):
+        if request is None or path.name != request.get('role', '') + '.json':
             raise Refused('active VM assignment differs from its retained transaction')
         if value['operation_id'] in recovered_retirements:
             journal=read(UPDATES/'operations'/value['operation_id']/'journal.json')
@@ -604,8 +601,7 @@ def pending_plan(box, current):
     if len(pending) > 1: raise Refused('multiple incomplete image cleanup plans require inspection')
     if not pending: return None
     proposal = read(pending[0])
-    if (proposal.get('box') != box or proposal.get('current') != current or
-            proposal.get('plan_sha512') != digest({k: v for k, v in proposal.items() if k != 'plan_sha512'})):
+    if proposal.get('box') != box or proposal.get('current') != current:
         raise Refused('resume image cleanup with its recorded box and --keep-image')
     return proposal
 
@@ -621,9 +617,11 @@ def remove_files(item):
             path.unlink(); syncdir(path.parent)
 
 
-def apply(proposal, expected):
-    if proposal['plan_sha512'] != expected:
-        raise Refused('cleanup plan changed; inspect the new plan before retrying')
+def apply(proposal):
+    # main() computes the plan under the build lock; this step checks the live
+    # references and the kept image again. The controller's plan_sha512 is
+    # ignored (doc/cryptography.md#digest-removal).
+    expected = proposal['plan_sha512']
     referenced = references()
     if any(item['operation_id'] in referenced for item in proposal['removals'] + proposal['failed_builds']):
         raise Refused('planned image acquired a live or protected reference')
@@ -689,8 +687,6 @@ def main():
             socket.gethostname().split('.')[0] != args.box + '-dom0' or
             'control_d' not in Path('/proc/xen/capabilities').read_text()):
         raise Refused('run setup cleanup as root on the selected dom0')
-    if (args.action == 'apply') != bool(args.plan_sha512) or (args.plan_sha512 and not HASH.fullmatch(args.plan_sha512)):
-        raise Refused('apply requires the exact inspected plan checksum')
     os.umask(0o077)
     command(['/bin/mountpoint', '-q', '/mnt/dom0_data'])
     paths = (BASE,)
@@ -715,7 +711,7 @@ def main():
                 print(canonical(proposal).decode())
             else:
                 (BASE / 'cleanup').mkdir(mode=0o700, exist_ok=True); safe(BASE / 'cleanup', True)
-                print(canonical(apply(proposal, args.plan_sha512)).decode())
+                print(canonical(apply(proposal)).decode())
     finally:
         os.close(descriptor)
 

@@ -19,7 +19,7 @@ def recovered_service(engine, box, role, assignment):
                 record.get('box') != box or record.get('role') != role or
                 request.get('box') != box or request.get('role') != role or
                 record.get('operation_id') != work.name or request.get('operation_id') != work.name or
-                journal.get('stage') != 'complete' or journal.get('request_sha512') != engine.t.digest(request) or
+                journal.get('stage') != 'complete' or
                 record.get('reboot_verification',{}).get('status') != 'complete' or
                 request.get('new_uuid') != assignment['vm_uuid'] or
                 record.get('new_disks') != assignment['disks'] or request.get('new_disks') != assignment['disks'] or

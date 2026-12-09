@@ -43,12 +43,11 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
             if not isinstance(record, dict):
                 raise UpdateError('template cleanup returned an invalid result object')
             if action == 'plan':
-                if (record.get('box') != box or record.get('current') != operation or
-                        record.get('plan_sha512') != digest({k: v for k, v in record.items() if k != 'plan_sha512'})):
+                if record.get('box') != box or record.get('current') != operation:
                     raise UpdateError('template cleanup plan differs from the qualified build')
                 plan_hash = record['plan_sha512']
                 proposal = record
-            elif (record.get('plan_sha512') != plan_hash or record.get('current') != operation or
+            elif (record.get('current') != operation or
                   type(record.get('complete')) is not bool or
                   record.get('retired_candidates') != [v['operation_id'] for v in proposal['removals'] if v['retire_candidate']]):
                 raise UpdateError('template cleanup result differs from its plan')
