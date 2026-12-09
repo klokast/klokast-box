@@ -39,7 +39,7 @@
 - name: Require complete compiled router intent for this box
   ansible.builtin.assert:
     that:
-      - (router_verification_compiled_vars.keys() | list | sort | difference(['router_vpn_egress_redirect'])) == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
+      - (router_verification_compiled_vars.keys() | list | difference(['router_vpn_egress_redirect']) | sort) == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
       - router_verification_compiled_vars.platform_resources_box_access.keys() | list == [node_name]
       - router_verification_compiled_vars.router_managed_dhcp_hosts is sequence
       - router_verification_compiled_vars.router_managed_dhcp_hosts | rejectattr('node', 'equalto', node_name) | list | length == 0
