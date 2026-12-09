@@ -330,16 +330,18 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    the Platform chooses. The human decided on 2026-12-08 that no host is
    compromised, and that the update history is not kept. On that date, the
    update history and the shared guests `bak`, `dmz` and `iot` were removed
-   from both boxes. A one-time step wrote each kept dom0 record again: with
-   the SHA-512 of its preimage when the preimage existed, else with a legacy
+   from both boxes. A one-time step wrote each kept record again: with the
+   SHA-512 of its preimage when the preimage existed, else with a legacy
    seal, `SHA-512("klokast-sha256-legacy\0" + old SHA-256 value)`. A seal
    binds the record to its old SHA-256 value; it is as strong as SHA-256.
-   No code reads SHA-256 records. The one-time steps and the original
-   records are on the platform owner in
-   `~/private/klokast/sha512-conversion/` and in
-   `/mnt/dom0_data/klokast-sha256-records.tar` on each dom0. The next
-   replacement of each guest and dom0 writes records without seals. After
-   that, delete these copies and this item.
+   The router retained-state markers and the private Mihomo pin got the
+   SHA-512 of their files. No code reads SHA-256 records. On 2026-12-08 each
+   guest except `k002-air`, and the k001 dom0, were replaced from SHA-512
+   code; the nightly runs passed. Open: the k002 dom0 update, which needs an
+   idle `k002-air`, and the `k002-air` replacement. Then delete
+   `/mnt/dom0_data/klokast-sha256-records.tar` on k002-dom0, the one-time
+   steps in `~/private/klokast/sha512-conversion/` on both controllers, and
+   this item.
 4. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
    and cannot apply the client policy. Retire it.
 5. **MacBook.** `kk` gives the policy options on each SSH command that it
