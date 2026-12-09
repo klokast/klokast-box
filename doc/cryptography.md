@@ -386,7 +386,7 @@ has two phases:
    Writers do not change.
 2. When both dom0s run the phase 1 code, writers stop writing the field.
 
-Done: phase 1 of the self-seals.
+Done: phase 1 of the self-seals and of the operation identity.
 
 ### Encryption between kernels
 

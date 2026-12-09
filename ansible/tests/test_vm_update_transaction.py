@@ -187,6 +187,16 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.backend.running,'new')
         self.assertEqual(self.tx().journal['stage'],'booted')
 
+    def test_acceptance_checks_the_evidence_content_again(self):
+        tx = self.boot(); self.checks(); tx.step('tested')
+        evidence = t.read(self.work / 'checks.json')
+        t.store(self.work / 'checks.json', {'checks': dict(evidence['checks'], quarantine=False)})
+        with self.assertRaisesRegex(t.Refused, 'evidence is incomplete'): self.tx().step('accept')
+        # A reader ignores request_sha512 (doc/cryptography.md#digest-removal).
+        t.store(self.work / 'checks.json', {'checks': evidence['checks']})
+        self.tx().step('accept')
+        self.assertEqual(self.tx().journal['stage'], 'accepted')
+
     def test_service_acceptance_requires_reboot_and_retained_state_checks(self):
         self.service_request(); self.boot()
         self.checks()
@@ -541,24 +551,26 @@ class Transactions(unittest.TestCase):
         self.assertTrue(self.assignment_status()['configuration_drift'])
         self.assertTrue(self.reconcile('running')['changed'])
 
-    def test_runtime_reconcile_refuses_pending_or_changed_assignment(self):
+    def test_runtime_reconcile_refuses_pending_assignment_and_ignores_its_digest(self):
         tx = self.boot()
         with self.assertRaisesRegex(t.Refused, 'completed operation'): self.reconcile('stopped')
         self.checks(); tx.step('tested'); tx.step('accept')
         with self.assertRaisesRegex(t.Refused, 'completed operation'): self.reconcile('stopped')
         tx.step('complete')
-        before = list(self.backend.calls)
-        with self.assertRaisesRegex(t.Refused, 'changed or is absent'): self.reconcile('stopped', '0' * 128)
-        self.assertEqual(self.backend.calls, before)
+        # The box lock covers the controller read; the engine ignores request_sha512.
+        self.assertEqual(self.reconcile('stopped', '0' * 128)['runtime'], 'stopped')
 
     def test_runtime_intent_rejects_corrupt_or_foreign_state(self):
         tx = self.boot(); tx.recover()
         self.reconcile('stopped')
         path = self.work / 'runtime.json'
         original = t.read(path)
-        for fields in ({'request_sha512': '0' * 128}, {'runtime_state': 'restart'}, {'extra': True}):
+        for fields in ({'kind': 'other'}, {'runtime_state': 'restart'}, {'extra': True}):
             t.store(path, dict(original, **fields))
             with self.assertRaisesRegex(t.Refused, 'runtime intent'): self.tx().recover()
+        # A reader ignores request_sha512 and intent_sha512 (doc/cryptography.md#digest-removal).
+        t.store(path, {'kind': original['kind'], 'runtime_state': original['runtime_state']})
+        self.assertEqual(self.tx().runtime_intent()['runtime_state'], 'stopped')
         t.store(path, original)
         self.reconcile('running')
         self.assertEqual(self.backend.running, 'old')
@@ -613,8 +625,12 @@ class Transactions(unittest.TestCase):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
         pointer = self.base / 'active/bak.json'
         original = t.read(pointer)
-        t.store(pointer, {**original, 'request_sha512': '0' * 128})
-        with self.assertRaisesRegex(t.Refused, 'differs'): self.assignment_status()
+        # A reader ignores request_sha512 (doc/cryptography.md#digest-removal).
+        for value in ({**original, 'request_sha512': '0' * 128}, {'operation_id': original['operation_id']}):
+            t.store(pointer, value)
+            self.assertEqual(self.assignment_status()['operation_id'], original['operation_id'])
+        t.store(pointer, {**original, 'extra': True})
+        with self.assertRaisesRegex(t.Refused, 'pointer is invalid'): self.assignment_status()
         t.store(pointer, original)
         with patch.object(t.socket, 'gethostname', return_value='other-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):

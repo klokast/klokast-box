@@ -88,6 +88,15 @@ def preserves_generation(request, stage):
             not (request['role'] in AUTOMATIC_RETURN and stage in RETURNABLE))
 
 
+def pointer_operation(value):
+    """The operation ID of an active pointer. A reader ignores its request_sha512
+    (doc/cryptography.md#digest-removal)."""
+    if (not isinstance(value, dict) or set(value) - {'request_sha512'} != {'operation_id'} or
+            not isinstance(value['operation_id'], str) or not OP.fullmatch(value['operation_id'])):
+        raise Refused('active transaction pointer is invalid')
+    return value['operation_id']
+
+
 def required_checks(request):
     """Return the controller checks that a candidate must pass before acceptance."""
     if request['role'] == 'router':
@@ -233,8 +242,7 @@ class Transaction:
         """Load the journal and check that it belongs to this immutable request."""
         work, r = self.work, self.request
         self.journal = read(work / 'journal.json') if (work / 'journal.json').exists() else None
-        if self.journal and (self.journal.get('request_sha512') != digest(r) or
-                             self.journal.get('stage') not in PRE_ACCEPT | TERMINAL or
+        if self.journal and (self.journal.get('stage') not in PRE_ACCEPT | TERMINAL or
                              type(self.journal.get('deadline')) not in {int, float} or
                              not math.isfinite(self.journal['deadline']) or
                              self.journal.get('recovery_seconds') != self.recovery_seconds):
@@ -257,10 +265,9 @@ class Transaction:
         previous = self.journal.get('previous_assignment') if self.journal else None
         if previous is not None:
             if (not isinstance(previous, dict) or
-                    set(previous) != {'operation_id', 'request_sha512', 'release_sha512', 'profile'} or
+                    set(previous) - {'request_sha512'} != {'operation_id', 'release_sha512', 'profile'} or
                     not isinstance(previous['operation_id'], str) or not OP.fullmatch(previous['operation_id']) or
                     previous['operation_id'] == work.name or
-                    not isinstance(previous['request_sha512'], str) or not HEX.fullmatch(previous['request_sha512']) or
                     ((previous['release_sha512'] is None) != (previous['profile'] is None)) or
                     (previous['release_sha512'] is not None and
                      (not isinstance(previous['release_sha512'], str) or not HEX.fullmatch(previous['release_sha512']) or
@@ -381,8 +388,7 @@ class Transaction:
                 return tx, 'old'
             previous = tx.journal['previous_assignment']
             older = Transaction(BASE / 'operations' / previous['operation_id'], self.native, self.clock)
-            if (previous['request_sha512'] != digest(older.request) or
-                    older.request['role'] != tx.request['role'] or older.fenced() is None):
+            if older.request['role'] != tx.request['role'] or older.fenced() is None:
                 raise Refused('a failed operation names a predecessor that did not fail')
             tx = older
         raise Refused('failed operations of this role exceed the inspection bound')
@@ -427,10 +433,8 @@ class Transaction:
             return {'runtime_state': 'running' if self.request['autostart'] else 'stopped'}
         value = read(path)
         if (not isinstance(value, dict) or
-                set(value) != {'kind', 'request_sha512', 'intent_sha512', 'runtime_state'} or
+                set(value) - {'request_sha512', 'intent_sha512'} != {'kind', 'runtime_state'} or
                 value['kind'] != 'klokast.vm-runtime-intent.v1' or
-                value['request_sha512'] != digest(self.request) or
-                not isinstance(value['intent_sha512'], str) or not HEX.fullmatch(value['intent_sha512']) or
                 value['runtime_state'] not in {'running', 'stopped'} or
                 not self.journal or self.journal['stage'] not in {'adopted', 'complete', 'recovered'}):
             raise Refused('runtime intent differs from the completed assignment')
@@ -480,11 +484,8 @@ class Transaction:
             if existing.name not in {role + '.json' for role in ROLES}:
                 raise Refused('unexpected active transaction pointer')
             previous = read(existing)
-            if set(previous) != {'operation_id', 'request_sha512'} or not OP.fullmatch(previous['operation_id']):
-                raise Refused('active transaction pointer is invalid')
-            older = Transaction(BASE / 'operations' / previous['operation_id'], self.native, self.clock)
-            if (previous['request_sha512'] != digest(older.request) or
-                    existing.name != older.request['role'] + '.json'):
+            older = Transaction(BASE / 'operations' / pointer_operation(previous), self.native, self.clock)
+            if existing.name != older.request['role'] + '.json':
                 raise Refused('active transaction pointer does not match its request')
             if not older.journal or older.journal['stage'] not in FINISHED:
                 raise Refused('another guest transaction is not complete')
@@ -520,14 +521,8 @@ class Transaction:
         for existing in (BASE / 'active').iterdir():
             if existing.name not in {role + '.json' for role in ROLES}:
                 raise Refused('unexpected active transaction pointer')
-            value = read(existing)
-            if (set(value) != {'operation_id', 'request_sha512'} or
-                    not isinstance(value['operation_id'], str) or
-                    not OP.fullmatch(value['operation_id'])):
-                raise Refused('another assignment pointer is invalid')
-            older = Transaction(BASE / 'operations' / value['operation_id'], self.native, self.clock)
-            if (value['request_sha512'] != digest(older.request) or
-                    existing.name != older.request['role'] + '.json' or
+            older = Transaction(BASE / 'operations' / pointer_operation(read(existing)), self.native, self.clock)
+            if (existing.name != older.request['role'] + '.json' or
                     not older.journal or older.journal['stage'] not in FINISHED):
                 raise Refused('another guest transaction is not complete')
         active = secure(XEN / (self.request['role'] + '.cfg')).read_bytes()
@@ -614,8 +609,8 @@ class Transaction:
         self.artifacts('new')
         if self.request['role'] == 'router':
             proof = read(self.work / 'router-state-ready.json')
-            if proof != {'request_sha512': digest(self.request), 'contract': self.request['router_state'],
-                         'operation_id': self.work.name, 'ready': True}:
+            if ({k: v for k, v in proof.items() if k != 'request_sha512'} !=
+                    {'contract': self.request['router_state'], 'operation_id': self.work.name, 'ready': True}):
                 raise Refused('router candidate lacks completed retained-state finalization')
         self.record('starting')
         # Service updates cross their write boundary before normal boot.
@@ -637,20 +632,23 @@ class Transaction:
             raise Refused('recorded service generation did not start')
         self.record('booted')
 
-    def _record_tests(self):
+    def _passed_checks(self):
         # A controller-side executor is responsible for the test evidence.
         # This internal command is root-only, not an approval interface.
+        # A reader ignores its request_sha512 (doc/cryptography.md#digest-removal).
         evidence = read(self.work / 'checks.json')
-        required = required_checks(self.request)
-        if (set(evidence) != {'request_sha512', 'checks'} or evidence['request_sha512'] != digest(self.request) or
-                set(evidence['checks']) != required or any(v is not True for v in evidence['checks'].values())):
+        if (not isinstance(evidence, dict) or set(evidence) - {'request_sha512'} != {'checks'} or
+                not isinstance(evidence['checks'], dict) or
+                set(evidence['checks']) != required_checks(self.request) or
+                any(v is not True for v in evidence['checks'].values())):
             raise Refused('controller compatibility evidence is incomplete')
-        self.record('tested', checks_sha512=digest(evidence))
+        return evidence
+
+    def _record_tests(self):
+        self.record('tested', checks_sha512=digest(self._passed_checks()))
 
     def _accept(self):
-        evidence = read(self.work / 'checks.json')
-        if digest(evidence) != self.journal['checks_sha512']:
-            raise Refused('test evidence changed before acceptance')
+        self._passed_checks()
         guest = self.guest()
         if guest is None or guest['config']['c_info']['uuid'] != self.request['new_uuid']:
             raise Refused('candidate is absent before acceptance')
@@ -858,12 +856,9 @@ def current_assignment(role, native=None, *, lock_held=False):
             yield None
             return
         selection = read(pointer)
-        if (not isinstance(selection, dict) or set(selection) != {'operation_id', 'request_sha512'} or
-                not isinstance(selection['operation_id'], str) or not OP.fullmatch(selection['operation_id'])):
-            raise Refused('current boot assignment pointer is invalid')
-        work = secure(BASE / 'operations' / selection['operation_id'], True)
+        work = secure(BASE / 'operations' / pointer_operation(selection), True)
         tx = Transaction(work, native)
-        if (tx.request['role'] != role or selection['request_sha512'] != digest(tx.request) or
+        if (tx.request['role'] != role or
                 socket.gethostname().split('.')[0] != tx.request['box'] + '-dom0' or not tx.journal):
             raise Refused('current boot assignment differs from its operation or box')
         yield tx
@@ -1154,20 +1149,21 @@ def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, nat
     """
     if Path('/mnt/dom0_data/klokast-dom0-updates/pending.json').exists():
         raise Refused('a diskless dom0 update is pending; complete or recover that host transaction first')
-    if (runtime_state not in {'running', 'stopped'} or
-            any(not isinstance(v, str) or not HEX.fullmatch(v) for v in (request_sha512, intent_sha512))):
-        raise Refused('runtime reconciliation requires exact assignment and intent checksums')
+    # The box lock covers the controller read and this change, so the engine
+    # ignores request_sha512 and intent_sha512 (doc/cryptography.md#digest-removal).
+    if runtime_state not in {'running', 'stopped'}:
+        raise Refused('runtime reconciliation requires a running or stopped state')
     with current_assignment(role, native) as tx:
-        if tx is None or digest(tx.request) != request_sha512:
-            raise Refused('runtime reconciliation assignment changed or is absent')
+        if tx is None:
+            raise Refused('runtime reconciliation assignment is absent')
         if tx.journal['stage'] not in {'adopted', 'complete', 'recovered'}:
             raise Refused('runtime reconciliation requires a completed operation')
         before = assignment_report(tx)
         value = {'kind': 'klokast.vm-runtime-intent.v1', 'request_sha512': request_sha512,
                  'intent_sha512': intent_sha512, 'runtime_state': runtime_state}
         previous = tx.runtime_intent()
-        changed = (previous != value or before['configuration_drift'] or before['autostart_drift'] or
-                   before['runtime'] != runtime_state)
+        changed = (previous['runtime_state'] != runtime_state or before['configuration_drift'] or
+                   before['autostart_drift'] or before['runtime'] != runtime_state)
         if previous != value:
             # Intent survives loss of the controller and is used by boot recovery.
             # It cannot modify the immutable accepted release or operation request.
@@ -1205,8 +1201,7 @@ def invoke(operation, action):
         elif action == 'arm':
             tx.arm()
         elif action != 'status':
-            if read(BASE / 'active' / (tx.request['role'] + '.json')) != {
-                    'operation_id': operation, 'request_sha512': digest(tx.request)}:
+            if pointer_operation(read(BASE / 'active' / (tx.request['role'] + '.json'))) != operation:
                 raise Refused('historical operation cannot change the active guest')
             if not tx.journal:
                 raise Refused('transaction is not armed')

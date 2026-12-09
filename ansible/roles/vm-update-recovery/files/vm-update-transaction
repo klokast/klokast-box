@@ -81,13 +81,11 @@ def main(argv=None):
         for pointer in sorted((engine.BASE / 'active').iterdir()):
             if pointer.name not in {role + '.json' for role in engine.ROLES}:
                 raise engine.Refused('unexpected active transaction pointer')
-            value = engine.read(pointer)
-            if set(value) != {'operation_id', 'request_sha512'}:
-                raise engine.Refused('active transaction pointer is invalid')
-            request = engine.read(engine.BASE / 'operations' / value['operation_id'] / 'request.json') if engine.OP.fullmatch(value['operation_id']) else {}
+            operation = engine.pointer_operation(engine.read(pointer))
+            request = engine.read(engine.BASE / 'operations' / operation / 'request.json')
             if pointer.name != request.get('role', '') + '.json':
                 raise engine.Refused('active transaction pointer names a different guest')
-            engine.invoke(value['operation_id'], 'boot-recover')
+            engine.invoke(operation, 'boot-recover')
         return 0
     if not args.operation_id:
         raise engine.Refused('operation ID is required')
