@@ -120,7 +120,7 @@ def main(argv=None):
         runtime.require_box_owner(args.box)
         if args.action in ('check', 'refresh', 'list', 'select'):
             # See doc/vpn-egress.md#relay-check and doc/vpn-egress.md#manual-relay-selection.
-            if not enabled or assignment['state'] not in ('ready', 'complete', 'adopted', 'recovered'):
+            if not enabled or assignment['state'] not in ('ready', 'complete', 'recovered'):
                 raise RuntimeError('the relay commands require an installed gateway; use deploy or configure first')
             import vm_service_updates
             observed = vm_service_updates.step(args.box, 'vpn-egress', 'status')
@@ -135,7 +135,7 @@ def main(argv=None):
             ansible('69-vpn-egress-provider.yml', args.box + '-vpn-egress', variables_)
             return 0
         with contextlib.nullcontext():
-            if enabled and assignment['state'] in ('absent', 'ready', 'complete', 'adopted', 'recovered'):
+            if enabled and assignment['state'] in ('absent', 'ready', 'complete', 'recovered'):
                 # Establish subscription egress before fetching a reconstruction seed.
                 provisioning.network(args.box, view, repo=REPO)
             if not enabled:

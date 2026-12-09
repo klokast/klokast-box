@@ -61,12 +61,12 @@ class EvidenceTests(unittest.TestCase):
                         autostart_drift=False)
         with patch.object(cli.subprocess, 'run', return_value=native(accepted)):
             self.assertEqual(cli.dom0_assignment_status('k001', 'dmz'), accepted)
-        adopted = dict(accepted, stage='adopted', selection='recorded-previous',
-                       release_sha512=None, profile=None)
-        with patch.object(cli.subprocess, 'run', return_value=native(adopted)):
-            self.assertEqual(cli.dom0_assignment_status('k001', 'dmz'), adopted)
+        recovered = dict(accepted, stage='recovered', selection='recorded-previous')
+        with patch.object(cli.subprocess, 'run', return_value=native(recovered)):
+            self.assertEqual(cli.dom0_assignment_status('k001', 'dmz'), recovered)
         for changed in (
                 dict(accepted, stage='recovered'),
+                dict(accepted, stage='adopted', selection='recorded-previous'),
                 dict(accepted, release_sha512=None),
                 dict(accepted, configuration_drift='false'),
                 dict(accepted, command='xl destroy dmz'),

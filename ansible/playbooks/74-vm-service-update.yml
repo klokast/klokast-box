@@ -73,7 +73,7 @@
             for pointer in (root/'active').glob('*.json'):
                 selected=json.loads(pointer.read_text())
                 journal=json.loads((root/'operations'/selected['operation_id']/'journal.json').read_text())
-                if journal['stage'] in ('complete','adopted','recovered','failed'):continue
+                if journal['stage'] in ('complete','recovered','failed'):continue
                 if sys.argv[1:] in (['fence',selected['operation_id']],['return',selected['operation_id']]) and journal['stage'] in ('starting','booted','tested'):continue
                 raise SystemExit('Resume the existing VM operation before changing recovery code')
           - '{{ service_action }}'

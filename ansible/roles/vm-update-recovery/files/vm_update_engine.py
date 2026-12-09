@@ -120,24 +120,20 @@ class Transaction:
     def __init__(self, work, backend=None, clock=time.time):
         self.work, self.native, self.clock = work, backend or Native(), clock
         self.request = read(work / 'request.json')
-        adoption = self._check_request()
-        self._check_configs(adoption)
+        self._check_request()
+        self._check_configs()
         if self.request['kind'] == RETAINED_KIND:
             self._check_retained_disks()
-        elif not adoption and set(self.request['old_disks']) & set(self.request['new_disks']):
+        elif set(self.request['old_disks']) & set(self.request['new_disks']):
             raise Refused('old and candidate writable disks must be disjoint')
         self._load_journal()
 
     def _check_request(self):
-        """Check the immutable request fields; return True for an adoption record."""
+        """Check the immutable request fields."""
         work, r = self.work, self.request
         fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha512',
-                  'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart'}
-        adoption = isinstance(r, dict) and r.get('kind') == 'klokast.vm-adoption.v1'
-        if adoption:
-            fields.update({'qualification_sha512', 'source_evidence_sha512'})
-        else:
-            fields.update({'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts', 'release_sha512'})
+                  'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart',
+                  'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts', 'release_sha512'}
         if isinstance(r, dict) and r.get('kind') in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'}:
             fields.add('controller_timeout_seconds')
             if type(r.get('controller_timeout_seconds')) is not int or r['controller_timeout_seconds'] != 90:
@@ -172,7 +168,7 @@ class Transaction:
         # A reader ignores the configuration digests (doc/cryptography.md#digest-removal):
         # the staged old.cfg and new.cfg are the configuration.
         if (not isinstance(r, dict) or set(r) - CONFIG_DIGESTS != fields - CONFIG_DIGESTS or r['kind'] not in
-                {'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', *SERVICE_KINDS, 'klokast.vm-adoption.v1'} or
+                {'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', *SERVICE_KINDS} or
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
                 r['role'] not in ROLES or type(r['autostart']) is not bool or
@@ -180,21 +176,19 @@ class Transaction:
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
-        for key in (('qualification_sha512', 'source_evidence_sha512') if adoption else ('release_sha512',)):
-            if not isinstance(r[key], str) or not HEX.fullmatch(r[key]):
-                raise Refused('transaction has an invalid checksum')
-        for key in (('old_uuid',) if adoption else ('old_uuid', 'new_uuid')):
+        if not isinstance(r['release_sha512'], str) or not HEX.fullmatch(r['release_sha512']):
+            raise Refused('transaction has an invalid release identity')
+        for key in ('old_uuid', 'new_uuid'):
             if not isinstance(r[key], str) or str(uuid.UUID(r[key])) != r[key]:
                 raise Refused('transaction has an invalid domain UUID')
-        if not adoption and r['old_uuid'] == r['new_uuid']:
+        if r['old_uuid'] == r['new_uuid']:
             raise Refused('old and candidate Xen UUIDs must differ')
-        return adoption
 
-    def _check_configs(self, adoption):
+    def _check_configs(self):
         """Bind each staged Xen configuration to its recorded disks and boot artifacts."""
         work, r = self.work, self.request
         self.configs = {}
-        for side in (('old',) if adoption else ('old', 'new')):
+        for side in ('old', 'new'):
             content = secure(work / (side + '.cfg')).read_bytes()
             config, paths = configuration(content.decode(), r['role'], r[side + '_uuid'])
             if side == 'new' and config.get('uuid') != r['new_uuid']:
@@ -387,7 +381,7 @@ class Transaction:
             stage = tx.journal['stage'] if tx.journal else None
             if stage in {'accepted', 'complete'}:
                 return tx, 'new'
-            if stage in {'adopted', 'recovered'}:
+            if stage == 'recovered':
                 return tx, 'old'
             if stage != 'failed':
                 return None
@@ -443,13 +437,11 @@ class Transaction:
                 set(value) - {'request_sha512', 'intent_sha512'} != {'kind', 'runtime_state'} or
                 value['kind'] != 'klokast.vm-runtime-intent.v1' or
                 value['runtime_state'] not in {'running', 'stopped'} or
-                not self.journal or self.journal['stage'] not in {'adopted', 'complete', 'recovered'}):
+                not self.journal or self.journal['stage'] not in {'complete', 'recovered'}):
             raise Refused('runtime intent differs from the completed assignment')
         return value
 
     def arm(self):
-        if self.request['kind'] == 'klokast.vm-adoption.v1':
-            raise Refused('adoption record cannot arm a replacement')
         if self.journal is not None:
             raise Refused('operation has already been armed; do not replay it')
         if (self.request['kind'] in SERVICE_KINDS and self.configs['new'].get('vif') !=
@@ -511,44 +503,6 @@ class Transaction:
                 previous_assignment = dict(previous, **holder.release_identity(side))
         return previous_assignment, fenced
 
-    def adopt_old(self):
-        """Record a running old generation without changing its disks or guest.
-
-        The signed controller executor validates authority before staging the
-        request. An interrupted publication is repaired at boot.
-        """
-        if self.request['kind'] not in {'klokast.vm-adoption.v1', 'klokast.vm-switch.v2'} or not self.request['autostart']:
-            raise Refused('adoption requires a running guest and the current recovery contract')
-        if self.journal is not None:
-            raise Refused('adoption operation has already been recorded')
-        pointer = BASE / 'active' / (self.request['role'] + '.json')
-        if pointer.exists() or pointer.is_symlink():
-            raise Refused('guest already has an active disk assignment')
-        for existing in (BASE / 'active').iterdir():
-            if existing.name not in {role + '.json' for role in ROLES}:
-                raise Refused('unexpected active transaction pointer')
-            older = Transaction(BASE / 'operations' / pointer_operation(read(existing)), self.native, self.clock)
-            if (existing.name != older.request['role'] + '.json' or
-                    not older.journal or older.journal['stage'] not in FINISHED):
-                raise Refused('another guest transaction is not complete')
-        if secure(XEN / (self.request['role'] + '.cfg')).read_bytes() != self.staged('old'):
-            raise Refused('live Xen definition changed before adoption')
-        link = XEN / 'auto' / (self.request['role'] + '.cfg')
-        if not link.is_symlink() or os.readlink(link) not in {'../' + link.name, str(XEN / link.name)}:
-            raise Refused('running old guest lacks its recorded autostart link')
-        guest = self.guest(('old',))
-        if guest is None or guest['config']['c_info']['uuid'] != self.request['old_uuid']:
-            raise Refused('adoption requires the exact running old guest')
-        self.artifacts('old')
-        observed = self.clock()
-        fields = {'deadline': observed + self.replacement_seconds, 'recovery_seconds': self.recovery_seconds,
-                  'previous_assignment': None}
-        if self.request['kind'] in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'}:
-            fields.update(controller_seen_at=observed, controller_timeout_seconds=90)
-        self.record('adopted', **fields)
-        store(pointer, {'operation_id': self.request['operation_id'],
-                        'request_sha512': digest(self.request)})
-        self.assignment('old')
 
     def step(self, action):
         if not self.journal:
@@ -719,7 +673,7 @@ class Transaction:
             self.guest(('new',))
             self.assignment('new')
             return 'preserve-production-data'
-        if stage in {'adopted', 'recovered'}:
+        if stage == 'recovered':
             self.guest(('old',))
             self.assignment('old')
             return stage
@@ -1038,76 +992,6 @@ def replacement_source_status(role, native=None):
                 'files_sha512': generated_files}
 
 
-def source_status(role, native=None):
-    """Bind an unmanaged running guest to its exact disk and boot artifacts.
-
-    This read-only receipt is adoption evidence, not an assignment. A current
-    transaction pointer makes the old-source path invalid even if it is stale.
-    """
-    if role not in ROLES:
-        raise Refused('source inspection requires a supported shared VM role')
-    native = native or Native()
-    with budget(180), operation_lock(BASE):
-        pointer = BASE / 'active' / (role + '.json')
-        if pointer.exists() or pointer.is_symlink():
-            raise Refused('source inspection requires an unmanaged guest')
-        secure(XEN, True)
-        secure(XEN / 'auto', True)
-        path = secure(XEN / (role + '.cfg'))
-        content = path.read_bytes()
-        inventory = native.inventory()
-        matches = [record for record in inventory if record['domid'] != 0 and
-                   record['config']['c_info']['name'] == role]
-        if len(matches) != 1:
-            raise Refused('source inspection requires exactly one running guest')
-        guest = matches[0]
-        identity = guest['config']['c_info']['uuid']
-        config, paths = configuration(content.decode(), role, identity)
-        disks = {disk: native.lv(disk) for disk in paths}
-        if len({item['device'] for item in disks.values()}) != len(disks):
-            raise Refused('source disk device identities overlap')
-        native.check_unmounted(disks)
-        expected = {}
-        for entry in config['disk']:
-            disk, vdev, _mode = entry.removeprefix('phy:').split(',')
-            expected[native.device(disk), vdev, 1] = disk
-        for record in inventory:
-            if record['domid'] == 0:
-                continue
-            attachments = record['config'].get('disks')
-            if not isinstance(attachments, list):
-                raise Refused('Xen did not report source disk attachments')
-            mappings = set()
-            for attachment in attachments:
-                disk = attachment.get('pdev_path') if isinstance(attachment, dict) else None
-                if not isinstance(disk, str) or not disk.startswith('/dev/'):
-                    raise Refused('guest has an unsupported disk attachment')
-                mappings.add((native.device(disk), attachment.get('vdev'), attachment.get('readwrite')))
-            overlap = {entry[0] for entry in mappings} & {item['device'] for item in disks.values()}
-            if record is guest:
-                if len(attachments) != len(expected) or set(expected) != mappings:
-                    raise Refused('running source disk mappings differ from its Xen definition')
-            elif overlap:
-                raise Refused('another Xen guest holds a source disk')
-        artifacts = {config[name]: native.artifact(config[name]) for name in ('kernel', 'ramdisk')}
-        link = XEN / 'auto' / (role + '.cfg')
-        if link.is_symlink():
-            if os.readlink(link) not in {'../' + link.name, str(path)}:
-                raise Refused('source autostart link differs from its Xen definition')
-            autostart = True
-        elif link.exists():
-            raise Refused('source autostart entry is not a supported link')
-        else:
-            autostart = False
-        return {'kind': 'klokast.vm-unmanaged-source.v1', 'role': role,
-                'dom0': socket.gethostname().split('.')[0], 'observed_at': int(time.time()),
-                'vm_uuid': identity, 'configuration_sha512': hashlib.sha512(content).hexdigest(),
-                'disks': {path: {key: value[key] for key in ('uuid', 'bytes')}
-                          for path, value in disks.items()},
-                'disk_mappings': {path: vdev for (_device, vdev, _write), path in expected.items()},
-                'artifacts': artifacts, 'autostart': autostart, 'runtime': 'running'}
-
-
 def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, native=None):
     """Root-only primitive for the existing approved runtime Apply workflow.
 
@@ -1124,7 +1008,7 @@ def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, nat
     with current_assignment(role, native) as tx:
         if tx is None:
             raise Refused('runtime reconciliation assignment is absent')
-        if tx.journal['stage'] not in {'adopted', 'complete', 'recovered'}:
+        if tx.journal['stage'] not in {'complete', 'recovered'}:
             raise Refused('runtime reconciliation requires a completed operation')
         before = assignment_report(tx)
         value = {'kind': 'klokast.vm-runtime-intent.v1', 'request_sha512': request_sha512,
@@ -1162,11 +1046,7 @@ def invoke(operation, action):
         tx = Transaction(work)
         if socket.gethostname().split('.')[0] != tx.request['box'] + '-dom0':
             raise Refused('operation belongs to another box')
-        if action == 'adopt':
-            if tx.request['kind'] != 'klokast.vm-adoption.v1':
-                raise Refused('public adoption requires the old-only v1 request')
-            tx.adopt_old()
-        elif action == 'arm':
+        if action == 'arm':
             tx.arm()
         elif action != 'status':
             if pointer_operation(read(BASE / 'active' / (tx.request['role'] + '.json'))) != operation:

@@ -392,7 +392,7 @@ def prepare(args):
     if set(Path('/etc/apk/world').read_text().splitlines()) != set(bundle['world']):
         raise RuntimeError('dom0 runtime package world differs from the image policy')
     for path in Path('/mnt/dom0_data/klokast-vm-updates').rglob('journal.json'):
-        if read(path).get('stage') not in ('accepted', 'complete', 'adopted', 'recovered', 'failed'):
+        if read(path).get('stage') not in ('accepted', 'complete', 'recovered', 'failed'):
             raise RuntimeError('unfinished VM update prevents a host reboot')
     overlay = mount / (args.box + '-dom0.apkovl.tar.gz')
     if not overlay.is_file():

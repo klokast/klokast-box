@@ -23,11 +23,11 @@ POST_BOOT = {'starting', 'booted', 'tested', 'accepted', 'complete'}
 HEX = re.compile(r'[0-9a-f]{128}')
 LV = re.compile(r'/dev/[A-Za-z0-9_+.-]+/[A-Za-z0-9_+.-]+')
 PRE_ACCEPT = {'armed', 'stopping', 'stopped', 'starting', 'booted', 'tested', 'recovering'}
-TERMINAL = {'adopted', 'accepted', 'complete', 'recovered', 'recovery-failed', 'failed'}
+TERMINAL = {'accepted', 'complete', 'recovered', 'recovery-failed', 'failed'}
 # Ended operations. A `failed` operation selects the last accepted generation
 # stopped and without autostart; only a new replacement can use its data disk.
 # Its failed candidate root is never selected again.
-FINISHED = {'adopted', 'complete', 'recovered', 'failed'}
+FINISHED = {'complete', 'recovered', 'failed'}
 HELPER = '/usr/local/sbin/vm-update-transaction'
 
 

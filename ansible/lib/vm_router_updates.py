@@ -122,7 +122,7 @@ try:
 except OSError as error:
     sys.exit('TCP connection to gateway redirect listener ' + gateway + ':' + str(port) + ' failed: ' + str(error))
 '''
-ACCEPTED_GATEWAY = ('ready', 'complete', 'adopted', 'recovered')
+ACCEPTED_GATEWAY = ('ready', 'complete', 'recovered')
 
 
 def require_gateway(box, redirect):

@@ -203,7 +203,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
         instance = inputs.revision(inputs.INSTANCE, True)
         pending = observed['pending']
         assignment = observed.get('assignment')
-        if assignment and assignment.get('stage') in ('complete','adopted','recovered') and (
+        if assignment and assignment.get('stage') in ('complete','recovered') and (
                 assignment.get('configuration_drift') or assignment.get('autostart_drift') or assignment.get('runtime') != 'running'):
             raise RuntimeError('service boot assignment or runtime differs; reconcile the declared guest before updating')
         if pending and (not resume or len(pending)!=1 or pending[0]['operation_id']!=resume or pending[0]['role']!=role):

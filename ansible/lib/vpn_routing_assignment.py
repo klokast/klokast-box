@@ -67,7 +67,7 @@ def selection(box):
         profile = service['requested_configuration'].get('routing_profile', service.get('routing_profile'))
         result.update(profile=profile, uuid=service['new_uuid'])
         return service_path, service, result
-    if service and stage in ('armed', 'adopted', 'recovered'):
+    if service and stage in ('armed', 'recovered'):
         result['profile'] = service['requested_configuration'].get('before', {}).get('routing_profile', service.get('routing_profile', old_profile))
         result['uuid'] = service['old_uuid']
         return service_path, service, result
@@ -128,7 +128,7 @@ def main(value):
         if descriptor is not None: fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         path, state, result = selection(box)
         if action == 'adopt':
-            if result['state'] not in ('ready', 'complete', 'adopted', 'recovered') or state is None:
+            if result['state'] not in ('ready', 'complete', 'recovered') or state is None:
                 raise RuntimeError('routing adoption requires an existing stable VM assignment')
             if result['uuid'] != value.get('uuid'):
                 raise RuntimeError('routing adoption guest UUID differs from its assignment')

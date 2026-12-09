@@ -53,7 +53,7 @@ def select(box, desired, *, adopt=False, readonly=False, create=False):
     desired=routing_profile.validate(desired)
     value=remote(box)
     if value['state']=='absent': return desired, value
-    if not readonly and value['state'] not in ('ready','complete','adopted','recovered') and not (create and value['state'] in ('allocated', 'copied')):
+    if not readonly and value['state'] not in ('ready','complete','recovered') and not (create and value['state'] in ('allocated', 'copied')):
         raise RuntimeError('VPN replacement is incomplete; resume its recorded operation before maintenance')
     if value['profile'] is None:
         if not adopt: raise RuntimeError('installed VPN routing profile needs adoption through configure')
