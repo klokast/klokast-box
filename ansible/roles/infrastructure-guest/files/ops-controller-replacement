@@ -143,9 +143,6 @@ def record_convergence(box, configuration):
     return {'changed': changed, 'convergence': value}
 
 
-if __name__ == '__main__': main()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True)
