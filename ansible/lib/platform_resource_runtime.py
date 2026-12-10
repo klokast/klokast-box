@@ -5,10 +5,8 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
-import shlex
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -191,73 +189,6 @@ def run_box_access(
     )
 
 
-def run_shared_guests(
-    command,
-    compiled,
-    magicdns_suffix,
-    approved_commit="",
-    requested_boxes=None,
-    requested_roles=None,
-    *,
-    repo_root,
-):
-    boxes = compiler.selected_shared_guest_boxes(compiled, requested_boxes or [])
-    roles = list(dict.fromkeys(requested_roles or model.SHARED_GUEST_ROLES))
-    if not boxes:
-        print("platform-resources: no configured shared guests; nothing to do")
-        return
-
-    run_root = RUN_ROOT
-    run_root.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f"shared-guests-{command}-", dir=run_root))
-    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
-    desired_json = json.dumps(
-        compiler.attach_approved_commit(compiled, approved_commit), indent=2, sort_keys=True
-    )
-    vars_path = tmp / "extra-vars.yml"
-    vars_payload = {
-        "platform_shared_guest_operation": command,
-        "platform_shared_guest_roles": roles,
-        "platform_shared_guest_runtime_states": {
-            box: (compiled["box_configs"][box].get("shared_guests") or {})
-            for box in boxes
-        },
-        "platform_resources_approved_commit": approved_commit,
-        "platform_resources_registry_sha512": compiled["registry_sha512"],
-        "platform_resources_compiler_version": compiled["compiler_version"],
-    }
-    write_platform_resources_vars(vars_path, vars_payload, desired_json)
-
-    inventory_args = ["-i", str(repo_root / "ansible" / "execution-inventory" / "hosts")]
-    for box in boxes:
-        inventory_path = tmp / f"{box}.yml"
-        render_inventory(
-            box,
-            inventory_path,
-            magicdns_suffix,
-            compiled.get("box_configs"),
-            repo_root=repo_root,
-        )
-        inventory_args.extend(["-i", str(inventory_path)])
-
-    env = _ansible_environment(repo_root=repo_root)
-    subprocess.run(
-        [
-            "ansible-playbook",
-            "-vv",
-            *inventory_args,
-            str(repo_root / "ansible" / "playbooks" / "44-vm-podman-guests-runtime.yml"),
-            "--limit",
-            ",".join(f"{box}-dom0" for box in boxes),
-            "-e",
-            f"@{vars_path}",
-        ],
-        cwd=repo_root,
-        env=env,
-        check=True,
-    )
-
-
 def git_output(args, *, repo_root):
     try:
         return subprocess.check_output(
@@ -275,240 +206,6 @@ def assert_approved_commit(approved_commit, *, repo_root):
     require_development()
     if approved_commit and approved_commit != git_output(["rev-parse", "HEAD"], repo_root=repo_root):
         model.die("requested source identity differs from the development checkout")
-
-
-def run_tailscale_ssh(host, remote_args, input_text=None, timeout=180, *, repo_root):
-    remote_command = " ".join(shlex.quote(str(arg)) for arg in remote_args)
-    subprocess.run(
-        ["tailscale", "ssh", f"neo@{host}", remote_command],
-        cwd=repo_root,
-        input=input_text,
-        text=True,
-        timeout=timeout,
-        check=True,
-    )
-
-
-def upload_tailscale_ssh_text(host, remote_path, content, timeout=120, *, repo_root):
-    quoted_dir = shlex.quote(str(Path(remote_path).parent))
-    quoted_path = shlex.quote(remote_path)
-    run_tailscale_ssh(
-        host,
-        [
-            "sh",
-            "-c",
-            f"umask 077 && mkdir -p {quoted_dir} && cat > {quoted_path}",
-        ],
-        input_text=content,
-        timeout=timeout,
-        repo_root=repo_root,
-    )
-
-
-def podman_resource_remote_script():
-    return r"""set -eu
-staging_dir="$1"
-desired_path="$2"
-helper_path="$3"
-last_applied_path="$4"
-mode="$5"
-node_name="$6"
-node_role="$7"
-shift 7
-case "$mode" in
-  apply|verify|cleanup) ;;
-  *) echo "invalid Platform resource staging action" >&2; exit 64 ;;
-esac
-
-# The controller uploads only these three files. Remove them on every exit,
-# including a failed verification, without removing unexpected guest data.
-stage_name=${staging_dir##*/}
-case "$stage_name" in
-  apply-*|verify-*) ;;
-  *) echo "invalid Platform resource staging name" >&2; exit 64 ;;
-esac
-case "$stage_name" in
-  *[!a-zA-Z0-9_-]*|'') echo "invalid Platform resource staging name" >&2; exit 64 ;;
-esac
-if [ "$staging_dir" != "/home/neo/.cache/klokast-platform-resources/$stage_name" ] ||
-   [ "$desired_path" != "$staging_dir/desired.json" ] ||
-   [ "$helper_path" != "$staging_dir/klokast-app-resources-reconcile" ] ||
-   [ "$last_applied_path" != "$staging_dir/last-applied.json" ]; then
-  echo "Platform resource staging paths differ" >&2
-  exit 64
-fi
-for stage_parent in /home/neo/.cache /home/neo/.cache/klokast-platform-resources "$staging_dir"; do
-  if [ -L "$stage_parent" ] || [ ! -d "$stage_parent" ]; then
-    echo "Platform resource staging directory is unsafe" >&2
-    exit 64
-  fi
-done
-# Root runs only its own copy of the helper in root_dir; nothing is installed.
-root_dir=
-cleanup_stage() {
-  rm -f -- "$desired_path" "$helper_path" "$last_applied_path"
-  if ! rmdir -- "$staging_dir" 2>/dev/null; then
-    echo "Platform resource staging directory has unexpected content; review its exact files" >&2
-  fi
-  if [ -n "$root_dir" ]; then
-    doas -n rm -f -- "$root_dir/reconcile.py"
-    doas -n rmdir -- "$root_dir" ||
-      echo "Platform resource helper directory $root_dir has unexpected content; review its exact files" >&2
-  fi
-}
-trap cleanup_stage 0
-if [ "$mode" = "cleanup" ]; then
-  exit 0
-fi
-
-if [ ! -x /usr/sbin/nft ] || [ ! -f /etc/nftables.nft ]; then
-  echo "missing Podman VM firewall baseline on $(hostname); run the Podman host convergence workflow before platform-resources" >&2
-  exit 42
-fi
-
-root_dir="$(doas -n mktemp -d /run/klokast-platform-resources-XXXXXX)"
-doas -n install -o root -g root -m 0600 "$helper_path" "$root_dir/reconcile.py"
-helper="$root_dir/reconcile.py"
-doas -n install -d -o root -g root -m 0755 /etc/klokast/platform-resources
-
-if [ "$mode" = "apply" ]; then
-  apply_output="$(
-    doas -n /usr/bin/python3 "$helper" \
-      apply \
-      --desired "$desired_path" \
-      --node-name "$node_name" \
-      --node-role "$node_role" \
-      "$@"
-  )"
-  printf '%s\n' "$apply_output"
-  changed="$(
-    printf '%s\n' "$apply_output" |
-    /usr/bin/python3 -c 'import json, sys; print("1" if json.load(sys.stdin).get("changed") else "0")'
-  )"
-  doas -n /usr/sbin/nft -c -f /etc/nftables.nft
-  if [ "$changed" = "1" ]; then
-    doas -n /usr/sbin/nft -f /etc/nftables.nft
-  fi
-  doas -n install -o root -g root -m 0644 "$desired_path" /etc/klokast/platform-resources/desired.json
-  doas -n install -o root -g root -m 0644 "$last_applied_path" /etc/klokast/platform-resources/last-applied.json
-  doas -n /usr/bin/python3 "$helper" \
-    verify \
-    --desired "$desired_path" \
-    --node-name "$node_name" \
-    --node-role "$node_role" \
-    "$@"
-else
-  doas -n /usr/bin/python3 "$helper" \
-    verify \
-    --desired "$desired_path" \
-    --node-name "$node_name" \
-    --node-role "$node_role" \
-    "$@"
-fi
-
-"""
-
-
-def run_podman_resource_host(
-    command,
-    host,
-    compiled,
-    desired_json,
-    approved_commit,
-    scope_apps,
-    run_id,
-    *,
-    repo_root,
-):
-    node_name, node_role = compiler.podman_host_node_role(host)
-    staging_dir = f"/home/neo/.cache/klokast-platform-resources/{run_id}"
-    desired_path = f"{staging_dir}/desired.json"
-    helper_path = f"{staging_dir}/klokast-app-resources-reconcile"
-    last_applied_path = f"{staging_dir}/last-applied.json"
-    scope_args = [f"--scope-app={app}" for app in sorted(set(scope_apps or []))]
-
-    try:
-        upload_tailscale_ssh_text(host, desired_path, f"{desired_json}\n", repo_root=repo_root)
-        upload_tailscale_ssh_text(
-            host,
-            helper_path,
-            (repo_root / 'ansible/roles/app-resources/files/reconcile-app-resources.py').read_text(encoding="utf-8"),
-            repo_root=repo_root,
-        )
-        if command == "apply":
-            last_applied = {
-                "approved_commit": approved_commit,
-                "registry_sha512": compiled["registry_sha512"],
-                "compiler": "platform-resources",
-                "compiler_version": model.COMPILER_VERSION,
-                "inventory_hostname": host,
-            }
-            upload_tailscale_ssh_text(
-                host,
-                last_applied_path,
-                json.dumps(last_applied, indent=4, sort_keys=True) + "\n",
-                repo_root=repo_root,
-            )
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        # No verifier has started yet. A failed upload can still leave a
-        # partial file; retry only this exact staging directory if reachable.
-        try:
-            run_tailscale_ssh(
-                host,
-                ["sh", "-s", "--", staging_dir, desired_path, helper_path,
-                 last_applied_path, "cleanup", node_name, node_role],
-                input_text=podman_resource_remote_script(), timeout=30,
-                repo_root=repo_root,
-            )
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            print(f"platform-resources: staged upload cleanup could not reach {host}; review {staging_dir}", file=sys.stderr)
-        raise
-
-    run_tailscale_ssh(
-        host,
-        [
-            "sh",
-            "-s",
-            "--",
-            staging_dir,
-            desired_path,
-            helper_path,
-            last_applied_path,
-            command,
-            node_name,
-            node_role,
-            *scope_args,
-        ],
-        input_text=podman_resource_remote_script(),
-        timeout=240,
-        repo_root=repo_root,
-    )
-
-
-def run_podman_resource_hosts(
-    command,
-    compiled,
-    desired_json,
-    approved_commit,
-    scope_apps,
-    run_id,
-    *,
-    repo_root,
-):
-    hosts = compiler.podman_resource_hosts(compiled, scope_apps)
-    if not hosts:
-        return
-    for host in hosts:
-        run_podman_resource_host(
-            command,
-            host,
-            compiled,
-            desired_json,
-            approved_commit,
-            scope_apps,
-            run_id,
-            repo_root=repo_root,
-        )
 
 
 def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_apps=None, *, repo_root):
@@ -590,10 +287,8 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
             check=True,
         )
 
-    run_id = tmp.name
-
     def run_resource_playbook():
-        resource_hosts = compiler.ansible_resource_hosts(compiled, scope_apps)
+        resource_hosts = compiler.resource_hosts_for_scope(compiled, scope_apps)
         resource_limit = ",".join(resource_hosts)
         if not resource_limit:
             print("platform-resources: no selected Ansible resource hosts; nothing to do")
@@ -614,23 +309,12 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
             check=True,
         )
 
-    def run_resource_targets():
-        run_resource_playbook()
-        run_podman_resource_hosts(
-            command,
-            compiled,
-            desired_json,
-            approved_commit,
-            scope_apps,
-            run_id,
-            repo_root=repo_root,
-        )
 
     if command == "apply":
         box_config_boxes = set((compiled.get("box_configs") or {}).keys())
         if compiler.router_resource_hosts(compiled, scope_apps) or (set(boxes) & box_config_boxes):
             run_router_topology_playbook()
 
-    run_resource_targets()
+    run_resource_playbook()
 
 

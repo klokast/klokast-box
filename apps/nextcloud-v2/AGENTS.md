@@ -1,7 +1,9 @@
 # Nextcloud v2 App Instructions
 
+Not deployable; see [Status](README.md#status).
+
 `apps/nextcloud-v2` is the target-local reconciler implementation for
-Nextcloud. Do not modify `apps/nextcloud` when working on v2.
+Nextcloud.
 
 ## Architecture
 

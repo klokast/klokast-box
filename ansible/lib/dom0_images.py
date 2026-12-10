@@ -79,10 +79,10 @@ def capsule(directory, output, manifest):
     return {'bytes': output.stat().st_size, 'sha512': inputs.sha512(output)}
 
 
-def prepare(box, inputs_only=False, test_app=None):
+def prepare(box, inputs_only=False):
     platform_source.require_local_image(box)
-    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box) or test_app:
-        raise UpdateError('dom0 preparation needs one box and does not accept application tests')
+    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box):
+        raise UpdateError('dom0 preparation needs one box')
     if command(['git', '-C', REPO, 'status', '--porcelain']).strip():
         raise UpdateError('dom0 preparation needs a clean public checkout')
     revision = command(['git', '-C', REPO, 'rev-parse', 'HEAD']).strip()

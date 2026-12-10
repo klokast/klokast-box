@@ -1,9 +1,8 @@
-"""Bounded service VM identity, workload and boot checks from the controller."""
+"""Bounded VPN gateway identity and boot checks from the controller; ops, air and router use their own probes."""
 import json
 from pathlib import Path
 import re
 import subprocess
-import sys
 
 ROOT = r'''
 import grp, hashlib, json, os, pathlib, pwd, signal, socket, subprocess
@@ -71,7 +70,7 @@ value = {'identity':identity,'kernel':os.uname().release,'packages_sha512':None 
          'kernel_modules':P('/lib/modules/'+os.uname().release).is_dir(),'online':tail['Online'],
          'firewall':bool(run(['nft','list','ruleset']).strip()),
          'copy':json.loads(marker.read_text()) if marker.exists() and not repair else None,
-         'service':('repair-pending' if repair else run(['rc-service','vpn-egress','status']).strip()) if role == 'vpn-egress' else 'podman'}
+         'service':'repair-pending' if repair else run(['rc-service','vpn-egress','status']).strip()}
 if role == 'vpn-egress':
     service_group = grp.getgrnam('vpn-egress').gr_gid
     user = pwd.getpwnam('vpn-egress')
@@ -92,50 +91,14 @@ if role == 'vpn-egress':
         value['routing_config']={'rule-providers':{k:{'url':v['url']} for k,v in cfg['rule-providers'].items()},
             'dns':{'nameserver':dns['nameserver'],'proxy-server-nameserver':dns['proxy-server-nameserver'],
                    'nameserver-policy':{k:v for k,v in (dns.get('nameserver-policy') or {}).items() if k.startswith('rule-set:')}}}
-if role in ('bak','dmz','iot'):
-    storage=P('/etc/klokast-'+role+'-storage.json')
-    value['persistent_storage']=json.loads(run(['python3','/usr/local/libexec/vm_dmz_personalize.py','--verify'] + ([] if role == 'dmz' else [role]))) if storage.exists() else None
-    writers=[]
-    for process in P('/proc').glob('[0-9]*'):
-        if process.name==str(os.getpid()):continue
-        for fd in (process/'fd').glob('*'):
-            try:
-                target=os.readlink(fd)
-                if not target.startswith(('/srv/','/home/neo/.local/share/containers/')) or target=='/srv/retained/platform-tailscale-state':continue
-                info=(process/'fdinfo'/fd.name).read_text()
-                flags=next(int(line.split()[1],8) for line in info.splitlines() if line.startswith('flags:'))
-                if flags & 3: writers.append({'pid':process.name,'path':target})
-            except (FileNotFoundError,ProcessLookupError,PermissionError):continue
-    value['application_writers']=writers
-    for name in ('subuid','subgid'):
-        rows=[line for line in P('/etc/'+name).read_text().splitlines() if line.startswith('neo:')]
-        if rows!=['neo:100000:65536']:raise RuntimeError('shared guest subordinate numeric ownership differs')
 # Unknown persistent mounts must never be silently omitted from a disk copy.
 for line in P('/proc/mounts').read_text().splitlines():
     parts=line.split()
-    allowed=('/', '/boot', '/srv/retained') + (('/home/neo/.local/share/containers',) if value.get('persistent_storage') else ()) + (('/var/lib/vpn-egress',) if role == 'vpn-egress' and retained else ())
+    allowed=('/', '/boot', '/srv/retained') + (('/var/lib/vpn-egress',) if role == 'vpn-egress' and retained else ())
     if parts[0].startswith('/dev/') and parts[1] not in allowed:
         raise RuntimeError('unsupported persistent service mount: ' + parts[1])
 print(json.dumps(value,sort_keys=True))
 '''
-USER = r'''
-import json, subprocess
-def run(argv):
-    p=subprocess.run(argv,capture_output=True,text=True,timeout=60)
-    if p.returncode or len(p.stdout)>1024*1024: raise RuntimeError('rootless workload probe failed')
-    return p.stdout
-info=json.loads(run(['podman','info','--format','json']))
-if info['host']['security']['rootless'] is not True: raise RuntimeError('Podman is not rootless')
-result={'running':sorted(run(['podman','ps','--format','{{.ID}}']).split())}
-for key,argv in {'containers':['podman','ps','-a','--format','{{.ID}} {{.Status}}'],
-                 'images':['podman','images','--format','{{.Id}}'],
-                 'volumes':['podman','volume','ls','--format','{{.Name}}']}.items():
-    # Human relative ages change without a workload change; IDs are stable.
-    result[key]=sorted(set(line.split()[0] for line in run(argv).splitlines() if line))
-print(json.dumps(result,sort_keys=True))
-'''
-
-
 def filesystem_uuid(value):
     if value is None: return None
     pattern = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -155,18 +118,14 @@ def probe(box, role, *, repair=False):
     if role == 'router':
         import vm_router_updates
         return vm_router_updates.probe(box, repair=repair)
-    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box) or role not in ('bak','dmz','iot','vpn-egress'):
+    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box) or role != 'vpn-egress':
         raise RuntimeError('service probe requires a declared fixed VM name')
-    result = None
-    for privileged, code in ([(True, ROOT), (False, USER)] if role != 'vpn-egress' else [(True, ROOT)]):
-        code = ('REPAIR = True\n' if repair and privileged else '') + code
-        script = 'set -eu\n' + ('doas ' if privileged else '') + "python3 - <<'SERVICE_PROBE'\n" + code + '\nSERVICE_PROBE\n'
-        p = subprocess.run(['tailscale','ssh','neo@'+box+'-'+role,'sh','-s'],input=script,text=True,capture_output=True,timeout=180)
-        if p.returncode or len(p.stdout)>1024*1024:
-            raise RuntimeError('service probe failed for '+box+'-'+role+': '+p.stderr[-2000:])
-        data=json.loads(p.stdout)
-        if privileged: result=data
-        else: result['workloads']=data
+    code = ('REPAIR = True\n' if repair else '') + ROOT
+    script = 'set -eu\ndoas ' + "python3 - <<'SERVICE_PROBE'\n" + code + '\nSERVICE_PROBE\n'
+    p = subprocess.run(['tailscale','ssh','neo@'+box+'-'+role,'sh','-s'],input=script,text=True,capture_output=True,timeout=180)
+    if p.returncode or len(p.stdout)>1024*1024:
+        raise RuntimeError('service probe failed for '+box+'-'+role+': '+p.stderr[-2000:])
+    result=json.loads(p.stdout)
     result.setdefault('workloads', {})
     if 'routing_config' in result:
         import routing_profile
@@ -185,34 +144,28 @@ def verify(before, after, state, *, unfinished=True):
         import vm_router_updates
         return vm_router_updates.verify(before, after, state, unfinished=unfinished)
     config = state['requested_configuration']
-    shared = state['role'] in ('bak','dmz','iot') and state['role']+'_creation' in config
-    clean = 'vpn_creation' in config or shared
+    clean = 'vpn_creation' in config
     identity = lambda value: {k:v for k,v in value['identity'].items()
         if (k != 'machine_id' or 'machine_id' in before['identity']) and
            ((unfinished and not clean) or k not in ('network','firewall','tailscale_key'))}
     expected_accounts = dict(before['accounts'])
     if state['role'] == 'vpn-egress':
         group = after.get('service_group')
-        if type(group) is not int or group <= 0 or after['accounts']['vpn-egress'][1] != group:
+        account = after['accounts'].get('vpn-egress')
+        if type(group) is not int or group <= 0 or not account or account[1] != group:
             raise RuntimeError('VPN account does not use its named primary group')
         if not unfinished:
             # Accepted revisions are evidence. Explicit convergence can change
             # group configuration; the retained account UID is still invariant.
             expected_accounts['vpn-egress'] = [before['accounts']['vpn-egress'][0], group]
-    expected_workloads = ({k:[] for k in ('running','containers','images','volumes')}
-                          if shared and config.get('discard_root_data') else before['workloads'])
-    # The dom0 record names the data LV of a shared guest and of a gateway with a data LV.
-    retained = state.get('data_uuid') if shared or 'data_uuid' in state else before['retained_uuid']
+    expected_workloads = before['workloads']
+    # The dom0 record names the data LV of a gateway with a data LV.
+    retained = state.get('data_uuid') if 'data_uuid' in state else before['retained_uuid']
     if (identity(after) != identity(before) or after['accounts'] != expected_accounts or
             (unfinished and after['workloads'] != expected_workloads) or filesystem_uuid(after['retained_uuid']) != filesystem_uuid(retained) or
             after['xen_uuid'] != state['new_uuid']):
         raise RuntimeError('service replacement changed identity, numeric accounts, retained storage or workload records')
-    if shared:
-        if after.get('persistent_storage') != {'kind':'klokast.'+state['role']+'-storage.v1','box':state['box'],'role':state['role'],'filesystem_uuid':retained}:
-            raise RuntimeError('shared guest persistent storage evidence differs')
-        if after.get('application_writers') or after['workloads']['running']:
-            raise RuntimeError('shared guest application writers appeared before acceptance')
-    elif after['copy'] != {'kind':'klokast.vm-service-state.v1','box':state['box'],'role':state['role'],
+    if after['copy'] != {'kind':'klokast.vm-service-state.v1','box':state['box'],'role':state['role'],
                          'copy_verified':True,'source_files':config['source_files']}:
         raise RuntimeError('service retained-state copy evidence differs')
     if 'routing_profile' in config and after.get('routing_profile') != config['routing_profile']:

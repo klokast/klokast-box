@@ -17,9 +17,8 @@ ansible
 ├── ansible.md
 ├── bin                               # Orchestration scripts to run a flow of playbooks
 │   └── platform-resources            # Compile/apply/verify Git-approved Platform resources
-│   └── platform-guest                # Manage durable shared Xen guest runtime intent
 │   └── platform-map                  # Discover current Platform state and write runtime map artifacts
-│   └── platform-check                # Run read-only live infrastructure health checks across map, dom0, router, Podman, ops, and resources
+│   └── platform-check                # Run read-only live infrastructure health checks across map, dom0, router, ops, air, and resources
 │   └── platform-check-remote         # Dispatch Platform health checks from runners to the Ansible controller
 │   └── platform-tailnet-paths        # Report Tailnet paths that use a DERP relay but should be direct
 │   └── platform-known-hosts          # OpenSSH KnownHostsCommand from the authenticated Tailscale network map
@@ -36,7 +35,7 @@ ansible
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
 │   └── boot-history                  # Record or show the boots of the declared machines (kk boots)
 │   └── platform-logs                 # Read the event log, or scan, expire or fetch Platform log files (kk log)
-│   └── provision-box                 # Provision one box through dom0, router, and Podman VMs
+│   └── provision-box                 # Provision one box from the bootstrap ISO through dom0 and Xen
 │   └── reinstall-box                 # Load ISO, decommission, wait for bootstrap, then provision
 │   └── render-node-inventory         # Render temporary name-agnostic inventory for one box
 ├── callback_plugins                  # klokast_progress: publishes the current task of a job playbook for kk update
@@ -49,7 +48,6 @@ ansible
 │   ├── playbooks-1x-bootstrap.md     # Bootstrap the Platform, taking as input the host running Debian Live, and turn it into an Alpine Linux host that runs diskless (from RAM), uses the SSD for persistence across reboots, and is reachable via Tailscale
 │   ├── playbooks-2x-dom0.md          # Install the Xen hypervisor and setup the `dom0` domain and the bridges
 │   ├── playbooks-3x-router.md        # Verify the accepted router VM.
-│   ├── playbooks-4x-podman.md        # Add the shared Podman container engine VMs to the box: `bak`, `dmz`, and `iot`.
 │   ├── playbooks-6x-ops.md           # Add the optional in-Platform `<box>-ops` controller VM.
 │   ├── playbooks-7x-platform-map.md  # Collect Platform map facts and run read-only Platform checks.
 │   ├── playbooks-8x-apps.md          # Install applications onto the platform. Most apps use Podman containers; selected apps can request per-user Debian PVH app VMs with Docker inside the VM.
@@ -217,10 +215,8 @@ remote-terminal path to the controller; they do not perform Platform operations 
    identity, local console recovery access, Xen, storage, and the shared VM
    boot recovery.
 6. Router phases install and verify the protected router assignment.
-7. Shared guest phases clone versioned templates and finalize networking,
-   identity, and rootless Podman.
-8. The optional controller VM is provisioned with `ansible/bin/provision-ops-vm`.
-9. Application installation follows the owning application's instructions and
+7. The optional controller VM is provisioned with `ansible/bin/provision-ops-vm`.
+8. Application installation follows the owning application's instructions and
    the desired declarations in Instance.
 
 See [Platform deployment](../doc/platform-deploy.md),
@@ -283,11 +279,6 @@ contract. Run `python3 -m unittest discover -s ansible/tests -p
 
 # VM update modules
 
-`dmz_provisioning.py`, `vm_dmz_creation.py` and `vm_dmz_personalize.py` share
-creation, acceptance and persistent storage code for BAK, DMZ and IoT. Their
-historical file names and DMZ record fields remain compatible. Each role uses
-its own fields, assignment directory, bridge and storage markers.
-
 `vm_service_updates.py` selects new operations and freezes their inputs.
 `vm_service_runtime.py` owns controller authority, Ansible transport and bounded
 health probes. `vm_service_execution.py` advances an operation from its verified
@@ -296,9 +287,8 @@ protected records; `vm_service_finalization.py` runs filesystem work in the
 networkless guest. Ansible stages both native modules together.
 
 `platform-update` owns parsing, output and exit status. Image preparation and
-cleanup live in `platform_update_images.py`; discovery and verification live
-in `platform_update_inspection.py`. Evidence I/O and bounded command execution
-live in `platform_update_runtime.py`. `vpn_egress_provisioning.py` owns shared
+cleanup live in `platform_update_images.py`. Evidence I/O and bounded command
+execution live in `platform_update_runtime.py`. `vpn_egress_provisioning.py` owns shared
 VPN artifacts, configuration variables and network orchestration. Pass the
 repository path to its execution helpers.
 

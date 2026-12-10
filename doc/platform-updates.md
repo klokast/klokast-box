@@ -1,14 +1,14 @@
 # VM images and replacement
 
-This document describes Platform image preparation, inspection, VM creation
-and VM replacement. [Dom0 updates](dom0-updates.md) describes the diskless
-host bundle and its activation.
+This document describes Platform image preparation and VM replacement.
+[Dom0 updates](dom0-updates.md) describes the diskless host bundle and its
+activation.
 
 Run image preparation as `smith` on the target box's own `<box>-ops`. Run the
-inspection and deployment commands on the owner of the box, or on its guardian
-for `ops`; see [controller authority](architecture.md#authority). Inspection and
-template tests are explicit operations. They do not replace running VMs.
-Inspection writes evidence under `/var/lib/klokast/updates/discovery`.
+deployment commands on the owner of the box, or on its guardian for `ops`; see
+[controller authority](architecture.md#authority). Template tests are explicit
+operations. They do not replace running VMs. Image builds write evidence under
+`/var/lib/klokast/updates/discovery`.
 Downloaded inputs and template artifacts use `/var/cache/klokast/updates`.
 This directory is on the root volume of the controller VM, not in RAM.
 
@@ -90,24 +90,14 @@ provisioning uses the saved choice. It refuses to persist unrelated dom0 edits.
 
 ## Inspection
 
-- `ansible/bin/platform-update scan --json` collects VM facts and authenticated
-  upstream package metadata. `status --json` reads the last report. The
-  package indexes come from the selected mirror of the box. The branch
-  support dates (`alpinelinux.org/releases.json`) and the security fixes
-  (`secdb.alpinelinux.org`) exist only on the official sites; on a box with a
-  maintained domain list, the gateway sends them through the VPN. A failed
-  read of any of them is a `metadata.unknown` finding with the native error;
-  the report makes no support or security claim without them.
-- `ansible/bin/platform-update verify --json` checks recorded shared-VM
-  assignments, packages, boot files, and services. An absent assignment is
-  reported; the command does not adopt a VM.
-- Use `platform-map` and `platform-check --box BOX --target router` for router
-  observations and health checks. Standalone router release comparisons are retired.
+Use `platform-map` and `platform-check --box BOX --target router` for router
+observations and health checks. Standalone router release comparisons are
+retired.
 
 ## Golden-image builds and isolated tests
 
-`ansible/bin/platform-update prepare --box BOX` provides the shared Alpine
-golden image. It requires execution on `BOX-ops`, which must be a declared
+`ansible/bin/platform-update prepare --box BOX --profile PROFILE` builds the
+Alpine golden image of one profile. It requires execution on `BOX-ops`, which must be a declared
 controller. It does not contact another controller or require an Instance
 checkout. An absent local controller has no fallback;
 initial controller provisioning is separate work.
@@ -153,9 +143,10 @@ provide the required architecture, both repositories and verified packages.
 Unavailable or invalid inputs stop the build; they do not select an older branch. The command has no `--branch` option.
 It fails if current upstream inputs cannot be verified.
 
-Use `--profile air-alpine-v1` for a native runner image, or
-`--profile ops-alpine-v1` for a controller image. The default remains
-`shared-alpine-v1`. Each profile selects current stable Alpine and current
+The profiles are `air-alpine-v1` for the runner, `ops-alpine-v1` for the
+controller, `vpn-egress-alpine-v1` for the VPN gateway and `router-alpine-v3`
+for the router. `dom0-alpine-v1` prepares the [dom0 bundle](dom0-updates.md).
+The option is mandatory. Each profile selects current stable Alpine and current
 packages at build time. The runner profile also resolves the current stable
 Codex musl package from the official release metadata and verifies its SHA-512
 checksum. It also resolves current stable Claude Code from Anthropic's signed
@@ -213,10 +204,8 @@ installs the container configuration only when the frozen package set contains
 `podman`; the runner profile does not.
 
 Synthetic backup and personalization requests bind the exact image profile
-under test. Their optional `image_profile` field accepts only the shared,
-controller and runner profiles listed above. An omitted field requires
-`shared-alpine-v1`, so existing maintenance requests keep their profile check.
-The selected profile does not authorize deployment or data adoption.
+under test in their `image_profile` field. The selected profile does not
+authorize deployment or data adoption.
 
 After a new build passes controller validation, the command keeps that exact
 successful local image and removes checked, unused older images of the same
@@ -274,14 +263,14 @@ left no image and released their resources, for example after an interrupted
 input transfer. The cleanup field `failed_builds` names them;
 `unknown_unchanged` names each build that keeps its inputs, with the reason.
 
-`--inputs-only` stops before the Xen build. `--test-app static-site-web` tests
-the declared application image with synthetic data. Neither diagnostic mode
-selects or retires the normal golden image. No build command replaces a
-running VM. The [nightly controller coordinator](platform-deploy.md#routine-controller-replacement)
-requests preparation and replacement of the ops VM of each guarded box in its guardian run. `ops-controller-nightly --services` extends the owner run to shared,
-VPN, router and runner guests. Install this cron option only after live qualification. Each
-box prepares one shared image per run. The coordinator skips stopped guests
-and waits for each replacement and reboot check to finish. It checks image
+`--inputs-only` stops before the Xen build. This diagnostic mode does not
+select or retire the normal golden image. No build command replaces a running
+VM. The [nightly controller coordinator](platform-deploy.md#routine-controller-replacement)
+requests preparation and replacement of the router and the ops VM of each
+guarded box in its guardian run. `ops-controller-nightly --services` extends the
+owner run to the VPN gateway and the runner. Install this cron option only
+after live qualification. The coordinator waits for each replacement and reboot
+check to finish. It checks image
 cleanup before preparing a profile with an installed image, preserving unused
 qualified images for selection. It also cleans each selected profile after its
 guests pass, including when the image was reused. Private logs and
@@ -298,7 +287,7 @@ New controller and runner VMs use their role-specific qualified images.
 cloning. `airunner provision --box BOX` does the same for a declared runner.
 Finalization runs inside a networkless Xen guest and grows the cloned root to
 its declared size. It sets public account and network configuration;
-enrollment follows through the [common enrollment transport](architecture.md#shared-guest-image-and-enrollment). Repeated provisioning
+enrollment follows through the [common enrollment transport](architecture.md#guest-image-and-enrollment). Repeated provisioning
 preserves an assigned disk. An unknown existing disk is a reconciliation error.
 Neither command replaces a running legacy controller.
 
@@ -328,7 +317,7 @@ builder and the upstream Tailscale resolver. Its disposable Xen tests migrate
 native synthetic state, boot two successive roots with the same data disk,
 reboot each root, and verify startup refusal with missing or substituted data.
 Release evidence requires every native test. `platform-update update --box BOX
---role router` uses the same frozen-input workflow as shared and VPN guests. The
+--role router` uses the same frozen-input workflow as the VPN gateway. The
 [guardian of the box](architecture.md#authority) runs it.
 A replacement requires the accepted common assignment of the router and
 reattaches its recorded data disk; it never seeds the data from an old root.
@@ -368,12 +357,6 @@ only inside a networkless test guest with a new zeroed 1 GiB disk at `xvde`.
 It uses synthetic identity bytes and two temporary root trees. It is not a
 controller command or a test of live Tailscale identity and traffic.
 
-## Storage assessment
-
-The discovery report includes retained-data and storage classification.
-`ansible/bin/platform-update retention --json` compares declared retention
-with discovery. Neither command deletes data or treats unknown storage as empty.
-
 ## Provisioning and boot recovery
 
 The repository has no first router installer. The common router update
@@ -406,7 +389,7 @@ the common chain without the legacy chain, it removes the legacy stores
 refuses while a dom0 update is pending, and while a boot file, a Xen guest, a
 loop device or a mount uses a store.
 
-`74-platform-update-discovery.yml` prepares private inspection directories.
+`74-platform-update-discovery.yml` prepares the private build directories.
 Controller convergence runs the same setup tasks. Controller installation
 checks pending operations and preserves accepted records and boot hooks; see
 [controller operations](platform-syscalls.md).
@@ -422,8 +405,7 @@ ansible/bin/platform-update cleanup --box BOX --profile ops-alpine-v1 --keep-ima
 
 This command validates the selected qualified image and removes eligible older
 images and associated input caches. It does not download inputs or build an
-image. It accepts each supported image profile, including `shared-alpine-v1`
-and `vpn-egress-alpine-v1`. It retains images needed by allocated controller disks and
+image. It accepts each supported image profile. It retains images needed by allocated controller disks and
 incomplete operations. Repeat cleanup to resume a recorded partial deletion.
 An archived erased legacy VPN gateway keeps its source-image reference and audit
 record. Its completed retirement does not block cleanup of other images.
@@ -438,7 +420,7 @@ the coordinator runs normal cleanup with the selected build ID.
 
 ## Image packages and enrollment transport
 
-The [shared image and enrollment contract](architecture.md#shared-guest-image-and-enrollment)
+The [image and enrollment contract](architecture.md#guest-image-and-enrollment)
 owns the package and enrollment rules. The builder removes APK payloads after
 installation and initramfs generation. Package metadata remains inventory
 evidence; it does not mean APK can run in the guest. Python, doas and Tailscale
@@ -541,15 +523,14 @@ The [architecture](architecture.md#routine-service-vm-replacement) owns the
 principles of the common VM lifecycle. This section describes how each role
 applies them.
 
-Shared guests use one `shared-alpine-v1` image per box; the gateway uses
-`vpn-egress-alpine-v1` and the router uses `router-alpine-v3`. Controllers use
-`ops-alpine-v1`; runners use `air-alpine-v1`.
+The gateway uses `vpn-egress-alpine-v1` and the router uses
+`router-alpine-v3`. Controllers use `ops-alpine-v1`; runners use
+`air-alpine-v1`.
 
 A service replacement uses the existing protected VM transaction and boot
 recovery records. It freezes the public revision, Instance revision, image and
 configuration for an unfinished operation. Current controller markers and the
-Instance controller list are checked independently before disk transitions. A
-guest declared stopped remains stopped during its nightly invocation.
+Instance controller list are checked independently before disk transitions.
 
 ### Configuration identity
 
@@ -625,40 +606,6 @@ validates each returned line; a machine can state only its own current boot.
 [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) shows the
 history. Provisioning installs the one-shot; on an existing dom0 use
 `ansible/playbooks/74-dom0-boot-history.yml`.
-
-### Shared guest storage
-
-The initial shared-guest workflow supports empty guests and stopped retained
-workloads. Running application workloads require application compatibility
-support before automatic replacement. Stopped containers, images, volumes and
-numeric ownership remain retained data. Their absence from active application
-declarations is not permission to delete them or start them.
-
-BAK, DMZ and IoT creation and replacement use the same qualified shared image
-and Ansible configuration. The OS root is disposable. A separate data LV is
-mounted at `/srv/retained`; it holds rootless Podman storage and application
-datasets under `apps/`. Bind-mount Podman storage at its stable guest path.
-Runtime storage remains volatile. Storage consumers must refuse an absent or
-incorrect data mount. OS packages come from the image; guest configuration does
-not upgrade packages. Container image updates and application recovery are
-separate work.
-
-A BAK, DMZ or IoT replacement reuses the exact recorded data LV and filesystem
-UUID. It does not copy or snapshot data. Stop the old VM and prove exclusive
-disk use before attaching the data disk to the candidate. Only recorded
-persistent data may occur in both generations; OS roots must remain distinct.
-Preserve numeric ownership and the small machine, SSH and Tailscale identity
-records. Reconstruct managed configuration from approved inputs, not from the
-previous root. If the old guest has no SSH host keys, the new root must also
-have none. Tailscale SSH is the maintenance path.
-
-The first BAK, DMZ or IoT transition can explicitly discard root-resident
-development data with `--discard-root-data`. Bind this decision to the source
-root UUID in the protected operation. It never authorizes deletion of a
-separate data volume. Nightly execution cannot grant this permission. An older
-root is not a point-in-time data backup. Historical BAK and IoT operations keep
-their frozen state-copy implementation. Legacy disks outside accepted
-generation history remain retained.
 
 ### Retained controller and runner state
 
@@ -743,80 +690,6 @@ returns its unaccepted candidate at the deadline; see
 of an unreachable VM is outside this workflow. The [controller root retirement](controller.md#root-retirement)
 rules add the controller-specific cases.
 
-<a id="dmz-creation-and-reconstruction"></a>
-
-## Shared guest creation and reconstruction
-
-Run on the owner of the box as `smith`. In these commands, set `ROLE` to
-`bak`, `dmz` or `iot`:
-
-```sh
-ROLE=iot
-ansible/bin/platform-update provision --box BOX --role "$ROLE" --dry-run-plan
-ansible/bin/platform-update provision --box BOX --role "$ROLE"
-ansible/bin/platform-update update --box BOX --role "$ROLE" --rebuild --discard-root-data --dry-run-plan
-ansible/bin/platform-update update --box BOX --role "$ROLE" --rebuild --discard-root-data
-ansible/bin/platform-update update --box BOX --role "$ROLE" --rebuild
-ansible/bin/platform-update update --box BOX --role "$ROLE" --retire-older --dry-run-plan
-ansible/bin/platform-update update --box BOX --role "$ROLE" --retire-older
-```
-
-`update` creates an absent BAK, DMZ or IoT VM through this provisioning path.
-It refuses unknown existing disks and honors declared-stopped guests. All three
-roles require the target box's own controller for image preparation.
-`provision` resumes incomplete creation from its frozen inputs and verifies an
-accepted guest without replacing it.
-
-Provisioning is idempotent: an installed assignment is verified, not replaced.
-The default OS root is 8 GiB. A new persistent data LV is 50 GiB; an existing
-data LV keeps its size. Capacity checks precede allocation. No data resize is
-part of an update. Each guest gets 4096 MiB of memory and 2 vCPUs at creation
-and at each reconstruction. These sizes are Platform parameters: the Instance
-and the inventory do not set them. The [architecture](architecture.md#routine-service-vm-replacement)
-owns the storage, identity and exclusive-writer contract.
-
-The first transition requires `--discard-root-data` to omit old root-resident
-application files, container storage and inactive configuration. Inspect the
-root/data mapping first. The protected operation binds this explicit decision
-to the old root. It does not copy or archive application files. Existing
-separate data disks remain intact. Do not pass this option on routine updates;
-resume reads the decision from the recorded operation.
-
-After transition, rootless Podman storage is under `/srv/retained/podman`,
-bind-mounted at `/home/neo/.local/share/containers`. Application datasets belong
-under `/srv/retained/apps`. Application installers own their bind mounts and
-reconstruction; this workflow does not start or recover applications. Running
-containers or application writers block replacement. Missing data mounts block
-storage consumers instead of creating substitute storage in the root.
-
-An update replaces the root when the image or the
-[configuration identity](#configuration-identity) changed, and
-otherwise performs health checks only. `--rebuild` reconstructs even when both
-are unchanged, for repair. Add `--image IMAGE_ID` to rebuild from an
-already qualified local image without fetching release metadata. The selected
-image must still pass receipt and current recipe checks. Replacements keep the same data disk and
-filesystem UUID and allocate only a new OS root. An accepted replacement then
-runs the checked retirement, which keeps only the current accepted root. The
-controller that owns the box then deletes the images of that profile that no
-root uses and keeps the image of the accepted root, also when the guardian
-replaced the VM. Unused images fill the dom0 image storage, which is an
-availability risk. An image that a root of another role uses stays. A failed
-retirement or image deletion does not fail the update; the result has
-`retirement.state: deferred` or `images.state: deferred`, the native error,
-and the narrower command to repeat (`--retire-older` or
-`platform-update cleanup`). It
-never deletes the persistent data disk. An old
-OS root is not a snapshot of data; recovery after candidate boot does not select
-the previous root automatically. Interrupted replacement and reboot verification
-must resume through the command reported in the private result.
-
-Use the existing daily update job and the
-[nightly coordinator's qualified role selection](platform-deploy.md#routine-controller-replacement);
-do not enable `--services`. The coordinator skips declared-stopped guests.
-Nightly execution cannot discard old root-resident data or force the rebuild
-of an unchanged root. Like `kk update`, it replaces a root whose configuration
-identity changed.
-
 ## Controller and runner lifecycle migration
 
 Use the [common state and authority contract](architecture.md#routine-service-vm-replacement).
@@ -863,10 +736,10 @@ migration before enabling routine updates for that new guest.
 From the owner of the box as `smith`, or from its guardian for `ops`:
 
 ```sh
-ansible/bin/platform-update update --box BOX --role dmz --dry-run-plan
-ansible/bin/platform-update update --box BOX --role dmz
+ansible/bin/platform-update update --box BOX --role vpn-egress --dry-run-plan
+ansible/bin/platform-update update --box BOX --role vpn-egress
 ansible/bin/platform-update update --box BOX --role vpn-egress --image BUILD_ID
-ansible/bin/platform-update update --box BOX --role dmz --resume OPERATION_ID
+ansible/bin/platform-update update --box BOX --role vpn-egress --resume OPERATION_ID
 ```
 
 Requests from the MacBook use `kk update BOX-ROLE`; see
@@ -897,30 +770,36 @@ Its private record and log are in
 `~/private/klokast/air-maintenance/OPERATION_ID/`. `vm-image-update start`
 [selects the job](../klokast-dev/README.md#runner-and-maintenance-commands)
 itself, and a restarted job resumes its recorded VM transaction. It does not
-accept `--operation`. The job cannot grant `--migrate-root-data`,
-`--discard-root-data`, `--rebuild` or image selection; use the command above
-for those.
+accept `--operation`. The job cannot grant `--migrate-root-data`, `--rebuild`
+or image selection; use the command above for those.
 
-The common update command supports `bak`, `dmz`, `iot`, `router`, the `ops` of
-a guarded box, declared `air` and declared `vpn-egress` guests. It requests a qualified image from the box's own controller,
-or checks the selected existing image. When the installed image and
-[configuration identity](#configuration-identity) both match, the
-update performs health checks only. When only the configuration changed, it
-replaces the root with the same image. `--dry-run-plan` reports the installed
-and the declared configuration identity.
-A guest declared stopped is skipped. Running application containers stop the
-request before disk allocation; application compatibility support is required.
+The common update command supports `router`, the `ops` of a guarded box,
+declared `air` and declared `vpn-egress` guests. It requests a qualified image
+from the box's own controller, or checks the selected existing image. When the
+installed image and [configuration identity](#configuration-identity) both
+match, the update performs health checks only. When only the configuration
+changed, it replaces the root with the same image. `--dry-run-plan` reports the
+installed and the declared configuration identity. `--rebuild` replaces the
+root also when both are unchanged, for repair. Add `--image IMAGE_ID` to use an
+already qualified local image without a read of the release metadata; the
+image must still pass the receipt and current recipe checks. Nightly execution
+cannot force the rebuild of an unchanged root. Like `kk update`, it replaces a
+root whose configuration identity changed.
 
-BAK, DMZ and IoT reconstruction use the separate persistent data disk described
-above. They preserve the declared machine and maintenance identities and
-numeric ownership. Managed configuration comes from frozen Platform inputs.
-Historical BAK and IoT replacements resume with their frozen state-copy code.
-Legacy root disks outside accepted generation history remain retained; routine
-retirement does not adopt or delete them.
+Each replacement keeps the retained data disk of the role and allocates only a
+new OS root. An accepted replacement then runs the checked retirement, which
+keeps only the current accepted root. The controller that owns the box then
+deletes the images of that profile that no root uses and keeps the image of
+the accepted root, also when the guardian replaced the VM. Unused images fill
+the dom0 image storage, which is an availability risk. An image that a root of
+another role uses stays. A failed retirement or image deletion does not fail
+the update; the result has `retirement.state: deferred` or
+`images.state: deferred`, the native error, and the narrower command to repeat
+(`--retire-older` or `platform-update cleanup`).
+
 VPN reconstruction follows the [service replacement contract](architecture.md#routine-service-vm-replacement).
 It installs approved current configuration and the checksum-verified Mihomo
-artifact, and preserves only the declared identity inputs. Shared-guest broad
-state copying does not apply to the VPN path.
+artifact, and preserves only the declared identity inputs.
 
 `update --box BOX --role vpn-egress --rebuild` prepares current inputs and
 replaces the root even when the image and the configuration are unchanged. It cannot accompany

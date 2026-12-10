@@ -14,7 +14,7 @@ from platform_maintenance import progress
 from platform_updates import no_application_release, digest
 
 
-PROFILES = ('shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3')
+PROFILES = ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3')
 
 
 def qualify_profile(profile, *, repo):
@@ -33,14 +33,14 @@ def qualify_profile(profile, *, repo):
         'vm-personalize/files/vm_personalize.py',
         'vm-personalize/files/vm_personalize_test.py',
     )
-    if profile['profile'] in ('shared-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
+    if profile['profile'] in ('vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
         recipe_files += ('vm-template-builder/files/vm-service-finalize',
                          'vm-template-builder/files/vm_guest_identity.py')
     if profile['profile'] in ('ops-alpine-v1', 'air-alpine-v1'):
         recipe_files += ('vm-template-builder/files/vm_infrastructure_storage.py',
                          'vm-template-builder/files/vm_control_personalize.py',
                          'vm-template-builder/files/vm_control_storage_test.py')
-    if profile['profile'] in ('air-alpine-v1', 'shared-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
+    if profile['profile'] in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
         recipe_files += ('vm-template-builder/files/guest_enrollment.py',
                          'vm-template-builder/files/guest-enrollment.openrc')
     if profile['profile'] == 'air-alpine-v1':
@@ -49,8 +49,6 @@ def qualify_profile(profile, *, repo):
                          '../inventory-policy/group_vars/air.yml',
                          '../lib/vm_template_inputs.py',
                          *sorted({'../' + source for source, _mode in vm_template_inputs.AIR_ROOT_FILES.values()}))
-    if profile['profile'] == 'shared-alpine-v1':
-        recipe_files += ('vm-template-builder/files/vm_dmz_personalize.py',)
     if profile['profile'] == 'vpn-egress-alpine-v1':
         recipe_files += ('vm-template-builder/files/vm_vpn_reconstruct.py',
                          'vm-template-builder/files/vm_service_test.py',

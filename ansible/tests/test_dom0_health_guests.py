@@ -12,7 +12,6 @@ HEALTH_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
 )
 VM_DOM0_VARS = REPO_ROOT / "ansible" / "inventory-policy" / "group_vars" / "vm_dom0.yml"
-SHARED_GUEST_TASKS = REPO_ROOT / "ansible" / "roles" / "shared-xen-guests" / "tasks"
 
 
 def health_function(script, name):
@@ -133,10 +132,10 @@ class Dom0HealthGuestTest(unittest.TestCase):
         number = health_function(script, "xen_config_number")
 
         # The update engine writes `key = repr(value)` lines.
-        engine = "name = 'bak'\nmemory = 4096\nmaxmem = 4096\nvcpus = 2\ncpus = '4-7'"
+        engine = "name = 'air'\nmemory = 4096\nmaxmem = 4096\nvcpus = 2\ncpus = '4-7'"
         self.assertEqual(number(engine, "memory"), 4096)
         self.assertEqual(number(engine, "vcpus"), 2)
-        self.assertIsNone(number("name = 'bak'\nvcpus = 'two'", "vcpus"))
+        self.assertIsNone(number("name = 'air'\nvcpus = 'two'", "vcpus"))
         self.assertIsNone(number("maxmem = 4096", "memory"))
 
         self.assertIn('xen_config_number(active_config, "vcpus")', script)
@@ -163,11 +162,8 @@ class Dom0HealthGuestTest(unittest.TestCase):
     def test_inventory_does_not_declare_what_the_update_system_owns(self):
         specs = yaml.safe_load(VM_DOM0_VARS.read_text(encoding="utf-8"))["node_xen_guest_specs"]
 
-        for key in ("backend", "dmz", "iot"):
-            self.assertEqual(
-                sorted(specs[key]), ["autostart", "config_path", "guest_name", "vifs"], key
-            )
-            self.assertTrue(all(sorted(vif) == ["bridge"] for vif in specs[key]["vifs"]), key)
+        # The shared zone VMs are removed; their zones stay.
+        self.assertEqual(sorted(specs), ["ops", "router"])
         # The first creation of the router reads its size and interfaces.
         self.assertEqual(
             sorted(specs["router"]),
@@ -180,43 +176,29 @@ class Dom0HealthGuestTest(unittest.TestCase):
              "required_lvs", "vcpus", "vifs"],
         )
 
-    def test_shared_guest_runtime_requires_a_boot_assignment(self):
-        inspect = (SHARED_GUEST_TASKS / "inspect-one.yml").read_text(encoding="utf-8")
-        apply = (SHARED_GUEST_TASKS / "apply-one.yml").read_text(encoding="utf-8")
+class Dom0HealthGuestSelectionTest(unittest.TestCase):
+    """The router is required; a box without a controller has no ops guest."""
 
-        self.assertIn("- vm_boot_assignment.managed", inspect)
-        self.assertIn("platform-update provision", inspect)
-        for text in (inspect, apply):
-            self.assertNotIn("name: xen-guest", text)
-        self.assertIn("reconcile-assignment", apply)
-
-
-class Dom0HealthSharedGuestSelectionTest(unittest.TestCase):
-    """bak, dmz and iot can be removed from a box; a present one keeps its declared state."""
-
-    def select(self, present, states):
+    def select(self, present):
         defaults = yaml.safe_load(
             (REPO_ROOT / "ansible/roles/dom0-health-verification/defaults/main.yml").read_text())
         script = health_script()
         block = "expected_guests = []" + script.split("expected_guests = []", 1)[1].split("checked_guest_names = []", 1)[0]
-        specs = {key: {"guest_name": "bak" if key == "backend" else key, "config_path": "/etc/xen/%s.cfg" % key,
-                       "required_lvs": []} for key in ("router", "ops", "backend", "dmz", "iot")}
+        specs = {key: {"guest_name": key, "config_path": "/etc/xen/%s.cfg" % key,
+                       "required_lvs": []} for key in ("router", "ops")}
         scope = {"required_guest_keys": defaults["dom0_health_required_guest_keys"],
                  "optional_guest_keys": defaults["dom0_health_optional_guest_keys"],
-                 "node_xen_guest_specs": specs, "shared_guest_runtime_states": states,
+                 "node_xen_guest_specs": specs,
                  "domains": {specs[k]["guest_name"] for k in present}, "Path": Path}
         exec(block, scope)
         return {key: (required, state) for key, _, required, state in scope["expected_guests"]}
 
-    def test_removed_shared_guests_are_not_required(self):
-        self.assertEqual(self.select({"router", "ops"}, {}),
+    def test_a_present_controller_is_checked_as_running(self):
+        self.assertEqual(self.select({"router", "ops"}),
                          {"router": (True, "running"), "ops": (False, "running")})
 
-    def test_a_present_shared_guest_is_checked_with_its_declared_state(self):
-        selected = self.select({"router", "dmz", "backend"}, {"dmz": {"runtime_state": "stopped"}})
-        self.assertEqual(selected["dmz"], (False, "stopped"))
-        self.assertEqual(selected["backend"], (False, "running"))
-        self.assertNotIn("iot", selected)
+    def test_an_absent_controller_is_not_required(self):
+        self.assertEqual(self.select({"router"}), {"router": (True, "running")})
 
 
 if __name__ == "__main__":

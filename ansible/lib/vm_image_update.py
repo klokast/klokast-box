@@ -135,8 +135,8 @@ def start(box,role='air',reboot=False):
     if role=='dom0':
         import dom0_updates
         dom0_updates.authority(box)
-    elif cycle.service.target(cycle.source.snapshot(),box,role)=='stopped':
-        raise RuntimeError(box+'-'+role+' is declared stopped; change Instance before an update')
+    else:
+        cycle.service.target(cycle.source.snapshot(),box,role)
     cycle.ROOT.mkdir(parents=True,mode=0o700,exist_ok=True)
     # Serialize selection and launch, so two requests never start two jobs of one target.
     target=box+'-'+role

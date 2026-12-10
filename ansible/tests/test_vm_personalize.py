@@ -64,14 +64,15 @@ class Personalization(unittest.TestCase):
                 self.assertFalse((self.root / '.klokast-personalize-pending').exists())
         self.assertNotIn('neo:', (self.root / 'etc/passwd').read_text())
 
-    def test_explicit_native_profile_is_bound_without_changing_legacy_default(self):
+    def test_explicit_native_profile_is_bound(self):
         marker_path = self.root / 'etc/klokast-template.json'
         marker = json.loads(marker_path.read_text())
         marker['profile'] = 'air-alpine-v1'
         marker_path.write_text(json.dumps(marker))
         for selected in (None, 'ops-alpine-v1', 'unknown', ['air-alpine-v1']):
             changed = copy.deepcopy(self.request)
-            if selected is not None: changed['image_profile'] = selected
+            if selected is None: del changed['image_profile']
+            else: changed['image_profile'] = selected
             with self.subTest(selected=selected), self.assertRaises(p.PersonalizeError):
                 p.personalize(changed, time.monotonic() + 60)
             self.assertFalse((self.root / '.klokast-personalize-pending').exists())
@@ -97,7 +98,7 @@ class Personalization(unittest.TestCase):
             ''.join('P:' + k + '\nV:' + v + '\n\n' for k, v in self.request['packages'].items()))
         for name in p.CONTAINER_FILES:
             del self.request['files'][name]
-        # A shared service image must keep its container runtime.
+        # The controller image must keep its container runtime.
         with self.assertRaisesRegex(p.PersonalizeError, 'complete frozen package set'):
             p.validate(self.request)
         marker_path = self.root / 'etc/klokast-template.json'
@@ -116,15 +117,19 @@ class Personalization(unittest.TestCase):
         request['packages'] = {'linux-virt': '1-r0', 'tailscale': '2-r0', 'openresolv': '3-r0'}
         for name in p.CONTAINER_FILES:
             del request['files'][name]
-        for profile in (None, 'shared-alpine-v1', 'ops-alpine-v1', 'air-alpine-v1', 'vpn-egress-alpine-v1'):
+        for profile in ('ops-alpine-v1', 'air-alpine-v1', 'vpn-egress-alpine-v1'):
             changed = copy.deepcopy(request)
-            if profile is not None: changed['image_profile'] = profile
+            changed['image_profile'] = profile
             with self.subTest(profile=profile):
                 if profile in ('air-alpine-v1', 'vpn-egress-alpine-v1'):
                     p.validate(changed)
                 else:
                     with self.assertRaisesRegex(p.PersonalizeError, 'complete frozen package set'):
                         p.validate(changed)
+
+    def test_removed_shared_profile_is_refused(self):
+        with self.assertRaisesRegex(p.PersonalizeError, 'unsupported personalization image profile'):
+            p.validate(dict(self.request, image_profile='shared-alpine-v1'))
 
     def test_personalization_fixture_matches_the_approved_file_set(self):
         sys.path.insert(0, str(REPO / 'ansible/lib'))

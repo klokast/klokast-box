@@ -2,6 +2,13 @@
 
 Local music playback for each box through a Raspberry Pi USB-DAC streamer.
 
+## Status
+
+Not deployable. The shared `bak`, `dmz` and `iot` VMs that ran its containers
+are removed, and the resource compiler refuses an Instance that declares the
+application. A deployment needs its own VMs, as a
+[connector](../../doc/connectors.md). The code below is kept for that work.
+
 ## Model
 
 - `dmz`: torrent/VPN download edge.
@@ -132,8 +139,3 @@ resources. Retained data remains binding.
 Adding `--wipe-data` to this command also removes the two declared data volumes.
 Do not use it when the private Instance Specification keeps the Music
 `library` data with `retention: preserve`.
-
-VM update discovery recognizes these two volumes through
-[`vm-retention.json`](vm-retention.json), including when Music is absent.
-See the [storage assessment](../../doc/platform-updates.md#storage-assessment)
-for its limits. A catalog match does not approve migration or deletion.

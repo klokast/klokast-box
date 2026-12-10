@@ -207,7 +207,7 @@ class GuardianTests(NightlyFixture):
 
     def test_the_dom0_and_the_services_belong_to_one_run_kind(self):
         for argv in (['--box', 'boxa', '--dom0'], ['--box', 'boxb', '--guardian', '--services'],
-                     ['--box', 'boxb', '--guardian', '--service-role', 'dmz'], ['--services'], ['--box', 'Boxa']):
+                     ['--box', 'boxb', '--guardian', '--service-role', 'air'], ['--services'], ['--box', 'Boxa']):
             with self.subTest(argv=argv), contextlib.redirect_stderr(None), self.assertRaises(SystemExit):
                 self.m.main(argv)
 
@@ -215,14 +215,14 @@ class GuardianTests(NightlyFixture):
 class OwnerTests(NightlyFixture):
     def test_the_owner_run_updates_the_services_of_its_owned_box_only(self):
         self.view = view('boxa', ('boxa', 'boxb', 'boxc'))
-        code, state = self.scheduled('--service-role', 'dmz')
-        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['dmz'], updates=ANY)
+        code, state = self.scheduled('--service-role', 'air')
+        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['air'], updates=ANY)
         self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
         saved = json.loads((state / 'owner-boxa.json').read_text())
         self.assertEqual((code, saved['kind'], saved['box'], saved['state'], saved['boxes']), (0, 'owner', 'boxa', 'complete', ['boxa']))
         # boxb belongs to boxb-ops.
         self.mock_service_runs.reset_mock()
-        code, state = self.scheduled('--service-role', 'dmz', '--box', 'boxb')
+        code, state = self.scheduled('--service-role', 'air', '--box', 'boxb')
         saved = json.loads((state / 'owner-boxb.json').read_text())
         self.assertEqual(code, 1)
         self.assertRegex(saved['error'], 'owner run refused: box boxb belongs to boxb-ops')
@@ -302,7 +302,7 @@ class OwnerTests(NightlyFixture):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.m, 'STATE', Path(directory)):
             self.assertEqual(self.m.status('owner', 'boxa'), {'state': 'none'})
             self.m.inputs.save(Path(directory) / 'owner-boxa.json', {'state': 'running', 'pid': 2**22 + 7, 'log': 'x',
-                'machines': [{'target': 'boxa-bak', 'state': 'complete'}, {'target': 'boxa-dmz', 'state': 'running'}]})
+                'machines': [{'target': 'boxa-vpn-egress', 'state': 'complete'}, {'target': 'boxa-air', 'state': 'running'}]})
             value = self.m.status('owner', 'boxa')
             self.assertEqual(value['state'], 'interrupted')
             self.assertEqual([m['state'] for m in value['machines']], ['complete', 'interrupted'])
@@ -333,7 +333,7 @@ class UpdatePlanTests(NightlyFixture):
         self.assertEqual(self.mock_service_run.call_args_list, router_then_ops('boxb', False))
 
     def test_a_failed_or_absent_owner_run_leaves_the_router_the_ops_vm_and_the_dom0_unchanged(self):
-        for record, cause in (({'state': 'failed', 'plan': PLAN, 'error': 'boxb-dmz failed'}, 'is failed (boxb-dmz failed)'),
+        for record, cause in (({'state': 'failed', 'plan': PLAN, 'error': 'boxb-air failed'}, 'is failed (boxb-air failed)'),
                               ({'state': 'interrupted', 'plan': PLAN}, 'is interrupted'),
                               ({'state': 'skipped', 'plan': PLAN, 'reason': 'boxa-ops runs x'}, 'is skipped (boxa-ops runs x)'),
                               ({'state': 'complete', 'plan': 'e' * 24}, 'did not run in this update plan'),
@@ -555,8 +555,8 @@ echo '{"state":"candidate-built"}'
         import infrastructure_images as images
         with patch.object(images.subprocess, 'run') as run:
             for args in (('boxa', 'unknown', 'a' * 40, 'prepare'),
-                         ('boxa', 'shared-alpine-v1', 'main', 'prepare'),
-                         ('boxa', 'shared-alpine-v1', 'a' * 40, 'cleanup')):
+                         ('boxa', 'ops-alpine-v1', 'main', 'prepare'),
+                         ('boxa', 'ops-alpine-v1', 'a' * 40, 'cleanup')):
                 with self.assertRaisesRegex(RuntimeError, 'invalid local image'):
                     images.local_action(*args)
             run.assert_not_called()
@@ -798,33 +798,33 @@ class NightlyCancelTests(NightlyFixture):
 
     def test_a_running_run_names_its_pending_updates_and_accepts_a_cancel_by_id(self):
         import nightly_runs
-        machines = [{'target': 'boxa-bak', 'job': 'd' * 24, 'state': 'complete'},
-                    {'target': 'boxa-dmz', 'job': 'e' * 24, 'state': 'running', 'changing': '2026-12-06T01:20:00Z'},
-                    {'target': 'boxa-iot', 'job': 'f' * 24, 'state': 'queued'}]
+        machines = [{'target': 'boxa-router', 'job': 'd' * 24, 'state': 'complete'},
+                    {'target': 'boxa-vpn-egress', 'job': 'e' * 24, 'state': 'running', 'changing': '2026-12-06T01:20:00Z'},
+                    {'target': 'boxa-air', 'job': 'f' * 24, 'state': 'queued'}]
         with nightly_process() as pid:
             self.record(pid, machines)
             self.assertEqual([r['id'] for r in nightly_runs.running(self.state)], ['c' * 24])
-            self.assertIsNone(nightly_runs.pending('boxa-bak', self.state))
-            run, entry = nightly_runs.pending('boxa-iot', self.state)
+            self.assertIsNone(nightly_runs.pending('boxa-router', self.state))
+            run, entry = nightly_runs.pending('boxa-air', self.state)
             self.assertEqual(nightly_runs.describe(run, entry),
                              'the nightly owner run of boxa, which started at 2026-12-06T01:00:00Z, will update '
-                             'boxa-iot. Cancel this update with `kk update --cancel ' + 'f' * 24 +
+                             'boxa-air. Cancel this update with `kk update --cancel ' + 'f' * 24 +
                              '`. Cancel the whole nightly run with `kk update --cancel ' + 'c' * 24 + '`')
             # An update that changes its machine runs to its end; an ended one has nothing to stop.
-            with self.assertRaisesRegex(RuntimeError, 'job ' + 'e' * 24 + ' already changes boxa-dmz and cannot stop safely'):
+            with self.assertRaisesRegex(RuntimeError, 'job ' + 'e' * 24 + ' already changes boxa-vpn-egress and cannot stop safely'):
                 nightly_runs.cancel('e' * 24, self.state)
             with self.assertRaisesRegex(RuntimeError, 'is complete; nothing to cancel'):
                 nightly_runs.cancel('d' * 24, self.state)
             self.assertIsNone(nightly_runs.cancel('a' * 24, self.state))
             self.assertEqual(sorted(p.name for p in self.state.glob('cancel-*')), [])
-            self.assertEqual(nightly_runs.cancel('f' * 24, self.state)[1]['target'], 'boxa-iot')
+            self.assertEqual(nightly_runs.cancel('f' * 24, self.state)[1]['target'], 'boxa-air')
             self.assertIsNone(nightly_runs.cancel('c' * 24, self.state)[1])
             self.assertEqual(nightly_runs.cancelled('c' * 24, 'f' * 24, self.state), 'job ' + 'f' * 24 + ' was cancelled on request')
             self.assertEqual(nightly_runs.cancelled('c' * 24, 'd' * 24, self.state), 'the nightly run ' + 'c' * 24 + ' was cancelled on request')
         # A run without its process is interrupted: it has no pending update and no cancel.
         self.assertEqual([m['state'] for m in nightly_runs.status('owner', 'boxa', self.state)['machines']],
                          ['complete', 'interrupted', 'interrupted'])
-        self.assertIsNone(nightly_runs.pending('boxa-iot', self.state))
+        self.assertIsNone(nightly_runs.pending('boxa-air', self.state))
         self.assertIsNone(nightly_runs.cancel('f' * 24, self.state))
 
     def test_a_cancelled_update_stops_before_its_change_and_the_run_continues(self):
@@ -902,8 +902,11 @@ class NightlyCancelTests(NightlyFixture):
         self.assertEqual(list(state.glob('cancel-*')), [])
 
     def test_a_cancelled_owner_run_starts_no_further_update_and_still_checks_the_box(self):
+        # boxa declares a VPN gateway and a runner; the owner run updates the gateway first.
+        self.view['instance']['boxes']['boxa'] = {'vpn-egress': {'clients': []}}
+        self.view['instance']['airunners'] = ['boxa-air']
         def run(box, role, dry_run, builds, cancel):
-            if role == 'bak':
+            if role == 'vpn-egress':
                 (self.m.STATE / ('cancel-' + json.loads((self.m.STATE / 'owner-boxa.json').read_text())['id'])).touch()
             return {'state': 'complete', 'replaced': False}
         self.mock_service_run.side_effect = run
@@ -911,7 +914,7 @@ class NightlyCancelTests(NightlyFixture):
         code, state = self.scheduled('--services')
         saved = json.loads((state / 'owner-boxa.json').read_text())
         self.assertEqual((code, saved['state']), (0, 'cancelled'))
-        self.assertEqual([c.args[1] for c in self.mock_service_run.call_args_list], ['bak'])
+        self.assertEqual([c.args[1] for c in self.mock_service_run.call_args_list], ['vpn-egress'])
         self.assertEqual(saved['machines'][0]['state'], 'complete')
         self.assertEqual({m['state'] for m in saved['machines'][1:]}, {'cancelled'})
         self.assertIn('logs', saved)
@@ -919,7 +922,7 @@ class NightlyCancelTests(NightlyFixture):
     def test_the_running_runs_are_printed_for_kk_update(self):
         import io
         with nightly_process() as pid:
-            self.record(pid, [{'target': 'boxa-dmz', 'job': 'e' * 24, 'state': 'queued'}])
+            self.record(pid, [{'target': 'boxa-air', 'job': 'e' * 24, 'state': 'queued'}])
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 self.assertEqual(self.m.main(['--running']), 0)

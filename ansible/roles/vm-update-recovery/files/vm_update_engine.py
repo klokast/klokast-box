@@ -13,7 +13,7 @@ import socket
 import stat
 import time
 import uuid
-from vm_update_native import (BASE, XEN, OP, SERVICE_KIND, RETAINED_KIND, SERVICE_KINDS, ROLES, POST_BOOT, HEX, LV, PRE_ACCEPT, TERMINAL, FINISHED, HELPER, Refused, canonical, digest, unique, secure, syncdir, atomic, store, read, command, configuration, Native)
+from vm_update_native import (BASE, XEN, OP, RETAINED_KIND, SERVICE_KINDS, ROLES, POST_BOOT, HEX, LV, PRE_ACCEPT, TERMINAL, FINISHED, HELPER, Refused, canonical, digest, unique, secure, syncdir, atomic, store, read, command, configuration, Native)
 from vm_update_native import ROUTER_PROFILE
 
 
@@ -84,8 +84,7 @@ VPN_DATA_BYTES = 64 * 1024**2
 
 def preserves_generation(request, stage):
     """Return True when recovery keeps the booted service generation of this stage."""
-    return (request['kind'] in SERVICE_KINDS and stage in POST_BOOT and
-            not (request['role'] in AUTOMATIC_RETURN and stage in RETURNABLE))
+    return stage in POST_BOOT and not (request['role'] in AUTOMATIC_RETURN and stage in RETURNABLE)
 
 
 def pointer_operation(value):
@@ -106,14 +105,8 @@ def required_checks(request):
     if request['role'] == 'router':
         return {'boot', 'kernel_modules', 'identity', 'retained_state', 'firewall',
                 'forwarding', 'isolation', 'dhcp_dns', 'wan', 'management', 'reboot'}
-    if request['kind'] in SERVICE_KINDS:
-        return {'boot', 'kernel_modules', 'identity', 'firewall', 'retained_state',
-                'workloads_unchanged', 'service', 'reboot'}
-    # The selected profile has no application workload. Its controller
-    # record proves current no-application qualification instead of
-    # falsely recording an omitted application compatibility test.
-    return {'boot', 'kernel_modules', 'tailscale', 'rootless_podman', 'firewall',
-            'no_application_qualification', 'data', 'application_images_unchanged', 'quarantine'}
+    return {'boot', 'kernel_modules', 'identity', 'firewall', 'retained_state',
+            'workloads_unchanged', 'service', 'reboot'}
 
 
 class Transaction:
@@ -134,18 +127,12 @@ class Transaction:
         fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha512',
                   'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart',
                   'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts', 'release_sha512'}
-        if isinstance(r, dict) and r.get('kind') in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'}:
-            fields.add('controller_timeout_seconds')
-            if type(r.get('controller_timeout_seconds')) is not int or r['controller_timeout_seconds'] != 90:
-                raise Refused('controller liveness requires the fixed 90-second timeout')
-        if isinstance(r, dict) and r.get('kind') in {'klokast.vm-switch.v3', *SERVICE_KINDS}:
-            fields.update({'replacement_seconds', 'recovery_seconds'})
+        if isinstance(r, dict) and r.get('kind') in SERVICE_KINDS:
+            fields.update({'replacement_seconds', 'recovery_seconds', 'image_profile'})
             if any(type(r.get(key)) is not int or not 60 <= r[key] <= 86400 or r[key] % 60
                    for key in ('replacement_seconds', 'recovery_seconds')):
                 raise Refused('transaction budgets must be positive whole minutes within one day')
-        if isinstance(r, dict) and r.get('kind') in SERVICE_KINDS:
-            fields.add('image_profile')
-            profile = r['role']+'-alpine-v1' if r.get('role') in ('ops','air') else ROUTER_PROFILE if r.get('role') == 'router' else ('vpn-egress-alpine-v1' if r.get('role') == 'vpn-egress' else 'shared-alpine-v1')
+            profile = ROUTER_PROFILE if r.get('role') == 'router' else str(r.get('role')) + '-alpine-v1'
             if r.get('image_profile') != profile:
                 raise Refused('service image profile differs from its role')
         if isinstance(r, dict) and r.get('role') == 'router':
@@ -161,18 +148,16 @@ class Transaction:
                 raise Refused('router migration lacks its exact legacy source')
         if isinstance(r, dict) and r.get('kind') == RETAINED_KIND:
             fields.add('retained_disks')
-            if r.get('role') not in {'bak', 'dmz', 'iot', 'router', 'ops', 'air', 'vpn-egress'}:
+            if r.get('role') not in ROLES:
                 raise Refused('persistent service disks require a role with retained data')
         self.replacement_seconds = r.get('replacement_seconds', 1800) if isinstance(r, dict) else 1800
         self.recovery_seconds = r.get('recovery_seconds', 1800) if isinstance(r, dict) else 1800
         # A reader ignores the configuration digests (doc/cryptography.md#digest-removal):
         # the staged old.cfg and new.cfg are the configuration.
-        if (not isinstance(r, dict) or set(r) - CONFIG_DIGESTS != fields - CONFIG_DIGESTS or r['kind'] not in
-                {'klokast.vm-switch.v1', 'klokast.vm-switch.v2', 'klokast.vm-switch.v3', *SERVICE_KINDS} or
+        if (not isinstance(r, dict) or set(r) - CONFIG_DIGESTS != fields - CONFIG_DIGESTS or r['kind'] not in SERVICE_KINDS or
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
                 r['role'] not in ROLES or type(r['autostart']) is not bool or
-                (r['role'] == 'vpn-egress' and r['kind'] not in (SERVICE_KIND, RETAINED_KIND)) or
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
@@ -248,20 +233,11 @@ class Transaction:
                              not math.isfinite(self.journal['deadline']) or
                              self.journal.get('recovery_seconds') != self.recovery_seconds):
             raise Refused('transaction journal differs from its immutable request')
-        if self.journal and r['kind'] in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'}:
-            if (self.journal.get('controller_timeout_seconds') != 90 or
-                    type(self.journal.get('controller_seen_at')) not in {int, float} or
-                    not math.isfinite(self.journal['controller_seen_at'])):
-                raise Refused('transaction has invalid controller liveness evidence')
-        elif self.journal and any(k in self.journal for k in ('controller_seen_at', 'controller_timeout_seconds')):
-            raise Refused('legacy transaction cannot acquire controller liveness fields')
         if self.journal and 'old_shutdown_pending' in self.journal and type(self.journal['old_shutdown_pending']) is not bool:
             raise Refused('transaction shutdown state is invalid')
-        if self.journal and (('old_fenced' in self.journal and
-                              (self.journal['old_fenced'] is not True or r['kind'] not in SERVICE_KINDS)) or
+        if self.journal and (('old_fenced' in self.journal and self.journal['old_fenced'] is not True) or
                              (self.journal['stage'] == 'failed') != ('fenced_side' in self.journal) or
-                             self.journal.get('fenced_side', 'new') not in ('old', 'new') or
-                             (self.journal['stage'] == 'failed' and r['kind'] not in SERVICE_KINDS)):
+                             self.journal.get('fenced_side', 'new') not in ('old', 'new')):
             raise Refused('transaction fence state is invalid')
         previous = self.journal.get('previous_assignment') if self.journal else None
         if previous is not None:
@@ -272,7 +248,7 @@ class Transaction:
                     ((previous['release_sha512'] is None) != (previous['profile'] is None)) or
                     (previous['release_sha512'] is not None and
                      (not isinstance(previous['release_sha512'], str) or not HEX.fullmatch(previous['release_sha512']) or
-                      previous['profile'] not in ('shared-alpine-v1', 'vpn-egress-alpine-v1', ROUTER_PROFILE,
+                      previous['profile'] not in ('vpn-egress-alpine-v1', ROUTER_PROFILE,
                                                   'ops-alpine-v1', 'air-alpine-v1')))):
                 raise Refused('previous accepted assignment identity is invalid')
 
@@ -401,7 +377,7 @@ class Transaction:
 
     def release_identity(self, side):
         if side == 'new':
-            return {'release_sha512': self.request['release_sha512'], 'profile': self.request.get('image_profile', 'shared-alpine-v1')}
+            return {'release_sha512': self.request['release_sha512'], 'profile': self.request['image_profile']}
         previous = (self.journal or {}).get('previous_assignment') or {}
         return {key: previous.get(key) for key in ('release_sha512', 'profile')}
 
@@ -444,7 +420,7 @@ class Transaction:
     def arm(self):
         if self.journal is not None:
             raise Refused('operation has already been armed; do not replay it')
-        if (self.request['kind'] in SERVICE_KINDS and self.configs['new'].get('vif') !=
+        if (self.configs['new'].get('vif') !=
                 network_interfaces(self.request['role'], self.request['box'], self.configs['old'].get('vif'))):
             raise Refused(self.request['role'] + ' candidate NICs differ from the Platform network topology')
         if self.request['role'] == 'router':
@@ -464,9 +440,8 @@ class Transaction:
         self.artifacts('old'); self.artifacts('new')
         # The recovery record is durable before autostart or guest state changes.
         observed = self.clock()
-        liveness = {'controller_seen_at': observed, 'controller_timeout_seconds': 90} if self.request['kind'] in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'} else {}
         self.record('armed', deadline=observed + self.replacement_seconds, recovery_seconds=self.recovery_seconds,
-                    previous_assignment=previous_assignment, **liveness, **({'old_fenced': True} if fenced else {}))
+                    previous_assignment=previous_assignment, **({'old_fenced': True} if fenced else {}))
         store(pointer, {'operation_id': self.request['operation_id'], 'request_sha512': digest(self.request)})
         watcher = self.native.watch(self.request['operation_id'], self.work)
         self.record('armed', watcher=watcher)
@@ -489,7 +464,7 @@ class Transaction:
                 raise Refused('another guest transaction is not complete')
             if older.request['role'] == self.request['role']:
                 fenced = older.fenced() is not None
-                if fenced and (self.request['kind'] not in SERVICE_KINDS or not self.request['autostart']):
+                if fenced and not self.request['autostart']:
                     raise Refused('only a running service replacement can follow a fenced generation')
                 holder, side = older.published()
                 if (self.request['old_uuid'] != holder.request[side + '_uuid'] or
@@ -512,16 +487,12 @@ class Transaction:
         if (action != 'return' and self.journal['stage'] in PRE_ACCEPT and self.clock() >= self.journal['deadline'] and
                 not preserves_generation(self.request, self.journal['stage'])):
             raise Refused('replacement exceeded its recorded budget; local recovery is required')
-        if controller_lost(self.journal, self.clock()):
-            raise Refused('controller liveness expired; local recovery is required')
         stage = self.journal['stage']
-        if action == 'heartbeat':
-            self._heartbeat()
-        elif action == 'stop' and stage == 'armed':
+        if action == 'stop' and stage == 'armed':
             self._stop_old()
         elif action == 'start' and stage == 'stopped':
             self._start_new()
-        elif action == 'start' and self.request['kind'] in SERVICE_KINDS and stage in {'starting', 'booted'}:
+        elif action == 'start' and stage in {'starting', 'booted'}:
             self._restart_service_generation()
         elif action == 'tested' and stage == 'booted':
             self._record_tests()
@@ -529,25 +500,18 @@ class Transaction:
             self._accept()
         elif action == 'complete' and stage == 'accepted':
             self._complete()
-        elif action == 'fail' and self.request['kind'] in SERVICE_KINDS and stage in {'starting', 'booted', 'tested', 'failed'}:
+        elif action == 'fail' and stage in {'starting', 'booted', 'tested', 'failed'}:
             if stage != 'failed':
                 # Durable before the guest changes: boot recovery then keeps the runner stopped.
                 self.record('failed', fenced_side='new')
             self._fence()
-        elif (action == 'return' and self.request['kind'] in SERVICE_KINDS and
-              self.request['role'] in RETURN_ROLES and stage in {'starting', 'booted', 'tested'}):
+        elif action == 'return' and self.request['role'] in RETURN_ROLES and stage in {'starting', 'booted', 'tested'}:
             # Durable before the guest changes: boot recovery then finishes the return.
             self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
                         returned_from=stage)
             return self.recover()
         else:
             raise Refused('operation cannot skip, repeat, or reverse a transaction stage')
-
-    def _heartbeat(self):
-        if (self.request['kind'] not in {'klokast.vm-switch.v2', 'klokast.vm-switch.v3'} or
-                self.journal['stage'] not in PRE_ACCEPT - {'recovering'}):
-            raise Refused('heartbeat requires a live pre-acceptance v2 transaction')
-        self.record(self.journal['stage'], controller_seen_at=self.clock())
 
     def _stop_old(self):
         if not self.native.watcher_alive(self.journal.get('watcher'), self.request['operation_id']):
@@ -573,9 +537,7 @@ class Transaction:
                 raise Refused('router candidate lacks completed retained-state finalization')
         self.record('starting')
         # Service updates cross their write boundary before normal boot.
-        # Historical formats retain their original pre-acceptance rollback.
-        if self.request['kind'] in SERVICE_KINDS:
-            self.assignment('new')
+        self.assignment('new')
         self.native.start(self.work / 'new.cfg')
         guest = self.guest()
         if guest is None or guest['config']['c_info']['uuid'] != self.request['new_uuid']:
@@ -661,18 +623,11 @@ class Transaction:
             self.guest(('new',))
             self.assignment('new')
             return 'preserve-service-generation'
-        if self.request['kind'] in SERVICE_KINDS and stage in RETURNABLE:
+        if stage in RETURNABLE:
             # Durable before the guest changes: boot recovery then finishes the return.
             self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
                         returned_from=stage)
             stage = 'recovering'
-        if stage in {'accepted', 'complete'}:
-            # A crash can interrupt config publication after acceptance.
-            # Old LVs can later be retired. The selected LVs must still have
-            # their recorded identities before Xen can autostart them.
-            self.guest(('new',))
-            self.assignment('new')
-            return 'preserve-production-data'
         if stage == 'recovered':
             self.guest(('old',))
             self.assignment('old')
@@ -798,17 +753,10 @@ def fence_autostart():
     syncdir(XEN / 'auto')
 
 
-def controller_lost(state, now):
-    """Dom0 timestamps only. Backward clock movement fails closed."""
-    if state['stage'] not in PRE_ACCEPT or 'controller_timeout_seconds' not in state:
-        return False
-    return not 0 <= now - state['controller_seen_at'] < state['controller_timeout_seconds']
-
-
 @contextmanager
 def current_assignment(role, native=None, *, lock_held=False):
     if role not in ROLES:
-        raise Refused('assignment requires a supported shared VM role')
+        raise Refused('assignment requires a supported service VM role')
     pointer = BASE / 'active' / (role + '.json')
     with budget(180), (nullcontext() if lock_held else operation_lock(BASE)):
         if not pointer.exists() and not pointer.is_symlink():
@@ -901,95 +849,6 @@ def router_owner(native=None):
                      (correct_link if enabled else not (link.exists() or link.is_symlink())))
         return {'owner': 'common-vm', 'managed': True, 'operation_id': tx.work.name,
                 'stage': stage, 'selection': side, 'boot_ready': ready}
-
-
-def replacement_source_status(role, native=None):
-    """Read accepted disks and protected personalization; never adopt observations."""
-    with current_assignment(role, native) as tx:
-        if tx is None:
-            raise Refused('recurring maintenance requires an accepted assignment')
-        assignment = assignment_report(tx)
-        if (assignment['stage'] != 'complete' or assignment['selection'] != 'accepted' or
-                assignment['runtime'] != 'running' or not assignment['autostart'] or
-                assignment['configuration_drift'] or assignment['autostart_drift']):
-            raise Refused('recurring maintenance requires a complete running assignment without drift')
-        operation = tx.work.name
-        root = Path('/mnt/dom0_data/klokast-vm-supervised')
-        for path in (root, root / operation, root / operation / 'personalize', root / operation / 'finalize'):
-            secure(path, True)
-        work = root / operation
-        prepared = read(work / 'prepared.json')
-        personalized = read(work / 'personalize/request.json')
-        personal_result = read(work / 'personalize/result.json')
-        personal_receipt = personal_result.get('receipt', {})
-        final = read(work / 'finalize/result.json')
-        release = read(work / 'release.json')
-        machine = personalized.get('request', {})
-        receipt = final.get('receipt', {})
-        if (prepared.get('operation_id') != operation or prepared.get('box') != tx.request['box'] or
-                prepared.get('role') != role or
-                personalized.get('mode') != 'personalize' or personalized.get('operation_id') != operation or
-                machine.get('kind') != 'klokast.vm-personalize.v2' or machine.get('operation_id') != operation or
-                machine.get('box') != tx.request['box'] or machine.get('role') != role or
-                machine.get('root_uuid') != prepared.get('root_uuid') or
-                machine.get('retained_uuid') != prepared.get('data_uuid') or
-                final.get('success') is not True or final.get('mode') != 'finalize' or
-                final.get('operation_id') != operation or receipt.get('copy_verified') is not True or
-                receipt.get('kind') != 'klokast.vm-retained-final-result.v3' or
-                machine.get('retained_receipt_sha512') != receipt.get('receipt_sha512') or
-                release.get('release_sha512') != assignment['release_sha512'] or
-                machine.get('release_sha512') != release['release_sha512'] or
-                machine.get('packages') != release.get('packages') or
-                machine.get('inputs_sha512') != release.get('inputs_sha512')):
-            raise Refused('accepted generation lacks matching protected data and personalization records')
-        def personal_digest(value):
-            return hashlib.sha512(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
-        # Use completed personalization evidence, including account and boot
-        # configuration hashes. Never return the request's password hash.
-        file_names = set(machine['files']) | {
-            'etc/passwd', 'etc/group', 'etc/shadow', 'etc/subuid', 'etc/subgid',
-            'etc/fstab', 'etc/conf.d/tailscale', 'etc/doas.d/doas.conf',
-            'etc/klokast/app-resources/vm-input.d/000-empty.nft',
-            *('etc/ssh/ssh_host_' + key + '_key' for key in ('rsa', 'ecdsa', 'ed25519'))}
-        measured = personal_receipt.get('files')
-        if (personal_result.get('success') is not True or personal_result.get('mode') != 'personalize' or
-                personal_result.get('operation_id') != operation or
-                personal_result.get('request_sha512') != personal_digest(personalized) or
-                personal_receipt.get('kind') != 'klokast.vm-personalization-result.v2' or
-                personal_receipt.get('request_sha512') != personal_digest(machine) or
-                personal_receipt.get('packages_unchanged') is not True or
-                any(personal_receipt.get(key) != machine[key] for key in
-                    ('operation_id', 'release_sha512', 'inputs_sha512', 'engine_commit',
-                     'root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha512')) or
-                personal_receipt.get('hostname') != tx.request['box'] + '-' + role or
-                not isinstance(measured, dict) or set(measured) != file_names or
-                any(not isinstance(row, dict) or set(row) != {'sha512', 'mode'} or
-                    not isinstance(row['sha512'], str) or not re.fullmatch(r'[0-9a-f]{128}', row['sha512']) or
-                    type(row['mode']) is not int or row['mode'] not in {0o600, 0o644, 0o755}
-                    for row in measured.values()) or
-                any(measured[path]['sha512'] != hashlib.sha512(content.encode()).hexdigest()
-                    for path, content in machine['files'].items())):
-            raise Refused('accepted generation lacks a matching completed personalization result')
-        generated_files = {path: row['sha512'] for path, row in measured.items()}
-        generated_files['etc/klokast-personalization.json'] = hashlib.sha512(
-            (json.dumps(personal_receipt, sort_keys=True, separators=(',', ':'), ensure_ascii=True) + '\n').encode()).hexdigest()
-        expected_disks = {prepared[key]['path']: {field: prepared[key][field] for field in ('uuid', 'bytes')}
-                          for key in ('root', 'data')}
-        mappings = [dict(path=prepared[key]['path'], vdev=vdev, mode='w')
-                    for key, vdev in (('root', 'xvda'), ('data', 'xvdb'))]
-        expected_config = ['phy:' + row['path'] + ',' + row['vdev'] + ',w' for row in mappings]
-        if assignment['disks'] != expected_disks or assignment['boot_configuration']['disk'] != expected_config:
-            raise Refused('accepted OS and retained disks differ from their prepared generation')
-        # No password hash or private machine bytes leave this root reader.
-        return {'kind': 'klokast.vm-replacement-source.v1', 'role': role,
-                'dom0': socket.gethostname().split('.')[0], 'observed_at': int(time.time()),
-                'operation_id': operation, 'request_sha512': assignment['request_sha512'],
-                'vm_uuid': assignment['vm_uuid'], 'configuration_sha512': assignment['configuration_sha512'],
-                'disks': assignment['disks'], 'disk_mappings': {row['path']: row['vdev'] for row in mappings},
-                'artifacts': assignment['artifacts'], 'autostart': True, 'runtime': 'running',
-                'release': release, 'machine': {key: machine[key] for key in
-                    ('root_uuid', 'retained_uuid', 'runtime', 'retained_receipt_sha512')},
-                'files_sha512': generated_files}
 
 
 def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, native=None):

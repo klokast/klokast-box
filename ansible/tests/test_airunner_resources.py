@@ -32,7 +32,7 @@ class RunnerResourcesTests(ResourceTestCase):
         self.assertTrue(all(v['app'] == 'platform' and v['exclusive'] for v in rules))
         self.assertFalse(any(v['ports'] == [22] for v in rules))
         self.assertEqual(guests[0]['vm_ipv4_address'], '192.168.175.11')
-        ledger = compiler.build_app_resource_ledger(rules, [])
+        ledger = compiler.build_app_resource_ledger(rules)
         self.assertTrue(all(v['owners'] == ['platform'] for v in ledger['effective_files']))
         self.assertTrue(all(v['ports'] != [22] for v in rules))
 

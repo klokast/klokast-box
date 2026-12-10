@@ -108,7 +108,7 @@ class ResourceTestCase(unittest.TestCase):
 
     def compiled_for_run(self):
         router_rules = [self.run_router_rule()]
-        ledger = compiler.build_app_resource_ledger(router_rules, [])
+        ledger = compiler.build_app_resource_ledger(router_rules)
         return {
             "boxes": ["boxa", "boxb"],
             "app_vm_specs": [],
@@ -119,29 +119,8 @@ class ResourceTestCase(unittest.TestCase):
             "registry_sha512": "sha512-test",
         }
 
-    def compiled_with_podman_resource_for_run(self):
-        compiled = self.compiled_for_run()
-        vm_rules = [
-            {
-                "node": "boxa",
-                "app": "test",
-                "resource": "backend",
-                "target_role": "backend",
-                "host_role": "backend",
-                "interface": "eth0",
-                "source": "192.168.200.10",
-                "destination": "192.168.100.10",
-                "ports": [2283],
-                "comment": "app-test-backend-vm-input",
-            }
-        ]
-        ledger = compiler.build_app_resource_ledger([self.run_router_rule()], vm_rules)
-        compiled["app_resource_claims"] = ledger["claims"]
-        compiled["app_resource_effective_files"] = ledger["effective_files"]
-        return compiled
-
     def desired_for_rules(self, router_rules):
-        ledger = compiler.build_app_resource_ledger(router_rules, [])
+        ledger = compiler.build_app_resource_ledger(router_rules)
         return {
             "schema_version": 1,
             "compiler": "platform-resources",

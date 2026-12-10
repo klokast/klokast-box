@@ -33,12 +33,12 @@ class RouterTransactions(unittest.TestCase):
         self.request['new_disks']['/dev/vg0/new-data']['bytes'] = 1024**3
         self.request['retained_disks'] = {'/dev/vg0/new-data':self.request['new_disks']['/dev/vg0/new-data']}
         for side in ('old','new'):
-            cfg, _ = t.configuration((self.work/(side+'.cfg')).read_text(), 'bak', self.request[side+'_uuid'])
+            cfg, _ = t.configuration((self.work/(side+'.cfg')).read_text(), 'vpn-egress', self.request[side+'_uuid'])
             cfg.update(name='router', vif=['bridge=br-wan,mac=02:00:00:00:00:01', 'bridge=br-bak,mac=02:00:00:00:00:02'])
             if side == 'new': cfg['vif'].append(t.control_link('boxa'))
             if side == 'old': cfg['disk'] = cfg['disk'][:1]
             self.config(side, cfg)
-        (self.xen/'bak.cfg').unlink(); (self.xen/'router.cfg').write_bytes((self.work/'old.cfg').read_bytes())
+        (self.xen/'vpn-egress.cfg').unlink(); (self.xen/'router.cfg').write_bytes((self.work/'old.cfg').read_bytes())
         self.save()
         p=patch.object(t.socket,'gethostname',return_value='boxa-dom0');p.start();self.addCleanup(p.stop)
 
@@ -140,9 +140,9 @@ class RouterTransactions(unittest.TestCase):
             self.tx().arm()
         self.assertEqual(t.read(self.base/'active/router.json')['operation_id'],self.first)
 
-    def test_router_refuses_shared_profile_and_another_controller_link(self):
+    def test_router_refuses_another_profile_and_another_controller_link(self):
         self.assign()
-        self.request['image_profile']='shared-alpine-v1';self.save()
+        self.request['image_profile']='vpn-egress-alpine-v1';self.save()
         with self.assertRaisesRegex(t.Refused,'profile'):self.tx()
         self.request['image_profile']=t.ROUTER_PROFILE
         cfg,_=t.configuration((self.work/'new.cfg').read_text(),'router',self.request['new_uuid'])

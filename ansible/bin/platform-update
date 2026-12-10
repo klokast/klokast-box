@@ -1,45 +1,15 @@
 #!/usr/bin/env python3
-"""VM inspection, local image preparation and checked artifact cleanup."""
+"""Local image preparation, VM replacement and checked artifact cleanup."""
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ansible/lib"))
-from platform_updates import (UpdateError, canonical, health, timestamp)
+from platform_updates import UpdateError, canonical
 import command_failure
 import infrastructure_images
 import platform_update_images as images
-import platform_update_inspection as inspection
-from platform_update_runtime import STATE, optional, require_controller, now
-
-def display(report, as_json):
-    if as_json:
-        print(json.dumps(report, sort_keys=True, indent=2))
-        return
-    print("VM update report: " + report.get("generated_at", "missing"))
-    for item in report.get("hosts", []):
-        print(f"{item['host']}: {item['update_status']}; profile={item['profile']}; updates={len(item['updates'])}; security={len(item['security_fixes'])}; replacement=blocked")
-        if 'storage_assessment' in item:
-            storage = item['storage_assessment']
-            for volume in storage['volumes']:
-                match = volume['catalog_match']
-                label = match['app'] + '/' + match['dataset'] if match else 'unclassified'
-                print(f"  volume {volume['name']}: catalog={label}; path={'supported' if volume['path_supported'] else 'blocked'}; retention=unapproved")
-        host_inventory = item.get('host_assessment', {}).get('inventory') or {}
-        for service in host_inventory.get('native_services', {}).get('services', []):
-            if service['runlevels'] or service['markers']:
-                levels = ','.join(service['runlevels']) or 'none'
-                markers = ','.join(service['markers']) or 'unmarked'
-                print(f"  service {service['name']}: runlevels={levels}; OpenRC markers={markers}; health=unverified")
-        for finding in item["findings"]:
-            print("  " + finding["code"] + ": " + finding["message"])
-        if item.get("metadata_error"):
-            print("  metadata error: " + item["metadata_error"])
-    for finding in report.get("findings", []):
-        print(f"{finding['severity']}: {finding['code']}: {finding['message']}")
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -48,17 +18,10 @@ def main(argv=None):
     mirrors_parser.add_argument('--box', required=True)
     mirrors_parser.add_argument('--refresh', action='store_true')
     mirrors_parser.add_argument('--country', help='Instance country; a change from the recorded country measures again')
-    scan_parser = sub.add_parser("scan", help="collect VM facts and authenticated upstream metadata")
-    scan_parser.add_argument("--existing-map", action="store_true")
-    for name in ("status", "verify", "retention"):
-        sub.add_parser(name)
-    for name in ("scan", "status", "verify", "retention"):
-        sub.choices[name].add_argument("--json", action="store_true")
     prepare_parser = sub.add_parser("prepare", help="build latest stable Alpine, test, and retire unused older images; never deploy")
     prepare_parser.add_argument("--box", required=True)
-    prepare_parser.add_argument('--profile', choices=('dom0-alpine-v1', 'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'), default='shared-alpine-v1')
+    prepare_parser.add_argument('--profile', choices=('dom0-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'), required=True)
     prepare_parser.add_argument("--inputs-only", action="store_true")
-    prepare_parser.add_argument("--test-app", choices=("static-site-web",))
     cleanup_parser = sub.add_parser('cleanup', help='retire eligible images and caches without downloading or building')
     cleanup_parser.add_argument('--box', required=True)
     cleanup_parser.add_argument('--profile', choices=infrastructure_images.PROFILES, required=True)
@@ -71,16 +34,12 @@ def main(argv=None):
     receipt_mode = receipt_parser.add_mutually_exclusive_group(required=True)
     receipt_mode.add_argument('--operation-id')
     receipt_mode.add_argument('--import', dest='receive', action='store_true', help='read a public receipt from stdin')
-    provision_parser=sub.add_parser('provision',help='create or verify a BAK, DMZ or IoT VM through the common image configuration')
-    provision_parser.add_argument('--box',required=True)
-    provision_parser.add_argument('--role',choices=('bak','dmz','iot'),required=True)
-    provision_parser.add_argument('--dry-run-plan',action='store_true')
     dom0_preflight = sub.add_parser('dom0-preflight', help='check both runner workspaces before a manual dom0 update')
     dom0_preflight.add_argument('--box', required=True)
     dom0_preflight.add_argument('--operation')
     update_parser = sub.add_parser('update', help='replace or resume one declared service VM from a qualified local image')
     update_parser.add_argument('--box', required=True)
-    update_parser.add_argument('--role', choices=('dom0','bak','dmz','iot','vpn-egress','router','ops','air'), required=True)
+    update_parser.add_argument('--role', choices=('dom0','vpn-egress','router','ops','air'), required=True)
     update_parser.add_argument('--manual-dom0', action='store_true', help='dom0 only: check both runner workspaces before activation')
     update_parser.add_argument('--status', action='store_true', help='read the recorded dom0 transaction')
     mode = update_parser.add_mutually_exclusive_group()
@@ -90,7 +49,6 @@ def main(argv=None):
     mode.add_argument('--retire-older', action='store_true', help='retire checked service generations older than the current accepted root')
     update_parser.add_argument('--rebuild', action='store_true', help='reconstruct even with an unchanged image; optionally select a qualified image with --image')
     update_parser.add_argument('--migrate-root-data', action='store_true', help='first ops or air transition: copy and verify root state on retained storage')
-    update_parser.add_argument('--discard-root-data', action='store_true', help='first BAK, DMZ or IoT transition: omit root-resident development data; preserve separate data disks')
     update_parser.add_argument('--dry-run-plan', action='store_true')
     update_parser.add_argument('--abandon-unbooted', action='store_true', help='with --resume, recover the old VM and retain an unbooted failed attempt')
     update_parser.add_argument('--fence', action='store_true', help='air only, with --resume: stop a booted candidate that did not pass its checks; a new update replaces it')
@@ -115,14 +73,10 @@ def main(argv=None):
             platform_source.require_local_image(args.box)
             print(canonical(alpine_mirrors.select(args.box, args.refresh, args.country)))
             return 0
-        if args.command == 'provision':
-            import dmz_provisioning
-            print(canonical(dmz_provisioning.provision(args.box,repo=REPO,role=args.role,dry_run=args.dry_run_plan)))
-            return 0
         if args.command == 'update':
             if args.role == 'dom0':
                 import dom0_updates
-                if any((args.rebuild, args.retire_older, args.migrate_root_data, args.discard_root_data)):
+                if any((args.rebuild, args.retire_older, args.migrate_root_data)):
                     raise UpdateError('VM replacement options do not apply to a diskless host')
                 if args.abandon_unbooted and not args.resume:
                     raise UpdateError('--abandon-unbooted requires --resume OPERATION_ID')
@@ -139,7 +93,7 @@ def main(argv=None):
                 raise UpdateError('--fence requires --resume OPERATION_ID, without --abandon-unbooted or --dry-run-plan')
             if args.return_previous and (not args.resume or args.abandon_unbooted or args.fence or args.dry_run_plan):
                 raise UpdateError('--return-previous requires --resume OPERATION_ID, without other actions')
-            print(canonical(vm_service_updates.execute(args.box, args.role, image=args.image, resume=args.resume, dry_run=args.dry_run_plan, abandon=args.abandon_unbooted, fence=args.fence, return_previous=args.return_previous, rebuild=args.rebuild, retire=args.retire_older, discard_root_data=args.discard_root_data, migrate_root_data=args.migrate_root_data)))
+            print(canonical(vm_service_updates.execute(args.box, args.role, image=args.image, resume=args.resume, dry_run=args.dry_run_plan, abandon=args.abandon_unbooted, fence=args.fence, return_previous=args.return_previous, rebuild=args.rebuild, retire=args.retire_older, migrate_root_data=args.migrate_root_data)))
             return 0
         if args.command == 'cleanup':
             result = images.cleanup_images(args.box, args.profile, args.keep_image, args.dry_run_plan, args.preserve_qualified)
@@ -151,42 +105,12 @@ def main(argv=None):
         if args.command == "prepare":
             if args.profile == 'dom0-alpine-v1':
                 import dom0_images
-                print(canonical(dom0_images.prepare(args.box, args.inputs_only, args.test_app)))
+                print(canonical(dom0_images.prepare(args.box, args.inputs_only)))
                 return 0
-            result = images.prepare(args.box, args.inputs_only, args.test_app, args.profile)
+            result = images.prepare(args.box, args.profile, args.inputs_only)
             print(canonical(result))
             return 1 if result['cleanup']['status'] == 'deferred' else 0
-        require_controller()
-        if args.command == "verify":
-            result = inspection.verify_accepted()
-            print(canonical(result))
-            return 0 if result['verified'] else 1
-        if args.command == "retention":
-            result = inspection.retention_report()
-            print(canonical(result))
-            return 1 if any(v['severity'] == 'critical' for v in result['findings']) else 0
-        if args.command == "scan":
-            report = inspection.scan(not args.existing_map)
-        else:
-            report = optional(STATE / "current.json")
-            if report is None:
-                raise UpdateError("no discovery report; run platform-update scan first")
-            assignments, assignment_findings = inspection.assignment_summary()
-            current_findings = health(report, optional(STATE / "verification.json"), now(),
-                selected_hosts={box + '-' + role for box, role in inspection.selected_targets()},
-                report_max_age_hours=30)
-            inventory = [{'host': host.get('host'), 'profile': host.get('profile'),
-                          'branch': host.get('branch'),
-                          'runtime': host.get('target', {}).get('runtime'),
-                          'update_status': host.get('update_status')}
-                         for host in report.get('hosts', [])]
-            report = {'kind': 'klokast.vm-update-status.v1', 'generated_at': timestamp(now()),
-                      'hosts': [], 'inventory': inventory, 'policy': {'state': 'retired'},
-                      'assignments': assignments,
-                      'findings': current_findings + assignment_findings}
-        display(report, args.json)
-        return 1 if any(v["severity"] == "critical" for v in report["findings"] +
-                       [f for h in report.get("hosts", []) for f in h["findings"]]) else 0
+        raise UpdateError('unsupported command: ' + args.command)
     except (UpdateError, RuntimeError, OSError, ValueError, TypeError, KeyError) as error:
         print("platform-update: " + command_failure.exception(error), file=sys.stderr)
         return 2

@@ -173,7 +173,7 @@ class PreparationBoundaryTests(unittest.TestCase):
         cli = load_cli('platform_update_images')
         with patch.object(cli.platform_source, 'require_local_image', side_effect=RuntimeError('wrong box')), \
                 patch.object(cli, 'mirror_stable_branch') as download, patch.object(cli, 'command') as command:
-            with self.assertRaisesRegex(RuntimeError, 'wrong box'): cli.prepare('boxb')
+            with self.assertRaisesRegex(RuntimeError, 'wrong box'): cli.prepare('boxb', 'ops-alpine-v1')
             download.assert_not_called(); command.assert_not_called()
 
     def test_unavailable_dom0_or_competing_build_stops_before_download(self):
@@ -185,12 +185,12 @@ class PreparationBoundaryTests(unittest.TestCase):
                     patch.object(cli, 'command', return_value='a' * 40), \
                     patch.object(cli, 'image_preflight', side_effect=UpdateError('dom0 unavailable')) as preflight, \
                     patch.object(cli, 'mirror_stable_branch') as download:
-                with self.assertRaisesRegex(UpdateError, 'dom0 unavailable'): cli.prepare('boxa')
+                with self.assertRaisesRegex(UpdateError, 'dom0 unavailable'): cli.prepare('boxa', 'ops-alpine-v1')
                 download.assert_not_called()
                 preflight.reset_mock()
                 with (base / 'build.lock').open('a') as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    with self.assertRaisesRegex(UpdateError, 'build lock'): cli.prepare('boxa')
+                    with self.assertRaisesRegex(UpdateError, 'build lock'): cli.prepare('boxa', 'ops-alpine-v1')
                 preflight.assert_not_called(); download.assert_not_called()
 
     def test_inventory_has_only_local_dom0_and_local_execution(self):

@@ -180,7 +180,7 @@ Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
 | OpenSSL | 3.5.10 (`k001-dom0`: 3.5.9) | Controllers and dom0 | TLS, key generation. Has ML-KEM-1024 and ML-DSA-87. |
 | `tailscaled` | 1.106.4 | Each Platform host and the NanoKVM | WireGuard, Tailscale SSH host keys (RSA, ECDSA P-256, Ed25519) |
 | nginx | Alpine package | `local-ingress` (not deployed: no controller has its certificate) | Browser TLS |
-| `cloudflared` | Pinned in the Nextcloud and static site roles | DMZ | Post-quantum key exchange to the Cloudflare edge |
+| `cloudflared` | Pinned in the `nextcloud-v2` images and the static site roles | DMZ | Post-quantum key exchange to the Cloudflare edge |
 | NanoKVM firmware | `kvm-4729` | Each box | Tailscale SSH (RSA 3072), vendor password transport |
 | Freebox | Vendor firmware | Home network | Vendor login |
 | MacBook OpenSSH | Not measured | Operator | SSH client of `kk` |
@@ -311,8 +311,7 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    in `/var/lib/tailscale/ssh`. Before the update, add these files to each
    identity contract that lists `('rsa', 'ecdsa', 'ed25519')`, for example
    `router_state.KEY_TYPES`, `vm_router_state.py`, `retained_data.py`,
-   `vm_guest_identity.py`, `vm_update_engine.py`, `vm_supervised_probe.py`
-   and `collect-vm-update-facts`. Otherwise the router and VM updates find an
+   `vm_guest_identity.py` and `vm_update_engine.py`. Otherwise the router and VM updates find an
    undeclared identity file. Then change the host key value to
    `ssh-mldsa44-ed25519` for Tailscale SSH and for each OpenSSH server that
    the Platform configures. GitHub keeps `rsa-sha2-512` with its own option.
@@ -397,11 +396,11 @@ readers check that digest.
 
 ### Encryption between kernels
 
-Known flows without encryption (an inventory is part of this item):
+Known flows without encryption (an inventory is part of this item). These
+applications ran on the removed shared zone VMs and are not deployable now.
+Each flow comes back only when its application moves to its own app VM:
 
-- Immich private ingress (DMZ VM) to the Immich backend: HTTP, port 2283.
-- Nextcloud private ingress and the Cloudflare connector (DMZ VM) to the
-  Nextcloud backend: HTTP, port 8080.
+- Immich private ingress to the Immich backend: HTTP, port 2283.
 - The `nextcloud-v2` DMZ proxy to `192.168.100.10:8080`: HTTP.
 - `local-ingress` to its upstreams: HTTP, ports 18082, 8080 and 2283.
 

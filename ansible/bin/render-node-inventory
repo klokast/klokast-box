@@ -129,34 +129,17 @@ all:
     router:
       children:
         {prefix}_router: {{}}
-    backend:
-      children:
-        {prefix}_backend: {{}}
-    dmz:
-      children:
-        {prefix}_dmz: {{}}
-    iot:
-      children:
-        {prefix}_iot: {{}}
     ops:
       children:
         {prefix}_ops: {{}}
     control_vms:
       children:
         ops: {{}}
-    podman_vms:
-      children:
-        backend: {{}}
-        dmz: {{}}
-        iot: {{}}
     {prefix}:
       children:
         {prefix}_bootstrap: {{}}
         {prefix}_dom0: {{}}
         {prefix}_router: {{}}
-        {prefix}_backend: {{}}
-        {prefix}_dmz: {{}}
-        {prefix}_iot: {{}}
         {prefix}_ops: {{}}
     {prefix}_bootstrap:
       hosts:
@@ -180,18 +163,6 @@ all:
     {prefix}_router:
       hosts:
         {node}-router:
-          node_name: {node}
-    {prefix}_backend:
-      hosts:
-        {node}-bak:
-          node_name: {node}
-    {prefix}_dmz:
-      hosts:
-        {node}-dmz:
-          node_name: {node}
-    {prefix}_iot:
-      hosts:
-        {node}-iot:
           node_name: {node}
     {prefix}_ops:
       hosts:

@@ -53,7 +53,7 @@ ansible/bin/platform-vpn-egress select --box k001 --server ID
 
 For first creation, `deploy` builds or reuses a qualified `vpn-egress-alpine-v1` image on the target
 box, clones it through the infrastructure guest workflow, enrolls the VM
-through the [common enrollment transport](architecture.md#shared-guest-image-and-enrollment),
+through the [common enrollment transport](architecture.md#guest-image-and-enrollment),
 installs the proxy, verifies public HTTPS and private-target rejection, then
 converges client settings. The image has no OpenSSH server and the router gets
 no bootstrap rule. Run `deploy` again to resume a failed enrollment; it does

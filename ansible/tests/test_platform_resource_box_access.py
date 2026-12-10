@@ -58,41 +58,9 @@ class BoxAccessTest(ResourceTestCase):
             with redirect_stderr(io.StringIO()):
                 compiler.compile_registry(path, ["static-site"], repo_root=REPO_ROOT)
 
-    def test_shared_guest_runtime_state_compiles_for_platform_map(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {},
-                "boxes": {
-                    "boxa": {
-                        "shared_guests": {"iot": {"runtime_state": "stopped"}}
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
-
-        self.assertEqual(
-            compiled["box_configs"]["boxa"]["shared_guests"],
-            {
-                "bak": {"runtime_state": "running"},
-                "dmz": {"runtime_state": "running"},
-                "iot": {"runtime_state": "stopped"},
-            },
-        )
-        mapped = {
-            item["role"]: item
-            for item in compiled["platform_map"]["shared_guests"]
-            if item["node"] == "boxa"
-        }
-        self.assertEqual(mapped["iot"]["runtime_state"], "stopped")
-        self.assertFalse(mapped["iot"]["autostart"])
-
-    def test_shared_guest_registry_rejects_unknown_role_and_state(self):
+    def test_registry_rejects_the_removed_shared_guests_field(self):
         for shared_guests, expected in (
-            ({"router": {"runtime_state": "stopped"}}, "unsupported role"),
-            ({"iot": {"runtime_state": "paused"}}, "must be one of"),
-            ({"iot": {"runtime_state": "stopped", "extra": True}}, "unsupported field"),
+            ({"iot": {"runtime_state": "stopped"}}, "unsupported field(s): shared_guests"),
         ):
             with self.subTest(shared_guests=shared_guests):
                 path = self.write_registry(
@@ -106,30 +74,6 @@ class BoxAccessTest(ResourceTestCase):
                     compiler.compile_registry(path, [], repo_root=REPO_ROOT)
                 self.assertIn(expected, stderr.getvalue())
 
-    def test_running_app_cannot_target_stopped_shared_zone(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "nextcloud-v2": {
-                        "enabled": True,
-                        "placement": {
-                            "active_master": "boxa",
-                            "passive_backup": "boxb",
-                        },
-                    }
-                },
-                "boxes": {
-                    "boxa": {
-                        "shared_guests": {"bak": {"runtime_state": "stopped"}}
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as stderr:
-            compiler.compile_registry(path, [], repo_root=REPO_ROOT)
-        self.assertIn("apps.nextcloud-v2 is running on boxa", stderr.getvalue())
-
     def test_box_config_compile_tolerates_missing_manifest_for_stopped_app(self):
         path = self.write_registry(
             {
@@ -140,21 +84,12 @@ class BoxAccessTest(ResourceTestCase):
                         "runtime_state": "stopped",
                     }
                 },
-                "boxes": {
-                    "boxa": {
-                        "shared_guests": {"iot": {"runtime_state": "stopped"}}
-                    }
-                },
+                "boxes": {"boxa": {"dhcp_reservations": []}},
             }
         )
 
         compiled = compiler.compile_box_registry_plan(path, repo_root=REPO_ROOT)
-        self.assertEqual(
-            compiled["box_configs"]["boxa"]["shared_guests"]["iot"][
-                "runtime_state"
-            ],
-            "stopped",
-        )
+        self.assertEqual(compiled["box_configs"]["boxa"]["dhcp_reservations"], [])
 
     def test_box_dhcp_reservation_compiles_without_apps(self):
         path = self.write_registry(
@@ -227,97 +162,6 @@ class BoxAccessTest(ResourceTestCase):
                 with self.assertRaises(SystemExit):
                     with redirect_stderr(io.StringIO()):
                         compiler.compile_registry(path, [], repo_root=REPO_ROOT)
-
-    def test_local_ingress_capability_enables_all_required_local_lan_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "access": {
-                            "available_capabilities": ["overlay", "local-lan"],
-                            "enabled_capabilities": ["overlay", "local-lan"],
-                        }
-                    }
-                },
-                "apps": {
-                    "local-ingress": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxb"},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["local-ingress"], repo_root=REPO_ROOT)
-        self.assertEqual(
-            compiled["apps"]["local-ingress"]["resources"],
-            ["household-https", "music-upstream", "nextcloud-upstream", "immich-upstream"],
-        )
-        comments = self.claim_comments(compiled)
-        self.assertIn("app-local-ingress-household-https-router", comments)
-        self.assertIn("app-local-ingress-music-upstream-router", comments)
-        self.assertIn("app-local-ingress-nextcloud-upstream-router", comments)
-        self.assertIn("app-local-ingress-immich-upstream-router", comments)
-
-    def test_local_ingress_does_not_compile_when_local_lan_is_only_available(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "access": {
-                            "available_capabilities": ["overlay", "local-lan"],
-                            "enabled_capabilities": ["overlay"],
-                        }
-                    }
-                },
-                "apps": {
-                    "local-ingress": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxb"},
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, ["local-ingress"], repo_root=REPO_ROOT)
-
-    def test_music_capabilities_do_not_select_box_wide_access_policy(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "access": {
-                            "available_capabilities": ["overlay", "local-lan"],
-                            "enabled_capabilities": ["overlay", "local-lan"],
-                        }
-                    }
-                },
-                "apps": {
-                    "music": {
-                        "enabled": True,
-                        "placement": {"boxes": ["boxb"]},
-                        "devices": {
-                            "local-audio-endpoint": {
-                                "boxb": {
-                                    "mac": "b8:27:eb:00:00:02",
-                                    "ipv4_address": "192.168.150.60",
-                                    "hostname": "boxb-streamer",
-                                },
-                            }
-                        },
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["music"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["music"]["tailnet_resources"], ["private-ui", "upload-ingress"])
-        self.assertEqual(
-            [item["hostname"] for item in compiled["tailnet_resources"]],
-            ["boxb-music", "boxb-music-upload"],
-        )
 
     def test_box_access_rejects_enabled_unavailable_capability(self):
         path = self.write_registry(

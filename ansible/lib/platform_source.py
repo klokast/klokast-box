@@ -192,15 +192,3 @@ def controllers(view=None):
             'engine_commit': view['implementation']['commit'], 'controllers': view['controllers']}
 
 
-def retention(view=None):
-    view = view or snapshot()
-    projection = {'boxes': sorted(view['instance']['boxes']), 'datasets': [
-        {'app': app, 'dataset': dataset, 'box': data['box'], 'retention': data['retention'],
-         'desired_state': binding['desired-state']}
-        for app, binding in sorted(view['instance']['apps'].items())
-        for dataset, data in sorted(binding.get('data', {}).items())]}
-    return {'schema_version': 1, 'kind': 'klokast.vm-retention-source.v1', 'source': 'instance',
-            'instance_sha512': view['instance_sha512'], 'engine_commit': view['implementation']['commit'],
-            'private_commit': view['rendered']['repository'].get('head_commit', ''),
-            'inputs': view['rendered']['inputs'], 'projection': projection,
-            'projection_sha512': digest(projection), 'adoption_authorized': False}

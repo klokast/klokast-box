@@ -150,9 +150,10 @@ class Finalization(unittest.TestCase):
                 journal={'stage':'stopped'},guest=lambda:None)),patch.object(f,'domain',return_value=None), \
              patch.object(f,'release_slots'),patch.object(f,'attach_loop',side_effect=['/dev/loop1','/dev/loop2']), \
              patch.object(f,'detach_loop'),patch.object(f,'boot_guest',side_effect=boot), \
-             patch.object(f,'read_slot',return_value=result),patch.object(f,'run') as run:
+             patch.object(f,'read_slot',return_value=result):
             f.finalize(work,record)
-        run.assert_not_called()  # No retained-disk dd or host filesystem work.
+        # No retained-disk dd or host filesystem work: the finalizer has no command runner.
+        self.assertFalse(hasattr(f,'run'))
         cfg={node.targets[0].id:ast.literal_eval(node.value) for node in ast.parse((work/'finalize.cfg').read_text()).body}
         self.assertEqual(cfg['vif'],[])
         self.assertIn('phy:/dev/vg0/oldroot,xvdd,r',cfg['disk'])

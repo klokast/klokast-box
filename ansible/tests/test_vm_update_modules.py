@@ -24,7 +24,7 @@ class ModuleContracts(unittest.TestCase):
             play = Path(temporary)/'admission.yml'
             play.write_text(yaml.safe_dump([{'hosts':'all', 'connection':'local', 'gather_facts':False,
                 'tasks':[source['pre_tasks'][0]]}]))
-            for role, hosts, succeeds in [('router','boxa-dom0,',True), ('bak','boxa-dom0,',True),
+            for role, hosts, succeeds in [('router','boxa-dom0,',True), ('vpn-egress','boxa-dom0,',True), ('bak','boxa-dom0,',False),
                     ('unknown','boxa-dom0,',False), ('router','boxb-dom0,',False),
                     ('router','boxa-dom0,boxb-dom0,',False)]:
                 with self.subTest(role=role,hosts=hosts):
@@ -80,7 +80,7 @@ class ModuleContracts(unittest.TestCase):
             result = subprocess.run([sys.executable, '-I', str(directory/'vm-update-transaction'), '--help'],
                                     cwd='/', text=True, capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('replacement-source-status', result.stdout)
+            self.assertIn('assignment-status', result.stdout)
 
     def test_frozen_worker_does_not_use_inherited_python_modules(self):
         with tempfile.TemporaryDirectory() as temporary:

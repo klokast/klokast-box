@@ -70,7 +70,6 @@ KNOWN_VIOLATIONS = {
         'ansible/playbooks/68-ops-instance-git.yml', 'ansible/roles/air-user-bootstrap/tasks/main.yml',
         'ansible/roles/bootstrap-live-builder/tasks/main.yml', 'ansible/roles/ops-airunner/tasks/main.yml',
         'ansible/roles/ops-controller/tasks/instance.yml', 'ansible/roles/ops-controller/tasks/main.yml',
-        'ansible/roles/vm-bootstrap-access-retire/files/retire-bootstrap-access',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
         'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
         'klokast-ops/ansible/roles/source-repositories/tasks/main.yml',

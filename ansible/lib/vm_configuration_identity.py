@@ -28,11 +28,6 @@ NETWORK = ('ansible/roles/vm-template-builder/files/ops_network.py',
 # files that those roles copy from outside their own directory. A repository test
 # parses the playbooks and fails when a reference is missing here.
 RECIPES = {
-    'shared': {
-        'playbooks': {'69-dmz-configure.yml': None},
-        'roles': ('alpine-mirror', 'ops-network', 'podman-host', 'podman-vm-firewall', 'vm-boot-assignment', 'vm-dns'),
-        'files': NETWORK,
-    },
     'air': {
         # The controller renders the runner files before boot; checks run after boot.
         'playbooks': {'74-air-candidate-render.yml': None, '74-vm-infrastructure-configure.yml': 'air'},
@@ -46,8 +41,7 @@ RECIPES = {
     'ops': {
         'playbooks': {'74-vm-infrastructure-configure.yml': 'ops'},
         'roles': ('alpine-mirror', 'ops-controller', 'ops-controller-verification', 'ops-data', 'ops-network',
-                  'podman-vm-firewall', 'router-boot-assignment', 'tailscale-client', 'vm-base',
-                  'vm-boot-assignment'),
+                  'podman-vm-firewall', 'router-boot-assignment', 'tailscale-client', 'vm-base'),
         # The playbook and ops-controller import only these task files of other roles.
         'files': NETWORK + ('ansible/roles/ops-replacement/tasks/configure.yml',
                             'ansible/roles/ops-replacement/tasks/preflight.yml',
@@ -73,8 +67,7 @@ RECIPES = {
         'files': (),
     },
 }
-RECIPE_OF = {'bak': 'shared', 'dmz': 'shared', 'iot': 'shared', 'air': 'air', 'ops': 'ops',
-             'vpn-egress': 'vpn-egress', 'router': 'router'}
+RECIPE_OF = {'air': 'air', 'ops': 'ops', 'vpn-egress': 'vpn-egress', 'router': 'router'}
 
 
 def file_digest(path):
@@ -131,10 +124,6 @@ def instance_inventory():
 
 def declared(box, role, *, repo=REPO):
     """Return the declared values that the post-boot configuration of this root applies."""
-    if RECIPE_OF.get(role) == 'shared':
-        import dmz_provisioning
-        public, runtime = dmz_provisioning.configuration(box, repo=repo, role=role)
-        return {'creation': public, 'runtime': runtime}
     if role in ('air', 'ops'):
         from vm_control_configuration import guest_config
         view = platform_source.snapshot()['rendered']['projection']

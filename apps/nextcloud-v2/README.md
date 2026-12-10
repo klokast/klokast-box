@@ -1,7 +1,13 @@
 # Nextcloud v2
 
-Nextcloud v2 is the first target-local reconciler version of the app. It lives
-beside the current `apps/nextcloud` implementation and does not replace it yet.
+Nextcloud v2 is the target-local reconciler version of the app.
+
+## Status
+
+Not deployable. The shared `bak`, `dmz` and `iot` VMs that ran its containers
+are removed, and the resource compiler refuses an Instance that declares the
+application. A deployment needs its own VMs, as a
+[connector](../../doc/connectors.md). The code below is kept for that work.
 
 Optional public ingress uses the semantic Instance Specification feature
 `public-ingress: cloudflare-tunnel`. It requires `edge-ingress` on both

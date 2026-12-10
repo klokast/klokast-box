@@ -1,9 +1,5 @@
 # Nextcloud
 
-Nextcloud automation lives under `apps/nextcloud/` and is launched through
-`apps/nextcloud/bin/nextcloudctl` with explicit active master and passive
-backup box names.
-
 Nextcloud v2 owns its runner and installer under `apps/nextcloud-v2/`.
 Its installer is
 [`apps/nextcloud-v2/ansible/playbooks/82-klokast-node.yml`](../../apps/nextcloud-v2/ansible/playbooks/82-klokast-node.yml).
@@ -11,28 +7,22 @@ See the [application instructions](../../apps/nextcloud-v2/README.md).
 
 # 80-platform-resources.yml
 
-Applies platform-owned app resource policy from a deployment registry compiled
-by `ansible/bin/platform-resources`. This is the preferred control-plane path
-for app work. It renders router and Podman VM firewall include files from
-symbolic app zone declarations, then records apply provenance under
+Applies platform-owned app resource policy on the router, from a deployment
+registry compiled by `ansible/bin/platform-resources`. This is the preferred
+control-plane path for app work. It renders router include files from symbolic
+app zone declarations, then records apply provenance under
 `/etc/klokast/platform-resources/`.
-
-The wrapper uses Ansible for router-side convergence and target-local
-`tailscale ssh` execution for steady-state Podman VMs. Podman VMs are expected
-to rely on Tailscale SSH rather than raw OpenSSH after their baseline is
-converged.
 
 The TCB boundary for this flow is defined in `doc/architecture.md`. App
 install playbooks verify and consume applied resources; they do not own raw
 topology, Tailnet ownership, dom0 state, or privileged builder placement.
 
-- `router`: keeps the router baseline converged, including the stable
-  `/etc/klokast/app-resources/router-forward.nft` compatibility anchor, then
-  applies keyed router-forward snippets under `router-forward.d/`.
-- `podman-vm-firewall`: owns the Podman VM firewall baseline and stable
-  `/etc/klokast/app-resources/vm-input.nft` compatibility anchor; platform
-  resources fail closed if that baseline is missing and apply keyed VM-input
-  snippets under `vm-input.d/`.
+- `router-accepted-health-verification`: checks the router services before a
+  change.
+- `app-resources`: applies keyed router-forward snippets under
+  `router-forward.d/`, behind the stable
+  `/etc/klokast/app-resources/router-forward.nft` anchor.
+- `platform-resources-metadata`: records the apply provenance.
 - `app-resources-verification`: checks persisted include files and the live
   nftables ruleset for every expected compiled rule.
 
@@ -42,25 +32,14 @@ They should verify that required app resources are already applied.
 # 81-platform-resources-verify.yml
 
 Verification-only variant of `80-platform-resources.yml`. It checks the
-persisted and live platform-resource rules without reconverging router or
-Podman VM baselines.
+persisted and live platform-resource rules on the router without a change.
 
 
 # 82-bootstrap-iso-debian-builder.yml
 
-Deploys the Debian-live bootstrap builder workload on the backend Podman host.
-The build helper produces a generic, secret-free Debian bootstrap ISO with a compiled Go onboarding portal. It does not accept node names or Tailscale auth keys as build inputs.
-
-- Deploy the bootstrap ISO builder on the backend Podman host of one box (`<box>-bak`). The play refuses a run that selects more than one host.
-- Validate the Podman baseline first, then exposes the host-side builder entrypoint for stage-1 images.
-- Prepare the parallel Debian-live bootstrap builder on `<box>-bak`. It keeps the repo/output workspace under the backend admin account, but the actual build container is a privileged
-rootful exception because Debian `live-build` requires mount-capable chroot stages. It builds two artifacts:
-  - the Debian live stage-1 ISO
-  - the Alpine diskless seed tarball later consumed by `ansible/playbooks/12-bootstrap-diskless-build.yml`
-The Debian live ISO enrolls the host. The Alpine seed supplies the dom0 boot files.
-- The builder workload does not store the bootstrap auth key in inventory. After the service is up, the operator uses `/usr/local/sbin/bootstrap-live-builder-build` on `<box>-bak` to build the generic ISO and optional Alpine seed. The operator pastes the raw bootstrap auth key only into the booted portal.
-- The builder container has its own Tailscale identity tagged `tag:back`, enrolled through the existing `/usr/local/sbin/ts-authkey-back` wrapper, so artifact upload can follow the narrow `tag:back -> tag:oob` policy instead of widening the shared `tag:vm` VM policy.
-- Artifact upload to NanoKVM runs from inside the builder container through the full NanoKVM MagicDNS name, for example `root@oob.<tailnet>.ts.net:/data/`. The tailnet suffix comes from `tailscale status --json`; the Tailscale IP is not hardcoded.
+No host. The play targets the `backend` group, and the shared `bak` VMs that
+formed it are removed. See the
+[bootstrap ISO status](../../apps/bootstrap-iso-debian/build-bootstrap-iso.md).
 
 # Dedicated App VMs
 

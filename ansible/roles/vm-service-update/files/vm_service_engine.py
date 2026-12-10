@@ -10,7 +10,6 @@ import uuid
 from xen_build_runtime import checksum, domain, require_identity, run, safe_file, write
 import vm_service_finalization as finalization
 from vm_service_finalization import disk_order, finalize, release_slots, volume
-import vm_dmz_creation
 import vm_local_images
 import vm_lifecycle_roles as roles
 import vm_infrastructure_source
@@ -64,18 +63,12 @@ def pending(box):
         if journal.get('stage') in ('complete', 'failed') or (record.get('stage') == 'abandoned' and journal.get('stage') in (None,'recovered')):
             continue
         result.append(record)
-    for role in ('bak','dmz','iot'):
-        creation=vm_dmz_creation.assignment(read,t.BASE,box,role)
-        if creation and not creation.get('service'):
-            result.append(creation)
     return result
 
 
 def status(box, role, *, lock_held=False):
-    creation=vm_dmz_creation.assignment(read,t.BASE,box,role) if role in ('bak','dmz','iot') else None
     if not t.BASE.exists():
-        return dict(assignment=None,pending=pending(box),installed=creation.get('service') if creation else None,
-                    creation=creation,present=domain(role) is not None,
+        return dict(assignment=None,pending=pending(box),installed=None,present=domain(role) is not None,
                     **({'infrastructure_source':vm_infrastructure_source.source(sys.modules[__name__],box,role)} if role in roles.INFRASTRUCTURE else {}))
     with t.current_assignment(role, lock_held=lock_held) as tx:
         assignment = t.assignment_report(tx) if tx else None
@@ -85,8 +78,8 @@ def status(box, role, *, lock_held=False):
         if path.exists(): installed = read(path)
     elif assignment and assignment.get('stage') == 'recovered' and role in roles.INFRASTRUCTURE:
         installed = vm_infrastructure_source.recovered_service(sys.modules[__name__],box,role,assignment)
-    result = {'assignment': assignment, 'pending': pending(box), 'installed': installed or (creation.get('service') if creation else None),
-              'creation':creation,'present':domain(role) is not None}
+    result = {'assignment': assignment, 'pending': pending(box), 'installed': installed,
+              'present':domain(role) is not None}
     if assignment and assignment.get('stage') == 'failed':
         # Its frozen configuration holds the evidence of the last accepted generation.
         result['failed'] = read(t.BASE / 'operations' / assignment['operation_id'] / 'service.json')
@@ -167,7 +160,6 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
             if auto.exists() or auto.is_symlink(): raise RuntimeError('fenced service has an autostart link')
         elif not auto.is_symlink() or auto.resolve() != path:
             raise RuntimeError('running service lacks its declared autostart link')
-        clean = role in ('bak','dmz','iot') and role+'_creation' in config
         router = role == 'router'
         infrastructure = role in roles.INFRASTRUCTURE
         if infrastructure:
@@ -178,19 +170,15 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
                 raise RuntimeError('router replacement requires its common root and data disk; the legacy router migration is retired')
             if old_disks[disks[1]]['bytes'] != 1024*MIB:
                 raise RuntimeError('router retained disk must be exactly 1 GiB')
-        root_bytes = 8 * 1024 * MIB if clean else 4 * 1024 * MIB if router else old_disks[disks[0]]['bytes']
-        if clean and not config.get('discard_root_data') and not config['before'].get('persistent_storage'):
-            raise RuntimeError('first shared guest transition requires explicit --discard-root-data')
-        if (clean or vpn) and (len(disks) == 2) != bool(config['before']['retained_uuid']):
+        root_bytes = 4 * 1024 * MIB if router else old_disks[disks[0]]['bytes']
+        if vpn and (len(disks) == 2) != bool(config['before']['retained_uuid']):
             raise RuntimeError('service retained filesystem and Xen data attachment differ')
         if receipt['files']['candidate.json']['artifacts']['root']['bytes'] > root_bytes:
             raise RuntimeError('qualified service image exceeds the existing root capacity')
         if infrastructure and len(disks) == 2 and old_disks[disks[1]]['bytes'] < roles.DATA_GIB * 1024**3:
             raise RuntimeError('grow the owned controller data volume before common lifecycle migration')
-        needed = (root_bytes + (50 * 1024 * MIB if len(disks) == 1 else 0)) if clean else sum(v['bytes'] for v in old_disks.values())
-        if infrastructure: needed = root_bytes + (roles.DATA_GIB * 1024**3 if len(disks) == 1 else 0)
-        if router: needed = root_bytes + (1024*MIB if len(disks) == 1 else 0)
-        if vpn: needed = root_bytes + (VPN_DATA_BYTES if len(disks) == 1 else 0)
+        data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
+        needed = root_bytes + (data_bytes if len(disks) == 1 else 0)
         free = float(run(['vgs', '--noheadings', '--units', 'b', '--nosuffix', '-o', 'vg_free', 'vg0']).stdout.strip())
         if free < needed:
             raise RuntimeError('insufficient LVM capacity for independent service disks: %.1f GiB necessary, %.1f GiB free in vg0'
@@ -207,32 +195,23 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
                  'old_uuid': old_uuid, 'new_uuid': str(uuid.uuid4()), 'old_disks': old_disks,
                  'new_disks': {}, 'stage': 'allocated', 'reboot_verification': {'status': 'required'},
                  **({'fenced_source': True} if fenced else {})}
-        if clean or router or infrastructure or vpn:
-            state.update(root_lv=volume(state,'root'),
-                         data_lv=disks[1] if len(disks)==2 else volume(state,'data'),
-                         data_uuid=config['router_state']['filesystem_uuid'] if router else config['before']['retained_uuid'] or str(uuid.uuid4()),
-                         initialize_data=len(disks)==1,
-                         discarded_root=old_disks[disks[0]] if config.get('discard_root_data') else None)
+        state.update(root_lv=volume(state,'root'),
+                     data_lv=disks[1] if len(disks)==2 else volume(state,'data'),
+                     data_uuid=config['router_state']['filesystem_uuid'] if router else config['before']['retained_uuid'] or str(uuid.uuid4()),
+                     initialize_data=len(disks)==1)
         write(record_path, state)
     receipt = image(box, state['image'], work / 'receipt.json')
     old, disks = t.configuration((work / 'old.cfg').read_text(), role, state['old_uuid'])
     for path, expected in state['old_disks'].items(): owned(path, expected)
     config = state['requested_configuration']
-    clean = config['role'] in ('bak','dmz','iot') and config['role']+'_creation' in config
     router = role == 'router'
-    infrastructure = role in roles.INFRASTRUCTURE
     vpn = role == 'vpn-egress'
-    data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else 50*1024*MIB
-    targets = [(state['root_lv'], (4 if router else 8)*1024*MIB, 'root')] if clean or router else [
-        (volume(state,name), state['old_disks'][path]['bytes'], name)
-        for path,name in zip(disks, ('root','data'))]
-    if infrastructure or vpn:
-        targets = [(state['root_lv'], state['old_disks'][disks[0]]['bytes'], 'root')]
-    if clean or router or infrastructure or vpn:
-        if state['initialize_data']:
-            targets.append((state['data_lv'],data_bytes,'data'))
-        else:
-            state['new_disks'][state['data_lv']] = owned(state['data_lv'],state['old_disks'][state['data_lv']])
+    data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
+    targets = [(state['root_lv'], 4*1024*MIB if router else state['old_disks'][disks[0]]['bytes'], 'root')]
+    if state['initialize_data']:
+        targets.append((state['data_lv'],data_bytes,'data'))
+    else:
+        state['new_disks'][state['data_lv']] = owned(state['data_lv'],state['old_disks'][state['data_lv']])
     for target, size, name in targets:
         state['new_disks'][target] = allocate(target, size,
             'klokast.vm-update.'+operation+'.'+name, state['new_disks'].get(target))
@@ -247,21 +226,21 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
         artifact = receipt['files']['candidate.json']['artifacts']['root']
         if checksum(Path(root), artifact['bytes']) != artifact['sha512']:
             raise RuntimeError('cloned service root differs from the qualified image')
-        if (clean or router or infrastructure or vpn) and state['initialize_data']:
+        if state['initialize_data']:
             run(['dd','if=/dev/zero','of='+state['data_lv'],'bs=1M','count='+str(data_bytes//MIB),'conv=fsync'],timeout=1800)
         for name in ('kernel', 'initramfs'):
             shutil.copyfile(IMAGES / state['image'] / name, work / name); (work / name).chmod(0o600)
         new = dict(old, uuid=state['new_uuid'], on_reboot='restart', on_poweroff='destroy', on_crash='destroy', kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'),
                    disk=['phy:' + path + ',xvd' + letter + ',w' for path, letter in zip(disk_order(state)[1], 'ab')],
                    extra='console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw')
-        if 'vpn_creation' in config or clean:
-            public = config[role+'_creation'] if clean else config['vpn_creation']
+        if 'vpn_creation' in config:
+            public = config['vpn_creation']
             mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))  # SHA-256 label
-            new.update(name=role, type='pvh', memory=4096 if clean else 1024, maxmem=4096 if clean else 1024, vcpus=2, vif=['bridge='+public['bridge']+',mac='+mac])
+            new.update(name=role, type='pvh', memory=1024, maxmem=1024, vcpus=2, vif=['bridge='+public['bridge']+',mac='+mac])
             new.pop('cpus', None)
         new['vif'] = t.network_interfaces(role, box, new.get('vif'))
         t.atomic(work / 'new.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in new.items()) + '\n').encode())
-        request = {'kind': t.SERVICE_KIND, 'operation_id': operation, 'box': box, 'role': role,
+        request = {'kind': t.RETAINED_KIND, 'operation_id': operation, 'box': box, 'role': role,
                    'engine_commit': state['requested_configuration']['engine_commit'], 'policy_sha512': state['inputs_sha512'],
                    'old_uuid': state['old_uuid'], 'new_uuid': state['new_uuid'], 'autostart': True,
                    'old_disks': state['old_disks'], 'new_disks': state['new_disks'],
@@ -273,8 +252,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
         for side, cfg in (('old', old), ('new', new)):
             request[side + '_config_sha512'] = checksum(work / (side + '.cfg'))
             request[side + '_artifacts'] = {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
-        if clean or router or infrastructure or vpn:
-            request.update(kind=t.RETAINED_KIND,retained_disks={state['data_lv']:state['new_disks'][state['data_lv']]})
+        request['retained_disks'] = {state['data_lv']: state['new_disks'][state['data_lv']]}
         if router:
             request.update(router_state=config['router_state'], router_source=config['router_source'])
         write(work / 'request.json', request)
@@ -300,10 +278,6 @@ def history_entry(work, state):
         record = read(path)
         if record.get('new_uuid') == state['old_uuid'] and record.get('stage') != 'abandoned':
             previous = generation(path.parent / 'receipt.json', record)
-    if not previous and state['role'] in ('bak', 'dmz', 'iot'):
-        created = (vm_dmz_creation.assignment(read, t.BASE, state['box'], state['role']) or {}).get('service')
-        if created and created['new_uuid'] == state['old_uuid']:
-            previous = generation(None, created)
     return update_history.entry(state['operation_id'], previous, generation(work / 'receipt.json', state))
 
 

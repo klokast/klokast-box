@@ -88,8 +88,8 @@ class LatestTemplateTests(unittest.TestCase):
                     patch.object(cli.vm_template_inputs, 'personalization_fixture'), \
                     patch.object(cli, 'reusable_template') as reuse, \
                     patch.object(cli, 'cleanup_template') as cleanup:
-                first = cli.prepare('boxa', inputs_only=True)
-                second = cli.prepare('boxa', inputs_only=True)
+                first = cli.prepare('boxa', 'ops-alpine-v1', inputs_only=True)
+                second = cli.prepare('boxa', 'ops-alpine-v1', inputs_only=True)
                 self.assertEqual(fetch.call_count, 2)
                 self.assertEqual(frozen.call_count, 2)
                 self.assertEqual(first['branch'], 'v3.24')
@@ -112,7 +112,7 @@ class LatestTemplateTests(unittest.TestCase):
                         patch.object(cli.vm_template_inputs, 'freeze_local', side_effect=UpdateError('signature failed')), \
                         patch.object(cli, 'reusable_template') as reuse, \
                         patch.object(cli, 'cleanup_template') as cleanup:
-                    with self.assertRaises(UpdateError): cli.prepare('boxa')
+                    with self.assertRaises(UpdateError): cli.prepare('boxa', 'ops-alpine-v1')
                     cleanup.assert_not_called()
                     reuse.assert_not_called()
                     self.assertFalse(any(c.args[0][0] == 'ansible-playbook' for c in command.call_args_list))
@@ -122,11 +122,11 @@ class LatestTemplateTests(unittest.TestCase):
         cli = load('template_update_command', ROOT/'ansible/bin/platform-update')
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit), \
                 patch.object(cli.images, 'prepare') as prepare:
-            cli.main(['prepare', '--box', 'boxa', '--branch', 'v3.23'])
+            cli.main(['prepare', '--box', 'boxa', '--profile', 'ops-alpine-v1', '--branch', 'v3.23'])
         prepare.assert_not_called()
         with patch.object(cli.images, 'prepare', return_value={'state': 'candidate-built', 'cleanup': {'status': 'deferred'}}), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(cli.main(['prepare', '--box', 'boxa']), 1)
+            self.assertEqual(cli.main(['prepare', '--box', 'boxa', '--profile', 'ops-alpine-v1']), 1)
         self.assertEqual(json.loads(output.getvalue())['state'], 'candidate-built')
 
 
@@ -140,7 +140,7 @@ class TemplateReuseTests(unittest.TestCase):
         self.directory = self.root / 'builds' / self.old; self.directory.mkdir(parents=True)
         self.result = self.root / 'builds' / self.new; self.result.mkdir()
         self.inputs = {'kind': 'klokast.vm-template-inputs.v1', 'engine_commit': 'a' * 40,
-            'profile': 'shared-alpine-v1', 'architecture': 'x86_64', 'branch': 'v3.24',
+            'profile': 'ops-alpine-v1', 'architecture': 'x86_64', 'branch': 'v3.24',
             'indexes': {'main': 'c' * 128, 'community': 'd' * 128},
             'packages': [{'name': name, 'version': '1-r0', 'architecture': 'x86_64', 'origin': name,
                           'file': 'packages/' + name + '-1-r0.apk', 'bytes': 100, 'sha512': 'e' * 128}
@@ -211,7 +211,7 @@ class TemplateReuseTests(unittest.TestCase):
         self.assertEqual(result['previous_cleanup']['status'], 'deferred')
         command.assert_called_once()
 
-    def test_shared_guest_recipe_change_requires_new_qualification(self):
+    def test_guest_recipe_change_requires_new_qualification(self):
         fresh = dict(self.inputs, profile_sha512='f' * 128)
         self.seal(fresh)
         result, command = self.reuse(fresh)
@@ -351,14 +351,14 @@ class TemplateReuseTests(unittest.TestCase):
                        {**self.outcome, 'release_evidence_sha512': release['release_sha512']})
         lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
         self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle, 'restore_domain': 'vm-restore-' + self.old})
-        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'shared-alpine-v1', 'x86_64'))
+        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))
         for change in ({'success': False}, None):
             altered = copy.deepcopy(candidate)
             if change is None: del altered['boot_test']['maintenance_restore']
             else: altered['boot_test']['maintenance_restore'].update(change)
             self.cli.write(self.directory / 'candidate.json', altered)
             with self.subTest(change=change), self.assertRaises(self.cli.EVIDENCE_ERRORS):
-                self.cli.saved_image(self.directory, 'boxa', 'shared-alpine-v1', 'x86_64')
+                self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64')
 
     def test_prepare_reuses_before_capsule_bootstrap_or_guest_and_removes_only_new_cache(self):
         self.result.rmdir()  # prepare owns the new request directory.
@@ -374,7 +374,7 @@ class TemplateReuseTests(unittest.TestCase):
                 patch.object(self.cli.vm_template_inputs, 'bootstrap') as bootstrap, \
                 patch.object(self.cli.vm_template_inputs, 'personalization_fixture') as fixture, \
                 patch.object(self.cli, 'cleanup_template') as cleanup:
-            result = self.cli.prepare('boxa')
+            result = self.cli.prepare('boxa', 'ops-alpine-v1')
         self.assertEqual(result['state'], 'candidate-reused')
         fetch.assert_called_once(); freeze.assert_called_once()
         capsule.assert_not_called(); bootstrap.assert_not_called(); fixture.assert_not_called(); cleanup.assert_not_called()

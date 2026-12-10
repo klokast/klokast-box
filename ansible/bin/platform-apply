@@ -19,26 +19,20 @@ def prepare(args, view):
     instance = view['instance']
     if args.box and args.box not in instance['boxes']: raise source.SourceError('target box is not declared in Instance')
     if args.operation == 'nightly':
-        if args.box or args.role:raise source.SourceError('nightly applies to all declared controllers')
+        if args.box:raise source.SourceError('nightly applies to all declared controllers')
         # The nightly time is Platform-scope state; the platform owner installs every schedule.
         source.require_platform(view)
         return [['env','ANSIBLE_CONFIG=ansible/ansible.cfg','ansible-playbook','-vv','-i','ansible/execution-inventory/hosts','ansible/playbooks/67-ops-nightly.yml','--skip-tags','ops-nightly-tools','--limit',','.join(b+'-ops' for b in instance['controllers'])]]
-    if args.operation not in ('network', 'guests'):
-        raise source.SourceError('supported operations are network and guests; use application-owned instructions for app operations')
-    if args.operation == 'network' and args.role: raise source.SourceError('network does not accept --role')
+    if args.operation != 'network':
+        raise source.SourceError('supported operations are network and nightly; use application-owned instructions for app operations')
     authority = view['controllers']
-    if args.operation == 'network' and not args.box:
+    if not args.box:
         # The Tailnet policy is Platform-scope state; see doc/architecture.md#controller.
         source.require_platform(view)
         return [['/usr/bin/doas', '/usr/local/sbin/platform-maintenance', 'network']]
-    if not args.box: raise source.SourceError('guests require one --box')
     source.require_owner(view, args.box)
     command = [source.REPO / 'ansible/bin/platform-resources', '--box', args.box,
                '--magicdns-suffix', instance['tailscale']['tailnet-dns-name']]
-    if args.operation == 'guests':
-        if args.role: command += ['--shared-guest-role', args.role]
-        command += ['apply-shared-guests']
-        return [command]
     # The owner of the box applies its router access; the platform owner also applies the Tailnet policy first.
     command += ['apply-box-access']
     policy = [['/usr/bin/doas', '/usr/local/sbin/platform-maintenance', 'network']] if authority['platform_owner'] == authority['local'] else []
@@ -47,9 +41,8 @@ def prepare(args, view):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('network', 'guests', 'nightly'))
+    parser.add_argument('operation', choices=('network', 'nightly'))
     parser.add_argument('--box')
-    parser.add_argument('--role', choices=('bak', 'dmz', 'iot'))
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)

@@ -43,7 +43,7 @@ supported commands. Execution authority follows
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `ansible/bin/platform-update` | controller | Explicit VM inspection, accepted-generation verification, and latest-stable golden images with version-based reuse and checked retention. |
+| `ansible/bin/platform-update` | controller | Latest-stable golden images with version-based reuse and checked retention, and VM replacement. |
 
 See [VM images and replacement](platform-updates.md) for commands and recovery dependencies.
 
@@ -66,20 +66,19 @@ Source: `ansible/bin/`.
 | `controller-credentials` | controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
 | `boot-history` | controller | `show [MACHINE...]` prints the recorded and current boots as JSON and changes no state. `check` records the current boot of each running machine on the dom0 of its box, as the nightly run does. The MacBook [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls `show`. See [boot history](platform-updates.md#boot-history). |
 | `machine-status` | controller | Reads the last update time, the Alpine release and the installed packages of each declared machine as JSON: `list`, or `show --target BOX-ROLE` with each package version, the [update history](platform-updates.md#update-history) and, for a role in its `HEALTH` table, the health checks of that role's tool. It changes no state, except the [health stop](platform-updates.md#health-stop) of an unusable appliance; `restart --target BOX-ROLE` starts such an appliance again. It does not contact a machine that is declared stopped. The MacBook [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) and `kk restart` commands call it. |
-| `platform-guest` | owner of the box | Lists, inspects, applies, and verifies declared shared Xen guests. Edit Instance to change desired state. |
-| `platform-check` | controller | Runs read-only Platform health checks for dom0, router, Podman VMs, ops, map, resources, and Tailnet paths. |
+| `platform-check` | controller | Runs read-only Platform health checks for dom0, router, ops, air, map, resources, and Tailnet paths. |
 | `platform-tailnet-paths` | controller | `--box BOX [--json]` pings each Tailnet machine of the box and reports a path that uses a DERP relay where the [path rule](architecture.md#overlay-management-plane) requires a direct path. Exit status `1` means a relayed or failed path. `platform-check --target paths` calls it. |
 | `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the RSA SSH host key that one Tailnet peer publishes in the Tailscale network map. It prints no key of another type, and it refuses an RSA key with fewer than 3072 bits ([SSH host keys](cryptography.md#ssh-host-keys)). It refuses this machine and a name that does not select exactly one peer. `--check` names each peer that publishes SSH host keys but no usable RSA key; the controller converge runs it before it installs the client policy. Installed as `/usr/local/bin/platform-known-hosts`. |
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
 | `platform-image-build` | owner of the box | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
 | `platform-ansible` | controller | Runs a caller-selected playbook or ping with private temporary inventories and variables. See the [shared helper interface](../ansible/lib/app_support/README.md#ansible-invocation). |
 | `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. |
-| `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles development Instance network and shared guests and installs the nightly schedules; accepts dry-run previews. |
+| `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles the development Instance network and installs the nightly schedules; accepts dry-run previews. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `platform-tailscale-ssh` | controller as `smith` | Adapts Ansible SSH arguments to Tailscale SSH; see the [shared helper interface](../ansible/lib/app_support/README.md#tailscale-ssh-transport). |
-| `provision-box` | controller | Common runner from bootstrap ISO through dom0, Xen, router, and Podman VMs; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
+| `provision-box` | controller | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
 | `provision-ops-vm` | guardian of the box | Creates an in-Platform `<box>-ops` controller VM, and resumes historical controller replacements. |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
@@ -96,15 +95,13 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-authkey-mint` | root wrapper | Validates purpose, hostname, and tags, then mints a short-lived one-use Tailscale auth key via OAuth. A `tag:airunner` or `tag:infra-agent` key also requires a development deployment. |
 | `ts-authkey-bootstrap` | root wrapper | Calls `ts-authkey-mint --purpose bootstrap` for bootstrap live hosts. |
 | `ts-authkey-dom0` | root wrapper | Calls `ts-authkey-mint --purpose dom0` for steady-state dom0 identities. |
-| `ts-authkey-vm` | root wrapper | Calls `ts-authkey-mint --purpose vm` for router, shared-zone, app, and per-user VMs. |
+| `ts-authkey-vm` | root wrapper | Calls `ts-authkey-mint --purpose vm` for router, app, and per-user VMs. |
 | `ts-authkey-ops` | root wrapper | Calls `ts-authkey-mint --purpose ops` for `<box>-ops` controller identities. |
 | `ts-authkey-infra` | root wrapper | Calls `ts-authkey-mint --purpose infra` for standalone infra-agent hosts. |
 | `ts-authkey-infra-agent` | root wrapper | Mints a one-use infra-agent enrollment key with `--purpose infra-agent`. |
 | `ts-authkey-airunner` | root wrapper | Calls `ts-authkey-mint --purpose airunner` for `<box>-air` runner identities. |
 | `ts-authkey-back` | root wrapper | Calls `ts-authkey-mint --purpose back` for backend builder/container identities. |
-| `ts-authkey-dmz` | root wrapper | Calls `ts-authkey-mint --purpose dmz` for DMZ container identities. |
-| `ts-authkey-iot` | root wrapper | Calls `ts-authkey-mint --purpose iot` for IoT container identities. |
-| `ts-authkey-usr` | root wrapper | Calls `ts-authkey-mint --purpose usr` for user-zone container identities. |
+| `ts-authkey-usr` | root wrapper | Calls `ts-authkey-mint --purpose usr` for user-zone endpoint identities. |
 | `ts-authkey-nextcloud` | root wrapper | Calls `ts-authkey-mint --purpose nextcloud` for Nextcloud private ingress. |
 | `ts-authkey-immich` | root wrapper | Calls `ts-authkey-mint --purpose immich` for Immich private ingress. |
 | `ts-authkey-music` | root wrapper | Calls `ts-authkey-mint --purpose music` for music private ingress. |
@@ -166,7 +163,6 @@ Source: `apps/*/bin/`.
 | `torrentctl` | controller | Deploys, installs, verifies, and checks status for the torrent app VM. |
 | `musicctl` | controller | Runs Music preflight, backend install, Pi endpoint install, full install, verification, and guarded removal. |
 | `print-serverctl` | controller | Runs print-server preflight, install, verify and the read-only `health` of `kk status BOX-print`. |
-| `nextcloudctl` | controller | Nextcloud active/passive preflight, install, verify, promote/failback, and remove wrapper. |
 | `nextcloud-v2ctl` | controller | Grant-based Nextcloud v2 image build, infra-prepare, install/start/stop/verify/backup/promote/remove wrapper. |
 | `immichctl` | controller | Immich active/passive preflight, image checks, private ingress identity, install, verify, backup, promote/failback, and remove wrapper. |
 | `static-sitectl` | controller | Static-site bootstrap-repo, preflight, install, verify, and remove wrapper. |
@@ -211,11 +207,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `static-site-web-deploy` | static-site target | Starts or refreshes the static web server container. |
 | `static-site-publisher` | static-site target | Polls the private Git repo and atomically publishes the configured static source tree. |
 | `static-site-cloudflared-check` | static-site target | Verifies the static-site Cloudflare tunnel connector. |
-| `nextcloud-backend-deploy` | Nextcloud target | Starts or refreshes Nextcloud backend containers. |
-| `nextcloud-cloudflared-deploy` | Nextcloud target | Starts or refreshes Nextcloud Cloudflare tunnel connector. |
-| `nextcloud-private-ingress-converge` | Nextcloud target | Converges Nextcloud private Tailnet ingress. |
-| `nextcloud-occ` | Nextcloud target | Runs Nextcloud `occ` inside the backend container context. |
-| `nextcloud-image-source-preflight` | Nextcloud target | Checks Nextcloud image source/pin expectations before install. |
 | `immich-backend-deploy` | Immich target | Starts or refreshes Immich backend containers. |
 | `immich-private-ingress-converge` | Immich target | Converges Immich private Tailnet ingress. |
 | `immich-image-source-preflight` | Immich target | Checks Immich image source/pin expectations before install. |

@@ -327,9 +327,8 @@ class Status:
         report,error=self.machine_list
         error=error or report.get('drift_error')
         if error:
-            self.issues.append('The running containers are not compared with the declaration.')
-            bullet('Containers not compared with the declaration: '+str(error)[-300:])
-        else:self.issues+=show_containers(report.get('drift'))
+            self.issues.append('The running VMs are not compared with the declaration.')
+            bullet('VMs not compared with the declaration: '+str(error)[-300:])
 
     def controllers_section(self):
         _value,rows,reachable,causes=self.controllers
@@ -471,17 +470,6 @@ def show_applications(instance):
     bullet('COMMAND is the MacBook command of the application; - means that it has none.')
 
 
-def show_containers(drift):
-    """Point out the containers that run but that no declared application lists. Return the problems."""
-    if not isinstance(drift,dict):
-        bullet('The running containers are not compared with the declaration.');return []
-    found=['%s runs the container %s, which no declared application lists.'%(c.get('target'),c.get('container'))
-           for c in drift.get('containers') or []]
-    for line in found:bullet(line)
-    if not found:bullet('Each running container belongs to a declared application.')
-    return found
-
-
 def show_machines(report,value,updates,unread):
     """Print one line for each declared machine with the result of its last update. Return the problems found.
 
@@ -518,7 +506,7 @@ def show_machines(report,value,updates,unread):
     table(rows)
     failed=[m for m in machines if m.get('state')=='unreachable']
     for m in failed:bullet(str(m.get('target'))+' is unreachable. Cause: '+str(m.get('error'))[-300:])
-    # An application that the Instance does not declare shows only as such VMs or containers.
+    # An application that the Instance does not declare shows only as such VMs.
     undeclared=['%s-dom0 runs the VM %s, which the Platform does not declare.'%(v.get('box'),v.get('guest'))
                 for v in (report.get('drift') or {}).get('vms') or []]
     for line in undeclared:bullet(line)

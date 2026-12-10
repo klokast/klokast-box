@@ -2,7 +2,7 @@
 # Verification runs its own staged copy of the approved helper; see the
 # app-resources role.
 - name: Verify app-resource rules with a temporary desired ledger
-  when: node_domain_role in ['router', 'backend', 'dmz', 'iot', 'usr', 'ops']
+  when: node_domain_role in ['router', 'ops']
   block:
     - name: Allocate a volatile app-resource verification directory
       ansible.builtin.tempfile:

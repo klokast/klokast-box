@@ -17,7 +17,7 @@ import sys
 
 
 APPS = ('household-vpn', 'local-ingress', 'music', 'print-server', 'torrent',
-        'nextcloud', 'nextcloud-v2', 'static-site', 'immich')
+        'nextcloud-v2', 'static-site', 'immich')
 CONTRACT = 'controller-wrapper-commands-v3'
 
 
@@ -29,7 +29,7 @@ def stable(value, view):
         # The real compiler stages requests in mkdtemp directories. Retain the
         # operation prefix; normalize only its generated random suffix.
         for root in ('<view>/.run/platform-resources/', '/home/neo/.cache/klokast-platform-resources/'):
-            value = re.sub(re.escape(root) + r'((?:(?:shared-guests|box-access)-)?(?:apply|verify)-)[a-z0-9_]{8}',
+            value = re.sub(re.escape(root) + r'((?:box-access-)?(?:apply|verify)-)[a-z0-9_]{8}',
                            lambda match: root + match[1] + '<temporary>', value)
         return value
     if isinstance(value, list):
@@ -212,12 +212,12 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
         pair = ['--active-master', active, '--passive-backup', passive]
         ctl = view / f'apps/{app}/bin/{app}ctl'
         common = ['--box', box]
-        if app in ('nextcloud', 'immich', 'nextcloud-v2'):
+        if app in ('immich', 'nextcloud-v2'):
             # The owner of the active-master box applies a multi-box app.
             common, box = pair, active
         if app in ('local-ingress',):
             common += ['--local-domain', 'home.example.test']
-        if app in ('nextcloud', 'static-site'):
+        if app == 'static-site':
             common += ['--domain', 'app.example.test']
         enabled = bool(entry.get('enabled'))
         expectation = 'success' if enabled else 'undeclared'
@@ -246,14 +246,8 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(app_commands, APPS))
-    guest = view / 'ansible/bin/platform-guest'
     def box_commands(box):
-        for operation in ('list', 'verify', 'apply'):
-            invoke('platform-guest/' + box + '/' + operation, [guest, operation, '--box', box], box=box)
-        for operation in ('start', 'stop'):
-            invoke('platform-guest/' + box + '/' + operation,
-                   [guest, operation, '--box', box, '--role', 'bak'], 'write-refusal', box)
-        for target in ('dom0', 'router', 'podman', 'ops', 'resources'):
+        for target in ('dom0', 'router', 'ops', 'resources'):
             invoke('platform-check/' + box + '/' + target,
                    [view / 'ansible/bin/platform-check', '--box', box, '--target', target], box=box)
     with ThreadPoolExecutor(max_workers=2) as pool:

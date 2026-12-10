@@ -118,7 +118,7 @@ class SourceTests(unittest.TestCase):
             snapshot.assert_not_called()
             run.assert_not_called()
 
-    def test_apply_network_and_guest_commands_follow_the_owner_and_the_platform_owner(self):
+    def test_apply_network_commands_follow_the_owner_and_the_platform_owner(self):
         import authority_fixture
         apply = wrapper('platform-apply')
         instance = authority_fixture.instance(('site-a', 'site-b'), tailscale={'tailnet-dns-name': 'actual.ts.net'})
@@ -127,8 +127,8 @@ class SourceTests(unittest.TestCase):
         policy = ['/usr/bin/doas', '/usr/local/sbin/platform-maintenance', 'network']
         base = [source.REPO / 'ansible/bin/platform-resources', '--box', 'site-a',
                 '--magicdns-suffix', 'actual.ts.net']
-        def prepare(view, operation, box=None, role=None):
-            return apply.prepare(SimpleNamespace(operation=operation, box=box, role=role), view)
+        def prepare(view, operation, box=None):
+            return apply.prepare(SimpleNamespace(operation=operation, box=box), view)
         # site-a-ops is the platform owner: it also applies the Tailnet policy.
         self.assertEqual(prepare(owner, 'network', 'site-a'), [policy, base + ['apply-box-access']])
         self.assertEqual(prepare(owner, 'network'), [policy])
@@ -137,13 +137,8 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'network')
         with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'nightly')
         self.assertIn('ansible/playbooks/67-ops-nightly.yml', prepare(owner, 'nightly')[0])
-        for role in (None, 'bak', 'dmz', 'iot'):
-            expected = base + (['--shared-guest-role', role] if role else []) + ['apply-shared-guests']
-            self.assertEqual(prepare(owner, 'guests', 'site-a', role), [expected])
-        with self.assertRaisesRegex(source.SourceError, 'belongs to site-a-ops'):prepare(other, 'guests', 'site-a')
+        with self.assertRaisesRegex(source.SourceError, 'belongs to site-a-ops'):prepare(other, 'network', 'site-a')
         with self.assertRaisesRegex(source.SourceError, 'not declared'):prepare(owner, 'network', 'foreign')
-        with self.assertRaisesRegex(source.SourceError, 'guests require one --box'):prepare(owner, 'guests')
-        with self.assertRaisesRegex(source.SourceError, 'does not accept --role'):prepare(owner, 'network', 'site-a', 'bak')
         with self.assertRaisesRegex(source.SourceError, 'supported operations'):prepare(owner, 'app')
 
     def test_controllers_projection_is_the_calculated_authority(self):

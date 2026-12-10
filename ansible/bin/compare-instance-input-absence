@@ -134,15 +134,6 @@ with source_fixture(root):
     status=platform_source.controllers()
 print(status['controllers']['platform_owner']+'-ops')
 ''');controller.chmod(0o700)
-            guest = view/'guest-reader'
-            guest.write_text(prelude+'''
-guest=module('guest_consumer','ansible/bin/platform-guest')
-def invoke_compiler(argv,**kwargs):
-    command=[str(root/'ansible/bin/platform-resources'),*map(str,argv[3:])]
-    return __import__('subprocess').run(command,cwd=root,text=True,capture_output=True)
-guest.run=invoke_compiler
-guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
-''');guest.chmod(0o700)
             def invoke(argv,label,json_output=True):
                 completed=subprocess.run([str(v) for v in argv],cwd=view,env={**env,'PATH':str(view)+os.pathsep+env['PATH'],'ANSIBLE_CONFIG':str(view/'ansible/ansible.cfg')},text=True,capture_output=True)
                 (output/(("absent-" if absent else "present-")+label+'.stderr')).write_text(completed.stderr)
@@ -156,13 +147,12 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
                        'compiler':invoke([compiler,'show'],'compiler'),
                        'box_configs':invoke([compiler,'show-box-configs'],'box-configs'),
                        'mapping':invoke([map_reader],'mapping'),
-                       'controller':invoke([controller],'controller',False),
-                       'platform-guest':invoke([guest],'platform-guest',False)}
+                       'controller':invoke([controller],'controller',False)}
             if consumers['controller'] != control_plane['platform_owner'] + '-ops':
                 raise ValueError('the platform-owner resolution differs from the checked control plane')
             consumers['routers']={box:invoke([compiler,'--box',box,'show-box-access-vars'],'router-'+box) for box in inventory['boxes']}
             app_views={}
-            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud','nextcloud-v2','static-site','immich'):
+            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud-v2','static-site','immich'):
                 if app not in registry.get('projection', {}).get('registry', {}).get('apps', {}):
                     app_views[app]={'source':'instance','status':'absent'}
                 else:
@@ -177,7 +167,7 @@ guest.print_status(root/'private/platform-resources.yml',inventory['boxes'][0])
             settings_results.append(settings)
             commands = run_commands(view, registry, inventory, control_plane, tailnet, env=env)
             consumers['controller-commands'] = commands
-            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud','nextcloud-v2','static-site','immich','platform-check'):
+            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud-v2','static-site','immich','platform-check'):
                 consumers[app] = {name: record for name, record in commands['commands'].items()
                                   if name.startswith(app + '/')}
             consumers['tailnet-rendering'] = commands['commands']['tailnet/render']

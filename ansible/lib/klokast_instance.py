@@ -51,7 +51,7 @@ SECRET_TOKENS = (re.compile(r'tskey-[A-Za-z0-9_-]{8,}'), re.compile(r'gh[pousr]_
                  re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'))
 RESERVED_SUFFIXES = ('bootstrap', 'dom0', 'router', 'bak', 'dmz', 'iot', 'usr', 'ops', 'air', 'airunner',
                      'builder', 'vpn-egress')
-RUNTIME_SUFFIXES = ('dom0', 'router', 'bak', 'dmz', 'iot', 'ops', 'air', 'ops-airunner')
+RUNTIME_SUFFIXES = ('dom0', 'router', 'ops', 'air', 'ops-airunner')
 OBSOLETE = {'klokast.yml', 'klokast.lock.yml', 'ops/deployment.yml', 'ops/platform-resources.yml'}
 FORBIDDEN_PARTS = {'.klokast', '.generated', 'generated', 'state', 'runtime', 'secrets'}
 FORBIDDEN_SUFFIXES = ('.tfstate', '.tfstate.backup', '.key', '.pem', '.p12')
@@ -66,10 +66,9 @@ RESERVED_IPV4 = tuple(ipaddress.IPv4Network(n) for n in (
     '0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24', '198.18.0.0/15', '198.51.100.0/24',
     '203.0.113.0/24', '240.0.0.0/4'))
 LOCAL_SUFFIXES = ('local', 'lan', 'localhost', 'ts.net', 'tailscale.com', 'internal', 'home.arpa')
-INVENTORY_GROUPS = ('bootstrap', 'dom0', 'vm_dom0', 'router', 'backend', 'dmz', 'iot', 'ops', 'air', 'vpn_egress',
-                    'control_vms', 'podman_vms')
-INVENTORY_ROLES = (('bootstrap', 'bootstrap'), ('dom0', 'dom0'), ('router', 'router'), ('backend', 'bak'),
-                   ('dmz', 'dmz'), ('iot', 'iot'), ('ops', 'ops'), ('air', 'air'), ('vpn_egress', 'vpn-egress'))
+INVENTORY_GROUPS = ('bootstrap', 'dom0', 'vm_dom0', 'router', 'ops', 'air', 'vpn_egress', 'control_vms')
+INVENTORY_ROLES = (('bootstrap', 'bootstrap'), ('dom0', 'dom0'), ('router', 'router'), ('ops', 'ops'),
+                   ('air', 'air'), ('vpn_egress', 'vpn-egress'))
 MAX_OBSERVATION_AGE = timedelta(hours=1)
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 
@@ -878,8 +877,7 @@ def resolve(snapshot):
         'sites': [sites[name] for name in sorted(sites)],
         'boxes': [{'id': box, 'hostname_prefix': box, 'site_id': boxes[box].get('site', ''),
                    'connectivity': sorted(boxes[box].get('connectivity') or []),
-                   'runtime': {'dom0': box + '-dom0', 'router': box + '-router', 'backup': box + '-bak',
-                               'dmz': box + '-dmz', 'iot': box + '-iot', 'ops': box + '-ops'},
+                   'runtime': {'dom0': box + '-dom0', 'router': box + '-router', 'ops': box + '-ops'},
                    'access': access(boxes[box].get('connectivity') or [])} for box in sorted(boxes)],
         # Instance alone selects controller authority; see doc/architecture.md#authority.
         'control_plane': {'controllers': [{'box_id': box, 'hostname': box + '-ops'}
@@ -962,15 +960,12 @@ def resolve_registry(snapshot):
             profile = box['routing-profile']
             value['routing_profile'] = {key: profile.get(key) for key in ('domain-list-url', 'bootstrap-dns', 'vpn-dns')}
         substrate = box.get('substrate') or {}
-        for field, legacy in (('bridge-ports', 'dom0_bridge_ports'), ('dhcp-reservations', 'dhcp_reservations'),
-                              ('shared-guests', 'shared_guests')):
+        for field, legacy in (('bridge-ports', 'dom0_bridge_ports'), ('dhcp-reservations', 'dhcp_reservations')):
             scopes.append('boxes.' + box_id + '.' + legacy)
             if field in substrate:
                 saved = substrate[field]
                 if field == 'dhcp-reservations':
                     saved = _rename_list(saved, {'ipv4-address': 'ipv4_address'})
-                elif field == 'shared-guests':
-                    saved = _rename_bindings(saved, 1, {'runtime-state': 'runtime_state'})
                 value[legacy] = saved
         if box.get('vpn-egress') is not None:
             reference = box['vpn-egress'].get('subscription-ref')
@@ -1023,7 +1018,6 @@ def resolve_inventory(snapshot):
     children = {name: [] for name in INVENTORY_GROUPS}
     children['all'] = list(INVENTORY_GROUPS)
     children['control_vms'].append('ops')
-    children['podman_vms'].extend(('backend', 'dmz', 'iot'))
     claimed = {'all', 'ungrouped', '_meta', *INVENTORY_GROUPS}
     hosts, hostvars = {}, {}
     suffix = instance['tailscale'].get('tailnet-dns-name', '')
@@ -1307,9 +1301,6 @@ def _findings(projection, observation):
         online(runtime['dom0'], 'tag:dom0')
         online(runtime['router'], 'tag:vm')
         running(prefix, 'router')
-        for hostname, guest in ((runtime['backup'], 'bak'), (runtime['dmz'], 'dmz'), (runtime['iot'], 'iot')):
-            identity(hostname, 'tag:vm')
-            configured(prefix, guest)
         if prefix in boxes:
             expect(boxes[prefix]['dom0_reachable'], 'boxes.' + prefix + '.dom0', 'dom0.unreachable',
                    'dom0 was not reachable during observation')

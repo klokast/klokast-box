@@ -136,7 +136,7 @@ class RecipeCompleteness(unittest.TestCase):
         with patch.object(Path, 'read_bytes', read):
             altered = infrastructure_images.qualify_profile(profile, repo=ROOT)
         self.assertNotEqual(altered['recipe_sha512'], qualified['recipe_sha512'])
-        for role in ('air', 'dmz', 'ops'):
+        for role in ('air', 'vpn-egress', 'ops'):
             self.assertNotIn('ansible/lib/air_workspace.py', identity.recipe(role))
         self.assertNotIn('ansible/roles/air-workspace/tasks/main.yml', identity.recipe('ops'))
 
@@ -170,57 +170,57 @@ class RecipeDigest(unittest.TestCase):
 
 
 class HostInventory(unittest.TestCase):
-    GRAPH = {'_meta': {'hostvars': {'boxa-dmz': {'node_name': 'boxa'}, 'boxa-air': {'node_name': 'other'}}},
-             'all': {'children': ['dmz', 'air', 'boxa'], 'vars': {'platform_magicdns_suffix': 'example'}},
-             'dmz': {'children': ['boxa_dmz']}, 'air': {'children': ['boxa_air']},
-             'boxa': {'children': ['boxa_dmz', 'boxa_air']},
-             'boxa_dmz': {'hosts': ['boxa-dmz']}, 'boxa_air': {'hosts': ['boxa-air']}}
+    GRAPH = {'_meta': {'hostvars': {'boxa-vpn-egress': {'node_name': 'boxa'}, 'boxa-air': {'node_name': 'other'}}},
+             'all': {'children': ['vpn_egress', 'air', 'boxa'], 'vars': {'platform_magicdns_suffix': 'example'}},
+             'vpn_egress': {'children': ['boxa_vpn_egress']}, 'air': {'children': ['boxa_air']},
+             'boxa': {'children': ['boxa_vpn_egress', 'boxa_air']},
+             'boxa_vpn_egress': {'hosts': ['boxa-vpn-egress']}, 'boxa_air': {'hosts': ['boxa-air']}}
 
     def test_only_the_groups_of_the_host_and_their_policy_files_are_selected(self):
-        value = identity.host_inventory('boxa-dmz', self.GRAPH)
+        value = identity.host_inventory('boxa-vpn-egress', self.GRAPH)
         self.assertEqual(value['hostvars'], {'node_name': 'boxa'})
-        self.assertEqual(sorted(value['groups']), ['all', 'boxa', 'boxa_dmz', 'dmz'])
-        self.assertEqual(sorted(value['group_vars']), ['all', 'dmz'])
+        self.assertEqual(sorted(value['groups']), ['all', 'boxa', 'boxa_vpn_egress', 'vpn_egress'])
+        self.assertEqual(sorted(value['group_vars']), ['all', 'vpn_egress'])
         self.assertEqual(value['groups']['all'], {'platform_magicdns_suffix': 'example'})
 
     def test_an_undeclared_host_is_refused(self):
-        with self.assertRaisesRegex(RuntimeError, 'does not declare host boxa-iot'):
-            identity.host_inventory('boxa-iot', self.GRAPH)
+        with self.assertRaisesRegex(RuntimeError, 'does not declare host boxa-ops'):
+            identity.host_inventory('boxa-ops', self.GRAPH)
 
 
 class Compute(unittest.TestCase):
     def test_declared_values_and_inventory_change_the_identity(self):
         with patch.object(identity, 'instance_inventory', return_value=HostInventory.GRAPH), \
                 patch.object(identity, 'declared', return_value={'runtime': 'a'}) as declared:
-            first = identity.compute('boxa', 'dmz')
-            self.assertEqual(identity.compute('boxa', 'dmz'), first)
+            first = identity.compute('boxa', 'vpn-egress')
+            self.assertEqual(identity.compute('boxa', 'vpn-egress'), first)
             declared.return_value = {'runtime': 'b'}
-            self.assertNotEqual(identity.compute('boxa', 'dmz'), first)
-        graph = dict(HostInventory.GRAPH, _meta={'hostvars': {'boxa-dmz': {'node_name': 'changed'}}})
+            self.assertNotEqual(identity.compute('boxa', 'vpn-egress'), first)
+        graph = dict(HostInventory.GRAPH, _meta={'hostvars': {'boxa-vpn-egress': {'node_name': 'changed'}}})
         with patch.object(identity, 'instance_inventory', return_value=graph), \
                 patch.object(identity, 'declared', return_value={'runtime': 'a'}):
-            self.assertNotEqual(identity.compute('boxa', 'dmz'), first)
+            self.assertNotEqual(identity.compute('boxa', 'vpn-egress'), first)
 
     def test_components_name_what_changed_without_a_value(self):
         with patch.object(identity, 'instance_inventory', return_value=HostInventory.GRAPH), \
                 patch.object(identity, 'declared', return_value={'runtime': 'private'}) as declared:
-            sha, first = identity.describe('boxa', 'dmz')
-            self.assertEqual(sha, identity.compute('boxa', 'dmz'))
+            sha, first = identity.describe('boxa', 'vpn-egress')
+            self.assertEqual(sha, identity.compute('boxa', 'vpn-egress'))
             declared.return_value = {'runtime': 'other'}
-            second = identity.describe('boxa', 'dmz')[1]
+            second = identity.describe('boxa', 'vpn-egress')[1]
         self.assertEqual([name for name in first if first[name] != second[name]], ['declared role values'])
-        self.assertTrue({'role vm-dns', 'group policy dmz', 'Instance values',
-                         'ansible/playbooks/69-dmz-configure.yml'} <= set(first))
+        self.assertTrue({'role vm-dns', 'group policy vpn_egress', 'Instance values',
+                         'ansible/playbooks/69-vpn-egress-runtime.yml'} <= set(first))
         self.assertNotIn('private', str(first))
 
     def test_the_identity_of_an_installed_root_stays_the_same(self):
         # A changed formula would replace each VM root once, without a real change.
         with patch.object(identity, 'instance_inventory', return_value=HostInventory.GRAPH), \
                 patch.object(identity, 'declared', return_value={'runtime': 'a'}):
-            self.assertEqual(identity.compute('boxa', 'dmz'), identity.digest({
-                'kind': 'klokast.vm-configuration-identity.v1', 'box': 'boxa', 'role': 'dmz',
-                'recipe': identity.recipe('dmz'),
-                'inventory': identity.host_inventory('boxa-dmz', HostInventory.GRAPH), 'declared': {'runtime': 'a'}}))
+            self.assertEqual(identity.compute('boxa', 'vpn-egress'), identity.digest({
+                'kind': 'klokast.vm-configuration-identity.v1', 'box': 'boxa', 'role': 'vpn-egress',
+                'recipe': identity.recipe('vpn-egress'),
+                'inventory': identity.host_inventory('boxa-vpn-egress', HostInventory.GRAPH), 'declared': {'runtime': 'a'}}))
 
     def test_vpn_gateway_uses_its_existing_intent_signature(self):
         with patch.object(identity.platform_source, 'snapshot', return_value={'rendered': {'projection': {'registry': {}}}}), \

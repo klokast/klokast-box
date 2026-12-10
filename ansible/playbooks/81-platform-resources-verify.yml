@@ -6,11 +6,3 @@
     - name: Verify router platform-resource policy
       ansible.builtin.import_role:
         name: app-resources-verification
-
-- name: Verify platform resources on Podman VMs
-  hosts: podman_vms
-  gather_facts: false
-  tasks:
-    - name: Verify Podman VM platform-resource policy
-      ansible.builtin.import_role:
-        name: app-resources-verification

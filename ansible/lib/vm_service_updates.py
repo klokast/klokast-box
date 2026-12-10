@@ -1,4 +1,4 @@
-"""One controller flow for qualified shared, VPN and router VM replacement."""
+"""One controller flow for qualified VPN, router, controller and runner VM replacement."""
 import contextlib
 import fcntl
 import json
@@ -14,7 +14,6 @@ import platform_resource_runtime as runtime
 import platform_source
 import vm_local_images
 import vm_service_probe
-import dmz_provisioning
 import routing_profile
 import platform_vpn_egress
 import vpn_routing_runtime
@@ -163,14 +162,12 @@ def close_unbooted(box, role, operation):
     return True
 
 
-def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, discard_root_data=False, migrate_root_data=False, operation_started=None, before_change=None):
+def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, migrate_root_data=False, operation_started=None, before_change=None):
     # before_change runs just before the first change of the VM; it can stop a requested job there.
     if migrate_root_data and (role not in ('ops','air') or resume or retire or abandon):
         raise RuntimeError('--migrate-root-data requires a new ops or air replacement')
     if (rebuild or retire) and role not in ROLES:
         raise RuntimeError('rebuild and generation retirement require a supported service role')
-    if discard_root_data and (role not in dmz_provisioning.ROLES or resume or retire or abandon):
-        raise RuntimeError('--discard-root-data requires a new BAK, DMZ or IoT replacement; resume reads its recorded decision')
     if rebuild and (resume or retire):
         raise RuntimeError('rebuild cannot accompany resume or retirement')
     if fence and (not resume or abandon or dry_run or retire):
@@ -178,8 +175,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
     if return_previous and (not resume or abandon or fence or dry_run or retire):
         raise RuntimeError('--return-previous requires --resume OPERATION_ID, without other actions')
     with contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock():
-        intended = authority(box, role)
-        if intended == 'stopped': return {'state':'skipped','box':box,'role':role,'reason':'declared stopped'}
+        authority(box, role)
         if fence: return fence_candidate(box, role, resume)
         if return_previous: return return_candidate(box, role, resume)
         observed = step(box, role, 'status', operation=resume or '')
@@ -211,9 +207,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             raise RuntimeError('incomplete service update; resume with: '+resume_command(box,record))
         if retire:
             return step(box, role, 'retire-plan' if dry_run else 'retire')
-        if role in dmz_provisioning.ROLES and observed.get('creation') and not observed['creation'].get('service') and not observed.get('installed'):
-            raise RuntimeError('initial shared guest acceptance is incomplete; resume with: ansible/bin/platform-update provision --box '+box+' --role '+role)
-        if failed and (role != 'air' or resume or migrate_root_data or discard_root_data):
+        if failed and (role != 'air' or resume or migrate_root_data):
             raise RuntimeError(box+'-'+role+' is fenced after operation '+failed['operation_id']+' failed; replace it with a new update without other options')
         if role in ('ops','air') and not resume and not dry_run and not observed.get('installed') and not migrate_root_data and not failed:
             raise RuntimeError('first infrastructure transition requires --migrate-root-data; no image was prepared')
@@ -225,10 +219,6 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 vm_control_updates.grow_data(box, repo=REPO)
                 observed = step(box, role, 'status')
         installed = observed['installed']
-        if role in dmz_provisioning.ROLES and not resume and not installed and not assignment and observed.get('present') is False:
-            if discard_root_data:raise RuntimeError('--discard-root-data requires an existing source root')
-            if before_change: before_change()
-            return dmz_provisioning.provision(box,repo=REPO,role=role,dry_run=dry_run,lock_held=True,image=image)
         if resume:
             record = pending[0] if pending else observed.get('operation') or installed
             if not record or record['operation_id'] != resume or record['box'] != box or record['role'] != role: raise RuntimeError('resume does not select the current service operation')
@@ -253,10 +243,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             if dry_run: return {'state':'planned','box':box,'role':role,'profile':profile(role),'installed_image':installed['image'] if installed else None,
                                'engine_commit':revision,'instance_commit':instance,
                                'configuration':{'installed_sha512':current,'declared_sha512':wanted,'changed':current!=wanted},
-                               'storage':{'source_disks':(observed.get('assignment') or {}).get('disks',{}),
-                                          'root_gib':8,'data_policy':'reuse existing; allocate 50 GiB only when absent',
-                                          'discard_root_data':discard_root_data} if role in dmz_provisioning.ROLES else
-                               {'root_gib':100 if role=='ops' else 50,'data_gib':50,
+                               'storage':{'root_gib':100 if role=='ops' else 50,'data_gib':50,
                                 'migrate_root_data':migrate_root_data,
                                 'source':observed.get('infrastructure_source')} if role in ('ops','air') else None}
             if image is None:
@@ -264,7 +251,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 built=images.local_action(box,profile(role),revision,'prepare')
                 if built.get('state') not in ('candidate-built','candidate-reused'): raise RuntimeError('image preparation is incomplete')
                 image=built['operation_id']
-            if installed and image==installed['image'] and not rebuild and not discard_root_data and not migrate_root_data:
+            if installed and image==installed['image'] and not rebuild and not migrate_root_data:
                 if current==wanted:
                     vm_service_probe.verify(installed['requested_configuration']['before'], vm_service_probe.probe(box,role), installed, unfinished=False)
                     return {'state':'complete','box':box,'role':role,'image':image,'replaced':False}
@@ -290,16 +277,9 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 before=failed['requested_configuration']['before']
             else:
                 progress('checking the current '+box+'-'+role)
-                before=vm_service_probe.probe(box,role, repair=rebuild or discard_root_data)
+                before=vm_service_probe.probe(box,role, repair=rebuild)
             if before['workloads'].get('running'):
                 raise RuntimeError('running applications require compatibility tests before replacement; no disks were allocated')
-            if role in dmz_provisioning.ROLES:
-                if before.get('application_writers'):
-                    raise RuntimeError('application writers block shared guest replacement; no disks were allocated')
-                if not before.get('persistent_storage') and not discard_root_data:
-                    raise RuntimeError('first BAK, DMZ or IoT transition requires explicit --discard-root-data; nightly cannot discard data')
-                if before.get('persistent_storage') and discard_root_data:
-                    raise RuntimeError('shared guest already uses persistent storage; omit --discard-root-data')
             config={k:before[k] for k in ('root_partition','accounts','source_files')}
             if failed:
                 # The source root is the last accepted root, which the evidence above describes.
@@ -351,10 +331,6 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['image_evidence'].update(tailscale_version=component['version'],
                     tailscale_sha512=component['tailscale_sha512'],tailscaled_sha512=component['tailscaled_sha512'])
                 variables['router_verification'] = values
-            if role in dmz_provisioning.ROLES:
-                public, values=dmz_provisioning.configuration(box,repo=REPO,role=role)
-                config.update({role+'_creation':public,'discard_root_data':discard_root_data})
-                variables[role+'_runtime']=values
             if role == 'vpn-egress':
                 snapshot = platform_source.snapshot()
                 topology = model.load_topology(repo_root=REPO)
@@ -469,8 +445,6 @@ def finish_frozen(box, role, work, variables, observed, operation, image, checks
         log.seek(max(start, end - 65536))
         tail = log.read().decode('utf-8', errors='replace')
     if result.returncode:
-        if variables['service_configuration'].get(role+'_initial'):
-            raise RuntimeError('frozen shared guest creation failed; inspect '+str(work/'execution.log')+'; resume with: ansible/bin/platform-update provision --box '+box+' --role '+role)
         raise RuntimeError('frozen service execution failed; inspect '+str(work/'execution.log')+
                            '; resume with: ansible/bin/platform-update update --box '+box+' --role '+role+' --resume '+operation)
     return json.loads(tail.strip().splitlines()[-1])

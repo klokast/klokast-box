@@ -292,8 +292,8 @@ def main():
         device_test(initialize=True)
         tailscale_test()
         result["tests"]["tailscale_offline"] = True
-        # Every supported profile can replace a root on a larger LV, including
-        # shared service guests. Exercise its resize tool in this disposable VM.
+        # Every supported profile can replace a root on a larger LV. Exercise
+        # its resize tool in this disposable VM.
         run(['resize2fs', '/dev/xvda'])
         if CONTAINERS:
             podman_test()
@@ -302,7 +302,7 @@ def main():
             raise RuntimeError('image contains runtime APK')
         if Path('/usr/sbin/sshd').exists() or Path('/etc/init.d/sshd').exists():
             raise RuntimeError('image qualification found an OpenSSH server')
-        if marker['profile'] in ('air-alpine-v1', 'shared-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
+        if marker['profile'] in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
             # No boot parameter: the real enrollment task must be a no-op in
             # this networkless VM, without credentials or temporary disks.
             run(['python3', '/usr/local/libexec/guest_enrollment.py'])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VM inspection, local image preparation and checked artifact cleanup."""
+"""Shared paths and bounded command execution of local image preparation."""
 
 import datetime as dt
 import json
@@ -14,12 +14,8 @@ from platform_updates import UpdateError, canonical, unique_object
 import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
-APPROVED_REPO = Path("/home/smith/src/klokast/klokast-box")
 STATE = Path("/var/lib/klokast/updates/discovery")
 CACHE = Path("/var/cache/klokast/updates")
-MAP = Path("/var/lib/klokast/platform-map/current.json")
-PROFILE = REPO / "ansible/update-profiles/shared-alpine-v1.json"
-RETENTION_CATALOGS = (REPO / 'apps/music/vm-retention.json',)
 GUARD = Path("/usr/local/sbin/klokast-controller-guard")
 HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 

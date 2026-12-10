@@ -49,14 +49,10 @@ before adding a dependency to an application design.
 
 - For an in-tree application of the transition, its `AGENTS.md` defines:
   - what containers are required
-  - if those containers need their own Tailscale identity, and with which tags. By default, containers inherit their Podman VM network identity; container Tailscale tags such as `tag:back`, `tag:dmz`, `tag:usr`, or `tag:iot` are opt-in for separate ACL boundaries.
+  - if those containers need their own Tailscale identity, and with which tags. By default, containers inherit the network identity of their app VM; container Tailscale tags such as `tag:back` or `tag:usr` are opt-in for separate ACL boundaries.
   - paths to the `dockerfile` files
-  - on which node and VM those containers are deployed (for example the frontend on `n001-dmz`, the database on `noo2-backend`, etc.)
+  - on which box and app VM those containers are deployed
   - dependencies between applications
-  - the containers of each `podman_workload` or `host_service` resource in
-    `platform-resources.yml`, as `containers: [NAME, ...]`. `kk status` reports
-    a running container that no declared application lists. See
-    [No drift](../doc/threat-model.md#no-drift).
   - network resources in `platform-resources.yml`; apps declare symbolic zone
     needs, while the platform-owned `ansible/bin/platform-resources` workflow
     applies router and VM firewall policy.
@@ -73,14 +69,13 @@ before adding a dependency to an application design.
 
 # In-tree applications (transition)
 
-- `apps/bootstrap-iso-debian`: builder for the bootstrap iso of the platform
-- `apps/nextcloud`: NextCloud is a private cloud to store and access files. Multi-user. Multi-site.
-- `apps/nextcloud-v2`: target-local reconciler version of Nextcloud. Multi-user. Multi-site.
-- `apps/immich`: Immich is a private photo and video server. Multi-user. Multi-site.
-- `apps/static-site`: public static page hosting through Cloudflare Tunnel, with a private Git repository as the publishing source.
-- `apps/music`: local music playback through a backend MPD/Snapcast stack and a Raspberry Pi USB-DAC endpoint.
+- `apps/bootstrap-iso-debian`: builder for the bootstrap iso of the platform. It has no build host; see [its status](bootstrap-iso-debian/build-bootstrap-iso.md#status).
+- `apps/nextcloud-v2`: target-local reconciler version of Nextcloud. Multi-user. Multi-site. Not deployable; see [its status](nextcloud-v2/README.md#status).
+- `apps/immich`: Immich is a private photo and video server. Multi-user. Multi-site. Not deployable; see [its status](immich/README.md#status).
+- `apps/static-site`: public static page hosting through Cloudflare Tunnel, with a private Git repository as the publishing source. Not deployable; see [its status](static-site/README.md#status).
+- `apps/music`: local music playback through a backend MPD/Snapcast stack and a Raspberry Pi USB-DAC endpoint. Not deployable; see [its status](music/README.md#status).
 - `apps/print-server`: disposable native CUPS VM with private LAN/Tailnet printing to an IoT Ethernet printer.
 - `apps/exit-node`: disposable DMZ VM that is a Tailscale web exit node through the box's public address.
 - `apps/torrent`: dedicated DMZ Alpine app VM with qBittorrent and VPN egress. Not deployable; see [its status](torrent/README.md#status).
 - `apps/household-vpn`: dedicated DMZ Alpine app VM that provides VPN egress and DNS for household/admin Wi-Fi clients. Not deployable; see [its status](household-vpn/README.md#status).
-- `apps/local-ingress`: DMZ-local HTTPS ingress for LAN-presence access to music, Nextcloud, and Immich.
+- `apps/local-ingress`: DMZ-local HTTPS ingress for LAN-presence access to music, Nextcloud, and Immich. Not deployable; see [its status](local-ingress/README.md#status).

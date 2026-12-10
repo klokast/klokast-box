@@ -57,294 +57,16 @@ class ResourceCompilerTest(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         resource = {'id': 'web', 'type': 'wan_egress', 'from_zone': 'usr', 'tcp_ports': [443]}
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], [], topology)
+            compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], topology)
         rules = []
-        compiler.compile_resource_for_box('user-shell', 'boxa', resource, rules, [], topology,
+        compiler.compile_resource_for_box('user-shell', 'boxa', resource, rules, topology,
                                          sources=[{'slug': 'alice', 'vm_ipv4_address': '192.168.175.20'}])
         self.assertEqual(rules[0]['source'], '192.168.175.20')
 
     def test_usr_shared_destination_is_rejected(self):
         resource = {'id': 'ingress', 'type': 'realm_to_zone_tcp', 'from_realm': 'household', 'to_zone': 'usr', 'ports': [443]}
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], [], model.load_topology(repo_root=REPO_ROOT))
-
-    def test_nextcloud_compiles_required_and_optional_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    box: {
-                        "access": {
-                            "available_capabilities": ["overlay", "edge-ingress"],
-                            "enabled_capabilities": ["overlay", "edge-ingress"],
-                        }
-                    }
-                    for box in ("boxa", "boxb")
-                },
-                "apps": {
-                    "nextcloud": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {"cloudflare-tunnel-egress": True},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["nextcloud"], repo_root=REPO_ROOT)
-        self.assert_no_raw_rule_arrays(compiled)
-        comments = self.claim_comments(compiled)
-        self.assertIn("app-nextcloud-backend-http-upstream-router", comments)
-        self.assertIn("app-nextcloud-cloudflare-tunnel-egress-tcp", comments)
-        self.assertIn("app-nextcloud-cloudflare-tunnel-egress-udp", comments)
-        self.assertEqual(compiled["apps"]["nextcloud"]["boxes"], ["boxa", "boxb"])
-        upstream_router_claims = self.claims_for_comment(
-            compiled, "app-nextcloud-backend-http-upstream-router"
-        )
-        self.assertEqual(len(upstream_router_claims), 2)
-        self.assertEqual(upstream_router_claims[0]["normalized"]["in_interface"], "eth2")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["out_interface"], "eth3")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["source"], "192.168.200.10")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["destination"], "192.168.100.10")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["ports"], [8080])
-        upstream_vm_claims = self.claims_for_comment(
-            compiled, "app-nextcloud-backend-http-upstream-vm-input"
-        )
-        self.assertEqual(len(upstream_vm_claims), 2)
-        self.assertEqual(upstream_vm_claims[0]["host_role"], "backend")
-        self.assertEqual(upstream_vm_claims[0]["normalized"]["interface"], "eth0")
-
-    def test_immich_compiles_private_ingress_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "immich": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["immich"], repo_root=REPO_ROOT)
-        self.assert_no_raw_rule_arrays(compiled)
-        comments = self.claim_comments(compiled)
-        self.assertIn("app-immich-backend-http-upstream-router", comments)
-        self.assertEqual(compiled["apps"]["immich"]["boxes"], ["boxa", "boxb"])
-        upstream_router_claims = self.claims_for_comment(
-            compiled, "app-immich-backend-http-upstream-router"
-        )
-        self.assertEqual(len(upstream_router_claims), 2)
-        self.assertEqual(upstream_router_claims[0]["normalized"]["in_interface"], "eth2")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["out_interface"], "eth3")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["source"], "192.168.200.10")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["destination"], "192.168.100.10")
-        self.assertEqual(upstream_router_claims[0]["normalized"]["ports"], [2283])
-        upstream_vm_claims = self.claims_for_comment(
-            compiled, "app-immich-backend-http-upstream-vm-input"
-        )
-        self.assertEqual(len(upstream_vm_claims), 2)
-        self.assertEqual(upstream_vm_claims[0]["host_role"], "backend")
-        self.assertEqual(upstream_vm_claims[0]["normalized"]["ports"], [2283])
-        tailnet_resources = compiled["tailnet_resources"]
-        self.assertEqual(tailnet_resources[0]["hostname"], "photos")
-        self.assertEqual(tailnet_resources[0]["tag"], "tag:immich")
-
-    def test_static_site_compiles_single_box_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxa": {
-                        "access": {
-                            "available_capabilities": ["overlay", "edge-ingress"],
-                            "enabled_capabilities": ["overlay", "edge-ingress"],
-                        }
-                    }
-                },
-                "apps": {
-                    "static-site": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa"},
-                        "resources": {},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["static-site"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["static-site"]["boxes"], ["boxa"])
-        self.assertEqual(
-            compiled["apps"]["static-site"]["resources"],
-            ["github-ssh-egress", "cloudflare-tunnel-egress"],
-        )
-        self.assert_no_raw_rule_arrays(compiled)
-        comments = self.claim_comments(compiled)
-        self.assertIn("app-static-site-github-ssh-egress-tcp", comments)
-        self.assertIn("app-static-site-cloudflare-tunnel-egress-tcp", comments)
-        self.assertIn("app-static-site-cloudflare-tunnel-egress-udp", comments)
-        github_egress_claims = self.claims_for_comment(
-            compiled, "app-static-site-github-ssh-egress-tcp"
-        )
-        self.assertEqual(len(github_egress_claims), 1)
-        self.assertEqual(github_egress_claims[0]["normalized"]["in_interface"], "eth2")
-        self.assertEqual(github_egress_claims[0]["normalized"]["out_interface"], "eth0")
-        self.assertEqual(github_egress_claims[0]["normalized"]["source"], "192.168.200.10")
-        self.assertEqual(github_egress_claims[0]["normalized"]["destination"], "")
-        self.assertEqual(github_egress_claims[0]["normalized"]["ports"], [443])
-        self.assertEqual(",".join(compiler.resource_hosts_for_scope(compiled)), "boxa-router")
-
-    def test_music_compiles_managed_iot_device_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "dom0_bridge_ports": {
-                            "iot": ["eth3"],
-                        },
-                    },
-                },
-                "apps": {
-                    "music": {
-                        "enabled": True,
-                        "placement": {"boxes": ["boxa", "boxb"]},
-                        "devices": {
-                            "local-audio-endpoint": {
-                                "boxa": {
-                                    "mac": "b8:27:eb:00:00:01",
-                                    "ipv4_address": "192.168.150.60",
-                                    "hostname": "boxa-streamer",
-                                },
-                                "boxb": {
-                                    "mac": "b8:27:eb:00:00:02",
-                                    "ipv4_address": "192.168.150.60",
-                                    "hostname": "boxb-streamer",
-                                },
-                            }
-                        },
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["music"], repo_root=REPO_ROOT)
-        self.assertEqual(
-            compiled["box_configs"]["boxb"]["dom0_bridge_ports"],
-            {"iot": ["eth3"]},
-        )
-        self.assertEqual(compiled["apps"]["music"]["boxes"], ["boxa", "boxb"])
-        self.assertEqual(
-            compiled["apps"]["music"]["resources"],
-            ["snapcast-stream", "audio-endpoint-updates"],
-        )
-        self.assertEqual(len(compiled["managed_iot_devices"]), 2)
-        self.assertEqual(compiled["managed_iot_devices"][0]["hostname"], "boxa-streamer")
-        self.assertEqual(compiled["managed_iot_devices"][0]["ipv4_address"], "192.168.150.60")
-        self.assertEqual(compiled["managed_iot_devices"][0]["tailnet_tag"], "tag:streamer")
-        self.assertEqual(compiled["managed_iot_devices"][1]["ipv4_address"], "192.168.150.60")
-        self.assertEqual(compiled["managed_iot_devices"][1]["tailnet_tag"], "tag:streamer")
-        self.assertEqual(
-            compiler.router_managed_dhcp_hosts(compiled),
-            [
-                {
-                    "node": "boxa",
-                    "name": "boxa-streamer",
-                    "mac": "b8:27:eb:00:00:01",
-                    "address": "192.168.150.60",
-                    "app": "music",
-                    "resource": "local-audio-endpoint",
-                },
-                {
-                    "node": "boxb",
-                    "name": "boxb-streamer",
-                    "mac": "b8:27:eb:00:00:02",
-                    "address": "192.168.150.60",
-                    "app": "music",
-                    "resource": "local-audio-endpoint",
-                },
-            ],
-        )
-        snap_router_claims = self.claims_for_comment(
-            compiled, "app-music-snapcast-stream-router"
-        )
-        self.assertEqual(len(snap_router_claims), 2)
-        self.assertEqual(snap_router_claims[0]["normalized"]["in_interface"], "eth4")
-        self.assertEqual(snap_router_claims[0]["normalized"]["out_interface"], "eth3")
-        self.assertEqual(snap_router_claims[0]["normalized"]["source"], "192.168.150.60")
-        self.assertEqual(snap_router_claims[0]["normalized"]["destination"], "192.168.100.10")
-        self.assertEqual(snap_router_claims[0]["normalized"]["ports"], [1704])
-        snap_vm_claims = self.claims_for_comment(
-            compiled, "app-music-snapcast-stream-vm-input"
-        )
-        self.assertEqual(len(snap_vm_claims), 2)
-        self.assertEqual(snap_vm_claims[0]["host_role"], "backend")
-        update_tcp_claims = self.claims_for_comment(
-            compiled, "app-music-audio-endpoint-updates-tcp"
-        )
-        update_udp_claims = self.claims_for_comment(
-            compiled, "app-music-audio-endpoint-updates-udp"
-        )
-        self.assertEqual(len(update_tcp_claims), 2)
-        self.assertEqual(update_tcp_claims[0]["normalized"]["ports"], [80, 443])
-        self.assertEqual(update_udp_claims[0]["normalized"]["ports"], [123, 41641])
-        tailnet_resources = compiled["tailnet_resources"]
-        self.assertEqual(
-            [item["hostname"] for item in tailnet_resources],
-            [
-                "boxa-music",
-                "boxb-music",
-                "boxa-music-upload",
-                "boxb-music-upload",
-            ],
-        )
-        self.assertEqual(
-            [item["tag"] for item in tailnet_resources],
-            ["tag:music", "tag:music", "tag:music-upload", "tag:music-upload"],
-        )
-
-    def test_local_ingress_compiles_realm_and_backend_resources(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "boxes": {
-                    "boxb": {
-                        "access": {
-                            "available_capabilities": ["overlay", "local-lan"],
-                            "enabled_capabilities": ["overlay", "local-lan"],
-                        }
-                    }
-                },
-                "apps": {
-                    "local-ingress": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxb"},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["local-ingress"], repo_root=REPO_ROOT)
-        comments = self.claim_comments(compiled)
-        self.assertIn("app-local-ingress-household-https-router", comments)
-        self.assertNotIn("app-local-ingress-admin-https-router", comments)
-        self.assertIn("app-local-ingress-music-upstream-router", comments)
-        household_router = self.claims_for_comment(
-            compiled, "app-local-ingress-household-https-router"
-        )[0]
-        self.assertEqual(household_router["normalized"]["in_interface"], "eth1.10")
-        self.assertEqual(household_router["normalized"]["out_interface"], "eth2")
-        self.assertEqual(household_router["normalized"]["source"], "10.10.10.0/24")
-        self.assertEqual(household_router["normalized"]["destination"], "192.168.200.10")
-        self.assertEqual(household_router["normalized"]["ports"], [443])
-        household_vm = self.claims_for_comment(
-            compiled, "app-local-ingress-household-https-vm-input"
-        )[0]
-        self.assertEqual(household_vm["host_role"], "dmz")
-        self.assertEqual(household_vm["normalized"]["source"], "10.10.10.0/24")
-        music_upstream = self.claims_for_comment(
-            compiled, "app-local-ingress-music-upstream-router"
-        )[0]
-        self.assertEqual(music_upstream["normalized"]["source"], "192.168.200.10")
-        self.assertEqual(music_upstream["normalized"]["destination"], "192.168.100.10")
-        self.assertEqual(music_upstream["normalized"]["ports"], [18082])
+            compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], model.load_topology(repo_root=REPO_ROOT))
 
     def test_print_server_compiles_backend_to_iot_printer_resources(self):
         path = self.write_registry(
@@ -446,75 +168,27 @@ class ResourceCompilerTest(ResourceTestCase):
             [("boxb-exit", "tag:exit")],
         )
 
-    def test_music_requires_device_mac_for_enabled_box(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "music": {
-                        "enabled": True,
-                        "placement": {"boxes": ["boxa"]},
-                        "devices": {"local-audio-endpoint": {"boxa": {}}},
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, ["music"], repo_root=REPO_ROOT)
-
-    def test_static_site_rejects_passive_backup(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "static-site": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, ["static-site"], repo_root=REPO_ROOT)
-
-    def test_bootstrap_privileged_builder_requires_unexpired_approval(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "bootstrap-iso-debian": {
-                        "enabled": True,
-                        "placement": {"builder_box": "boxa"},
-                        "ephemeral": {
-                            "privileged_approval": True,
-                            "expires_at": "2099-01-01T00:00:00Z",
-                            "cleanup_required": True,
-                        },
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["bootstrap-iso-debian"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["bootstrap-iso-debian"]["boxes"], ["boxa"])
-
-    def test_bootstrap_privileged_builder_rejects_missing_approval(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "bootstrap-iso-debian": {
-                        "enabled": True,
-                        "placement": {"builder_box": "boxa"},
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, ["bootstrap-iso-debian"], repo_root=REPO_ROOT)
+    def test_apps_that_need_a_shared_zone_vm_are_refused(self):
+        # These apps ran in the removed bak, dmz and iot VMs; see apps/README.md.
+        capabilities = ["overlay", "edge-ingress", "local-lan"]
+        boxes = {box: {"access": {"available_capabilities": capabilities, "enabled_capabilities": capabilities}}
+                 for box in ("boxa", "boxb")}
+        entries = {
+            "immich": {"placement": {"active_master": "boxa", "passive_backup": "boxb"}, "resources": {}},
+            "static-site": {"placement": {"active_master": "boxa"}, "resources": {}},
+            "local-ingress": {"placement": {"active_master": "boxb"}},
+            "music": {"placement": {"boxes": ["boxa"]}, "devices": {"local-audio-endpoint": {"boxa": {
+                "mac": "b8:27:eb:00:00:01", "ipv4_address": "192.168.150.60"}}}},
+            "bootstrap-iso-debian": {"placement": {"builder_box": "boxa"}, "ephemeral": {
+                "privileged_approval": True, "expires_at": "2099-01-01T00:00:00Z", "cleanup_required": True}},
+            "nextcloud-v2": {"placement": {"active_master": "boxa", "passive_backup": "boxb"}, "resources": {}},
+        }
+        for app, entry in entries.items():
+            path = self.write_registry({"schema_version": 1, "boxes": boxes, "apps": {app: dict(entry, enabled=True)}})
+            stderr = io.StringIO()
+            with self.subTest(app=app), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiler.compile_registry(path, [app], repo_root=REPO_ROOT)
+            self.assertIn("it is not deployable", stderr.getvalue(), app)
 
     def test_retired_per_user_app_vm_type_is_refused(self):
         stderr = io.StringIO()
@@ -601,7 +275,7 @@ class DeclaredContainersTest(unittest.TestCase):
             model.validate_compute_resource_shape("demo", dict(without_zone, containers=["demo-web"]), topology)
 
     def test_the_catalog_lists_the_containers_of_each_fixed_container_application(self):
-        for app in ("immich", "music", "nextcloud", "static-site"):
+        for app in ("immich", "music", "static-site"):
             manifest = model.app_manifest(app, repo_root=REPO_ROOT)
             names = [n for r in manifest["resources"]["compute"] for n in r.get("containers", [])]
             with self.subTest(app=app):

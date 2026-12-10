@@ -48,14 +48,14 @@ def validate(value):
             raise ValueError('invalid DNS policy')
     except ValueError:
         raise RuntimeError('bootstrap DNS requires two distinct public IPv4 resolvers') from None
-    base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'bak_inputs', 'dmz_inputs', 'iot_inputs', 'data_uuid', 'ops_data_uuid',
+    base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'data_uuid', 'ops_data_uuid',
                                                    'public_key', 'bootstrap_source', 'runner_files')}
     required = {'kind', 'box', 'role', 'address', 'gateway', 'bridge', 'agent_uid', 'agent_gid'}
     if (set(base) != required or
-            value['kind'] != 'klokast.infrastructure-config.v1' or value['role'] not in ('air', 'ops', 'vpn-egress', 'bak', 'dmz', 'iot') or
+            value['kind'] != 'klokast.infrastructure-config.v1' or value['role'] not in ('air', 'ops', 'vpn-egress') or
             not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', value['box'])):
         raise RuntimeError('invalid infrastructure guest configuration')
-    if value['bridge'] != {'air': 'br-usr', 'ops': 'br-ops', 'vpn-egress': 'br-dmz', 'bak': 'br-bak', 'dmz': 'br-dmz', 'iot': 'br-iot'}[value['role']]:
+    if value['bridge'] != {'air': 'br-usr', 'ops': 'br-ops', 'vpn-egress': 'br-dmz'}[value['role']]:
         raise RuntimeError('infrastructure guest bridge differs from its Platform zone')
     address = ipaddress.IPv4Interface(value['address'])
     if ipaddress.IPv4Address(value['gateway']) not in address.network:
@@ -71,21 +71,12 @@ def validate(value):
     if any(type(value[k]) is not int or not 1001 <= value[k] <= 60000 for k in ('agent_uid', 'agent_gid')):
         raise RuntimeError('invalid bootstrap public key or runner numeric ownership')
     validate_runner_files(value)
-    if value['role'] in ('bak','dmz','iot'):
-        import vm_dmz_personalize
-        vm_dmz_personalize.validate_uuid(value.get('data_uuid'))
-    elif 'data_uuid' in value:
-        raise RuntimeError('persistent data is supported only for BAK, DMZ and IoT')
+    if 'data_uuid' in value:
+        raise RuntimeError('infrastructure finalization accepts no shared guest data volume')
     if 'ops_data_uuid' in value:
         import uuid
         if value['role'] != 'ops': raise RuntimeError('controller data attachment requires the ops role')
         uuid.UUID(value['ops_data_uuid'])
-    for role in ('bak','dmz','iot'):
-        if role+'_inputs' in value:
-            pointer=value[role+'_inputs']
-            if (value['role']!=role or not isinstance(pointer,dict) or set(pointer)!={'input_snapshot','inputs_sha512'} or
-                    not re.fullmatch('[0-9a-f]{24}',pointer['input_snapshot']) or not re.fullmatch('[0-9a-f]{128}',pointer['inputs_sha512'])):
-                raise RuntimeError('invalid frozen shared guest creation assignment')
     if 'vpn_inputs' in value:
         pointer=value['vpn_inputs']
         if (value['role']!='vpn-egress' or not isinstance(pointer,dict) or
@@ -134,7 +125,7 @@ def account(name, uid, gid, wheel=False, shell='/bin/ash'):
 
 def finalize(value, digest):
     marker = json.loads(Path('/etc/klokast-template.json').read_text())
-    profile = 'shared-alpine-v1' if value['role'] in ('bak','dmz','iot') else value['role'] + '-alpine-v1'
+    profile = value['role'] + '-alpine-v1'
     if marker['profile'] != profile:
         raise RuntimeError('cloned image profile differs from infrastructure role')
     previous = Path('/etc/klokast-infrastructure.json')

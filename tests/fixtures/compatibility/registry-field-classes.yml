@@ -13,12 +13,8 @@ boxes:
       - hostname: device-example
         mac: "02:00:00:00:00:01"
         ipv4_address: "192.0.2.10"
-    shared_guests:
-      iot:
-        runtime_state: stopped
-        autostart: false
 apps:
-  nextcloud:
+  nextcloud-v2:
     enabled: false
     runtime_state: stopped
     isolation: zone-example

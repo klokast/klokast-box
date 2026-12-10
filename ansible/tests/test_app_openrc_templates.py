@@ -21,16 +21,6 @@ class AppOpenRcTemplateTest(unittest.TestCase):
             template.index("podman_cmd container start"),
         )
 
-    def test_nextcloud_private_ingress_retries_boot_converge(self):
-        template = (
-            REPO_ROOT
-            / "apps/nextcloud/ansible/roles/nextcloud-private-ingress/templates/"
-            "nextcloud-private-ingress.init.j2"
-        ).read_text(encoding="utf-8")
-        self.assertIn("for _ in $(seq 1 12); do", template)
-        self.assertIn("/usr/local/sbin/nextcloud-private-ingress-converge", template)
-        self.assertIn("sleep 5", template)
-
     def test_immich_private_ingress_allows_slow_sidecar_startup(self):
         tasks = (
             REPO_ROOT

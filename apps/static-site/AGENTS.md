@@ -1,5 +1,7 @@
 # Static Site App Instructions
 
+Not deployable; see [Status](README.md#status).
+
 This app serves one public static website at `https://www.klokast.ai`.
 Keep all app-specific automation under `apps/static-site/`.
 

@@ -60,14 +60,7 @@ def parse_args():
         "--box",
         action="append",
         default=[],
-        help="Limit shared-guest operations to one box. May be repeated.",
-    )
-    parser.add_argument(
-        "--shared-guest-role",
-        action="append",
-        default=[],
-        choices=model.SHARED_GUEST_ROLES,
-        help="Limit shared-guest operations to bak, dmz, or iot. May be repeated.",
+        help="Select the box of a box access operation.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -81,14 +74,6 @@ def parse_args():
     subparsers.add_parser("apply", help="Apply compiled platform resources.")
     subparsers.add_parser("verify", help="Verify compiled platform resources.")
     subparsers.add_parser("grant", help="Print an app-scoped approved grant JSON.")
-    subparsers.add_parser(
-        "apply-shared-guests",
-        help="Apply compiled shared-guest runtime intent on dom0.",
-    )
-    subparsers.add_parser(
-        "verify-shared-guests",
-        help="Verify compiled shared-guest runtime intent on dom0.",
-    )
     subparsers.add_parser(
         "show-box-access-vars",
         help="Print the closed router variable document for exactly one box.",
@@ -105,13 +90,6 @@ def parse_args():
 
 
 def show_diff(compiled):
-    print("Shared Xen guests:")
-    for box, config in sorted((compiled.get("box_configs") or {}).items()):
-        for role, guest in sorted((config.get("shared_guests") or {}).items()):
-            print(
-                f"  {box}-{role} runtime_state="
-                f"{guest.get('runtime_state', 'running')}"
-            )
     print("Box access capabilities:")
     for box, config in (compiled.get("box_configs") or {}).items():
         access = config.get("access") or {}
@@ -169,8 +147,10 @@ def assert_command_scope(args):
     }:
         if len(args.box) != 1:
             model.die("box access operations require exactly one --box")
-        if args.app or args.shared_guest_role:
-            model.die("box access operations do not accept app or shared-guest scope")
+        if args.app:
+            model.die("box access operations do not accept app scope")
+    elif args.box:
+        model.die("--box is accepted only with box access operations")
 
 
 def requested_apps_present(compiled, app_filter):
@@ -218,8 +198,6 @@ def main():
     registry_input = registry_source_input(args)
     box_only_commands = {
         "show-box-configs",
-        "apply-shared-guests",
-        "verify-shared-guests",
         "show-box-access-vars",
         "apply-box-access",
         "verify-box-access",
@@ -248,30 +226,6 @@ def main():
         grant = compiler.build_app_grant(compiled, args.app[0], args.approved_commit)
         print(json.dumps(grant, indent=2, sort_keys=True))
         return
-    if args.command == "apply-shared-guests":
-        runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
-        runtime.require_box_owner(*compiler.selected_shared_guest_boxes(compiled, args.box or []))
-        with runtime.vm_update_installation_lock():
-            runtime.run_shared_guests(
-                "apply",
-                compiled,
-                magicdns_suffix(args),
-                args.approved_commit,
-                requested_boxes=args.box,
-                requested_roles=args.shared_guest_role,
-                repo_root=REPO_ROOT,
-            )
-        return
-    if args.command == "verify-shared-guests":
-        runtime.run_shared_guests(
-            "verify",
-            compiled,
-            magicdns_suffix(args),
-            requested_boxes=args.box,
-            requested_roles=args.shared_guest_role,
-            repo_root=REPO_ROOT,
-        )
-        return
     if args.command == "apply-box-access":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
         box = compiler.selected_box_access_box(compiled, args.box)
@@ -290,14 +244,6 @@ def main():
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
         runtime.require_box_owner(*runtime.authority_boxes(compiled, args.app))
         with runtime.vm_update_installation_lock():
-            if not args.app:
-                runtime.run_shared_guests(
-                    "apply",
-                    compiled,
-                    magicdns_suffix(args),
-                    args.approved_commit,
-                    repo_root=REPO_ROOT,
-                )
             runtime.run_ansible(
                 "apply",
                 compiled,
@@ -307,8 +253,6 @@ def main():
                 repo_root=REPO_ROOT,
             )
         return
-    if not args.app:
-        runtime.run_shared_guests("verify", compiled, magicdns_suffix(args), repo_root=REPO_ROOT)
     runtime.run_ansible("verify", compiled, magicdns_suffix(args), scope_apps=args.app, repo_root=REPO_ROOT)
 
 

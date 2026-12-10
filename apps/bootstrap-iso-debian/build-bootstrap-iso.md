@@ -4,6 +4,13 @@ The builder produces two artifacts:
   1. bootstrap ISO, based on Debian Live
   2. Alpine diskless seed tarball later consumed by `12-bootstrap-diskless-build.yml`
 
+## Status
+
+No build host. The builder ran in the backend Podman VM `<box>-bak`, which is
+removed. It needs an isolated build VM; see
+[what runs where](../../doc/connectors.md#what-runs-where). The code below is
+kept for that work. The bootstrap artifacts that exist stay usable.
+
 The builder runs in the backend Podman VM of one box, `<box>-bak`. Give this
 host to each `bootstrap-live-iso` command with `--builder-host`. The builder runs from the
 `bootstrap-live-builder` container managed by Ansible, and it runs

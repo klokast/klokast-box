@@ -15,7 +15,7 @@ import sys
 
 PUBLIC = ('dom0', 'router', 'ops')
 # Keep equal to the groups that set platform_same_box_hop in inventory-policy.
-GUESTS = ('air', 'bak', 'dmz', 'iot', 'vpn-egress')
+GUESTS = ('air', 'vpn-egress')
 PINGS = '20'
 PING_SCRIPT = r'''set -u
 for host do

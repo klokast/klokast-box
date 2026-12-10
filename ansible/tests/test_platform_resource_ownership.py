@@ -8,7 +8,7 @@ import platform_resource_compiler as compiler
 
 
 class ResourceOwnershipTest(ResourceTestCase):
-    def test_disabled_nextcloud_compiles_cleanup_scopes_for_deprovision(self):
+    def test_disabled_nextcloud_v2_compiles_cleanup_scopes_for_deprovision(self):
         path = self.write_registry(
             {
                 "schema_version": 1,
@@ -21,7 +21,7 @@ class ResourceOwnershipTest(ResourceTestCase):
                     }
                 },
                 "apps": {
-                    "nextcloud": {
+                    "nextcloud-v2": {
                         "enabled": False,
                         "placement": {"active_master": "boxa", "passive_backup": "boxb"},
                         "resources": {"cloudflare-tunnel-egress": True},
@@ -29,24 +29,24 @@ class ResourceOwnershipTest(ResourceTestCase):
                 },
             }
         )
-        compiled = compiler.compile_registry(path, ["nextcloud"], repo_root=REPO_ROOT)
+        compiled = compiler.compile_registry(path, ["nextcloud-v2"], repo_root=REPO_ROOT)
         self.assert_no_raw_rule_arrays(compiled)
-        self.assertEqual(compiled["apps"]["nextcloud"]["boxes"], ["boxa", "boxb"])
+        self.assertEqual(compiled["apps"]["nextcloud-v2"]["boxes"], ["boxa", "boxb"])
         self.assertEqual(
             compiled["app_resource_cleanup_scopes"],
             [
                 {
                     "schema_version": 1,
                     "node": "boxa",
-                    "app": "nextcloud",
-                    "host_roles": ["router", "backend", "dmz", "iot"],
+                    "app": "nextcloud-v2",
+                    "host_roles": ["router"],
                     "reason": "disabled-app",
                 },
                 {
                     "schema_version": 1,
                     "node": "boxb",
-                    "app": "nextcloud",
-                    "host_roles": ["router", "backend", "dmz", "iot"],
+                    "app": "nextcloud-v2",
+                    "host_roles": ["router"],
                     "reason": "disabled-app",
                 },
             ],
@@ -90,7 +90,6 @@ class ResourceOwnershipTest(ResourceTestCase):
                 "controls": {},
                 "app_vms": [],
                 "managed_iot_devices": [],
-                "containers": [],
             },
         )
         self.assertEqual(len(compiled["app_resource_cleanup_scopes"]), 2)
@@ -99,83 +98,6 @@ class ResourceOwnershipTest(ResourceTestCase):
         self.assertEqual(compiled["tailnet_resources"], [])
         self.assertEqual(compiled["app_vm_specs"], [])
         self.assertEqual(compiled["managed_iot_devices"], [])
-
-    def test_optional_false_and_omission_are_the_same_disabled_state(self):
-        compiled_results = []
-        for resources in ({}, {"cloudflare-tunnel-egress": False}):
-            path = self.write_registry(
-                {
-                    "schema_version": 1,
-                    "apps": {
-                        "nextcloud": {
-                            "enabled": True,
-                            "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                            "resources": resources,
-                        }
-                    },
-                }
-            )
-            compiled_results.append(compiler.compile_registry(path, ["nextcloud"], repo_root=REPO_ROOT))
-        self.assertEqual(
-            compiled_results[0]["apps"]["nextcloud"]["resources"],
-            compiled_results[1]["apps"]["nextcloud"]["resources"],
-        )
-        self.assertNotIn(
-            "app-nextcloud-cloudflare-tunnel-egress-tcp",
-            self.claim_comments(compiled_results[0]),
-        )
-
-    def test_duplicate_shareable_claims_create_one_effective_resource_with_two_owners(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "nextcloud-v2": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    },
-                    "nextcloud": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    },
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
-        shared = [
-            item
-            for item in compiled["app_resource_effective_files"]
-            if item["node"] == "boxa"
-            and item["kind"] == "router-forward"
-            and item["owners"] == ["nextcloud", "nextcloud-v2"]
-        ]
-        self.assertEqual(len(shared), 1)
-        self.assertIn("klokast-router-forward-", shared[0]["rendered_rule_identity"])
-
-    def test_uninstalling_one_owner_keeps_shared_effective_resource(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "nextcloud-v2": {
-                        "enabled": False,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    },
-                    "nextcloud": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    },
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
-        owners = [item["owners"] for item in compiled["app_resource_effective_files"]]
-        self.assertIn(["nextcloud"], owners)
-        self.assertNotIn(["nextcloud", "nextcloud-v2"], owners)
 
     def test_uninstalling_last_owner_removes_effective_resource(self):
         path = self.write_registry(
@@ -212,7 +134,17 @@ class ResourceOwnershipTest(ResourceTestCase):
         other["comment"] = "app-b-shared"
         with self.assertRaises(SystemExit):
             with redirect_stderr(io.StringIO()):
-                compiler.build_app_resource_ledger([rule, other], [])
+                compiler.build_app_resource_ledger([rule, other])
+
+    def test_duplicate_shareable_claims_create_one_effective_resource_with_two_owners(self):
+        rule = dict(self.run_router_rule(), app="app-a", comment="app-a-router")
+        other = dict(rule, app="app-b", comment="app-b-router")
+        shared = compiler.build_app_resource_ledger([rule, other])["effective_files"]
+        self.assertEqual([item["owners"] for item in shared], [["app-a", "app-b"]])
+        self.assertIn("klokast-router-forward-", shared[0]["rendered_rule_identity"])
+        # Without the second owner, the same effective resource stays with one owner.
+        self.assertEqual([item["owners"] for item in compiler.build_app_resource_ledger([rule])["effective_files"]],
+                         [["app-a"]])
 
     def test_disabled_static_site_compiles_single_cleanup_scope(self):
         path = self.write_registry(
@@ -237,89 +169,15 @@ class ResourceOwnershipTest(ResourceTestCase):
                     "schema_version": 1,
                     "node": "boxa",
                     "app": "static-site",
-                    "host_roles": ["router", "backend", "dmz", "iot"],
+                    "host_roles": ["router"],
                     "reason": "disabled-app",
                 }
             ],
         )
         self.assertEqual(
             ",".join(compiler.resource_hosts_for_scope(compiled)),
-            "boxa-router,boxa-bak,boxa-dmz,boxa-iot",
+            "boxa-router",
         )
-
-    def test_resource_host_limit_targets_only_roles_with_rules(self):
-        compiled = self.compiled_for_run()
-        vm_rules = [
-            {
-                "node": "boxa",
-                "app": "test",
-                "resource": "backend",
-                "target_role": "backend",
-                "interface": "eth0",
-                "source": "192.168.200.10",
-                "destination": "192.168.100.10",
-                "ports": [2283],
-                "comment": "app-test-backend-vm-input",
-            },
-            {
-                "node": "boxb",
-                "app": "test",
-                "resource": "dmz",
-                "target_role": "dmz",
-                "interface": "eth0",
-                "source": "192.168.100.10",
-                "destination": "192.168.200.10",
-                "ports": [8080],
-                "comment": "app-test-dmz-vm-input",
-            },
-        ]
-        ledger = compiler.build_app_resource_ledger([self.run_router_rule()], vm_rules)
-        compiled["app_resource_claims"] = ledger["claims"]
-        compiled["app_resource_effective_files"] = ledger["effective_files"]
-        self.assertEqual(
-            ",".join(compiler.resource_hosts_for_scope(compiled)),
-            "boxa-router,boxa-bak,boxb-dmz",
-        )
-
-    def test_immich_grant_exports_only_app_approved_state(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "nextcloud": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                    },
-                    "immich": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa", "passive_backup": "boxb"},
-                        "resources": {},
-                    },
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["immich"], repo_root=REPO_ROOT)
-        grant = compiler.build_app_grant(compiled, "immich", "abc123")
-        self.assertEqual(grant["kind"], "platform-resource-grant")
-        self.assertEqual(grant["app"], "immich")
-        self.assertTrue(grant["enabled"])
-        self.assertEqual(grant["approved_commit"], "abc123")
-        self.assertEqual(grant["boxes"], ["boxa", "boxb"])
-        self.assertEqual(grant["placement"]["active_master"], "boxa")
-        self.assertEqual(grant["resources"], ["backend-http-upstream"])
-        self.assertEqual(grant["tailnet_resources"][0]["tag"], "tag:immich")
-        self.assertIn("app_resource_effective_files", grant)
-        self.assertGreater(len(grant["app_resource_effective_files"]), 0)
-        self.assertNotIn("content", grant["app_resource_effective_files"][0])
-        self.assertNotIn("apps", grant)
-        self.assertNotIn("registry_path", grant)
-        self.assertNotIn("manifest_paths", grant)
-        self.assertNotIn("users", grant)
-        self.assertNotIn("app_resources_router_forward_rules", grant)
-        self.assertNotIn("app_resources_vm_input_tcp_rules", grant)
-        self.assertNotIn("app_resources_absent_comment_prefixes", grant)
-        serialized = yaml.safe_dump(grant)
-        self.assertNotIn("nextcloud", serialized)
 
     def test_disabled_immich_compiles_cleanup_scopes_for_deprovision(self):
         path = self.write_registry(
@@ -343,14 +201,14 @@ class ResourceOwnershipTest(ResourceTestCase):
                     "schema_version": 1,
                     "node": "boxa",
                     "app": "immich",
-                    "host_roles": ["router", "backend", "dmz", "iot"],
+                    "host_roles": ["router"],
                     "reason": "disabled-app",
                 },
                 {
                     "schema_version": 1,
                     "node": "boxb",
                     "app": "immich",
-                    "host_roles": ["router", "backend", "dmz", "iot"],
+                    "host_roles": ["router"],
                     "reason": "disabled-app",
                 },
             ],

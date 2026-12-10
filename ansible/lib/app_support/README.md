@@ -151,7 +151,7 @@ from app_support.ansible import run_playbook
 run_playbook(
     playbook=selected_playbook, repo_root=repo_root, config=ansible_config,
     role_paths=[app_roles, platform_roles], inventories=[base_inventory],
-    boxes=[box], magicdns_suffix=magicdns_suffix, limit=f"{box}-dmz",
+    boxes=[box], magicdns_suffix=magicdns_suffix, limit=f"{box}-print",
     env=selected_transport_environment, extra_vars=application_variables,
 )
 ```
@@ -170,7 +170,7 @@ printf '%s\n' "$application_variables_json" |
     --repo-root "$repo_root" --config "$repo_root/ansible/ansible.cfg" \
     --role-path "$app_roles" --role-path "$repo_root/ansible/roles" \
     --inventory "$repo_root/ansible/execution-inventory/hosts" \
-    --box "$box" --magicdns-suffix "$magicdns_suffix" --limit "$box-dmz" \
+    --box "$box" --magicdns-suffix "$magicdns_suffix" --limit "$box-print" \
     --playbook "$selected_playbook" --extra-vars-stdin
 ```
 
@@ -202,14 +202,10 @@ under `/usr/local/lib/klokast/app_support`. The installed command loads that
 installed package, without a fallback to repository code. The explicitly
 invoked source command loads its adjacent repository library. Controller
 verification runs the installed command's `--help` without a connection.
-Converge controller tooling before using the updated Nextcloud caller.
 
-Consumers: Nextcloud's `nextcloudctl` uses the installed CLI; Local Ingress's
-`local-ingressctl` uses the repository Python module. Nextcloud accepts an
-explicit absolute `KLOKAST_PLATFORM_ANSIBLE` executable path for isolated tests;
-its default is `/usr/local/bin/platform-ansible`. Both applications keep their
-SSH settings explicit. Nextcloud retains one private known-hosts file across
-an operation and removes it when the operation exits.
+Consumers: Local Ingress's `local-ingressctl` uses the repository Python
+module and keeps its SSH settings explicit. No application uses the installed
+CLI now.
 
 Tests: [`test_app_support_ansible.py`](../../tests/test_app_support_ansible.py).
 The tests use stub processes, the real inventory renderer, and isolated

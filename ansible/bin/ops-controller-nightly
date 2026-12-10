@@ -260,8 +260,7 @@ def replace_router(view, box, dry_run, updates=None):
     a failed router replacement; see doc/architecture.md#authority.
     """
     import vm_service_updates as services
-    if services.target(view, box, 'router') == 'stopped':
-        return {'state': 'skipped', 'box': box, 'role': 'router', 'reason': 'declared stopped'}
+    services.target(view, box, 'router')
     with runtime.vm_update_installation_lock():
         builds = {}
         result = service_run(box, 'router', dry_run, builds, updates)
@@ -446,7 +445,7 @@ def guardian_run(box, dom0, dry_run, updates=None, plan=None):
 def selected_roles(view, box, roles=None):
     """Return the service roles of BOX that the owner run updates, in order; ROLES limits them."""
     declaration = view['instance']['boxes'][box]
-    selected = ['bak','dmz','iot'] + (['vpn-egress'] if declaration.get('vpn-egress') else [])
+    selected = ['vpn-egress'] if declaration.get('vpn-egress') else []
     if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
     return selected if roles is None else [role for role in selected if role in roles]
 
@@ -459,9 +458,7 @@ def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):
         builds = {}
         try:
             for role in selected:
-                if services.target(view, box, role) == 'stopped':
-                    results.append({'state':'skipped','box':box,'role':role,'reason':'declared stopped'})
-                    continue
+                services.target(view, box, role)
                 with runtime.vm_update_installation_lock(), updating(updates, box + '-' + role) as entry:
                     results.append(outcome(entry, service_run(box, role, dry_run, builds, updates)))
         except Cancelled as error:
@@ -485,9 +482,7 @@ def owner_run(args, dry_run, updates=None):
     boxes = [args.box]
     value = {'state': 'planned' if dry_run else 'complete', 'boxes': boxes}
     if updates and (args.services or args.service_role):
-        import vm_service_updates as services
-        updates.queue([args.box + '-' + role for role in selected_roles(view, args.box, args.service_role)
-                       if services.target(view, args.box, role) != 'stopped'])
+        updates.queue([args.box + '-' + role for role in selected_roles(view, args.box, args.service_role)])
     if not dry_run and not args.plan:
         value['window'] = window(view, args.box, 'owner', utcnow())
     if args.services or args.service_role:
@@ -801,8 +796,8 @@ def main(argv=None):
     mode.add_argument('--status', action='store_true', help='print the latest run record of the selected kind')
     mode.add_argument('--running', action='store_true', help='print the records of the runs of this controller that run now')
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument('--service-role', action='append', choices=('bak','dmz','iot','vpn-egress','air'), help='owner run: also update only the selected service roles; repeatable')
-    selection.add_argument('--services', action='store_true', help='owner run: also update declared shared, VPN and runner guests')
+    selection.add_argument('--service-role', action='append', choices=('vpn-egress','air'), help='owner run: also update only the selected service roles; repeatable')
+    selection.add_argument('--services', action='store_true', help='owner run: also update the declared VPN gateway and runner')
     parser.add_argument('--guardian', action='store_true', help='run the guardian run: replace the router and the ops VM of the guarded box')
     parser.add_argument('--dom0', action='store_true', help='guardian run: also update the dom0 of the guarded box')
     parser.add_argument('--box', help='the box of this run: owned for an owner run, guarded for a guardian run')

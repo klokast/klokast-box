@@ -11,6 +11,6 @@ sudo -n /usr/local/sbin/ts-authkey-nextcloud \
   --check-config --hostname next --tags tag:nextcloud
 ```
 
-Continue with the [application instructions](../../apps/nextcloud/README.md).
+Continue with the [application instructions](../../apps/nextcloud-v2/README.md).
 The application workflow owns ingress enrollment. A configuration check does
 not change Tailnet policy or grant new access.

@@ -15,7 +15,6 @@ import vm_service_runtime
 from vm_lifecycle_roles import PROFILES
 
 REPO = Path(__file__).resolve().parents[2]
-SHARED_GUESTS = ('bak', 'dmz', 'iot')
 
 # The machine runs this script without privilege. It reads public package metadata
 # and asks upstream tools for their installed version.
@@ -44,9 +43,8 @@ for tool in tailscale codex claude; do
     printf 'P:%s\nV:%s\n' "$package" "$version"
 done
 '''
-# A dom0 also lists its Xen guests and autostart links, and a shared guest its
-# running rootless containers. These reads use the existing doas and Podman
-# access of neo. They change nothing.
+# A dom0 also lists its Xen guests and autostart links. This read uses the
+# existing doas access of neo. It changes nothing.
 # The assignment stops the script when xl fails; a pipe would hide the failure.
 DOM0_PROBE = r'''domains=$(doas -n /usr/sbin/xl list)
 echo guests
@@ -63,11 +61,7 @@ for file in /mnt/dom0_data/klokast-update-history/*.jsonl; do
     if [ -f "$file" ]; then tail -n 10 "$file" | sed "s/^/$(basename "$file" .jsonl) /"; fi
 done
 '''
-SHARED_PROBE = r'''echo containers
-if command -v podman >/dev/null 2>&1; then podman ps --format '{{.Names}} {{.IsInfra}}'; fi
-'''
 NAME = r'[a-z][a-z0-9-]{0,62}'
-CONTAINER = r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}'
 HEADER = {'hostname': r'[a-z][a-z0-9-]{0,62}', 'release': r'[0-9]+(?:\.[0-9]+){1,2}[a-z0-9_-]{0,16}',
           **{name: r'[0-9]{1,12}' for name in ('clock', 'uptime', 'identity', 'database', 'image')}}
 FIELDS = {'P': ('name', r'[A-Za-z0-9][A-Za-z0-9+_.-]*'), 'V': ('version', r'[A-Za-z0-9][A-Za-z0-9+_.~-]*'),
@@ -208,12 +202,6 @@ def parse(target, output, sections=()):
         if name in extra and (any(not re.fullmatch(NAME, line) for line in extra[name]) or
                               len(set(extra[name])) != len(extra[name])):
             raise RuntimeError('the machine returned an invalid ' + name + ' list')
-    containers = []
-    for line in extra.get('containers', []):
-        match = re.fullmatch('(' + CONTAINER + ') (true|false)', line)
-        if not match: raise RuntimeError('the machine returned an invalid container list')
-        # The infrastructure container of a pod belongs to the containers of that pod.
-        if match[2] == 'false': containers.append(match[1])
     # An invalid history hides only the update times, not the machine.
     updates = {}
     if 'history' in extra:
@@ -224,7 +212,7 @@ def parse(target, output, sections=()):
             'updated_at': max(values['identity'], values['database']), 'image_built_at': values.get('image'),
             'packages': sorted(packages, key=lambda package: package['name']),
             **{name: sorted(extra[name]) for name in ('guests', 'autostart') if name in extra},
-            **({'containers': sorted(containers)} if 'containers' in extra else {}), **updates}
+            **updates}
 
 
 def run_probe(target, script):
@@ -239,8 +227,8 @@ def run_probe(target, script):
 
 def probe(target):
     role = target.rsplit('-', 1)[-1]
-    sections = ('guests', 'autostart', 'history') if role == 'dom0' else ('containers',) if role in SHARED_GUESTS else ()
-    script = PROBE + (DOM0_PROBE + HISTORY_PROBE if role == 'dom0' else SHARED_PROBE if sections else '')
+    sections = ('guests', 'autostart', 'history') if role == 'dom0' else ()
+    script = PROBE + (DOM0_PROBE + HISTORY_PROBE if role == 'dom0' else '')
     return parse(target, run_probe(target, script), sections)
 
 
@@ -307,33 +295,19 @@ def declared_guests(instance, plan, box):
     return guests
 
 
-def declared_containers(plan, box, role):
-    """Name the containers that the applications declared running on the box run in the role."""
-    names = set()
-    for entry in plan['apps'].values():
-        if entry.get('enabled') is True and entry.get('runtime_state') == 'running' and box in entry.get('boxes', []):
-            for workload in entry.get('containers', []):
-                if workload['zone'] == role: names.update(workload['names'])
-    return names
-
-
 def drift(instance, plan, rows):
-    """Name the VMs and the containers that run but that the Platform does not declare.
+    """Name the VMs that run but that the Platform does not declare.
 
-    An application that the Instance does not declare shows only as such VMs or containers.
+    An application that the Instance does not declare shows only as such VMs.
     """
-    vms, containers = [], []
+    vms = []
     for row in rows:
         if row.get('state') != 'reachable' or 'role' not in row: continue
         box = row['target'][:-len(row['role']) - 1]
         if 'guests' in row:
             declared = declared_guests(instance, plan, box)
             vms += [{'box': box, 'guest': guest} for guest in row['guests'] if guest not in declared]
-        if 'containers' in row:
-            declared = declared_containers(plan, box, row['role'])
-            containers += [{'target': row['target'], 'container': name} for name in row['containers']
-                           if name not in declared]
-    return {'vms': vms, 'containers': containers}
+    return {'vms': vms}
 
 
 def health(target):

@@ -30,7 +30,7 @@ class Cleanup(unittest.TestCase):
             def artifact(path):
                 path.write_bytes(b'public fixture ' + path.name.encode())
                 return {'sha512': hashlib.sha512(path.read_bytes()).hexdigest(), 'bytes': path.stat().st_size}
-            inputs = {'kind': 'klokast.vm-template-inputs.v1', 'profile': 'shared-alpine-v1',
+            inputs = {'kind': 'klokast.vm-template-inputs.v1', 'profile': 'ops-alpine-v1',
                       'architecture': 'x86_64'}
             inputs['inputs_sha512'] = c.digest(inputs)
             request = {'kind': 'klokast.vm-template-build-request.v1', 'box': 'a',
@@ -92,8 +92,8 @@ class Cleanup(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(c.Refused,'proof differs'):c.service_retired(work,record)
 
-    def test_retired_dmz_releases_image_while_persistent_data_remains(self):
-        for role,char,prefix in (('bak','d',''),('dmz','e',''),('iot','f',''),('dmz','1','dmz_')):
+    def test_retired_generation_releases_image_while_persistent_data_remains(self):
+        for role,char,prefix in (('air','d',''),('ops','e',''),('router','f',''),('air','1','air_')):
             with self.subTest(role=role,prefix=prefix):
                 operation=char*24;work=self.base/operation;work.mkdir()
                 root='/dev/vg0/vmupd_'+prefix+operation+'_root'
@@ -130,7 +130,7 @@ class Cleanup(unittest.TestCase):
         return updates,work,record,request,proof
 
     def test_retired_candidate_of_each_role_keeps_checked_recovery_audit(self):
-        for role in ('ops','air','bak','dmz','iot','router'):
+        for role in ('ops','air','router'):
             with self.subTest(role=role):
                 _,work,record,_,_=self.retired_candidate(role)
                 before={p:p.read_bytes() for p in work.iterdir()}
@@ -237,31 +237,31 @@ class Cleanup(unittest.TestCase):
         with patch.object(c,'UPDATES',updates),self.assertRaisesRegex(c.Refused,'current VM assignment'):
             c.recovery_references()
 
-    def test_initial_dmz_requires_matching_retirement_proof_before_release(self):
-        for role in ('bak','dmz','iot'):
+    def test_initial_generation_requires_matching_retirement_proof_before_release(self):
+        for role,kind in (('air','klokast.air-generation-retired.v1'),('vpn-egress','klokast.vpn-generation-retired.v1')):
             with self.subTest(role=role):
                 work=self.base/('initial-'+role);work.mkdir()
                 record={'kind':'klokast.infrastructure-assignment.v1','role':role}
                 self.assertFalse(c.service_retired(work,record))
-                c.store(work/'retired.json',{'kind':'klokast.'+role+'-generation-retired.v1',
+                c.store(work/'retired.json',{'kind':kind,
                     'record_sha512':c.digest(record),'request_sha512':None,
                     'plan_sha512':'b'*128,'root_lv':'/dev/vg0/lv_'+role})
                 self.assertTrue(c.service_retired(work,record))
                 (work/(role+'.cfg')).write_text('still referenced')
                 with self.assertRaisesRegex(c.Refused,'boot files remain'):c.service_retired(work,record)
 
-    def test_live_backend_creation_keeps_its_image_reference_until_retired(self):
-        work = self.base / 'klokast-infrastructure/bak'
+    def test_live_gateway_creation_keeps_its_image_reference_until_retired(self):
+        work = self.base / 'klokast-infrastructure/vpn-egress'
         work.mkdir(parents=True)
-        record = {'kind': 'klokast.infrastructure-assignment.v1', 'role': 'bak',
+        record = {'kind': 'klokast.infrastructure-assignment.v1', 'role': 'vpn-egress',
                   'stage': 'ready', 'operation_id': self.ids[0]}
         c.store(work/'assignment.json', record)
         with patch.object(c, 'BASE', self.base/'templates'), \
              patch.object(c, 'recovery_references', side_effect=lambda: []):
             self.assertIn(self.ids[0], c.references())
             c.store(work/'retired.json', {
-                'kind': 'klokast.bak-generation-retired.v1', 'record_sha512': c.digest(record),
-                'request_sha512': None, 'plan_sha512': 'a'*128, 'root_lv': '/dev/vg0/lv_bak'})
+                'kind': 'klokast.vpn-generation-retired.v1', 'record_sha512': c.digest(record),
+                'request_sha512': None, 'plan_sha512': 'a'*128, 'root_lv': '/dev/vg0/lv_vpn-egress'})
             self.assertNotIn(self.ids[0], c.references())
 
     def test_controller_pending_and_previous_images_are_retained(self):
@@ -545,12 +545,13 @@ class Cleanup(unittest.TestCase):
         updates = self.base / 'recovery'
         work = updates / 'operations' / self.ids[0]
         work.mkdir(parents=True); (updates / 'active').mkdir()
-        request = {'kind': 'klokast.vm-switch.v2', 'role': 'dmz',
+        request = {'kind': 'klokast.vm-switch.v4', 'role': 'vpn-egress', 'box': 'a',
                    'operation_id': self.ids[0],
                    'new_artifacts': {str(self.base / 'candidates' / self.ids[1] / 'kernel'): {}}}
         c.store(work / 'request.json', request)
+        c.store(work / 'service.json', {'operation_id': self.ids[0], 'box': 'a', 'role': 'vpn-egress', 'image': self.ids[1]})
         c.store(work / 'journal.json', {'stage': 'complete', 'request_sha512': c.digest(request)})
-        c.store(updates / 'active/dmz.json', {'operation_id': self.ids[0], 'request_sha512': c.digest(request)})
+        c.store(updates / 'active/vpn-egress.json', {'operation_id': self.ids[0], 'request_sha512': c.digest(request)})
         return updates, work
 
     def test_completed_recovery_keeps_referenced_candidate_and_records(self):
@@ -582,7 +583,7 @@ class Cleanup(unittest.TestCase):
 
     def test_changed_active_pointer_refuses_cleanup(self):
         updates, work = self.recovery_fixture()
-        (updates / 'active/dmz.json').write_text(json.dumps({'operation_id': self.ids[2]}))
+        (updates / 'active/vpn-egress.json').write_text(json.dumps({'operation_id': self.ids[2]}))
         with patch.object(c, 'UPDATES', updates), self.assertRaisesRegex(c.Refused, 'active VM assignment'):
             c.recovery_references()
 

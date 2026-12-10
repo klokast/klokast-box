@@ -17,14 +17,6 @@ import air_maintenance
 
 
 class DNSReplacementInputs(unittest.TestCase):
-    def test_runtime_resolver_is_not_copied_into_a_new_boot(self):
-        module = load('service_dns_finalize_test', ROOT / 'ansible/roles/vm-template-builder/files/vm-service-finalize')
-        self.assertNotIn('etc/resolv.conf', module.CONFIG)
-        self.assertIn('etc/network/if-up.d/10-klokast-dns', module.CONFIG)
-        # The persistent managed source is copied; /run/resolvconf is rebuilt by ifup.
-        self.assertIn('etc/klokast', module.CONFIG)
-        self.assertNotIn('run', module.STATE)
-
     def test_tailscale_dns_health_is_read_after_a_fresh_lookup(self):
         # Tailscale keeps a failed forward in Health until a later forward
         # succeeds; an idle guest would otherwise report an old outage.
@@ -58,7 +50,7 @@ class InfrastructureAuthority(unittest.TestCase):
 
     def test_only_a_complete_retirement_deletes_images(self):
         for role, retirement, expected in (('air', 'complete', True), ('air', 'deferred', False), ('ops', 'complete', True),
-                                           ('router', 'deferred', False), ('bak', 'complete', True)):
+                                           ('router', 'deferred', False), ('vpn-egress', 'complete', True)):
             with self.subTest(role=role, retirement=retirement), \
                     patch.object(updates,'retire_older',return_value={'state':retirement}), \
                     patch.object(updates,'superseded_images',return_value={'state':'complete'}) as images:
@@ -80,7 +72,6 @@ class InfrastructureAuthority(unittest.TestCase):
         # A Platform with one controller cannot replace its ops VM yet.
         view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),airunners=[]))
         with self.assertRaisesRegex(RuntimeError,'has no guardian'):service.target(view,'boxa','ops')
-        self.assertEqual(service.target(view,'boxb','dmz'),'running')
 
     def test_infrastructure_source_compares_the_recorded_boot_content(self):
         import tempfile
@@ -157,11 +148,12 @@ class StepErrors(unittest.TestCase):
 
 class ServiceDecisions(unittest.TestCase):
     def setUp(self):
-        self.before = {'identity':{'tailscale':'retained'},'accounts':{'neo':[1000,1000]},'workloads':{'containers':['kept']},
-                       'kernel':'6.test','packages_sha512':'f'*128,'retained_uuid':'11111111-2222-3333-4444-555555555555','kernel_modules':True,'online':True,'firewall':True,'service':'podman'}
-        self.record = {'box':'boxa','role':'bak','image':'a'*24,'operation_id':'b'*24,'new_uuid':'new',
+        self.before = {'identity':{'tailscale':'retained'},'accounts':{'neo':[1000,1000],'vpn-egress':[102,103]},'service_group':103,
+                       'workloads':{'containers':['kept']},'kernel':'6.test','packages_sha512':'f'*128,
+                       'retained_uuid':'11111111-2222-3333-4444-555555555555','kernel_modules':True,'online':True,'firewall':True,'service':'vpn-egress'}
+        self.record = {'box':'boxa','role':'vpn-egress','image':'a'*24,'operation_id':'b'*24,'new_uuid':'new',
                        'requested_configuration':{'engine_commit':'old','instance_commit':'old','configuration_sha512':'d'*128,'before':self.before,'source_files':{},'image_evidence':{'kernel_release':'6.test','packages_sha512':'f'*128}}}
-        self.after = dict(self.before,xen_uuid='new',copy={'kind':'klokast.vm-service-state.v1','box':'boxa','role':'bak','copy_verified':True,'source_files':{}})
+        self.after = dict(self.before,xen_uuid='new',copy={'kind':'klokast.vm-service-state.v1','box':'boxa','role':'vpn-egress','copy_verified':True,'source_files':{}})
         for target,name,value in ((updates,'authority','running'),(updates.inputs,'revision','c'*40),
                 (updates,'step',{'pending':[],'installed':self.record}),(probe,'probe',self.after)):
             p=patch.object(target,name,return_value=value);m=p.start();self.addCleanup(p.stop);setattr(self,name,m)
@@ -265,7 +257,7 @@ class ServiceDecisions(unittest.TestCase):
             with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):
                 updates.execute('boxa','air',resume='a'*24,fence=True)
         self.step.side_effect=None
-        with self.assertRaisesRegex(RuntimeError,'runner candidate'):updates.execute('boxa','bak',resume='a'*24,fence=True)
+        with self.assertRaisesRegex(RuntimeError,'runner candidate'):updates.execute('boxa','vpn-egress',resume='a'*24,fence=True)
         with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','air',fence=True)
 
     def test_unused_images_are_deleted_on_the_owner_and_the_image_of_the_accepted_root_is_kept(self):
@@ -273,7 +265,7 @@ class ServiceDecisions(unittest.TestCase):
         # A failed runner selects its accepted root again; a complete assignment runs it.
         for role, status in (('air', {'assignment':{'stage':'failed'},'accepted':{'image':'e'*24},'installed':{'image':'f'*24}}),
                              ('router', {'assignment':{'stage':'complete'},'installed':{'image':'e'*24}}),
-                             ('dmz', {'assignment':{'stage':'complete'},'installed':{'image':'e'*24}})):
+                             ('vpn-egress', {'assignment':{'stage':'complete'},'installed':{'image':'e'*24}})):
             self.step.return_value=status
             with self.subTest(role=role), patch.object(updates.inputs,'revision',return_value='c'*40), \
                     patch.object(updates.images,'local_action',return_value=done) as cleanup:
@@ -364,7 +356,7 @@ class ServiceDecisions(unittest.TestCase):
                 updates.execute('boxa','vpn-egress',resume='a'*24,return_previous=True)
         self.step.side_effect=None
         with self.assertRaisesRegex(RuntimeError,'router, VPN gateway or controller'):
-            updates.execute('boxa','bak',resume='a'*24,return_previous=True)
+            updates.execute('boxa','air',resume='a'*24,return_previous=True)
         with self.assertRaisesRegex(RuntimeError,'requires --resume'):updates.execute('boxa','vpn-egress',return_previous=True)
 
     def test_failed_check_after_boot_fences_the_runner_candidate(self):
@@ -408,10 +400,10 @@ class ServiceDecisions(unittest.TestCase):
 
     def test_unchanged_image_and_configuration_only_check_health(self):
         # New commits alone do not replace a root; only the two identities decide.
-        result=updates.execute('boxa','bak',image='a'*24)
-        self.assertEqual(result,{'state':'complete','box':'boxa','role':'bak','image':'a'*24,'replaced':False})
+        result=updates.execute('boxa','vpn-egress',image='a'*24)
+        self.assertEqual(result,{'state':'complete','box':'boxa','role':'vpn-egress','image':'a'*24,'replaced':False})
         self.assertEqual([c.args[2] for c in self.step.call_args_list],['status'])
-        self.identity.assert_called_once_with('boxa','bak')
+        self.identity.assert_called_once_with('boxa','vpn-egress')
 
     def test_changed_configuration_replaces_the_root_with_the_same_image(self):
         for installed in ('e'*128, None):
@@ -420,23 +412,23 @@ class ServiceDecisions(unittest.TestCase):
                 with patch.object(updates.images,'local_action',side_effect=RuntimeError('receipt reached')) as image, \
                         patch.object(updates,'progress') as progress:
                     with self.assertRaisesRegex(RuntimeError,'receipt reached'):
-                        updates.execute('boxa','bak',image='a'*24)
-                image.assert_called_once_with('boxa','shared-alpine-v1','c'*40,'image-receipt','a'*24)
+                        updates.execute('boxa','vpn-egress',image='a'*24)
+                image.assert_called_once_with('boxa','vpn-egress-alpine-v1','c'*40,'image-receipt','a'*24)
                 self.assertIn('configuration changed',progress.call_args_list[0].args[0])
 
     def test_dry_plan_reports_a_configuration_change(self):
         self.identity.return_value=('e'*128,{})
-        result=updates.execute('boxa','bak',dry_run=True)
+        result=updates.execute('boxa','vpn-egress',dry_run=True)
         self.assertEqual(result['configuration'],{'installed_sha512':'d'*128,'declared_sha512':'e'*128,'changed':True})
 
     def test_accepted_replay_needs_no_old_source_snapshot(self):
         with patch.object(updates.inputs,'recover',side_effect=AssertionError('historical input should not execute')):
-            self.assertFalse(updates.execute('boxa','bak',resume='b'*24)['replaced'])
+            self.assertFalse(updates.execute('boxa','vpn-egress',resume='b'*24)['replaced'])
 
     def test_retired_accepted_replay_does_not_restore_disk_boot_or_image_references(self):
         self.step.return_value={'pending':[],'installed':self.record,'operation':self.record,'operation_retired':True}
         with patch.object(updates.inputs,'recover',side_effect=AssertionError('retired input should not execute')):
-            result=updates.execute('boxa','bak',resume=self.record['operation_id'])
+            result=updates.execute('boxa','vpn-egress',resume=self.record['operation_id'])
         self.assertEqual(result['state'],'retired');self.assertFalse(result['replaced'])
         self.assertEqual([c.args[2] for c in self.step.call_args_list],['status'])
         self.probe.assert_not_called()
@@ -455,51 +447,46 @@ class ServiceDecisions(unittest.TestCase):
 
     def test_unchanged_image_still_refuses_boot_assignment_drift(self):
         self.step.return_value={'pending':[],'installed':self.record,'assignment':{'stage':'complete','configuration_drift':True,'runtime':'running'}}
-        with self.assertRaisesRegex(RuntimeError,'boot assignment'):updates.execute('boxa','bak',image='a'*24)
+        with self.assertRaisesRegex(RuntimeError,'boot assignment'):updates.execute('boxa','vpn-egress',image='a'*24)
         self.probe.assert_not_called()
 
     def test_resume_of_an_abandoned_attempt_never_reports_completion(self):
         record=dict(self.record,stage='abandoned')
         self.step.side_effect=[{'pending':[],'operation':record,'installed':None}]
         with self.assertRaisesRegex(RuntimeError,'abandoned and installed nothing'):
-            updates.execute('boxa','bak',resume=record['operation_id'])
+            updates.execute('boxa','vpn-egress',resume=record['operation_id'])
         self.probe.assert_not_called()
 
     def test_explicit_unbooted_abandon_uses_frozen_inputs_without_building(self):
         record=dict(self.record,inputs_sha512='e'*128)
         self.step.side_effect=[{'pending':[record],'installed':None},{'stage':'abandoned'}]
         with patch.object(updates.inputs,'recover',return_value=(Path('/frozen'),{'service_configuration':{}})):
-            result=updates.execute('boxa','bak',resume=record['operation_id'],abandon=True)
+            result=updates.execute('boxa','vpn-egress',resume=record['operation_id'],abandon=True)
         self.assertEqual(result['state'],'abandoned')
         self.assertEqual([call.args[2] for call in self.step.call_args_list],['status','abandon'])
         self.probe.assert_not_called()
 
-    def test_stopped_guest_skips_without_inspection_build_or_start(self):
-        self.authority.return_value='stopped'
-        self.assertEqual(updates.execute('boxa','iot')['state'],'skipped')
-        self.step.assert_not_called();self.probe.assert_not_called()
-
     def test_pending_other_role_blocks_allocation(self):
-        self.step.return_value={'pending':[dict(self.record,role='dmz')],'installed':self.record}
-        with self.assertRaisesRegex(RuntimeError,'--role dmz --resume'):updates.execute('boxa','bak',image='a'*24)
+        self.step.return_value={'pending':[dict(self.record,role='air')],'installed':self.record}
+        with self.assertRaisesRegex(RuntimeError,'--role air --resume'):updates.execute('boxa','vpn-egress',image='a'*24)
         self.probe.assert_not_called()
 
     def test_unrecoverable_pending_inputs_stop_resume(self):
         self.step.return_value={'pending':[self.record],'installed':None}
         with patch.object(updates.inputs,'recover',side_effect=RuntimeError('snapshot missing')):
-            with self.assertRaisesRegex(RuntimeError,'snapshot missing'):updates.execute('boxa','bak',resume='b'*24)
+            with self.assertRaisesRegex(RuntimeError,'snapshot missing'):updates.execute('boxa','vpn-egress',resume='b'*24)
         self.probe.assert_not_called()
 
     def test_prepare_failure_distinguishes_preflight_from_lost_allocation_response(self):
         self.step.return_value={'operation':None}
-        self.assertIn('retry with: ansible/bin/platform-update update --box boxa --role bak --image '+ 'a'*24,
-                      service.prepare_failure_hint('boxa','bak','b'*24,'a'*24))
+        self.assertIn('retry with: ansible/bin/platform-update update --box boxa --role vpn-egress --image '+ 'a'*24,
+                      service.prepare_failure_hint('boxa','vpn-egress','b'*24,'a'*24))
         self.step.return_value={'operation':self.record}
-        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','bak','b'*24,'a'*24))
+        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','vpn-egress','b'*24,'a'*24))
         self.step.return_value={}
-        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','bak','b'*24,'a'*24))
+        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','vpn-egress','b'*24,'a'*24))
         self.step.side_effect=RuntimeError('connection lost')
-        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','bak','b'*24,'a'*24))
+        self.assertIn('--resume '+'b'*24,service.prepare_failure_hint('boxa','vpn-egress','b'*24,'a'*24))
 
     def test_changed_runtime_intent_blocks_pending_reboot(self):
         record=dict(self.record,inputs_sha512='e'*128)
@@ -512,7 +499,7 @@ class ServiceDecisions(unittest.TestCase):
              patch.object(service,'wait_probe',return_value=after), \
              patch.object(updates.subprocess,'run') as reboot:
             with self.assertRaisesRegex(RuntimeError,'runtime intent changed before reboot'):
-                updates.execute('boxa','bak',resume=record['operation_id'])
+                updates.execute('boxa','vpn-egress',resume=record['operation_id'])
             reboot.assert_not_called()
 
     def test_failed_reboot_command_stops_without_acceptance(self):
@@ -526,7 +513,7 @@ class ServiceDecisions(unittest.TestCase):
              patch.object(service, 'wait_probe', return_value=after) as health, \
              patch.object(updates.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='doas: permission denied')) as reboot:
             with self.assertRaisesRegex(RuntimeError, 'exit status 1: doas: permission denied; keep the pending reboot verification.*--resume'):
-                updates.execute('boxa', 'bak', resume=record['operation_id'])
+                updates.execute('boxa', 'vpn-egress', resume=record['operation_id'])
             self.assertEqual(health.call_count, 1)
             self.assertEqual(reboot.call_args.args[0][-1], '/sbin/reboot')
             # ssh must not share the controller stdio: a dropped session leaves it non-blocking.
@@ -546,12 +533,12 @@ class ServiceDecisions(unittest.TestCase):
              patch.object(updates.subprocess, 'run', return_value=SimpleNamespace(returncode=255)), \
              patch.object(execution.time, 'monotonic', side_effect=[0, 301]):
             with self.assertRaisesRegex(RuntimeError, 'boot ID did not change.*--resume'):
-                updates.execute('boxa', 'bak', resume=record['operation_id'])
+                updates.execute('boxa', 'vpn-egress', resume=record['operation_id'])
         self.assertEqual([call.args[2] for call in self.step.call_args_list], ['status', 'prepare', 'advance'])
 
     def test_dry_plan_does_not_build_or_probe_workloads(self):
         with patch.object(updates.images,'local_action') as prepare:
-            self.assertEqual(updates.execute('boxa','bak',dry_run=True)['state'],'planned')
+            self.assertEqual(updates.execute('boxa','vpn-egress',dry_run=True)['state'],'planned')
             prepare.assert_not_called();self.probe.assert_not_called()
 
     def test_data_and_identity_changes_refuse_acceptance(self):
@@ -568,73 +555,35 @@ class ServiceDecisions(unittest.TestCase):
             with self.subTest(value=value),self.assertRaisesRegex(RuntimeError,'unique UUID'):
                 probe.filesystem_uuid(value)
 
-    def test_current_instance_controls_stopped_and_vpn_selection(self):
+    def test_current_instance_controls_vpn_selection(self):
         import authority_fixture
         instance=authority_fixture.instance(('boxa',),boxes=('boxa',))
-        instance['boxes']['boxa']={'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}
         view=authority_fixture.view('boxa',instance)
-        self.assertEqual(updates.target(view,'boxa','iot'),'stopped')
-        self.assertEqual(updates.target(view,'boxa','bak'),'running')
         with self.assertRaisesRegex(RuntimeError,'not declared'):updates.target(view,'boxa','vpn-egress')
+        for role in ('bak','dmz','iot','usr'):
+            with self.assertRaisesRegex(RuntimeError,'not declared'):updates.target(view,'boxa',role)
+        instance['boxes']['boxa']={'vpn-egress':{'clients':[]}}
+        self.assertEqual(updates.target(view,'boxa','vpn-egress'),'running')
 
 
 class FinalizerInputs(unittest.TestCase):
     def setUp(self):
         self.m=load('service_finalize_test',ROOT/'ansible/roles/vm-template-builder/files/vm-service-finalize')
-        self.value={'kind':'klokast.vm-service-finalize.v1','box':'boxa','role':'bak','root_partition':'3',
-                    'accounts':{'neo':[1000,1000]},'source_files':{k:'a'*128 for k in
-                    ('etc/hostname','etc/passwd','etc/group','etc/shadow','etc/fstab','etc/nftables.nft','etc/network/interfaces')}}
+        self.value={'kind':'klokast.vm-service-finalize.v1','box':'boxa','role':'vpn-egress','root_partition':'3',
+                    'accounts':{'neo':[1000,1000],'vpn-egress':[101,101]},'vpn_creation':{},'vpn_machine_id_sha512':None,
+                    'source_files':{'etc/passwd':'a'*128,'etc/group':'a'*128}}
 
-    def test_exact_retained_inputs_and_vpn_account(self):
+    def test_only_a_clean_vpn_reconstruction_is_accepted(self):
         self.assertEqual(self.m.validate(self.value),self.value)
-        self.value['role']='vpn-egress'
-        with self.assertRaises(RuntimeError):self.m.validate(self.value)
-        self.value['accounts']['vpn-egress']=[101,101]
         # A gateway root is always reconstructed clean; no finalizer copies the old gateway files.
-        with self.assertRaisesRegex(RuntimeError,'requires clean reconstruction'):self.m.validate(self.value)
-        self.value.update(vpn_creation={},vpn_machine_id_sha512=None,source_files={'etc/passwd':'a'*128,'etc/group':'a'*128})
-        self.m.validate(self.value)
-
-    def test_vpn_retains_its_named_primary_group_and_rejects_conflicts(self):
-        import tempfile
-        from types import SimpleNamespace as Row
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);old=root/'old';new=root/'new'
-            (old/'etc').mkdir(parents=True);(new/'etc').mkdir(parents=True)
-            users='neo:x:1000:1000::/home/neo:/bin/ash\nvpn-egress:x:102:103::/var/lib/vpn-egress:/sbin/nologin\n'
-            for base in (old,new):
-                (base/'etc/passwd').write_text(users)
-                (base/'etc/shadow').write_text('neo:!:0:0:99999:7:::\nvpn-egress:!:0:0:99999:7:::\n')
-            (old/'etc/group').write_text('neo:x:1000:\nvpn-egress:x:103:\n')
-            def user(key):
-                if key in (102,'vpn-egress'): raise KeyError(key)
-                return Row(pw_name='neo',pw_uid=1000,pw_gid=1000)
-            def group(key):
-                if key in (103,'vpn-egress'): raise KeyError(key)
-                if key=='wheel': return Row(gr_name='wheel',gr_gid=10,gr_mem=['neo'])
-                return Row(gr_name='neo',gr_gid=1000)
-            value={'accounts':{'neo':[1000,1000],'vpn-egress':[102,103]}}
-            with patch.object(self.m,'OLD',old),patch.object(self.m,'Path',lambda value:new/str(value).lstrip('/')), \
-                 patch.object(self.m.pwd,'getpwuid',side_effect=user),patch.object(self.m.pwd,'getpwnam',side_effect=user), \
-                 patch.object(self.m.grp,'getgrgid',side_effect=group),patch.object(self.m.grp,'getgrnam',side_effect=group), \
-                 patch.object(self.m,'run') as run:
-                self.m.accounts(value)
-                self.assertEqual([c.args[0] for c in run.call_args_list], [
-                    ['addgroup','-g','103','vpn-egress'],
-                    ['adduser','-D','-u','102','-G','vpn-egress','-s','/sbin/nologin','vpn-egress']])
-                run.reset_mock()
-                for groups in ('neo:x:1000:\nnogroup:x:65533:\nvpn-egress:x:104:\n',
-                               'neo:x:1000:\nvpn-egress:x:103:\nother:x:103:\n'):
-                    (old/'etc/group').write_text(groups)
-                    with self.assertRaises((RuntimeError,KeyError)): self.m.accounts(value)
-                    run.assert_not_called()
-                (old/'etc/group').write_text('neo:x:1000:\nvpn-egress:x:103:\n')
-                with patch.object(self.m.grp,'getgrnam',return_value=Row(gr_name='vpn-egress',gr_gid=104)):
-                    with self.assertRaisesRegex(RuntimeError,'group identity'): self.m.accounts(value)
-                run.assert_not_called()
+        value=dict(self.value);del value['vpn_creation']
+        with self.assertRaisesRegex(RuntimeError,'requires clean reconstruction'):self.m.validate(value)
+        for role in ('bak','dmz','iot','usr'):
+            with self.subTest(role=role),self.assertRaisesRegex(RuntimeError,'unsupported'):
+                self.m.validate(dict(self.value,role=role))
 
     def test_missing_identity_or_unknown_mount_layout_refuses(self):
-        for key,value in [('source_files',{}),('accounts',{'neo':[1001,1001]}),('root_partition','../../sda'),('role','ops')]:
+        for key,value in [('source_files',{}),('accounts',{'neo':[1000,1000]}),('root_partition','../../sda'),('role','ops')]:
             with self.subTest(key=key),self.assertRaises(RuntimeError):self.m.validate(dict(self.value,**{key:value}))
 
 
@@ -643,7 +592,7 @@ class NativePreparation(unittest.TestCase):
         import shutil, tempfile
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name)
-        for name in ('vm_service_engine.py','vm_service_finalization.py','vm_dmz_creation.py'):
+        for name in ('vm_service_engine.py','vm_service_finalization.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files'/name,self.root/name)
         for name in ('vm_update_engine.py','vm_update_native.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-update-recovery/files'/name,self.root/name)
@@ -756,7 +705,7 @@ class NativePreparation(unittest.TestCase):
     def test_history_entry_compares_the_receipts_of_the_replaced_and_the_new_generation(self):
         def generation(operation,uuid,image,version,components,sha):
             work=self.root/'base/operations'/operation;work.mkdir(parents=True)
-            state={'operation_id':operation,'box':'boxa','role':'bak','image':image,'new_uuid':uuid,'old_uuid':'old',
+            state={'operation_id':operation,'box':'boxa','role':'vpn-egress','image':image,'new_uuid':uuid,'old_uuid':'old',
                    'requested_configuration':{'engine_commit':operation[0]*40,'configuration_sha512':sha,
                                               'configuration_components':components}}
             (work/'service.json').write_text(json.dumps(state))
@@ -776,7 +725,7 @@ class NativePreparation(unittest.TestCase):
     def test_an_accepted_generation_completes_when_its_history_cannot_be_written(self):
         with patch.object(self.m,'history_entry',side_effect=KeyError('image')), \
              patch.object(self.m.update_history,'ROOT',self.root/'history'):
-            self.assertIn('was not written',self.m.record_history(self.root,{'box':'boxa','role':'bak','operation_id':'b'*24}))
+            self.assertIn('was not written',self.m.record_history(self.root,{'box':'boxa','role':'vpn-egress','operation_id':'b'*24}))
 
     def test_failed_operation_is_finished_and_not_pending(self):
         base=self.root/'base'
@@ -847,10 +796,11 @@ class NativePreparation(unittest.TestCase):
     def test_json_sort_order_cannot_swap_root_and_data_disks(self):
         operation='a'*24
         work=self.root/'operations'/operation;work.mkdir(parents=True)
-        config={'name':'bak','uuid':'11111111-1111-1111-1111-111111111111','type':'pvh','kernel':'/mnt/dom0_data/kernel','ramdisk':'/mnt/dom0_data/initramfs',
+        config={'name':'air','uuid':'11111111-1111-1111-1111-111111111111','type':'pvh','kernel':'/mnt/dom0_data/kernel','ramdisk':'/mnt/dom0_data/initramfs',
                 'disk':['phy:/dev/vg0/zzroot,xvda,w','phy:/dev/vg0/aadata,xvdb,w']}
         (work/'old.cfg').write_text('\n'.join(k+' = '+repr(v) for k,v in config.items()))
-        state={'operation_id':operation,'role':'bak','old_uuid':config['uuid'],
+        state={'operation_id':operation,'role':'air','old_uuid':config['uuid'],
+               'root_lv':'/dev/vg0/vmupd_'+operation+'_root','data_lv':'/dev/vg0/vmupd_'+operation+'_data',
                'old_disks':{'/dev/vg0/aadata':{},'/dev/vg0/zzroot':{}},
                'new_disks':{'/dev/vg0/vmupd_'+operation+'_data':{},'/dev/vg0/vmupd_'+operation+'_root':{}}}
         with patch.object(self.m.t,'BASE',self.root):
@@ -863,10 +813,10 @@ class ScheduledServices(unittest.TestCase):
         self.nightly=load('nightly_services_test',ROOT/'ansible/bin/ops-controller-nightly')
         import authority_fixture
         instance=authority_fixture.instance(('boxa',),boxes=('boxa',),airunners=[])
-        instance['boxes']['boxa']={'vpn-egress':{'clients':[]},'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}}
+        instance['boxes']['boxa']={'vpn-egress':{'clients':[]}}
         self.view=authority_fixture.view('boxa',instance)
 
-    def test_one_image_per_profile_and_stopped_guest_never_starts(self):
+    def test_one_image_per_profile(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
              patch.object(updates,'authority',return_value='running'), \
              patch.object(updates,'step',return_value={'pending':[]}), \
@@ -875,10 +825,10 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as prepare:
             result=self.nightly.service_runs(self.view,['boxa'])
-        self.assertEqual([c.args[3] for c in prepare.call_args_list],['prepare','prepare','cleanup','cleanup'])
+        self.assertEqual([c.args[3] for c in prepare.call_args_list],['prepare','cleanup'])
         # The guardian replaces the router; see test_ops_nightly.
-        self.assertEqual([c.args[1] for c in execute.call_args_list],['bak','bak','bak','dmz','dmz','dmz','vpn-egress','vpn-egress','vpn-egress'])
-        self.assertEqual(result[2]['state'],'skipped')
+        self.assertEqual([c.args[1] for c in execute.call_args_list],['vpn-egress']*3)
+        self.assertEqual([r['state'] for r in result],['complete'])
 
     def failed_run(self, close, *, started=True):
         """Run a router update that fails after its operation started; return the error, close_unbooted and execute."""
@@ -929,7 +879,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'c'*24}) as image:
             self.nightly.service_runs(self.view,['boxa'])
         self.assertEqual([c.args[3] for c in image.call_args_list],
-                         ['cleanup-before','prepare','cleanup-before','prepare','cleanup','cleanup'])
+                         ['cleanup-before','prepare','cleanup'])
         self.assertTrue(all(c.args[4]=='c'*24 for c in image.call_args_list if c.args[3]!='prepare'))
 
     def test_service_failure_marks_the_whole_nightly_run_failed(self):
@@ -945,7 +895,7 @@ class ScheduledServices(unittest.TestCase):
     def test_pending_operation_stops_before_upstream_work(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
              patch.object(updates,'authority',return_value='running'), \
-             patch.object(updates,'step',return_value={'pending':[{'role':'bak','operation_id':'b'*24}]}), \
+             patch.object(updates,'step',return_value={'pending':[{'role':'air','operation_id':'b'*24}]}), \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.infrastructure_images,'local_action') as prepare:
             with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.service_runs(self.view,['boxa'])

@@ -90,9 +90,6 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
             command = commands / name
             command.write_text(f"#!{sys.executable}\n" + COMMAND)
             command.chmod(0o755)
-        service = self.bin / "platform-update"
-        service.write_text(f"#!{sys.executable}\n" + COMMAND)
-        service.chmod(0o755)
         self.env = {
             key: value for key, value in os.environ.items()
             if not key.startswith(("KLOKAST_", "ANSIBLE_"))
@@ -127,16 +124,6 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         path = root / "dom0-console.yml"
         path.write_text("dom0_console_password_hashes: {}\n")
         return path
-
-    def test_shared_creation_phases_use_the_same_image_command(self):
-        for phase, role in (("41", "bak"), ("42", "dmz"), ("43", "iot")):
-            with self.subTest(role=role):
-                result = self.run_cli("provision-box", ["--from", phase, "--to", phase])
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual([c["argv"] for c in self.calls if c["kind"] == "platform-update"],
-                                 [["provision", "--box", "fixture", "--role", role]])
-                self.assertFalse(any(c["kind"] == "ansible-playbook" for c in self.calls))
-                self.assertTrue(any(c["kind"] == "tailscale" and c["argv"][0] == "ssh" for c in self.calls))
 
     def test_dom0_phase_installs_vm_boot_recovery_before_guests(self):
         # Dom0 updates and guest boot need this recovery; no guest step may be its only installer.
@@ -187,7 +174,6 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         self.assert_ok(full)
         self.assertEqual(self.phases(full), [
             *BOOTSTRAP_PHASES, 23, 24, 25, 26, 27, 28,
-            41, 42, 43, 68, 69,
         ])
 
     def test_full_bootstrap_matches_runner_arguments_and_private_files(self):

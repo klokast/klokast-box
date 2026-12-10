@@ -4,7 +4,6 @@ import subprocess
 import sys
 import time
 
-import dmz_provisioning
 import platform_source
 from platform_maintenance import progress
 import vm_service_probe
@@ -186,8 +185,6 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         released=release_runner(box,closure) if stage=='complete' and role=='air' else {}
         if stage=='complete': return {'state':'complete','box':box,'role':role,'image':image,'replaced':False,**history(state),**released}
         if stage!='booted': raise RuntimeError('service did not reach the recorded boot stage')
-        if role in dmz_provisioning.ROLES and role+'_runtime' in variables:
-            dmz_provisioning.configure(box,work,variables[role+'_runtime'])
         progress('configuring the replacement '+name)
         if role in ('ops','air'):
             import vm_control_updates

@@ -1,5 +1,7 @@
 # Immich App Instructions
 
+Not deployable; see [Status](README.md#status).
+
 Immich is deployed as an app-local automation package. Keep all Immich-specific
 playbooks, roles, scripts, templates, image lock files, and runbooks under
 `apps/immich/`.

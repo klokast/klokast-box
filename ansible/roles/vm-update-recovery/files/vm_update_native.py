@@ -17,7 +17,7 @@ OP = re.compile(r'[0-9a-f]{24}')
 SERVICE_KIND = 'klokast.vm-switch.v4'
 RETAINED_KIND = 'klokast.vm-switch.v5'
 SERVICE_KINDS = {SERVICE_KIND, RETAINED_KIND}
-ROLES = {'bak', 'dmz', 'iot', 'vpn-egress', 'router', 'ops', 'air'}
+ROLES = {'vpn-egress', 'router', 'ops', 'air'}
 ROUTER_PROFILE = 'router-alpine-v3'  # Reserved: public preparation remains gated.
 POST_BOOT = {'starting', 'booted', 'tested', 'accepted', 'complete'}
 HEX = re.compile(r'[0-9a-f]{128}')
@@ -123,7 +123,7 @@ def configuration(content, role, identity):
     except (SyntaxError, ValueError, TypeError) as error:
         raise Refused('invalid Xen literal configuration') from error
     if result.get('name') != role or result.get('type') != 'pvh':
-        raise Refused('configuration does not describe the selected shared PVH guest')
+        raise Refused('configuration does not describe the selected PVH guest')
     if result.get('uuid', identity) != identity:
         raise Refused('Xen configuration UUID differs from the recorded domain')
     disks = result.get('disk')

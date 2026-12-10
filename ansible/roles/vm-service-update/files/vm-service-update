@@ -12,7 +12,6 @@ import time
 import vm_service_engine as engine
 import vm_update_engine as t
 import vm_service_retirement
-import vm_dmz_creation
 
 
 def boot(work, state, journal):
@@ -52,7 +51,7 @@ def window(work, state, journal):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True); parser.add_argument('--role', choices=sorted(t.ROLES), required=True)
-    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence'), required=True)
+    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan'), required=True)
     parser.add_argument('--inputs-sha512'); parser.add_argument('--operation'); parser.add_argument('--config'); parser.add_argument('--receipt')
     args = parser.parse_args(); os.umask(0o077); t.require_dom0()
     if socket.gethostname().split('.')[0] != args.box + '-dom0': raise RuntimeError('service update belongs to another box')
@@ -75,11 +74,6 @@ def main():
     if not t.OP.fullmatch(args.operation or ''): raise RuntimeError('service update requires its recorded operation ID')
     with (engine.IMAGES.parent / 'build.lock').open('a+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.action == 'creation-evidence':
-            if args.role not in ('bak','dmz','iot'):raise RuntimeError('creation evidence requires BAK, DMZ or IoT')
-            with t.budget(300),t.operation_lock(t.BASE):
-                result=vm_dmz_creation.evidence(engine,args.box,args.operation,engine.read(Path(args.config)),role=args.role)
-            print(json.dumps(result,sort_keys=True));return
         if args.action == 'prepare':
             if not t.HEX.fullmatch(args.inputs_sha512 or ''): raise RuntimeError('frozen input checksum is required')
             with t.budget(1800), t.operation_lock(t.BASE):

@@ -12,8 +12,7 @@ RUNTIME = Path('/run/klokast-guest-enrollment')
 KIND = 'klokast.guest-enrollment.v1'
 DEVICES = {'input': ('xvdg', 51808), 'result': ('xvdh', 51824)}
 # Sorted. The guest holds the same closed table and refuses another identity.
-TAGS = {'air': ['tag:airunner'], 'ops': ['tag:ops'], 'vpn-egress': ['tag:vm', 'tag:vpn-egress'],
-        'bak': ['tag:vm'], 'dmz': ['tag:vm'], 'iot': ['tag:vm']}
+TAGS = {'air': ['tag:airunner'], 'ops': ['tag:ops'], 'vpn-egress': ['tag:vm', 'tag:vpn-egress']}
 
 
 def directory(state):

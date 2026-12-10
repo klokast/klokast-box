@@ -7,10 +7,8 @@ Purpose:
 - Feed `ansible/bin/platform-map refresh`, which writes the ignored summary
   file `/var/lib/klokast/platform-map/current.json`.
 
-The playbook targets:
-- `dom0` hosts for storage, LVM, Xen domain, and RAM capacity facts.
-- `podman_vms` hosts for rootless Podman runtime, container, pod, volume,
-  filesystem, and RAM facts.
+The playbook targets the `dom0` hosts for storage, LVM, Xen domain, and RAM
+capacity facts.
 
 The CLI also collects local deployment-server facts, Tailscale status, Hetzner
 metadata when available, and NanoKVM/OOB status from the controller.
@@ -50,7 +48,7 @@ Purpose:
 - Feed `ansible/bin/platform-check --box <box> [--target <target>]`.
 
 Targets:
-- `all`: run map validation, dom0, router, Podman VM checks, registry-backed
+- `all`: run map validation, dom0 and router checks, registry-backed
   resource verification when a private registry is available, and ops checks
   when the box has an expected or present `<box>-ops` VM.
 - `dom0`: `72-platform-check-dom0.yml`, using `dom0-health-verification`.
@@ -65,8 +63,7 @@ Targets:
   The check accepts one `https://HOST/alpine` mirror on the managed release
   branch; the saved mirror choice does not decide the result.
 - `router`: `72-platform-check-router.yml`, using `router-verification`.
-- `podman`: `72-platform-check-podman.yml`, using
-  `podman-vm-health-verification` for `bak`, `dmz`, and `iot`.
+- `air`: `ansible/bin/airunner verify` for the declared runner of the box.
 - `ops`: `72-platform-check-ops.yml`, using `ops-controller-verification`.
 - `map`: run `platform-map refresh/show/validate` under the
   `the private platform-check run directory` artifact directory.

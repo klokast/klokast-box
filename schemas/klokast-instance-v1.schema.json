@@ -168,28 +168,6 @@
           "items": {
             "$ref": "#/$defs/device-binding"
           }
-        },
-        "shared-guests": {
-          "type": "object",
-          "propertyNames": {
-            "enum": [
-              "bak",
-              "dmz",
-              "iot"
-            ]
-          },
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "runtime-state": {
-                "enum": [
-                  "running",
-                  "stopped"
-                ]
-              }
-            }
-          }
         }
       }
     },

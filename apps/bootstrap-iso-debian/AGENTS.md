@@ -1,5 +1,7 @@
 The directory `apps/bootstrap-iso-debian` contains the tooling to turn a blank mini PC into a disposable Debian control environment in RAM. This Debian system is then reachable by the deployment server via Tailscale and Ansible, to continue the installation flow through Ansible playbooks.
 
+The builder has no build host now; see [its status](build-bootstrap-iso.md#status).
+
 # Context resolver
 
 `apps/bootstrap-iso-debian/` directory content:

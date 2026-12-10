@@ -79,19 +79,17 @@ starts. See [diskless dom0 activation](dom0-updates.md#activation).
 
 - Tailscale tag: `tag:vm`
 - Xen runs several VMs on each box.
-- Shared zone VMs (`<box>-bak`, `<box>-dmz`, and `<box>-iot`) use Alpine Linux and rootless Podman. They are the transition state; see [workload placement](#workload-placement).
+- The zones `bak`, `dmz`, `iot` and `usr` have no shared VM; see [workload placement](#workload-placement).
 
 ### Workload placement
 
 - Give independent applications and privileged infrastructure roles separate Xen VMs. Share a VM only when joint compromise is acceptable.
-- Choose the zone by permitted network flows; a zone does not require a shared VM.
+- Choose the zone by permitted network flows.
 - Inside a VM, use native services unless rootless containers simplify packaging or add useful process restrictions; containers share its kernel.
 - Keep application workloads off dom0 and privileged control-plane VMs.
 - Give each [connector](connectors.md) its own VMs. Two connectors never share
-  a VM, because the family admin trusts their maintainers separately. The
-  shared zone VMs `<box>-bak`, `<box>-dmz` and `<box>-iot` are the transition
-  state: they retire when their workloads move to connector VMs. The zones stay;
-  see [flow control inside a zone](#flow-control-inside-a-zone).
+  a VM, because the family admin trusts their maintainers separately. A zone
+  has no shared VM; see [flow control inside a zone](#flow-control-inside-a-zone).
 
 ### `<box>-router`
 
@@ -173,42 +171,6 @@ long-running service is introduced.
 
 See [router lifecycle integration](platform-updates.md#router-lifecycle-integration)
 for the current tooling gate and required native qualification.
-
-### `<box>-bak`
-
-Backend service VM. It is the transition state; see [workload placement](#workload-placement).
-
-Role:
-
-- backend Podman host;
-- private and stateful service workloads;
-- no public exposure by default;
-- rootless Podman workloads under `neo`.
-
-The VM uses `tag:vm`. A workload receives a separate Tailnet identity only when a separate identity or ACL boundary is required.
-
-### `<box>-dmz`
-
-DMZ service VM. It is the transition state; see [workload placement](#workload-placement).
-
-Role:
-
-- public-facing connectors and reverse proxies;
-- application frontends intended to receive external traffic;
-- rootless Podman workloads under `neo`.
-
-The VM uses `tag:vm`. A workload receives a separate Tailnet identity only when required.
-
-### `<box>-iot`
-
-IoT service VM. It is the transition state; see [workload placement](#workload-placement).
-
-Role:
-
-- isolated middleware for local hardware and sensors;
-- integration with low-trust LAN devices;
-- no direct WAN exposure by default;
-- rootless Podman workloads under `neo`.
 
 ### `<box>-ops`
 
@@ -370,8 +332,8 @@ process or provider, and a compromised public list maintainer:
 ### Routine service VM replacement
 
 The owner of the box coordinates image preparation, replacement and checks for
-`bak`, `dmz`, `iot`, `router`, declared `air` and declared `vpn-egress` guests.
-The guardian of the box does this for `ops`. Preparation runs on each target
+declared `air` and declared `vpn-egress` guests. The guardian of the box does
+this for `router` and `ops`. Preparation runs on each target
 box's own controller. These roles share replacement, recovery, retirement, image
 dispatch and scheduling. See [controller authority](#authority).
 
@@ -486,7 +448,7 @@ See:
 Dedicated per-user application VM.
 
 The `usr` zone contains dedicated per-user VMs. Applications must request a
-user-specific hostname and cannot request a shared host in this zone.
+user-specific hostname.
 Addresses `192.168.175.10` and `192.168.175.11` are reserved; neither is an
 application endpoint.
 
@@ -539,17 +501,18 @@ Choose VM or container placement using the [workload placement rule](#workload-p
 
 The main application resource types are:
 
-- shared service zones: `bak`, `dmz`, `iot`;
+- network flows of the zones `bak`, `dmz`, `iot` and `usr`;
 - `app_vm`;
 - `managed_iot_device`;
 - artifacts;
 - controlled builders.
 
-In the target design, `app_vm` is the compute resource of each connector;
-Podman workloads in the shared zone VMs are the transition state.
+`app_vm` is the compute resource of each connector. The compute types
+`podman_workload`, `host_service` and `ephemeral_privileged_builder` ran in the
+removed shared zone VMs; the resource compiler refuses them.
 
-Shared service VMs in `bak`, `dmz`, and `iot`, and dedicated workload VMs
-in `usr`, are not credential-bearing infrastructure-control environments.
+Application VMs in the zones are not credential-bearing infrastructure-control
+environments.
 
 Application manifests cannot place workloads in `ops`.
 
@@ -730,7 +693,6 @@ The current discovery tooling collects facts from sources such as:
 - cloud providers;
 - Xen;
 - storage;
-- Podman;
 - Platform services.
 
 The resulting observations are used for:
@@ -1172,7 +1134,7 @@ Unknown resource fields, unsupported capabilities, and missing required capabili
 ### Flow control inside a zone
 
 Not implemented. A zone is a network segment: one bridge, one subnet and one
-router interface. It does not need a shared VM. With one VM for each
+router interface. It has no shared VM. With one VM for each
 connector, VMs of different maintainers share a zone bridge. Today the dom0
 bridge forwards their frames directly. The router does not see a flow between
 two VMs of one zone, and a VM with root can use the address of another VM.
@@ -1237,7 +1199,7 @@ Bootstrap, first-contact and NanoKVM paths keep their own rules.
 
 Paths between Platform machines must be direct, not on a DERP relay. Dom0,
 router and ops have public IPv6, so each controller has a direct path to them.
-Guests behind the router (`air`, `bak`, `dmz`, `iot` and `vpn-egress`) have
+Guests behind the router (`air`, `vpn-egress` and the app VMs) have
 only private IPv4 behind two NATs, so a path from another box stays relayed. A
 remote controller's Ansible connection to such a guest goes through SSH
 forwarding on the guest's same-box ops, with the same host key check on both
@@ -1751,11 +1713,10 @@ existing development-controller access. See
 [request interfaces](controller.md#request-interfaces). These are development
 interfaces; production rules are in [production](platform-lifecycle.md#production).
 
-### Shared guest image and enrollment
+### Guest image and enrollment
 
 Each Platform VM image contains SSH client tools but no OpenSSH server. This
-rule applies to BAK, DMZ and IoT (one qualified shared image per box), the
-runner, the router, the VPN gateway and the controller. Tailscale SSH is the
+rule applies to the runner, the router, the VPN gateway and the controller. Tailscale SSH is the
 only remote maintenance path. The dom0 Xen console, reached through NanoKVM, is
 the recovery path when a guest cannot connect to the Tailnet.
 
@@ -1765,13 +1726,12 @@ package updates replace the image. The controller image keeps APK only to
 resolve, download and verify the packages of new images; see
 [image packages](platform-updates.md#image-packages-and-enrollment-transport).
 
-First creation of BAK, DMZ, IoT, the runner, the VPN gateway and the
-controller uses one enrollment transport. The role selects the existing broker
+First creation of the runner, the VPN gateway and the controller uses one
+enrollment transport. The role selects the existing broker
 and tags, and no role can select another:
 
 | Role | Broker | Tags |
 | --- | --- | --- |
-| `bak`, `dmz`, `iot` | `ts-authkey-vm` | `tag:vm` |
 | `vpn-egress` | `ts-authkey-vm` | `tag:vm`, `tag:vpn-egress` |
 | `air` | `ts-authkey-airunner` | `tag:airunner` |
 | `ops` | `ts-authkey-ops` | `tag:ops` |

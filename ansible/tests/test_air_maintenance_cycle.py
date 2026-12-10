@@ -44,8 +44,8 @@ class MaintenanceCycle(unittest.TestCase):
                 patch.object(cycle.source,'require_controller'),patch.object(cycle.source,'snapshot',return_value=view), \
                 patch.object(cycle.service,'step',return_value=absent), \
                 patch.object(cycle.updates,'execute',return_value={'state':'complete','image':'image'}) as execute:
-            cycle.step('update','boxa','b'*24,'dmz')
-            self.assertEqual(execute.call_args.args,('boxa','dmz'))
+            cycle.step('update','boxa','b'*24,'vpn-egress')
+            self.assertEqual(execute.call_args.args,('boxa','vpn-egress'))
             self.assertFalse(execute.call_args.kwargs['migrate_root_data'])
             self.assertNotIn('maintenance',execute.call_args.kwargs)
             with self.assertRaisesRegex(RuntimeError,'declared native runner'):cycle.step('update','boxa','c'*24,'air')

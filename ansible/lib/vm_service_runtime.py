@@ -18,8 +18,6 @@ ROLES = tuple(PROFILES)
 
 
 def resume_command(box, record):
-    if record.get('kind')=='klokast.infrastructure-assignment.v1':
-        return 'ansible/bin/platform-update provision --box '+box+' --role '+record['role']
     return 'ansible/bin/platform-update update --box '+box+' --role '+record['role']+' --resume '+record['operation_id']
 
 
@@ -34,10 +32,9 @@ def declared_state(instance, box, role):
         if box+'-air' not in instance['airunners']:
             raise RuntimeError('runner VM is not declared in Instance')
         return 'running'
-    if role == 'vpn-egress':
-        if not declared.get('vpn-egress'): raise RuntimeError('VPN gateway is not declared')
-        return 'running'
-    return declared.get('substrate', {}).get('shared-guests', {}).get(role, {}).get('runtime-state', 'running')
+    if role == 'vpn-egress' and not declared.get('vpn-egress'):
+        raise RuntimeError('VPN gateway is not declared')
+    return 'running'
 
 
 def target(view, box, role):

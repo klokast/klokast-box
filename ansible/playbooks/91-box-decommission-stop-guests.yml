@@ -13,9 +13,6 @@
       }}
     decommission_xen_guest_stop_order:
       - "{{ decommission_app_vm_guest_specs }}"
-      - "{{ node_xen_guest_specs.iot }}"
-      - "{{ node_xen_guest_specs.dmz }}"
-      - "{{ node_xen_guest_specs.backend }}"
       - "{{ node_xen_guest_specs.router }}"
     decommission_xen_guest_specs: "{{ decommission_xen_guest_stop_order | flatten }}"
     decommission_xen_guest_names: "{{ decommission_xen_guest_specs | map(attribute='guest_name') | list }}"

@@ -5,7 +5,7 @@
   register: alpine_frozen_repositories
   when:
     - alpine_mirror is not defined
-    - vm_preserve_image_repositories | default(false) | bool or podman_host_image_configuration | default(false) | bool
+    - vm_preserve_image_repositories | default(false) | bool
 
 - name: Keep the image's recorded transport during unfinished replacement
   ansible.builtin.set_fact:

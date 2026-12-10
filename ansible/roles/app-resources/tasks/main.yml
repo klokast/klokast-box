@@ -54,7 +54,7 @@
 # Each apply and verification stages its own copy of the helper, so a
 # replaced guest root needs no installed helper.
 - name: Reconcile app-resource rules with a temporary desired ledger
-  when: node_domain_role in ['router', 'backend', 'dmz', 'iot', 'usr', 'ops']
+  when: node_domain_role in ['router', 'ops']
   block:
     - name: Allocate a volatile app-resource work directory
       ansible.builtin.tempfile:

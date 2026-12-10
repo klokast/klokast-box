@@ -13,34 +13,15 @@ import sys
 from typing import Any
 
 
-ROLE_SUFFIXES = ("bootstrap", "dom0", "router", "bak", "dmz", "iot", "ops", "air")
-MANAGED_SUFFIXES = ("dom0", "router", "bak", "dmz", "iot")
+ROLE_SUFFIXES = ("bootstrap", "dom0", "router", "ops", "air")
+MANAGED_SUFFIXES = ("dom0", "router")
 OPTIONAL_MANAGED_SUFFIXES = ("ops",)
 AIRUNNER_SUFFIXES = ("ops-airunner", "ops-airunner-candidate")
-PODMAN_SUFFIXES = ("bak", "dmz", "iot")
 EXPECTED_GUEST_BY_SUFFIX = {
     "router": "router",
-    "bak": "bak",
-    "dmz": "dmz",
-    "iot": "iot",
 }
 OPTIONAL_GUEST_BY_SUFFIX = {
     "ops": "ops",
-}
-KNOWN_MANAGED_CONTAINER_NAMES = {
-    "bootstrap-live-builder",
-    "nextcloud",
-    "nextcloud-postgres",
-    "nextcloud-redis",
-    "nextcloud-fpm",
-    "nextcloud-web",
-    "nextcloud-cron",
-    "nextcloud-cloudflared",
-    "immich",
-    "immich-server",
-    "immich-machine-learning",
-    "immich-postgres",
-    "immich-valkey",
 }
 
 
@@ -134,56 +115,6 @@ def parse_xl_list(text: str) -> list[dict[str, Any]]:
     return domains
 
 
-def parse_free_bytes(text: str) -> dict[str, dict[str, int]]:
-    rows: dict[str, dict[str, int]] = {}
-    headers: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line.lower().startswith("total"):
-            headers = line.lower().split()
-            continue
-        if ":" not in line or not headers:
-            continue
-        name, rest = line.split(":", 1)
-        numbers = [parse_int(value) or 0 for value in rest.split()]
-        rows[name.lower()] = {header: numbers[index] for index, header in enumerate(headers[: len(numbers)])}
-    return rows
-
-
-def parse_df(text: str) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    lines = [line for line in text.splitlines() if line.strip()]
-    if not lines:
-        return rows
-    header = lines[0]
-    gnu_order = "Mounted on" in header and "Type" in header and header.index("Mounted on") < header.index("Type")
-    for raw_line in lines[1:]:
-        if not raw_line.strip():
-            continue
-        parts = raw_line.split()
-        if len(parts) < 7:
-            continue
-        if gnu_order:
-            source, target, fstype, size, used, avail, percent = parts[:7]
-        else:
-            source, fstype, size, used, avail, percent = parts[:6]
-            target = parts[6]
-        rows.append(
-            {
-                "source": source,
-                "target": target,
-                "fstype": fstype,
-                "size_bytes": parse_int(size),
-                "used_bytes": parse_int(used),
-                "avail_bytes": parse_int(avail),
-                "used_percent": percent,
-            }
-        )
-    return rows
-
-
 def peer_index(tailnet: dict[str, Any]) -> dict[str, dict[str, Any]]:
     index: dict[str, dict[str, Any]] = {}
     for peer in tailnet.get("peers") or []:
@@ -195,140 +126,6 @@ def peer_index(tailnet: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def peer_for_hostname(index: dict[str, dict[str, Any]], hostname: str) -> dict[str, Any] | None:
     key = hostname.rstrip(".").lower()
     return index.get(key) or index.get(key.split(".", 1)[0])
-
-
-def managed_labels(labels: dict[str, Any]) -> dict[str, str]:
-    return {str(key): str(value) for key, value in labels.items() if str(key).startswith("io.klokast.")}
-
-
-def container_name(container: dict[str, Any]) -> str:
-    for key in ("Names", "names"):
-        value = container.get(key)
-        if isinstance(value, list) and value:
-            return str(value[0])
-        if isinstance(value, str) and value:
-            return value.split(",", 1)[0]
-    for key in ("Name", "name"):
-        value = container.get(key)
-        if value:
-            return str(value)
-    return ""
-
-
-def pod_name(pod: dict[str, Any]) -> str:
-    for key in ("Name", "name"):
-        value = pod.get(key)
-        if value:
-            return str(value)
-    return ""
-
-
-def pod_identifiers(pod: dict[str, Any]) -> set[str]:
-    values = set()
-    for key in ("Id", "ID", "id"):
-        value = pod.get(key)
-        if value:
-            values.add(str(value))
-    name = pod_name(pod)
-    if name:
-        values.add(name)
-    return values
-
-
-def name_matches_managed_app(name: str, app_names: set[str]) -> bool:
-    if not name:
-        return False
-    for app_name in app_names:
-        if name == app_name or name.startswith(f"{app_name}-"):
-            return True
-        prefixed = f"klokast-{app_name}"
-        if name == prefixed or name.startswith(f"{prefixed}-"):
-            return True
-    return False
-
-
-def managed_app_names_from_fact(fact: dict[str, Any]) -> set[str]:
-    desired = desired_platform_resources_from_fact(fact)
-    apps = desired.get("apps") if isinstance(desired.get("apps"), dict) else {}
-    names = set()
-    for app_name, app in apps.items():
-        if isinstance(app, dict) and app.get("enabled"):
-            names.add(str(app_name))
-    return names
-
-
-def managed_pod_identifiers(pods: list[Any], app_names: set[str]) -> set[str]:
-    managed = set()
-    for pod in pods:
-        if not isinstance(pod, dict):
-            continue
-        if name_matches_managed_app(pod_name(pod), app_names):
-            managed.update(pod_identifiers(pod))
-    return managed
-
-
-def summarize_container(
-    container: dict[str, Any],
-    *,
-    managed_app_names: set[str] | None = None,
-    managed_pods: set[str] | None = None,
-) -> dict[str, Any]:
-    labels = container.get("Labels") or container.get("labels") or {}
-    if not isinstance(labels, dict):
-        labels = {}
-    name = container_name(container)
-    app_names = managed_app_names or set()
-    pod_ref = str(container.get("Pod") or container.get("PodName") or "")
-    managed = (
-        bool(managed_labels(labels))
-        or name in KNOWN_MANAGED_CONTAINER_NAMES
-        or name_matches_managed_app(name, app_names)
-        or (bool(pod_ref) and pod_ref in (managed_pods or set()))
-    )
-    return {
-        "name": name,
-        "image": container.get("Image") or container.get("ImageName") or "",
-        "state": container.get("State") or container.get("Status") or "",
-        "pod": pod_ref,
-        "ports": container.get("Ports") or [],
-        "managed": managed,
-        "managed_labels": managed_labels(labels),
-    }
-
-
-def summarize_podman_fact(fact: dict[str, Any]) -> dict[str, Any]:
-    podman = fact.get("podman") or {}
-    info = parse_json_text(podman.get("info_stdout", ""), {})
-    containers_raw = parse_json_text(podman.get("ps_stdout", ""), [])
-    pods = parse_json_text(podman.get("pods_stdout", ""), [])
-    volumes = parse_json_text(podman.get("volumes_stdout", ""), [])
-    if isinstance(containers_raw, dict):
-        containers_raw = [containers_raw]
-    pods_list = pods if isinstance(pods, list) else []
-    managed_app_names = managed_app_names_from_fact(fact)
-    managed_pods = managed_pod_identifiers(pods_list, managed_app_names)
-    containers = [
-        summarize_container(item, managed_app_names=managed_app_names, managed_pods=managed_pods)
-        for item in containers_raw
-        if isinstance(item, dict)
-    ]
-    return {
-        "host": fact.get("inventory_hostname", ""),
-        "reachable": True,
-        "runner_user": podman.get("runner_user", "neo"),
-        "os": parse_os_release(fact.get("os_release_stdout", "")),
-        "memory": parse_free_bytes((fact.get("memory") or {}).get("free_stdout", "")),
-        "filesystems": parse_df((fact.get("filesystems") or {}).get("df_stdout", "")),
-        "runtime": {
-            "available": podman.get("info_rc") == "0" or podman.get("info_rc") == 0,
-            "rootless": bool((((info.get("host") or {}).get("security") or {}).get("rootless"))),
-            "cgroup_version": (info.get("host") or {}).get("cgroupVersion", ""),
-            "network_backend": (info.get("host") or {}).get("networkBackend", ""),
-        },
-        "containers": containers,
-        "pods": pods_list,
-        "volumes": volumes if isinstance(volumes, list) else [],
-    }
 
 
 def expected_guests_from_fact(fact: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -477,26 +274,6 @@ def expected_air_by_box_from_plans(plans):
     return by_box
 
 
-def expected_shared_guests_by_box_from_plans(
-    plans: list[dict[str, Any]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    by_box: dict[str, dict[str, dict[str, Any]]] = {}
-    for plan in plans:
-        platform_map = plan.get("platform_map") if isinstance(plan.get("platform_map"), dict) else {}
-        for item in platform_map.get("shared_guests") or []:
-            if not isinstance(item, dict):
-                continue
-            node = str(item.get("node") or "")
-            role = str(item.get("role") or "")
-            if not node or role not in {"bak", "dmz", "iot"}:
-                continue
-            by_box.setdefault(node, {})[role] = {
-                "runtime_state": str(item.get("runtime_state") or "running"),
-                "autostart": bool(item.get("autostart")),
-            }
-    return by_box
-
-
 def summarize_storage(storage: dict[str, Any], findings: list[dict[str, Any]], scope: str) -> dict[str, Any]:
     managed_layout = storage.get("managed_layout") or {}
     vg_size = parse_int(managed_layout.get("volume_group_size_bytes"))
@@ -587,10 +364,9 @@ def default_expected_guest(role: str, guest_name: str) -> dict[str, Any]:
     return {"role": role, "guest_name": guest_name, "memory_mb": 0, "vcpus": 0, "autostart": True}
 
 
-def expected_shared_guests_for_box(
+def expected_guests_for_box(
     dom0_fact: dict[str, Any],
     expected_air: dict[str, Any] | None,
-    expected_shared_guests: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     expected_guests = expected_guests_from_fact(dom0_fact)
     if not expected_guests:
@@ -598,19 +374,13 @@ def expected_shared_guests_for_box(
             guest: default_expected_guest(suffix, guest)
             for suffix, guest in EXPECTED_GUEST_BY_SUFFIX.items()
         }
-    # Old host facts cannot make the retired shared guest managed again.
-    expected_guests.pop("usr", None)
+    # Old host facts cannot make a removed shared guest managed again.
+    for retired in ("usr", "bak", "dmz", "iot"):
+        expected_guests.pop(retired, None)
     expected_guests.pop("air", None)
     if expected_air:
         expected_guests['air'] = {**expected_air, 'role': 'air', 'autostart': True,
                                   'runtime_state': 'running'}
-    for role, state in expected_shared_guests.items():
-        guest_name = EXPECTED_GUEST_BY_SUFFIX.get(role, role)
-        if guest_name in expected_guests:
-            expected_guests[guest_name]["runtime_state"] = state.get(
-                "runtime_state", "running"
-            )
-            expected_guests[guest_name]["autostart"] = bool(state.get("autostart"))
     return expected_guests
 
 
@@ -812,9 +582,9 @@ def check_xen_domains(
             findings.append(
                 finding(
                     "warning",
-                    "shared_guest_running_while_stopped",
+                    "guest_running_while_stopped",
                     scope,
-                    f"shared Xen guest is running while desired runtime_state is stopped: {running_name}",
+                    f"Xen guest is running while desired runtime_state is stopped: {running_name}",
                 )
             )
     guest_by_machine_suffix = {**EXPECTED_GUEST_BY_SUFFIX, **OPTIONAL_GUEST_BY_SUFFIX}
@@ -842,33 +612,6 @@ def check_xen_domains(
             )
 
 
-def summarize_box_podman(
-    box: str,
-    remote_facts: dict[str, dict[str, Any]],
-    findings: list[dict[str, Any]],
-) -> dict[str, Any]:
-    podman: dict[str, Any] = {}
-    for suffix in PODMAN_SUFFIXES:
-        hostname = f"{box}-{suffix}"
-        fact = remote_facts.get(hostname)
-        if not fact:
-            podman[suffix] = {"host": hostname, "reachable": False, "containers": []}
-            continue
-        summary = summarize_podman_fact(fact)
-        for container in summary.get("containers") or []:
-            if not container.get("managed"):
-                findings.append(
-                    finding(
-                        "warning",
-                        "unmanaged_podman_container",
-                        hostname,
-                        f"container is not recognized as Klokast-managed: {container.get('name')}",
-                    )
-                )
-        podman[suffix] = summary
-    return podman
-
-
 def summarize_box(
     box: str,
     *,
@@ -877,7 +620,6 @@ def summarize_box(
     overrides: dict[str, Any],
     expected_app_vms: dict[str, dict[str, Any]] | None = None,
     expected_tailnet_hostnames: set[str] | None = None,
-    expected_shared_guests: dict[str, dict[str, Any]] | None = None,
     expected_air: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
@@ -887,7 +629,7 @@ def summarize_box(
     expected_tailnet_hostnames = (expected_tailnet_hostnames or set()) - {f"{box}-usr"}
     dom0_fact = remote_facts.get(f"{box}-dom0") or {}
     xen_fact = dom0_fact.get("xen") or {}
-    expected_guests = expected_shared_guests_for_box(dom0_fact, expected_air, expected_shared_guests or {})
+    expected_guests = expected_guests_for_box(dom0_fact, expected_air)
     xen_info = parse_xl_info(xen_fact.get("xl_info_stdout") or "")
     xen_domains = parse_xl_list(xen_fact.get("xl_list_stdout") or "")
     live_guest_names = {domain["name"] for domain in xen_domains if domain.get("name") != "Domain-0"}
@@ -921,7 +663,6 @@ def summarize_box(
         findings=findings,
         scope=f"{box}-dom0",
     )
-    podman = summarize_box_podman(box, remote_facts, findings)
 
     return {
         "name": box,
@@ -945,6 +686,5 @@ def summarize_box(
         "capacity": {
             "memory": memory,
         },
-        "podman": podman,
         "findings": findings,
     }

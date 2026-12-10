@@ -74,9 +74,9 @@
         sys.path.insert(0, '/home/smith/src/klokast/klokast-box/ansible/lib');
         import platform_resource_model, platform_resource_guests,
         platform_resource_compiler, platform_resource_runtime;
-        import platform_update_images, platform_update_inspection,
+        import platform_update_images,
         vpn_egress_provisioning, vm_service_updates, vm_service_runtime,
-        vm_service_execution, dmz_provisioning, klokast_instance
+        vm_service_execution, klokast_instance
   changed_when: false
 
 - name: Install the checked Platform resource compiler

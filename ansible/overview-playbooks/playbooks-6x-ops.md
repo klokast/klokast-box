@@ -15,14 +15,9 @@ Purpose:
 
 Roles:
 
-- `network-bridges`
-- `dom0-bridge-runtime`
-- `xen-guest-instance`
-- `xen-guest`
-- `bootstrap-python-alpine`
-- `vm-base`
+- `infrastructure-guest`
 - `tailscale-client`
-- `vm-tailscale-enrollment`
+- `vm-base`
 - `podman-vm-firewall`
 - `ops-controller`
 

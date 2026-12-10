@@ -12,13 +12,12 @@ import platform_source as source
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('view', choices=('controllers', 'registry', 'retention', 'instance', 'implementation'))
+    parser.add_argument('view', choices=('controllers', 'registry', 'instance', 'implementation'))
     args = parser.parse_args(argv)
     try:
         view = source.snapshot()
         if args.view == 'controllers': value = source.controllers(view)
         elif args.view == 'registry': value = source.registry_status(view)
-        elif args.view == 'retention': value = source.retention(view)
         else: value = view[args.view]
         print(json.dumps(value, sort_keys=True, ensure_ascii=False))
         return 0

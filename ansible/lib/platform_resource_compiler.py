@@ -29,21 +29,6 @@ def _router_rule(box, app_name, resource, in_interface, out_interface, source, d
     }
 
 
-def _vm_rule(box, app_name, resource, to_zone, source, ports, comment_suffix):
-    return {
-        "node": box,
-        "app": app_name,
-        "resource": resource["id"],
-        "target_role": to_zone["role"],
-        "interface": to_zone["vm_interface"],
-        "source": source,
-        "destination": to_zone["vm_ipv4_address"],
-        "ports": ports,
-        "exclusive": bool(resource.get("exclusive", False)),
-        "comment": model.resource_comment(app_name, resource["id"], comment_suffix),
-    }
-
-
 def _resource_zone(app_name, resource, field, topology):
     _, zone = model.resolve_zone(resource.get(field), f"{app_name}.{resource['id']}.{field}", topology)
     return zone
@@ -65,43 +50,17 @@ def _resource_ports(app_name, resource):
     )
 
 
-def _zone_sources(sources, from_zone):
-    """Return the dedicated VM sources, or the shared source of the zone."""
-    return sources or [{"slug": "", "vm_ipv4_address": from_zone["vm_ipv4_address"]}]
+def _zone_sources(app_name, resource, sources):
+    """Return the dedicated VM sources; a zone has no shared VM."""
+    if not sources:
+        model.die(f"{app_name}.{resource['id']} has no dedicated VM source; the shared zone VMs are removed")
+    return sources
 
 
-def _compile_interzone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
-    from_zone = _resource_zone(app_name, resource, "from_zone", topology)
-    to_zone = _resource_zone(app_name, resource, "to_zone", topology)
-    ports = _resource_ports(app_name, resource)
-    for user in _zone_sources(sources, from_zone):
-        suffix = f"{user['slug']}-" if user.get("slug") else ""
-        router_rules.append(_router_rule(
-            box, app_name, resource, from_zone["router_interface"], to_zone["router_interface"],
-            user["vm_ipv4_address"], to_zone["vm_ipv4_address"], "tcp", ports, f"{suffix}router"))
-        vm_rules.append(_vm_rule(
-            box, app_name, resource, to_zone, user["vm_ipv4_address"], ports, f"{suffix}vm-input"))
-
-
-def _compile_realm_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
-    _, from_realm = model.resolve_realm(
-        resource.get("from_realm"),
-        f"{app_name}.{resource['id']}.from_realm",
-        topology,
-        require_cidr=True,
-    )
-    to_zone = _resource_zone(app_name, resource, "to_zone", topology)
-    ports = _resource_ports(app_name, resource)
-    router_rules.append(_router_rule(
-        box, app_name, resource, from_realm["router_interface"], to_zone["router_interface"],
-        from_realm["cidr"], to_zone["vm_ipv4_address"], "tcp", ports, "router"))
-    vm_rules.append(_vm_rule(box, app_name, resource, to_zone, from_realm["cidr"], ports, "vm-input"))
-
-
-def _compile_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
+def _compile_wan_egress(app_name, box, resource, router_rules, topology, sources, devices):
     from_zone = _resource_zone(app_name, resource, "from_zone", topology)
     wan_interface = topology["realms"]["wan"]["router_interface"]
-    sources = _zone_sources(sources, from_zone)
+    sources = _zone_sources(app_name, resource, sources)
     for protocol, key in (("tcp", "tcp_ports"), ("udp", "udp_ports")):
         ports = resource.get(key, [])
         if not ports:
@@ -114,28 +73,18 @@ def _compile_wan_egress(app_name, box, resource, router_rules, vm_rules, topolog
                 model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), suffix))
 
 
-def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
+def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, topology, sources, devices):
     from_zone = _resource_zone(app_name, resource, "from_zone", topology)
     device, to_zone = _resource_device(app_name, resource, devices, topology)
     ports = _resource_ports(app_name, resource)
-    for user in _zone_sources(sources, from_zone):
+    for user in _zone_sources(app_name, resource, sources):
         suffix = f"{user['slug']}-" if user.get("slug") else ""
         router_rules.append(_router_rule(
             box, app_name, resource, from_zone["router_interface"], to_zone["router_interface"],
             user["vm_ipv4_address"], device["ipv4_address"], "tcp", ports, f"{suffix}router"))
 
 
-def _compile_device_to_zone_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
-    device, from_zone = _resource_device(app_name, resource, devices, topology)
-    to_zone = _resource_zone(app_name, resource, "to_zone", topology)
-    ports = _resource_ports(app_name, resource)
-    router_rules.append(_router_rule(
-        box, app_name, resource, from_zone["router_interface"], to_zone["router_interface"],
-        device["ipv4_address"], to_zone["vm_ipv4_address"], "tcp", ports, "router"))
-    vm_rules.append(_vm_rule(box, app_name, resource, to_zone, device["ipv4_address"], ports, "vm-input"))
-
-
-def _compile_device_wan_egress(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
+def _compile_device_wan_egress(app_name, box, resource, router_rules, topology, sources, devices):
     device, from_zone = _resource_device(app_name, resource, devices, topology)
     wan_interface = topology["realms"]["wan"]["router_interface"]
     for protocol, key in (("tcp", "tcp_ports"), ("udp", "udp_ports")):
@@ -148,19 +97,20 @@ def _compile_device_wan_egress(app_name, box, resource, router_rules, vm_rules, 
             model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), protocol))
 
 
-def _compile_tailnet_tcp(app_name, box, resource, router_rules, vm_rules, topology, sources, devices):
-    """Tailnet resources compile to Tailnet policy, not to router or VM rules."""
+def _compile_tailnet_tcp(app_name, box, resource, router_rules, topology, sources, devices):
+    """Tailnet resources compile to Tailnet policy, not to router rules."""
 
 
 NETWORK_RESOURCE_COMPILERS = {
-    "interzone_tcp": _compile_interzone_tcp,
-    "realm_to_zone_tcp": _compile_realm_to_zone_tcp,
     "wan_egress": _compile_wan_egress,
     "zone_to_device_tcp": _compile_zone_to_device_tcp,
-    "device_to_zone_tcp": _compile_device_to_zone_tcp,
     "device_wan_egress": _compile_device_wan_egress,
     "tailnet_tcp": _compile_tailnet_tcp,
 }
+
+
+# These flows end at the shared VM of their destination zone, which is removed.
+SHARED_VM_FLOW_TYPES = ("interzone_tcp", "realm_to_zone_tcp", "device_to_zone_tcp")
 
 
 def compile_resource_for_box(
@@ -168,7 +118,6 @@ def compile_resource_for_box(
     box,
     resource,
     router_rules,
-    vm_rules,
     topology,
     sources=None,
     devices=None,
@@ -176,19 +125,13 @@ def compile_resource_for_box(
     resource_id = resource["id"]
     resource_type = resource.get("type")
     devices = devices or {}
-
-    # The usr zone has no shared host. Dedicated VM sources remain valid;
-    # destinations that imply the former shared IP do not.
-    for field in ("from_zone", "to_zone"):
-        if resource.get(field):
-            zone_name, _ = model.resolve_zone(resource[field], f"{app_name}.{resource_id}.{field}", topology)
-            if zone_name == "usr" and (field == "to_zone" or not sources):
-                model.die(f"{app_name}.{resource_id}.{field} cannot target the retired shared usr VM; declare a dedicated VM source")
-
+    if resource_type in SHARED_VM_FLOW_TYPES:
+        model.die(f"{app_name}.{resource_id}: {resource_type} ends at the removed shared VM of its zone; "
+                  f"see apps/{app_name}/README.md")
     compiler = NETWORK_RESOURCE_COMPILERS.get(resource_type)
     if compiler is None:
         model.die(f"unsupported network resource type for {app_name}.{resource_id}: {resource_type}")
-    compiler(app_name, box, resource, router_rules, vm_rules, topology, sources, devices)
+    compiler(app_name, box, resource, router_rules, topology, sources, devices)
 
 
 def nft_port_expr(ports):
@@ -211,23 +154,6 @@ def normalized_router_rule(rule):
     }
     if rule.get("destination_exclusions"):
         normalized["destination_exclusions"] = rule["destination_exclusions"]
-    return normalized
-
-
-def normalized_vm_rule(rule):
-    protocol = rule.get("protocol") or "tcp"
-    if protocol not in ("tcp", "udp"):
-        model.die("VM input rule protocol must be tcp or udp")
-    normalized = {
-        "kind": "vm-input",
-        "node": rule["node"],
-        "target_role": rule["target_role"],
-        "interface": rule.get("interface") or "eth0",
-        "source": rule["source"],
-        "destination": rule["destination"],
-        "protocol": protocol,
-        "ports": model.validate_ports(rule["ports"], f"{rule.get('comment', 'vm')}.ports"),
-    }
     return normalized
 
 
@@ -258,31 +184,14 @@ def render_router_resource_rule(normalized, identity):
     )
 
 
-def render_vm_resource_rule(normalized, identity):
-    return (
-        f"iifname \"{normalized['interface']}\" "
-        f"ip saddr {normalized['source']} "
-        f"ip daddr {normalized['destination']} "
-        f"{normalized['protocol']} dport {nft_port_expr(normalized['ports'])} "
-        f"accept comment \"{identity}\""
-    )
-
-
 def build_resource_claim(kind, rule):
-    if kind == "router-forward":
-        normalized = normalized_router_rule(rule)
-        host_role = "router"
-        line_renderer = render_router_resource_rule
-    elif kind == "vm-input":
-        normalized = normalized_vm_rule(rule)
-        host_role = rule["target_role"]
-        line_renderer = render_vm_resource_rule
-    else:
+    if kind != "router-forward":
         model.die(f"unsupported app-resource kind: {kind}")
-
+    normalized = normalized_router_rule(rule)
+    host_role = "router"
     key = resource_key(normalized)
     identity = rendered_rule_identity(key)
-    content = line_renderer(normalized, identity) + "\n"
+    content = render_router_resource_rule(normalized, identity) + "\n"
     return {
         "schema_version": 1,
         "kind": kind,
@@ -343,12 +252,8 @@ def build_effective_resource_file(claims):
     }
 
 
-def build_app_resource_ledger(router_rules, vm_rules):
-    claims = []
-    for rule in router_rules:
-        claims.append(build_resource_claim("router-forward", rule))
-    for rule in vm_rules:
-        claims.append(build_resource_claim("vm-input", rule))
+def build_app_resource_ledger(router_rules):
+    claims = [build_resource_claim("router-forward", rule) for rule in router_rules]
 
     grouped = {}
     for claim in claims:
@@ -382,7 +287,7 @@ def build_app_resource_cleanup_scope(app_name, node, reason):
         "schema_version": 1,
         "app": app_name,
         "node": node,
-        "host_roles": list(model.CLEANUP_HOST_ROLES),
+        "host_roles": ["router"],
         "reason": reason,
     }
 
@@ -397,21 +302,6 @@ def _plan_metadata(registry_path, registry_input):
         "registry_path": str(registry_path) if registry_input is None else registry_input["registry_path"],
         "registry_sha512": model.sha512_file(registry_path) if registry_input is None else registry_input["registry_sha512"],
     }
-
-
-def _shared_guest_projection(box_configs):
-    return [
-        {
-            "node": box,
-            "role": role,
-            "hostname": f"{box}-{role}",
-            "guest_name": role,
-            "runtime_state": guest.get("runtime_state", "running"),
-            "autostart": guest.get("runtime_state", "running") == "running",
-        }
-        for box, config in sorted(box_configs.items())
-        for role, guest in sorted((config.get("shared_guests") or {}).items())
-    ]
 
 
 def compile_airunners(registry, topology, *, installed_bootstrap=None, redirected=frozenset()):
@@ -511,7 +401,6 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
                 box,
                 resource,
                 plan["router_rules"],
-                plan["vm_rules"],
                 topology,
                 sources=network_sources,
                 devices=box_devices,
@@ -573,9 +462,8 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     model.validate_selected_resource_capabilities(
         app_name, manifest, entry, app_boxes, box_configs
     )
-    model.validate_shared_guest_app_compatibility(
-        app_name, manifest, entry, app_boxes, box_configs, topology
-    )
+    if app_enabled:
+        model.refuse_shared_vm_compute(app_name, manifest)
     app_box_vms = (
         guests.selected_app_vms(app_name, manifest, entry, app_boxes, topology, box_configs)
         if app_enabled
@@ -620,13 +508,6 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
         "controls": entry.get("controls") or entry.get("ephemeral") or {},
         "app_vms": sorted({spec["resource"] for spec in app_box_vms}),
         "managed_iot_devices": sorted({device["resource"] for device in app_managed_devices}),
-        # The containers that the app runs in each zone of its boxes.
-        "containers": [
-            {"zone": model.resolve_zone(resource["zone"], f"{app_name}.{resource['id']}.zone", topology)[0],
-             "names": sorted(resource["containers"])}
-            for resource in (manifest.get("resources") or {}).get("compute") or []
-            if isinstance(resource, dict) and resource.get("containers")
-        ],
     }
 
 
@@ -641,7 +522,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     box_configs = model.registry_box_configs(registry, topology)
 
     try:
-        vpn_guests, vpn_rules, vpn_vm_rules = platform_vpn_egress.compile_network(
+        vpn_guests, vpn_rules = platform_vpn_egress.compile_network(
             registry, box_configs, topology,
             installed_profiles=(registry_input or {}).get("installed_routing_profiles", {}))
     except ValueError as error:
@@ -650,7 +531,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     # The app compilers append to these lists in registry order.
     plan = {
         "router_rules": list(vpn_rules),
-        "vm_rules": list(vpn_vm_rules),
         "tailnet_resources": [],
         "app_vm_specs": [],
         "managed_devices": [],
@@ -693,12 +573,11 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         if rule["node"] in redirected:
             platform_vpn_egress.through_gateway(rule, topology)
 
-    app_resource_ledger = build_app_resource_ledger(router_rules, plan["vm_rules"])
+    app_resource_ledger = build_app_resource_ledger(router_rules)
     effective_box_configs = {
         box: model.box_config_for(box_configs, box)
         for box in sorted(set(plan["boxes"]) | set(box_configs))
     }
-    platform_map_shared_guests = _shared_guest_projection(effective_box_configs)
     from platform_lan_print import router_files
     lan_print_router_files = {box: router_files({'lan_print_services': lan_print_services}, box) for box in sorted(effective_box_configs)}
 
@@ -719,7 +598,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "platform_map": {
             "airunners": air_guests,
             "app_vms": guests.compile_platform_map_app_vms(app_vm_specs) + vpn_guests,
-            "shared_guests": platform_map_shared_guests,
             "managed_iot_devices": sorted(
                 managed_devices,
                 key=lambda item: (item["node"], item["app"], item["resource"]),
@@ -760,11 +638,8 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
             continue
         manifest = model.app_manifest(app_name, repo_root=repo_root)
         model.validate_manifest_resources(app_name, manifest, topology)
-        app_boxes = model.selected_boxes(app_name, manifest, entry)
-        model.validate_shared_guest_app_compatibility(
-            app_name, manifest, entry, app_boxes, box_configs, topology
-        )
-    platform_map_shared_guests = _shared_guest_projection(box_configs)
+        model.selected_boxes(app_name, manifest, entry)
+        model.refuse_shared_vm_compute(app_name, manifest)
     return {
         **_plan_metadata(registry_path, registry_input),
         "apps": {},
@@ -779,7 +654,6 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         "vpn_egress_redirect": vpn_egress_redirect(box_configs, registry_input, topology),
         "platform_map": {
             "app_vms": [],
-            "shared_guests": platform_map_shared_guests,
             "managed_iot_devices": [],
         },
     }
@@ -869,17 +743,14 @@ def build_app_grant(compiled, app_name, approved_commit):
 
 
 def resource_host_for_node_role(node, host_role):
-    suffix = model.ROLE_HOST_SUFFIXES.get(host_role)
-    if not suffix:
+    if host_role != "router":
         model.die(f"unknown app-resource host_role: {host_role}")
-    return f"{node}-{suffix}"
+    return f"{node}-router"
 
 
 def resource_host_for_effective_file(resource):
     if resource["kind"] == "router-forward":
         return resource_host_for_node_role(resource["node"], "router")
-    if resource["kind"] == "vm-input":
-        return resource_host_for_node_role(resource["node"], resource["host_role"])
     model.die(f"unsupported app-resource kind: {resource['kind']}")
 
 
@@ -893,14 +764,7 @@ def resource_hosts_for_scope(compiled, scope_apps=None):
     scope = set(scope_apps or [])
     hosts = []
     seen = set()
-
-    effective_files = compiled.get("app_resource_effective_files") or []
-    ordered_files = [
-        item for item in effective_files if item.get("kind") == "router-forward"
-    ] + [
-        item for item in effective_files if item.get("kind") != "router-forward"
-    ]
-    for resource in ordered_files:
+    for resource in compiled.get("app_resource_effective_files") or []:
         if scope and not (scope & set(resource.get("owners") or [])):
             continue
         add_host(hosts, seen, resource_host_for_effective_file(resource))
@@ -915,8 +779,7 @@ def resource_hosts_for_scope(compiled, scope_apps=None):
             if not app:
                 model.die(f"compiled resources do not include app: {app_name}")
             for box in app.get("boxes") or []:
-                for suffix in model.ROLE_SUFFIXES:
-                    add_host(hosts, seen, f"{box}-{suffix}")
+                add_host(hosts, seen, f"{box}-router")
     for spec in compiled["app_vm_specs"]:
         if scope and spec.get("app") not in scope:
             continue
@@ -924,58 +787,11 @@ def resource_hosts_for_scope(compiled, scope_apps=None):
     return hosts
 
 
-def is_podman_resource_host(host):
-    try:
-        _node, suffix = host.rsplit("-", 1)
-    except ValueError:
-        return False
-    return suffix in model.PODMAN_ROLE_SUFFIXES
-
-
-def podman_host_node_role(host):
-    try:
-        node, suffix = host.rsplit("-", 1)
-    except ValueError:
-        model.die(f"invalid Podman resource host: {host}")
-    role = model.PODMAN_NODE_ROLES.get(suffix)
-    if not role:
-        model.die(f"unsupported Podman resource host role: {host}")
-    return node, role
-
-
-def shared_guest_host_is_running(compiled, host):
-    try:
-        node, suffix = host.rsplit("-", 1)
-    except ValueError:
-        return True
-    if suffix not in model.SHARED_GUEST_ROLES:
-        return True
-    config = (compiled.get("box_configs") or {}).get(node) or model.default_box_config()
-    guest = (config.get("shared_guests") or {}).get(suffix) or {}
-    return guest.get("runtime_state", "running") == "running"
-
-
 def router_resource_hosts(compiled, scope_apps=None):
     return [
         host
         for host in resource_hosts_for_scope(compiled, scope_apps)
         if host.endswith("-router")
-    ]
-
-
-def ansible_resource_hosts(compiled, scope_apps=None):
-    return [
-        host
-        for host in resource_hosts_for_scope(compiled, scope_apps)
-        if not is_podman_resource_host(host)
-    ]
-
-
-def podman_resource_hosts(compiled, scope_apps=None):
-    return [
-        host
-        for host in resource_hosts_for_scope(compiled, scope_apps)
-        if is_podman_resource_host(host) and shared_guest_host_is_running(compiled, host)
     ]
 
 
@@ -990,20 +806,6 @@ def boxes_for_scope(compiled, scope_apps=None):
             model.die(f"compiled resources do not include app: {app_name}")
         boxes.update(app.get("boxes") or [])
     return sorted(boxes)
-
-
-def selected_shared_guest_boxes(compiled, requested_boxes):
-    available = sorted((compiled.get("box_configs") or {}).keys())
-    if not requested_boxes:
-        return available
-    selected = []
-    for box in requested_boxes:
-        model.validate_box(box, "--box")
-        if box not in available:
-            model.die(f"registry has no boxes.{box} configuration")
-        if box not in selected:
-            selected.append(box)
-    return selected
 
 
 def selected_box_access_box(compiled, requested_boxes):

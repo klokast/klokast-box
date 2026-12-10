@@ -245,7 +245,7 @@ def retain_packages(cache_root, directory, records):
 
 
 def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk/keys"),
-           expected_profile="shared-alpine-v1", apk_network_timeout=None,
+           expected_profile, apk_network_timeout=None,
            component_resolver=None, cache_root=None, mirror=ORIGIN):
     """Use a new empty resolver root and native solver; never reuse stale indexes."""
     branch_number(branch)
@@ -255,7 +255,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                                             not 1 <= apk_network_timeout <= 30):
         raise UpdateError("template APK network timeout is invalid")
     if (not isinstance(profile, dict) or profile.get("kind") != "klokast.vm-template-profile.v1" or
-            expected_profile not in {"dom0-alpine-v1", "shared-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
             profile.get("profile") != expected_profile or
             profile.get("architecture") != "x86_64" or profile.get("repository_origin") != ORIGIN or
             profile.get("repositories") != ["main", "community"]):
@@ -371,7 +371,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     return manifest
 
 
-def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
+def verify_inputs(directory, manifest, *, expected_profile):
     directory = Path(directory)
     fields = {"kind", "engine_commit", "profile", "profile_sha512", "branch", "architecture", "world",
               "repositories", "keys", "indexes", "packages", "inputs_sha512"}
@@ -393,7 +393,7 @@ def verify_inputs(directory, manifest, *, expected_profile="shared-alpine-v1"):
     if (not isinstance(manifest["branch"], str) or
             not isinstance(manifest["engine_commit"], str) or
             not re.fullmatch(r"[0-9a-f]{40}", manifest["engine_commit"]) or
-            expected_profile not in {"dom0-alpine-v1", "shared-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
             manifest["profile"] != expected_profile or not matches(HASH, manifest["profile_sha512"])):
         raise UpdateError("template source or profile identity is invalid")
     branch_number(manifest["branch"])
@@ -506,8 +506,8 @@ def personalization_fixture(repo, output, *, containers=True):
     if containers:
         files['etc/containers/containers.conf.d/10-klokast-network.conf'] = '[network]\nfirewall_driver = "nftables"\n'
         templates.update({
-            'etc/containers/registries.conf': 'podman-host/templates/registries.conf.j2',
-            'etc/init.d/klokast-podman-runroot-cleanup': 'podman-host/templates/klokast-podman-runroot-cleanup.init.j2',
+            'etc/containers/registries.conf': 'vm-personalize/templates/registries.conf.j2',
+            'etc/init.d/klokast-podman-runroot-cleanup': 'vm-personalize/templates/klokast-podman-runroot-cleanup.init.j2',
         })
     for target, source in templates.items():
         files[target] = environment.from_string((Path(repo) / 'ansible/roles' / source).read_text()).render(variables)
@@ -549,7 +549,7 @@ def air_root_files(repo):
 
 
 def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test_job, app_library, app_adapter,
-            personalize_job, personalize_test_job, personalize_config, *, expected_profile='shared-alpine-v1'):
+            personalize_job, personalize_test_job, personalize_config, *, expected_profile):
     """Produce a flat, bounded input tar disk; dom0 never mounts this disk."""
     directory, output = Path(directory), Path(output)
     manifest = json.loads((directory / "inputs.json").read_text(), object_pairs_hook=unique_object)
@@ -575,7 +575,7 @@ def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test
             payload = canonical(router_template_inputs.personalization_fixture(repo, manifest)).encode()
             item = tarfile.TarInfo('router-fixture.json'); item.size = len(payload); item.mode = 0o600
             archive.addfile(item, io.BytesIO(payload))
-        if expected_profile in ('air-alpine-v1', 'shared-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
+        if expected_profile in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
             for name in ('guest_enrollment.py', 'guest-enrollment.openrc'):
                 archive.add(Path(guest_job).with_name(name), arcname=name, recursive=False)
         if expected_profile == 'air-alpine-v1':
@@ -591,21 +591,19 @@ def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test
                 for relative in claude_artifact.files(manifest['claude']):
                     archive.add(directory / relative, arcname=relative, recursive=False)
         archive.add(guest_job, arcname="build.py", recursive=False)
-        if expected_profile in ('shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
+        if expected_profile in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
             archive.add(Path(guest_job).with_name('vm-infrastructure-finalize'), arcname='infrastructure-finalize.py', recursive=False)
             archive.add(Path(guest_job).with_name('vm_infrastructure_personalize.py'), arcname='vm_infrastructure_personalize.py', recursive=False)
             archive.add(Path(guest_job).with_name('ops_network.py'), arcname='ops_network.py', recursive=False)
             archive.add(Path(guest_job).with_name('vm_ops_data.py'), arcname='vm_ops_data.py', recursive=False)
             archive.add(Path(guest_job).with_name('vm_controller_state.py'), arcname='vm_controller_state.py', recursive=False)
-        if expected_profile in ('shared-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
+        if expected_profile in ('vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
             archive.add(Path(guest_job).with_name('vm-service-finalize'), arcname='service-finalize.py', recursive=False)
-        if expected_profile in ('shared-alpine-v1','vpn-egress-alpine-v1','ops-alpine-v1','air-alpine-v1'):
+        if expected_profile in ('vpn-egress-alpine-v1','ops-alpine-v1','air-alpine-v1'):
             archive.add(Path(guest_job).with_name('vm_guest_identity.py'), arcname='vm_guest_identity.py', recursive=False)
         if expected_profile in ('ops-alpine-v1', 'air-alpine-v1'):
             for name in ('vm_infrastructure_storage.py', 'vm_control_personalize.py', 'vm_control_storage_test.py'):
                 archive.add(Path(guest_job).with_name(name), arcname=name, recursive=False)
-        if expected_profile == 'shared-alpine-v1':
-            archive.add(Path(guest_job).with_name('vm_dmz_personalize.py'), arcname='vm_dmz_personalize.py', recursive=False)
         if expected_profile == 'vpn-egress-alpine-v1':
             archive.add(Path(guest_job).with_name('vm_vpn_reconstruct.py'), arcname='vm_vpn_reconstruct.py', recursive=False)
             archive.add(Path(guest_job).with_name('vm_service_test.py'), arcname='vm_service_test.py', recursive=False)
@@ -668,7 +666,7 @@ def stage_job_files(root, job_files):
         target.chmod(0o600)
 
 
-def bootstrap(directory, output, guest_job, *, expected_profile="shared-alpine-v1", job_files=None, tools=None):
+def bootstrap(directory, output, guest_job, *, expected_profile, job_files=None, tools=None):
     """Assemble an initramfs as smith. Native extract never executes scripts.
 
     This is a one-operation boot environment, not a persistent builder VM.

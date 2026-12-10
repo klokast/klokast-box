@@ -161,8 +161,6 @@ ops_controller_tailscale_wrappers:
   - ts-authkey-infra-agent
   - ts-authkey-airunner
   - ts-authkey-back
-  - ts-authkey-dmz
-  - ts-authkey-iot
   - ts-authkey-usr
   - ts-authkey-streamer
   - ts-authkey-nextcloud

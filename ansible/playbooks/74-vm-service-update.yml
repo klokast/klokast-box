@@ -10,7 +10,6 @@
       - {source: '../roles/vm-service-update/files/vm-service-update', name: vm-service-update}
       - {source: '../roles/vm-service-update/files/vm_service_engine.py', name: vm_service_engine.py}
       - {source: '../roles/vm-service-update/files/vm_service_finalization.py', name: vm_service_finalization.py}
-      - {source: '../roles/vm-service-update/files/vm_dmz_creation.py', name: vm_dmz_creation.py}
       - {source: '../roles/vm-update-recovery/files/vm-update-transaction', name: vm-update-transaction}
       - {source: '../roles/vm-update-recovery/files/vm_update_engine.py', name: vm_update_engine.py}
       - {source: '../roles/vm-update-recovery/files/vm_update_native.py', name: vm_update_native.py}
@@ -28,8 +27,8 @@
         that:
           - ansible_play_hosts_all | length == 1
           - inventory_hostname == service_box ~ '-dom0'
-          - service_role in ['bak', 'dmz', 'iot', 'vpn-egress', 'router', 'ops', 'air']
-          - service_action in ['status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-evidence']
+          - service_role in ['vpn-egress', 'router', 'ops', 'air']
+          - service_action in ['status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan']
           - service_action != 'fence' or service_role == 'air'
           - service_action != 'return' or service_role in ['router', 'vpn-egress', 'ops']
           - service_action != 'window' or service_role == 'vpn-egress'

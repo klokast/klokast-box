@@ -13,31 +13,6 @@ COMPILER_VERSION = 28
 TAILSCALE_WIREGUARD_PORT = 41641
 
 
-ROLE_SUFFIXES = ("router", "bak", "dmz", "iot")
-
-
-CLEANUP_HOST_ROLES = ("router", "backend", "dmz", "iot")
-
-
-PODMAN_ROLE_SUFFIXES = ("bak", "dmz", "iot")
-
-
-PODMAN_NODE_ROLES = {
-    "bak": "backend",
-    "dmz": "dmz",
-    "iot": "iot",
-}
-
-
-ROLE_HOST_SUFFIXES = {
-    "router": "router",
-    "backend": "bak",
-    "bak": "bak",
-    "dmz": "dmz",
-    "iot": "iot",
-}
-
-
 BOX_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -302,17 +277,11 @@ BOX_CONFIG_FIELDS = {
     "access",
     "dhcp_reservations",
     "dom0_bridge_ports",
-    "shared_guests",
 }
 
 
-SHARED_GUEST_ROLES = ("bak", "dmz", "iot")
-
-
-SHARED_GUEST_STATES = ("running", "stopped")
-
-
-SHARED_GUEST_FIELDS = {"runtime_state"}
+# These compute types run in the shared zone VMs, which are removed.
+SHARED_VM_COMPUTE_TYPES = ("podman_workload", "host_service", "ephemeral_privileged_builder")
 
 
 def die(message):
@@ -696,10 +665,6 @@ def default_box_config():
         "dom0_bridge_ports": {},
         "access": default_box_access(),
         "dhcp_reservations": [],
-        "shared_guests": {
-            role: {"runtime_state": "running"}
-            for role in SHARED_GUEST_ROLES
-        },
     }
 
 
@@ -890,34 +855,6 @@ def registry_box_configs(registry, topology):
                     "ipv4_address": ipv4_address,
                 }
             )
-        shared_guests = config.get("shared_guests") or {}
-        if not isinstance(shared_guests, dict):
-            die(f"boxes.{box}.shared_guests must be a mapping")
-        unknown_roles = sorted(set(shared_guests) - set(SHARED_GUEST_ROLES))
-        if unknown_roles:
-            die(
-                f"boxes.{box}.shared_guests contains unsupported role(s): "
-                f"{', '.join(unknown_roles)}"
-            )
-        normalized_shared_guests = {}
-        for role in SHARED_GUEST_ROLES:
-            guest = shared_guests.get(role) or {}
-            field = f"boxes.{box}.shared_guests.{role}"
-            if not isinstance(guest, dict):
-                die(f"{field} must be a mapping")
-            unknown_guest_fields = sorted(set(guest) - SHARED_GUEST_FIELDS)
-            if unknown_guest_fields:
-                die(
-                    f"{field} contains unsupported field(s): "
-                    f"{', '.join(unknown_guest_fields)}"
-                )
-            runtime_state = guest.get("runtime_state", "running")
-            if runtime_state not in SHARED_GUEST_STATES:
-                die(
-                    f"{field}.runtime_state must be one of: "
-                    f"{', '.join(SHARED_GUEST_STATES)}"
-                )
-            normalized_shared_guests[role] = {"runtime_state": runtime_state}
         normalized[box] = {
             "bootstrap_dns": bootstrap_dns(config),
             **({"rg_lan": config["rg_lan"]} if "rg_lan" in config else {}),
@@ -925,7 +862,6 @@ def registry_box_configs(registry, topology):
             "dom0_bridge_ports": normalized_ports,
             "access": normalize_box_access(config.get("access"), f"boxes.{box}.access"),
             "dhcp_reservations": normalized_reservations,
-            "shared_guests": normalized_shared_guests,
             **({"vpn_egress": config["vpn_egress"]} if "vpn_egress" in config else {}),
         }
     return normalized
@@ -945,32 +881,14 @@ def bootstrap_dns(config):
     return list(value)
 
 
-def running_podman_workload_zones(manifest, topology):
-    compute = ((manifest.get("resources") or {}).get("compute") or [])
-    return {
-        topology["aliases"].get(
-            str(resource.get("zone") or ""), str(resource.get("zone") or "")
-        )
-        for resource in compute
-        if isinstance(resource, dict) and resource.get("type") == "podman_workload"
-    }
-
-
-def validate_shared_guest_app_compatibility(
-    app_name, manifest, entry, app_boxes, box_configs, topology
-):
-    if not entry.get("enabled") or app_runtime_state(app_name, entry, manifest) != "running":
-        return
-    workload_zones = running_podman_workload_zones(manifest, topology)
-    for box in app_boxes:
-        shared_guests = box_config_for(box_configs, box).get("shared_guests") or {}
-        for role in sorted(workload_zones & set(SHARED_GUEST_ROLES)):
-            state = (shared_guests.get(role) or {}).get("runtime_state", "running")
-            if state == "stopped":
-                die(
-                    f"apps.{app_name} is running on {box} but "
-                    f"boxes.{box}.shared_guests.{role}.runtime_state is stopped"
-                )
+def refuse_shared_vm_compute(app_name, manifest):
+    """An enabled app cannot run in the removed shared zone VMs."""
+    for resource in (manifest.get("resources") or {}).get("compute") or []:
+        if isinstance(resource, dict) and resource.get("type") in SHARED_VM_COMPUTE_TYPES:
+            die(
+                f"apps.{app_name}: its {resource['type']} {resource.get('id')} needs the removed "
+                f"shared {resource.get('zone')} VM; it is not deployable. See apps/{app_name}/README.md"
+            )
 
 
 def resource_comment(app_name, resource_id, suffix):
@@ -1301,17 +1219,6 @@ def validate_manifest_resources(app_name, manifest, topology):
             die(f"{manifest['_manifest_path']} compute resources must be mappings")
         validate_compute_resource_shape(app_name, resource, topology)
 
-    has_usr_vm = any(
-        isinstance(resource, dict)
-        and resource.get("type") == "app_vm"
-        and resource.get("zone") == "usr"
-        for resource in compute
-    )
-    for resource in compute:
-        if (isinstance(resource, dict) and resource.get("zone") == "usr"
-                and resource.get("type") in ("podman_workload", "host_service", "ephemeral_privileged_builder")
-                and not has_usr_vm):
-            die(f"{app_name}.{resource.get('id')} cannot use the retired shared usr VM; declare a dedicated VM")
     network = resources.get("network") or []
     if not isinstance(network, list):
         die(f"{manifest['_manifest_path']} resources.network must be a list")

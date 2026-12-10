@@ -202,7 +202,7 @@ class CheckTests(Case):
         self.require(self.prepare('two', text=('"box": "boxb",', '"box": "missing",')), 'reference.box')
 
         def nextcloud(value, provider='cloudflare-tunnel', capability=True):
-            value['apps']['nextcloud'] = {'desired-state': 'present',
+            value['apps']['nextcloud-v2'] = {'desired-state': 'present',
                                           'placement': {'mode': 'active-passive', 'active': 'boxa', 'passive': 'boxb'},
                                           'features': {'public-ingress': provider}}
             for box in value['boxes'].values():
@@ -290,8 +290,7 @@ class CheckTests(Case):
 def saved_configuration(value):
     value['boxes']['boxa']['substrate'] = {
         'bridge-ports': {'lan': ['eth1'], 'iot': ['eth2', 'eth3']},
-        'dhcp-reservations': [{'hostname': 'sensor', 'ipv4-address': '192.0.2.20', 'mac': '02:00:00:00:00:20'}],
-        'shared-guests': {'iot': {'runtime-state': 'stopped'}, 'bak': {}}}
+        'dhcp-reservations': [{'hostname': 'sensor', 'ipv4-address': '192.0.2.20', 'mac': '02:00:00:00:00:20'}]}
     value['inactive-apps'] = {
         'music': {'placement': {'boxes': ['boxa']}, 'resources': {}, 'runtime-state': 'stopped',
                   'devices': {'local-audio-endpoint': {'boxa': {'hostname': 'streamer', 'ipv4-address': '192.0.2.21',
@@ -333,8 +332,7 @@ class RegistrySettingsTests(Case):
             'bridge-household-realm': (lambda v: nested(v, 'boxes', 'boxa', 'substrate', 'bridge-ports').update(household=['eth4']), 'schema.invalid'),
             'bridge-admin-realm': (lambda v: nested(v, 'boxes', 'boxa', 'substrate', 'bridge-ports').update(admin=['eth4']), 'schema.invalid'),
             'bridge-ap-uplink-realm': (lambda v: nested(v, 'boxes', 'boxa', 'substrate', 'bridge-ports').update({'ap-uplink': ['eth4']}), 'schema.invalid'),
-            'unknown-guest': (lambda v: nested(v, 'boxes', 'boxa', 'substrate', 'shared-guests').update(ops={}), 'schema.invalid'),
-            'guest-state': (lambda v: nested(v, 'boxes', 'boxa', 'substrate', 'shared-guests', 'iot').update({'runtime-state': 'destroyed'}), 'schema.invalid'),
+            'shared-guests': (lambda v: nested(v, 'boxes', 'boxa', 'substrate').update({'shared-guests': {'iot': {'runtime-state': 'stopped'}}}), 'schema.invalid'),
             'inactive-enable': (lambda v: nested(v, 'inactive-apps', 'music').update(enabled=True), 'schema.invalid'),
             'inactive-data': (lambda v: nested(v, 'inactive-apps', 'music').update(data={}), 'schema.invalid'),
             'resource-string': (lambda v: nested(v, 'inactive-apps', 'music', 'resources').update(feature='true'), 'schema.invalid'),
@@ -449,8 +447,7 @@ class ProjectionTests(Case):
                 'openclaw': {'placement': {'primary': 'boxa', 'secondary': ''}, 'app-vms': {}, 'ingress-mode': 'none',
                              'isolation': 'dedicated'}}
             value['apps'] = {'music': {'desired-state': 'absent', 'data': {'library': {'box': 'boxb', 'retention': 'preserve'}}}}
-            value['boxes']['boxa']['substrate'] = {'bridge-ports': {'lan': ['eth2']}, 'dhcp-reservations': [],
-                                                   'shared-guests': {'iot': {'runtime-state': 'stopped'}}}
+            value['boxes']['boxa']['substrate'] = {'bridge-ports': {'lan': ['eth2']}, 'dhcp-reservations': []}
         root = self.prepare('two', registry_fixture(change))
         result = instance.registry(root)
         self.assertTrue(result['valid'], result)
@@ -470,7 +467,7 @@ class ProjectionTests(Case):
             'domain-list-url': None, 'bootstrap-dns': ['1.1.1.1', '8.8.8.8'],
             'vpn-dns': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query']})
         for scope in ('apps.music.data.library', 'apps.unavailable-app.enabled', 'boxes.boxb.dhcp_reservations',
-                      'boxes.boxb.dom0_bridge_ports', 'boxes.boxb.shared_guests'):
+                      'boxes.boxb.dom0_bridge_ports'):
             self.assertIn(scope, projection['scopes'])
         self.assertEqual(projection['registry_sha512'], instance.digest(projection['registry']))
         self.assertEqual(result['inputs'], [{'path': instance.INSTANCE_PATH, 'sha512': hashlib.sha512(
@@ -515,11 +512,11 @@ class ProjectionTests(Case):
         projection = result['projection']
         inventory, hosts = projection['inventory'], projection['inventory']['_meta']['hostvars']
         self.assertNotIn('usr', inventory)
-        self.assertEqual(inventory['podman_vms'], {'children': ['backend', 'dmz', 'iot']})
+        for group in ('podman_vms', 'backend', 'dmz', 'iot'): self.assertNotIn(group, inventory)
         self.assertEqual((projection['airunners'], projection['boxes']), (['boxb-ops-airunner', 'vultr-ops'], ['boxa', 'boxb']))
-        self.assertEqual(len(hosts), 14)
+        self.assertEqual(len(hosts), 8)
         for box in ('boxa', 'boxb'):
-            for role in ('bootstrap', 'dom0', 'router', 'bak', 'dmz', 'iot', 'ops'):
+            for role in ('bootstrap', 'dom0', 'router', 'ops'):
                 self.assertEqual(hosts[box + '-' + role]['node_name'], box)
                 self.assertEqual(hosts[box + '-' + role]['platform_download_sources'],
                                  {'country': {'boxa': 'XA', 'boxb': 'XB'}[box]})
@@ -564,14 +561,14 @@ class ProjectionTests(Case):
 
 
 def observation(two=False):
-    guests = ['bak', 'dmz', 'iot', 'ops', 'router']
-    machines = [('boxa-ops-airunner', 'tag:airunner'), ('boxa-bak', 'tag:vm'), ('boxa-dmz', 'tag:vm'),
-                ('boxa-dom0', 'tag:dom0'), ('boxa-iot', 'tag:vm'), ('boxa-ops', 'tag:ops'), ('boxa-router', 'tag:vm')]
+    guests = ['ops', 'router']
+    machines = [('boxa-ops-airunner', 'tag:airunner'), ('boxa-dom0', 'tag:dom0'), ('boxa-ops', 'tag:ops'),
+                ('boxa-router', 'tag:vm')]
     boxes = ['boxa']
     if two:
         machines += [('boxb-ops-airunner', 'tag:airunner'), ('vultr-ops', 'tag:infra'), ('hetzner-ops', 'tag:infra')]
         machines += [('boxb-' + role, {'dom0': 'tag:dom0', 'ops': 'tag:ops'}.get(role, 'tag:vm'))
-                     for role in ('bak', 'dmz', 'dom0', 'iot', 'ops', 'router')]
+                     for role in ('dom0', 'ops', 'router')]
         boxes.append('boxb')
     return {'schema_version': 2, 'observed_at': '2026-08-10T12:00:00Z', 'source_controller': 'boxa-ops',
             'source_map_sha512': 'b' * 128,
@@ -618,16 +615,14 @@ class DoctorTests(Case):
         def guests(field, guest):
             return lambda o: o['boxes'][0][field].remove(guest)
         cases = {
-            'missing-machine': (drop('boxa-bak'), 'tailnet.missing'),
+            'missing-machine': (drop('boxa-router'), 'tailnet.missing'),
             'offline': (lambda o: machine(o, 'boxa-router').update(online=False), 'tailnet.offline'),
-            'wrong-tag': (lambda o: machine(o, 'boxa-bak').update(tags=['tag:redacted-wrong-role']), 'tailnet.tag'),
+            'wrong-tag': (lambda o: machine(o, 'boxa-router').update(tags=['tag:redacted-wrong-role']), 'tailnet.tag'),
             'dom0': (lambda o: o['boxes'][0].update(dom0_reachable=False), 'dom0.unreachable'),
             'xen': (lambda o: o['boxes'][0].update(xen_available=False), 'xen.unavailable'),
             'running': (guests('running_guests', 'router'), 'xen.not-running'),
             'configured': (guests('configured_guests', 'router'), 'xen.not-configured'),
             'autostart': (guests('autostart_guests', 'router'), 'xen.no-autostart'),
-            'iot-identity': (drop('boxa-iot'), 'tailnet.missing'),
-            'iot-config': (guests('configured_guests', 'iot'), 'xen.not-configured'),
             'undeclared-source': (lambda o: o.update(source_controller='other-ops'), 'controller.undeclared'),
         }
         for name, (change, code) in cases.items():
@@ -649,17 +644,12 @@ class DoctorTests(Case):
                 machine(value, name)['tags'] = ['tag:infra']
             self.assertIn(code, {f['code'] for f in self.doctor(value, two=True)['findings']})
 
-    def test_extra_resources_and_a_stopped_shared_guest_stay_healthy(self):
+    def test_extra_resources_stay_healthy(self):
         value = observation()
         value['tailnet_machines'] = sorted(value['tailnet_machines'] + [
             {'hostname': 'legacy-extra', 'online': True, 'tags': ['tag:infra']}], key=lambda m: m['hostname'])
         for field in ('running_guests', 'configured_guests', 'autostart_guests'):
             value['boxes'][0][field] = sorted(value['boxes'][0][field] + ['legacy'])
-        self.assertTrue(self.doctor(value)['healthy'])
-        value = observation()
-        machine(value, 'boxa-iot')['online'] = False
-        value['boxes'][0]['running_guests'].remove('iot')
-        value['boxes'][0]['autostart_guests'].remove('iot')
         self.assertTrue(self.doctor(value)['healthy'])
 
     def test_observation_validation(self):

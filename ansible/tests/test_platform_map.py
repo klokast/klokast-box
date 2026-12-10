@@ -33,7 +33,6 @@ class PlatformMapTest(unittest.TestCase):
     def test_fixed_usr_is_unmanaged_even_with_old_host_expectations(self):
         summary = self.summarize(include_usr=True, expected_tailnet_hostnames={'boxa-usr'})
         self.assertNotIn('usr', summary['machines'])
-        self.assertNotIn('usr', summary['podman'])
         self.assertNotIn('usr', summary['dom0']['xen']['expected_guests'])
         self.assertNotIn('boxa-usr', summary['expected_hosts'])
         codes = {item['code'] for item in summary['findings']}
@@ -50,7 +49,7 @@ class PlatformMapTest(unittest.TestCase):
         summary['machines']['usr'] = {'hostname': 'boxa-usr'}
         inventory = self.mod.dynamic_inventory({'boxes': {'boxa': summary}})
         self.assertNotIn('usr', inventory)
-        self.assertNotIn('usr', inventory['podman_vms']['children'])
+        self.assertNotIn('podman_vms', inventory)
         self.assertNotIn('boxa-usr', inventory['_meta']['hostvars'])
         self.assertIn('boxa-usr-alice', inventory['app_vms']['hosts'])
 
@@ -189,9 +188,6 @@ class PlatformMapTest(unittest.TestCase):
         peers = [
             self.peer("boxa-dom0", ["tag:dom0"]),
             self.peer("boxa-router", ["tag:vm"]),
-            self.peer("boxa-bak", ["tag:vm"]),
-            self.peer("boxa-dmz", ["tag:vm"]),
-            self.peer("boxa-iot", ["tag:vm"]),
         ]
         if include_usr:
             peers.append(self.peer("boxa-usr", ["tag:vm"]))
@@ -212,17 +208,11 @@ class PlatformMapTest(unittest.TestCase):
     def dom0_fact(self, include_usr=False, include_ops=True, include_app_domain=True):
         expected_guests = {
             "router": {"guest_name": "router", "memory_mb": 512, "vcpus": 1, "autostart": True},
-            "bak": {"guest_name": "bak", "memory_mb": 1024, "vcpus": 1, "autostart": True},
-            "dmz": {"guest_name": "dmz", "memory_mb": 1024, "vcpus": 1, "autostart": True},
-            "iot": {"guest_name": "iot", "memory_mb": 1024, "vcpus": 1, "autostart": True},
         }
         live_domains = [
             "Name                                        ID   Mem VCPUs      State   Time(s)",
             "Domain-0                                     0  1024     2     r-----      10.0",
             "router                                       1   512     1     -b----       1.0",
-            "bak                                          2  1024     1     -b----       1.0",
-            "dmz                                          3  1024     1     -b----       1.0",
-            "iot                                          4  1024     1     -b----       1.0",
         ]
         if include_usr:
             expected_guests["usr"] = {"guest_name": "usr", "memory_mb": 1024, "vcpus": 1, "autostart": True}
@@ -318,45 +308,12 @@ class PlatformMapTest(unittest.TestCase):
         self.assertNotIn("missing_xen_domain", codes)
         self.assertFalse(summary["app_vms"]["boxa-usr-alice"]["xen"]["running"])
 
-    def test_stopped_shared_guest_can_be_offline_and_absent(self):
-        fact = self.dom0_fact(include_app_domain=False)
-        fact["xen"]["xl_list_stdout"] = "\n".join(
-            line
-            for line in fact["xen"]["xl_list_stdout"].splitlines()
-            if not line.startswith("iot ")
-        )
-        index = self.tailnet_index(include_app_vm=False)
-        index = {
-            key: value
-            for key, value in index.items()
-            if "boxa-iot" not in key
-        }
-        summary = self.summary.summarize_box(
-            "boxa",
-            tailnet_index=index,
-            remote_facts={"boxa-dom0": fact},
-            overrides={},
-            expected_app_vms={},
-            expected_tailnet_hostnames=set(),
-            expected_shared_guests={
-                "iot": {"runtime_state": "stopped", "autostart": False}
-            },
-        )
-        codes = [item["code"] for item in summary["findings"]]
-        self.assertNotIn("missing_tailscale_machine", codes)
-        self.assertNotIn("offline_tailscale_machine", codes)
-        self.assertNotIn("missing_xen_domain", codes)
-        self.assertEqual(summary["machines"]["iot"]["runtime_state"], "stopped")
-        self.assertEqual(
-            summary["capacity"]["memory"]["expected_guest_memory_mib"],
-            512 + 1024 + 1024 + 4096,
-        )
-
     def test_guest_without_declared_size_counts_at_its_live_memory(self):
         fact = self.dom0_fact(include_app_domain=False)
-        for role in ("bak", "dmz", "iot"):
-            del fact["xen"]["expected_guests"][role]["memory_mb"]
-            del fact["xen"]["expected_guests"][role]["vcpus"]
+        del fact["xen"]["expected_guests"]["router"]["memory_mb"]
+        del fact["xen"]["expected_guests"]["router"]["vcpus"]
+        fact["xen"]["xl_list_stdout"] = fact["xen"]["xl_list_stdout"].replace(
+            "router                                       1   512", "router                                       1   768")
         summary = self.summary.summarize_box(
             "boxa",
             tailnet_index=self.tailnet_index(include_app_vm=False),
@@ -365,21 +322,8 @@ class PlatformMapTest(unittest.TestCase):
         )
         self.assertEqual(
             summary["capacity"]["memory"]["expected_guest_memory_mib"],
-            512 + 3 * 1024 + 4096,
+            768 + 4096,
         )
-
-    def test_running_stopped_shared_guest_is_reported(self):
-        summary = self.summary.summarize_box(
-            "boxa",
-            tailnet_index=self.tailnet_index(include_app_vm=False),
-            remote_facts={"boxa-dom0": self.dom0_fact(include_app_domain=False)},
-            overrides={},
-            expected_shared_guests={
-                "iot": {"runtime_state": "stopped", "autostart": False}
-            },
-        )
-        codes = [item["code"] for item in summary["findings"]]
-        self.assertIn("shared_guest_running_while_stopped", codes)
 
     def test_platform_map_app_vm_plan_preserves_runtime_state(self):
         plan = {
@@ -487,36 +431,6 @@ class PlatformMapTest(unittest.TestCase):
         ]
         self.assertEqual(findings, [])
 
-    def test_expected_shared_guests_load_from_latest_platform_resource_plan(self):
-        plans = [
-            {
-                "platform_map": {
-                    "shared_guests": [
-                        {
-                            "node": "boxa",
-                            "role": "iot",
-                            "runtime_state": "running",
-                            "autostart": True,
-                        }
-                    ]
-                }
-            },
-            {
-                "platform_map": {
-                    "shared_guests": [
-                        {
-                            "node": "boxa",
-                            "role": "iot",
-                            "runtime_state": "stopped",
-                            "autostart": False,
-                        }
-                    ]
-                }
-            },
-        ]
-        states = self.summary.expected_shared_guests_by_box_from_plans(plans)
-        self.assertEqual(states["boxa"]["iot"]["runtime_state"], "stopped")
-
     def test_airunner_runtime_names_are_not_unexpected(self):
         summary = self.summarize(
             include_app_vm=False,
@@ -575,32 +489,6 @@ class PlatformMapTest(unittest.TestCase):
         }
         by_box = self.summary.expected_tailnet_hostnames_by_box_from_plans([plan])
         self.assertEqual(by_box["boxa"], {"boxa-audio", "boxa-music"})
-
-    def test_app_podman_containers_are_managed_from_desired_json(self):
-        fact = {
-            "inventory_hostname": "boxa-bak",
-            "podman": {
-                "ps_stdout": "\n".join(
-                    [
-                        '{"Names":["static-site-web"],"Pod":"","Image":"web","State":"running"}',
-                        '{"Names":["e7ab-infra"],"Pod":"pod-1","Image":"infra","State":"running"}',
-                    ]
-                ),
-                "pods_stdout": '[{"Id":"pod-1","Name":"klokast-music"}]',
-                "volumes_stdout": "[]",
-                "info_stdout": "{}",
-                "info_rc": "0",
-            },
-            "platform_resources": {
-                "desired_json_stdout": (
-                    '{"apps":{"static-site":{"enabled":true},"music":{"enabled":true}}}'
-                ),
-            },
-        }
-        summary = self.summary.summarize_podman_fact(fact)
-        managed_by_name = {container["name"]: container["managed"] for container in summary["containers"]}
-        self.assertTrue(managed_by_name["static-site-web"])
-        self.assertTrue(managed_by_name["e7ab-infra"])
 
     def test_ansible_control_path_dir_stays_short(self):
         path = self.mod.ansible_ssh_control_path_dir()

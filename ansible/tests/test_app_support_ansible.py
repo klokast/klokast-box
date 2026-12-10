@@ -62,8 +62,6 @@ if os.environ.get('BLOCK_CHILD') == '1':
     ready.with_suffix('.pending').write_text(str(os.getpid()))
     ready.with_suffix('.pending').replace(ready)
     time.sleep(30)
-if ping and os.environ.get('FAIL_PING_BOX', '') and os.environ['FAIL_PING_BOX'] in record['limit']:
-    raise SystemExit(4)
 if os.environ.get('FAIL_PLAYBOOK') and os.environ['FAIL_PLAYBOOK'] == record.get('playbook'):
     raise SystemExit(7)
 raise SystemExit(int(os.environ.get('ANSIBLE_STATUS', '0')))
@@ -76,7 +74,7 @@ with open(os.environ['RECORDS'], 'a') as log:
 if args[-1] == 'show':
     app = args[args.index('--app') + 1]
     print(json.dumps({'apps': {app: {'enabled': True,
-        'boxes': ['boxa', 'boxb'] if app == 'nextcloud' else ['boxa'],
+        'boxes': ['boxa'],
         'resources': ['household-https', 'music-upstream']}}}))
 '''
 
@@ -287,13 +285,6 @@ class SharedInvocationTest(InvocationFixture):
 
 
 class ApplicationInvocationTest(InvocationFixture):
-    def nextcloud(self, operation='install', *extra):
-        script = self.install_app('nextcloud')
-        for name in ('ADMIN_PASSWORD', 'POSTGRES_PASSWORD'):
-            self.env['NEXTCLOUD_' + name] = 'private-sentinel'
-        return [str(script), operation, '--active-master', 'boxa', '--passive-backup', 'boxb',
-                '--domain', 'cloud.example.com', *extra]
-
     def ingress(self, operation='deploy'):
         script = self.install_app('local-ingress')
         cert = self.work / 'cert file'
@@ -315,61 +306,6 @@ class ApplicationInvocationTest(InvocationFixture):
             self.assertIn('StrictHostKeyChecking=accept-new', settings['ANSIBLE_SSH_COMMON_ARGS'])
             self.assertEqual(record['known_hosts_mode'], 0o600)
             self.assertFalse(Path(record['known_hosts']).exists())
-
-    def test_nextcloud_install_order_variables_and_shared_known_hosts(self):
-        result = self.run_command(self.nextcloud())
-        self.assertEqual(result.returncode, 0, result.stderr)
-        records = self.events('playbook')
-        self.assertEqual([r['playbook'] for r in records],
-                         ['00-preflight.yml', '15-private-ingress-identity.yml', '20-install.yml'])
-        self.assertEqual(len({r['known_hosts'] for r in records}), 1)
-        for record in records:
-            self.assertEqual(record['limit'], 'boxa-bak,boxa-dmz,boxb-bak,boxb-dmz')
-            self.assertEqual(record['variables']['nextcloud_active_master'], 'boxa')
-            self.assertEqual(record['variables']['nextcloud_passive_backup'], 'boxb')
-        self.assertIs(records[-1]['variables']['nextcloud_cloudflare_tunnel_enabled'], False)
-        self.assertEqual([r['argv'][-1] for r in self.events('resources')], ['show', 'verify'])
-        self.assert_transport(records)
-        self.assertNotIn('private-sentinel', result.stdout + result.stderr)
-        self.assert_clean()
-
-    def test_nextcloud_failure_stops_later_playbooks_and_cleans(self):
-        self.env['FAIL_PLAYBOOK'] = '15-private-ingress-identity.yml'
-        result = self.run_command(self.nextcloud())
-        self.assertEqual(result.returncode, 7, result.stderr)
-        self.assertEqual([r['playbook'] for r in self.events('playbook')],
-                         ['00-preflight.yml', '15-private-ingress-identity.yml'])
-        self.assert_clean()
-
-    def test_nextcloud_optional_missing_passive_keeps_app_decision(self):
-        self.env['FAIL_PING_BOX'] = 'boxb'
-        result = self.run_command(self.nextcloud('preflight', '--allow-missing-passive-for-test'))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.events('ping')), 2)
-        record, = self.events('playbook')
-        self.assertEqual(record['playbook'], '00-preflight.yml')
-        self.assertEqual(record['limit'], 'boxa-bak,boxa-dmz')
-        self.assertIn('continuing', result.stdout)
-        self.assert_clean()
-
-    def test_nextcloud_required_passive_failure_does_not_run_playbook(self):
-        self.env['FAIL_PING_BOX'] = 'boxb'
-        result = self.run_command(self.nextcloud('preflight'))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('passive backup boxb is not reachable', result.stderr)
-        self.assertEqual(self.events('playbook'), [])
-        self.assert_clean()
-
-    def test_nextcloud_missing_helper_reports_convergence(self):
-        self.env['KLOKAST_PLATFORM_ANSIBLE'] = str(self.work / 'missing')
-        result = self.run_command(self.nextcloud('preflight'))
-        self.assertEqual(result.returncode, 2)
-        self.assertIn('converge the controller toolchain', result.stderr)
-        self.assertEqual(self.events(), [])
-        self.assert_clean()
-
-    def test_nextcloud_sigterm_is_forwarded_and_transport_files_are_removed(self):
-        self.interrupt(self.nextcloud(), signal.SIGTERM)
 
     def test_ingress_deploy_preserves_resource_install_verify_order(self):
         result = self.run_command(self.ingress())

@@ -39,7 +39,7 @@ class PlatformCheckWrapperTest(unittest.TestCase):
         result = self.run_command([str(PLATFORM_CHECK), "--help"])
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("all, dom0, router, podman", result.stdout)
+        self.assertIn("all, dom0, router, ops", result.stdout)
         self.assertIn("--resources-registry auto|none|PATH", result.stdout)
         self.assertIn("--remote-scope SCOPE", result.stdout)
 

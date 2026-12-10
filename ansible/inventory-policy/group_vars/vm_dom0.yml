@@ -4,9 +4,9 @@ xen_guest_autostart_dir: /etc/xen/auto
 
 node_xen_mac_octet: "{{ (node_name | hash('sha1'))[0:2] }}"
 
-# The update system owns the disks and boot files of router, bak, dmz and iot,
-# and the size of bak, dmz and iot. The dom0 health check reads these from the
-# boot assignment and the Xen definition of each guest. The router size here
+# The update system owns the disks and boot files of the router. The dom0
+# health check reads these from the boot assignment and the Xen definition of
+# the guest. The router size here
 # applies to the first creation only; a replacement keeps the live size.
 # The size and the volume in the ops entry apply only to a controller that has
 # no boot assignment. For that controller, the health check reads the boot
@@ -31,27 +31,6 @@ node_xen_guest_specs:
         mac: "00:16:3e:{{ node_xen_mac_octet }}:11:05"
       - bridge: "{{ platform_zones.usr.bridge }}"
         mac: "00:16:3e:{{ node_xen_mac_octet }}:11:06"
-
-  backend:
-    guest_name: bak
-    config_path: "{{ xen_guest_config_dir }}/bak.cfg"
-    autostart: true
-    vifs:
-      - bridge: "{{ platform_zones.bak.bridge }}"
-
-  dmz:
-    guest_name: dmz
-    config_path: "{{ xen_guest_config_dir }}/dmz.cfg"
-    autostart: true
-    vifs:
-      - bridge: "{{ platform_zones.dmz.bridge }}"
-
-  iot:
-    guest_name: iot
-    config_path: "{{ xen_guest_config_dir }}/iot.cfg"
-    autostart: true
-    vifs:
-      - bridge: "{{ platform_zones.iot.bridge }}"
 
   ops:
     guest_name: ops

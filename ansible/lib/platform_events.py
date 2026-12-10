@@ -1,7 +1,7 @@
 """The event log of one controller: one syslog-style line per Platform event (kk log).
 
 Each line is TIME HOST SUBJECT: MESSAGE, for example
-2026-11-30T16:08:22Z k001-ops k001-bak: update started
+2026-11-30T16:08:22Z k001-ops k001-vpn-egress: update started
 TIME is RFC 3339 UTC. HOST is the controller that recorded the event. SUBJECT is
 `platform`, a box or a machine. Each controller records only the work that it runs and
 serves only its own file; the MacBook merges the files of all controllers.

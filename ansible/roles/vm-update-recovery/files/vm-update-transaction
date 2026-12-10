@@ -20,7 +20,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('recover',
                                            'status', 'watch', 'boot-recover', 'fence-autostart', 'check-storage', 'router-owner',
-                                           'assignment-status', 'replacement-source-status', 'reconcile-assignment', 'converged'))
+                                           'assignment-status', 'reconcile-assignment', 'converged'))
     parser.add_argument('--operation-id')
     parser.add_argument('--role')
     parser.add_argument('--configuration')
@@ -28,7 +28,7 @@ def main(argv=None):
     parser.add_argument('--intent-sha512')
     parser.add_argument('--runtime-state', choices=('running', 'stopped'))
     args = parser.parse_args(argv)
-    if args.role and args.action not in {'assignment-status', 'replacement-source-status', 'reconcile-assignment', 'converged'}:
+    if args.role and args.action not in {'assignment-status', 'reconcile-assignment', 'converged'}:
         raise engine.Refused('a role selector is only valid for assignment commands')
     if args.action != 'reconcile-assignment' and any((args.request_sha512, args.intent_sha512, args.runtime_state)):
         raise engine.Refused('runtime intent is only valid for assignment reconciliation')
@@ -58,13 +58,8 @@ def main(argv=None):
         return 0
     if args.action == 'assignment-status':
         if args.operation_id or not args.role:
-            raise engine.Refused('assignment status accepts only the selected shared VM role')
+            raise engine.Refused('assignment status accepts only the selected service VM role')
         print(engine.canonical(engine.assignment_status(args.role)))
-        return 0
-    if args.action == 'replacement-source-status':
-        if args.operation_id or not args.role:
-            raise engine.Refused('source status accepts only the selected shared VM role')
-        print(engine.canonical(engine.replacement_source_status(args.role)))
         return 0
     if args.action == 'check-storage':
         if args.operation_id:
@@ -96,7 +91,7 @@ def main(argv=None):
             state = engine.invoke(args.operation_id, 'status')
             if not state or state['stage'] in engine.TERMINAL:
                 return 0
-            if time.time() >= state['deadline'] or time.monotonic() >= deadline or engine.controller_lost(state, time.time()):
+            if time.time() >= state['deadline'] or time.monotonic() >= deadline:
                 print(engine.canonical(engine.invoke(args.operation_id, 'recover')))
                 return 0
             time.sleep(min(5, max(0.1, state['deadline'] - time.time())))

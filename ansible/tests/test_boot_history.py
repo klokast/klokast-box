@@ -84,9 +84,9 @@ class Recorder(RecorderFixture):
         self.assertEqual([boot['boot_id'] for boot in self.read()], [A])
 
     def test_the_check_adds_only_new_boots(self):
-        boots = {'boxa-dmz': {'boot_id': B, 'booted_at': 1000}}
+        boots = {'boxa-router': {'boot_id': B, 'booted_at': 1000}}
         self.assertEqual([self.m.observe(boots), self.m.observe(boots)], [1, 0])
-        self.assertEqual((self.lines('boxa-dmz')[0]['at'], self.read('boxa-dmz')[0]['source']), ('1970-01-01T00:16:40Z', 'check'))
+        self.assertEqual((self.lines('boxa-router')[0]['at'], self.read('boxa-router')[0]['source']), ('1970-01-01T00:16:40Z', 'check'))
 
     def test_the_check_corrects_a_wrong_boot_clock_once(self):
         self.m.start()
@@ -96,7 +96,7 @@ class Recorder(RecorderFixture):
         self.assertEqual([(b['at'], b['corrected'], b['source']) for b in self.read()], [(at + 500, True, 'boot')])
 
     def test_the_check_refuses_another_box_and_invalid_values(self):
-        for machine, boot_id, booted in (('boxb-dmz', B, 1), ('../boxa-dmz', B, 1), ('boxa-dmz', 'x', 1), ('boxa-dmz', B, '1')):
+        for machine, boot_id, booted in (('boxb-router', B, 1), ('../boxa-router', B, 1), ('boxa-router', 'x', 1), ('boxa-router', B, '1')):
             with self.subTest(machine=machine, boot_id=boot_id), self.assertRaisesRegex(RuntimeError, 'invalid boot'):
                 self.m.observe({machine: {'boot_id': boot_id, 'booted_at': booted}})
         self.assertFalse(self.m.ROOT.exists())
@@ -118,20 +118,20 @@ class Recorder(RecorderFixture):
 
 class Controller(unittest.TestCase):
     def test_a_machine_states_only_its_own_boot(self):
-        good = 'hostname boxa-dmz\nboot %s\nclock 2000\nuptime 500\n' % A
+        good = 'hostname boxa-router\nboot %s\nclock 2000\nuptime 500\n' % A
         with patch.object(boot_history.machine_status, 'run_probe', return_value=good):
-            self.assertEqual(boot_history.current('boxa-dmz'), {'boot_id': A, 'booted_at': 1500})
-            with self.assertRaisesRegex(RuntimeError, 'reports the hostname'): boot_history.current('boxa-iot')
+            self.assertEqual(boot_history.current('boxa-router'), {'boot_id': A, 'booted_at': 1500})
+            with self.assertRaisesRegex(RuntimeError, 'reports the hostname'): boot_history.current('boxa-vpn-egress')
         for bad in (good + 'extra 1\n', good.replace('500', '\x1b[31m'), good.replace('clock 2000\n', ''), good + good):
             with self.subTest(bad=bad), patch.object(boot_history.machine_status, 'run_probe', return_value=bad), \
                     self.assertRaisesRegex(RuntimeError, 'boot status'):
-                boot_history.current('boxa-dmz')
+                boot_history.current('boxa-router')
 
     def check(self, boots, errors=None, code=0, controllers=('boxa',)):
         calls = []
         def run(argv, **kwargs):
             calls.append(argv); return type('R', (), {'returncode': code, 'stdout': '', 'stderr': ''})()
-        declared = {'boxa-dom0': 'running', 'boxa-dmz': 'running', 'boxa-iot': 'stopped', 'boxb-dom0': 'running', 'boxb-dmz': 'running'}
+        declared = {'boxa-dom0': 'running', 'boxa-router': 'running', 'boxb-dom0': 'running', 'boxb-router': 'running'}
         # With one controller, boxa-ops owns boxa and boxb, which has no controller.
         view = authority_fixture.view('boxa', authority_fixture.instance(controllers))
         with patch.object(boot_history.subprocess, 'run', run), \
@@ -139,21 +139,20 @@ class Controller(unittest.TestCase):
                 patch.object(boot_history.machine_status, 'machines', return_value=declared), \
                 patch.object(boot_history, 'observe', return_value=(boots, errors or {})) as observe:
             value = boot_history.check()
-        self.assertNotIn('boxa-iot', observe.call_args.args[0])
         self.observed = observe.call_args.args[0]
         return value, calls
 
     def test_the_check_writes_each_boot_to_its_own_dom0(self):
         boot = {'boot_id': A, 'booted_at': 1}
-        value, calls = self.check({n: boot for n in ('boxa-dom0', 'boxa-dmz', 'boxb-dom0', 'boxb-dmz')})
+        value, calls = self.check({n: boot for n in ('boxa-dom0', 'boxa-router', 'boxb-dom0', 'boxb-router')})
         self.assertEqual(value, {'state': 'complete', 'observed': 4})
         variables = json.loads(calls[0][-1])['boot_observations']
         self.assertEqual({host: sorted(v) for host, v in variables.items()},
-                         {'boxa-dom0': ['boxa-dmz', 'boxa-dom0'], 'boxb-dom0': ['boxb-dmz', 'boxb-dom0']})
+                         {'boxa-dom0': ['boxa-dom0', 'boxa-router'], 'boxb-dom0': ['boxb-dom0', 'boxb-router']})
 
     def test_an_unreachable_dom0_does_not_stop_the_other_box(self):
         boot = {'boot_id': A, 'booted_at': 1}
-        value, calls = self.check({n: boot for n in ('boxa-dmz', 'boxb-dom0')}, {'boxa-dom0': 'no answer'})
+        value, calls = self.check({n: boot for n in ('boxa-router', 'boxb-dom0')}, {'boxa-dom0': 'no answer'})
         self.assertEqual(value['state'], 'incomplete')
         self.assertEqual(calls[0][calls[0].index('--limit') + 1], 'boxb-dom0')
         value, _ = self.check({'boxb-dom0': boot}, code=2)
@@ -161,8 +160,8 @@ class Controller(unittest.TestCase):
 
     def test_each_controller_observes_only_the_boxes_that_it_owns(self):
         boot = {'boot_id': A, 'booted_at': 1}
-        value, calls = self.check({n: boot for n in ('boxa-dom0', 'boxa-dmz')}, controllers=('boxa', 'boxb'))
-        self.assertEqual(sorted(self.observed), ['boxa-dmz', 'boxa-dom0'])
+        value, calls = self.check({n: boot for n in ('boxa-dom0', 'boxa-router')}, controllers=('boxa', 'boxb'))
+        self.assertEqual(sorted(self.observed), ['boxa-dom0', 'boxa-router'])
         self.assertEqual(calls[0][calls[0].index('--limit') + 1], 'boxa-dom0')
         with patch.object(boot_history, 'check', return_value={'state': 'complete'}) as check:
             self.assertEqual(boot_history.nightly(), {'state': 'complete'})
@@ -187,17 +186,17 @@ class Describe(unittest.TestCase):
         # The check saw this boot, so the service was possibly not installed.
         self.assertEqual(self.ends('boxa-dom0', [boots[0], dict(boots[1], source='check')], live), ['clean', 'unknown', 'running'])
         # A VM never proves it.
-        self.assertEqual(self.ends('boxa-dmz', [dict(boots[1], source='check')], live), ['unknown', 'running'])
+        self.assertEqual(self.ends('boxa-router', [dict(boots[1], source='check')], live), ['unknown', 'running'])
         # Without a later boot the machine can still run.
         self.assertEqual(self.ends('boxa-dom0', boots), ['clean', 'unknown'])
 
     def test_a_current_boot_that_the_check_did_not_see_is_shown(self):
-        rows = boot_history.describe('boxa-dmz', [], {'boot_id': C, 'booted_at': 300}, [])
+        rows = boot_history.describe('boxa-router', [], {'boot_id': C, 'booted_at': 300}, [])
         self.assertEqual([(r['source'], r['end']) for r in rows], [('live', 'running')])
 
     def test_an_update_explains_only_the_boot_that_the_check_saw_after_it(self):
         update = {'operation': 'd' * 24, 'at': 500, 'seeded': False}
-        def operation(boot, update=update): return boot_history.describe('boxa-dmz', [boot], None, [update])[0].get('operation')
+        def operation(boot, update=update): return boot_history.describe('boxa-router', [boot], None, [update])[0].get('operation')
         boot = dict(boot_id=A, at=300, source='check', seen=900)
         self.assertEqual(operation(boot), 'd' * 24)
         # The check saw this boot before the update, so the update started another boot.
@@ -209,14 +208,14 @@ class Describe(unittest.TestCase):
 
 class Show(unittest.TestCase):
     def test_selected_machines_come_from_the_declaration(self):
-        declared = {'boxa-dom0': 'running', 'boxa-dmz': 'running', 'boxb-dom0': 'running'}
+        declared = {'boxa-dom0': 'running', 'boxa-router': 'running', 'boxb-dom0': 'running'}
         with patch.object(boot_history.platform_source, 'snapshot', return_value={'instance': {}}), \
                 patch.object(boot_history.machine_status, 'machines', return_value=declared), \
                 patch.object(boot_history.machine_status, 'run_probe', side_effect=RuntimeError('no answer')):
-            with self.assertRaisesRegex(RuntimeError, 'boxc-dmz: not a declared machine'): boot_history.show(['boxc-dmz'])
-            value = boot_history.show(['boxa-dmz'])['machines']
+            with self.assertRaisesRegex(RuntimeError, 'boxc-router: not a declared machine'): boot_history.show(['boxc-router'])
+            value = boot_history.show(['boxa-router'])['machines']
         self.assertEqual([(m['target'], m['history_error'], m['error']) for m in value],
-                         [('boxa-dmz', 'boxa-dom0: no answer', 'no answer')])
+                         [('boxa-router', 'boxa-dom0: no answer', 'no answer')])
 
 
 class KkBoots(unittest.TestCase):
@@ -236,8 +235,8 @@ class KkBoots(unittest.TestCase):
         machine = dict(target='boxa-dom0', declared='running', boots=[*self.BOOTS,
             dict(at=9000, end='clean', stopped_at=9600, source='boot', operation='c' * 24, work='reboot', kernel='6.18', corrected=True),
             dict(at=12000, end='running', source='live')])
-        code, out, calls = self.run_kk([machine], 'boxa-dom0', 'boxa-dmz')
-        self.assertEqual((code, calls[0][1:]), (0, ['show', 'boxa-dom0', 'boxa-dmz']))
+        code, out, calls = self.run_kk([machine], 'boxa-dom0', 'boxa-router')
+        self.assertEqual((code, calls[0][1:]), (0, ['show', 'boxa-dom0', 'boxa-router']))
         rows = [line.split(None, 1)[1] for line in out.splitlines() if line.startswith('boxa-dom0')]
         self.assertEqual(len(rows), 7)
         self.assertRegex(rows[0], '^1970-01-01 03:20  running .*not recorded yet')
@@ -250,10 +249,10 @@ class KkBoots(unittest.TestCase):
 
     def test_an_unread_source_needs_attention_and_hides_nothing_else(self):
         code, out, _ = self.run_kk([
-            dict(target='boxa-dmz', declared='running', boots=[], error='no answer', history_error='boxa-dom0: no answer'),
-            dict(target='boxb-iot', declared='stopped', boots=[])])
+            dict(target='boxa-router', declared='running', boots=[], error='no answer', history_error='boxa-dom0: no answer'),
+            dict(target='boxb-vpn-egress', declared='stopped', boots=[])])
         self.assertEqual(code, 1)
-        self.assertIn('boxa-dmz did not report its current boot: no answer', out)
+        self.assertIn('boxa-router did not report its current boot: no answer', out)
         self.assertIn('The boot history was not read from boxa-dom0: no answer', out)
         self.assertIn('no recorded boot; declared stopped', out)
 

@@ -2,11 +2,10 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import uuid
 
-from xen_build_runtime import (attach_loop, boot_guest, checksum, resume_guest, detach_loop,
-                               domain, loop_devices, read_slot, run, write)
+from xen_build_runtime import (attach_loop, boot_guest, resume_guest, detach_loop,
+                               domain, loop_devices, read_slot, write)
 import vm_update_engine as t
 
 MIB = 1024**2
@@ -25,10 +24,7 @@ def volume(state, name):
 
 def disk_order(state):
     old, paths = t.configuration((t.BASE / 'operations' / state['operation_id'] / 'old.cfg').read_text(), state['role'], state['old_uuid'])
-    if state['role'] in ('router', 'ops', 'air', 'vpn-egress') or state['role'] in ('bak','dmz','iot') and state['role']+'_creation' in state.get('requested_configuration',{}):
-        new = [state['root_lv'], state['data_lv']]
-    else:
-        new = [volume(state, name) for name in ('root', 'data')[:len(paths)]]
+    new = [state['root_lv'], state['data_lv']]
     if set(paths) != set(state['old_disks']) or set(new) != set(state['new_disks']):
         raise RuntimeError('service disk order differs from its recorded configuration')
     return paths, new
@@ -96,11 +92,6 @@ def finalize(work, state):
     router = config['role'] == 'router'
     infrastructure = config['role'] in ('ops', 'air')
     vpn = config['role'] == 'vpn-egress'
-    clean = router or infrastructure or config['role'] in ('bak','dmz','iot') and config['role']+'_creation' in config
-    for source, target in ([] if clean or vpn else zip(old[1:], new[1:])):
-        run(['dd', 'if=' + source, 'of=' + target, 'bs=4M', 'conv=fsync'], timeout=1800)
-        if checksum(Path(source), state['old_disks'][source]['bytes']) != checksum(Path(target), state['new_disks'][target]['bytes']):
-            raise RuntimeError('retained service disk copy did not verify')
     value = {k: config[k] for k in ('box', 'role', 'root_partition', 'source_files', 'accounts')}
     value['kind'] = 'klokast.vm-service-finalize.v1'
     for key in ('bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_service'):
@@ -121,12 +112,6 @@ def finalize(work, state):
             operation=state['operation_id'], initialize=state['initialize_data'],
             migrate=config['migrate_root_data'], machine_id=config['before']['identity']['machine_id'],
             guardian=config.get('guardian'))
-    elif clean:
-        role=config['role']
-        value[role+'_creation'] = dict(config[role+'_creation'], data_uuid=state['data_uuid'])
-        value[role+'_storage'] = {'uuid':state['data_uuid'],'initialize':state['initialize_data'],
-                                'persistent_before':bool(config['before'].get('persistent_storage'))}
-        value[role+'_machine_id_sha512'] = config['before']['identity']['machine_id']
     content = json.dumps(value, sort_keys=True).encode(); digest = hashlib.sha512(content).hexdigest()
     if len(content) >= MIB:
         raise RuntimeError('frozen service configuration exceeds its finalization slot')
@@ -146,7 +131,7 @@ def finalize(work, state):
                'disk': ['phy:' + new[0] + ',xvda,w', 'phy:' + loops['config'] + ',xvdb,r',
                         'phy:' + loops['result'] + ',xvdc,w', 'phy:' + old[0] + ',xvdd,r'],
                'on_reboot': 'destroy', 'on_crash': 'destroy'}
-        if clean or vpn: cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
+        cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
         text = '\n'.join(k + ' = ' + repr(v) for k, v in cfg.items()) + '\n'
         t.atomic(work / 'finalize.cfg', text.encode())
         state['finalizer'] = {'name':name,'uuid':identity,'inputs_sha512':digest,'config':text}

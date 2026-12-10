@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/roles/vm-update-recovery/files'))
+from vm_update_native import SERVICE_KIND
 loader = SourceFileLoader('vm_update_transaction', str(REPO / 'ansible/roles/vm-update-recovery/files/vm_update_engine.py'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 t = importlib.util.module_from_spec(spec)
@@ -115,9 +116,10 @@ class Transactions(unittest.TestCase):
         p.start(); self.addCleanup(p.stop)
         p = patch.object(__import__('vm_update_native'), 'secure', side_effect=lambda path, directory=False, **kw: path)
         p.start(); self.addCleanup(p.stop)
-        self.request = {'kind': 'klokast.vm-switch.v1', 'operation_id': self.work.name,
-            'box': 'boxa', 'role': 'bak', 'engine_commit': 'a' * 40, 'policy_sha512': 'b' * 128,
-            'release_sha512': 'c' * 128, 'autostart': True,
+        self.request = {'kind': SERVICE_KIND, 'operation_id': self.work.name,
+            'box': 'boxa', 'role': 'vpn-egress', 'engine_commit': 'a' * 40, 'policy_sha512': 'b' * 128,
+            'release_sha512': 'c' * 128, 'autostart': True, 'image_profile': 'vpn-egress-alpine-v1',
+            'replacement_seconds': 1800, 'recovery_seconds': 1800,
             'old_uuid': '11111111-1111-4111-8111-111111111111',
             'new_uuid': '22222222-2222-4222-8222-222222222222'}
         for side in ('old', 'new'):
@@ -125,12 +127,12 @@ class Transactions(unittest.TestCase):
             self.request[side + '_disks'] = {p: {'uuid': side + '-' + str(i) + '-identity', 'bytes': 4096} for i, p in enumerate(paths)}
             self.request[side + '_artifacts'] = {'/mnt/dom0_data/' + side + '-' + name:
                 {'sha512': 'd' * 128, 'bytes': 4096} for name in ('kernel', 'initramfs')}
-            config = ('name = "bak"\ntype = "pvh"\nuuid = ' + repr(self.request[side + '_uuid']) +
+            config = ('name = "vpn-egress"\ntype = "pvh"\nuuid = ' + repr(self.request[side + '_uuid']) +
                       '\nkernel = "/mnt/dom0_data/' + side + '-kernel"\nramdisk = "/mnt/dom0_data/' + side + '-initramfs"\n' +
                       'disk = ' + repr(['phy:' + paths[0] + ',xvda,w', 'phy:' + paths[1] + ',xvdb,w']) + '\n')
             (self.work / (side + '.cfg')).write_text(config)
             self.request[side + '_config_sha512'] = hashlib.sha512(config.encode()).hexdigest()
-        (self.xen / 'bak.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
+        (self.xen / 'vpn-egress.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
         (self.work / 'request.json').write_text(json.dumps(self.request))
         self.backend = Xen(self.request)
         self.now = 10000
@@ -143,7 +145,7 @@ class Transactions(unittest.TestCase):
             return SimpleNamespace(st_mode=info.st_mode,st_uid=0)
         with patch.object(t.os,'fstat',side_effect=root_owned), t.budget(1):
             with t.operation_lock(self.base):
-                with t.current_assignment('bak',self.backend,lock_held=True) as selected:
+                with t.current_assignment('vpn-egress',self.backend,lock_held=True) as selected:
                     self.assertIsNone(selected)
 
     def tx(self):
@@ -151,41 +153,14 @@ class Transactions(unittest.TestCase):
 
     def checks(self):
         t.store(self.work / 'checks.json', {'request_sha512': t.digest(self.request),
-            'checks': {k: True for k in ('boot', 'kernel_modules', 'tailscale', 'rootless_podman',
-                'firewall', 'no_application_qualification', 'data', 'application_images_unchanged', 'quarantine')}})
+            'checks': dict.fromkeys(t.required_checks(self.request), True)})
 
     def boot(self):
         tx = self.tx(); tx.arm(); tx.step('stop'); tx.step('start'); return tx
 
-    def liveness_request(self):
-        self.request.update(kind='klokast.vm-switch.v2', controller_timeout_seconds=90)
-        (self.work / 'request.json').write_text(json.dumps(self.request))
-
     def service_request(self):
-        self.request.update(kind=t.SERVICE_KIND, image_profile='shared-alpine-v1',
-                            replacement_seconds=3600, recovery_seconds=300)
+        self.request.update(replacement_seconds=3600, recovery_seconds=300)
         t.store(self.work / 'request.json', self.request)
-
-    def test_service_boot_failure_preserves_new_generation_and_resumes(self):
-        self.service_request()
-        tx = self.tx(); tx.arm(); tx.step('stop')
-        self.backend.crash = 'start'
-        with self.assertRaises(InterruptedError): tx.step('start')
-        self.assertEqual(self.tx().journal['stage'], 'starting')
-        self.assertIn(self.request['new_uuid'], (self.xen / 'bak.cfg').read_text())
-        self.backend.crash = None
-        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
-        self.assertEqual(self.backend.running, 'new')
-        self.tx().step('start')
-        self.assertEqual(self.tx().journal['stage'], 'booted')
-
-    def test_service_resume_after_guest_exit_starts_only_the_new_generation(self):
-        self.service_request(); self.boot()
-        self.backend.running = None
-        self.now += 7200
-        self.tx().step('start')
-        self.assertEqual(self.backend.running,'new')
-        self.assertEqual(self.tx().journal['stage'],'booted')
 
     def test_acceptance_checks_the_evidence_content_again(self):
         tx = self.boot(); self.checks(); tx.step('tested')
@@ -197,32 +172,17 @@ class Transactions(unittest.TestCase):
         self.tx().step('accept')
         self.assertEqual(self.tx().journal['stage'], 'accepted')
 
-    def test_service_acceptance_requires_reboot_and_retained_state_checks(self):
-        self.service_request(); self.boot()
-        self.checks()
-        with self.assertRaisesRegex(t.Refused, 'evidence is incomplete'): self.tx().step('tested')
-        t.store(self.work / 'checks.json', {'request_sha512': t.digest(self.request),
-            'checks': {k: True for k in ('boot', 'kernel_modules', 'identity', 'firewall',
-                'retained_state', 'workloads_unchanged', 'service', 'reboot')}})
-        self.now += 7200
-        self.tx().step('tested'); self.tx().step('accept'); self.tx().step('complete')
-        self.assertEqual(self.tx().journal['stage'], 'complete')
-
     def test_service_profile_cannot_select_another_role(self):
         self.service_request(); self.request['image_profile'] = 'ops-alpine-v1'
         t.store(self.work / 'request.json', self.request)
         with self.assertRaisesRegex(t.Refused, 'profile differs'): self.tx()
 
-    def test_instance_budgets_survive_restart_and_bound_recovery(self):
-        self.request.update(kind='klokast.vm-switch.v3', controller_timeout_seconds=90,
-                            replacement_seconds=600, recovery_seconds=120)
+    def test_recorded_budgets_bound_recovery(self):
+        self.request.update(replacement_seconds=600, recovery_seconds=120)
         t.store(self.work / 'request.json', self.request)
         tx = self.tx(); tx.arm()
         self.assertEqual(tx.journal['deadline'], self.now + 600)
         self.assertEqual(self.tx().journal['recovery_seconds'], 120)
-        self.now += 30
-        self.tx().step('heartbeat')
-        self.assertEqual(self.tx().journal['deadline'], 10600)
         tx = self.tx()
         tx.record('recovering', recovery_started_at=self.now - 120)
         with self.assertRaisesRegex(t.Refused, 'recorded budget'):
@@ -231,79 +191,24 @@ class Transactions(unittest.TestCase):
 
     def test_budgets_are_closed_positive_whole_minutes(self):
         for seconds in (0, -1, True, 61, 86460):
-            self.request.update(kind='klokast.vm-switch.v3', controller_timeout_seconds=90,
-                                replacement_seconds=seconds, recovery_seconds=60)
+            self.request.update(replacement_seconds=seconds, recovery_seconds=60)
             t.store(self.work / 'request.json', self.request)
             with self.subTest(seconds=seconds), self.assertRaises(t.Refused):
                 self.tx()
 
-    def test_controller_heartbeat_never_extends_the_replacement_deadline(self):
-        self.liveness_request()
-        tx = self.tx(); tx.arm()
-        deadline = tx.journal['deadline']
-        self.now += 30
-        tx.step('heartbeat')
-        self.assertEqual(tx.journal['deadline'], deadline)
-        self.assertEqual(tx.journal['controller_seen_at'], self.now)
-        self.now += 89
-        self.assertFalse(t.controller_lost(tx.journal, self.now))
-        self.now += 1
-        self.assertTrue(t.controller_lost(tx.journal, self.now))
-        for action in ('heartbeat', 'stop', 'start', 'accept'):
-            with self.assertRaisesRegex(t.Refused, 'liveness expired'):
-                tx.step(action)
-        self.assertEqual(self.tx().recover(), 'recovered')
-
-    def test_controller_loss_before_acceptance_recovers_but_after_acceptance_preserves_writes(self):
-        self.liveness_request()
-        tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
-        self.now += 2000
-        self.assertFalse(t.controller_lost(self.tx().journal, self.now))
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
-        self.assertEqual(self.backend.running, 'new')
-        with self.assertRaisesRegex(t.Refused, 'live pre-acceptance'):
-            self.tx().step('heartbeat')
-
-    def test_controller_loss_watchdog_dispatches_recovery_without_waiting_for_hard_deadline(self):
-        self.liveness_request()
-        tx = self.boot(); self.now += 90
-        with patch.object(t, 'require_dom0'), patch.object(t.time, 'time', return_value=self.now), \
-                patch.object(t, 'invoke', side_effect=[tx.journal, {'stage':'recovered'}]) as invoke:
-            self.assertEqual(cli.main(['watch', '--operation-id', self.work.name]), 0)
-        self.assertEqual(invoke.call_args_list[-1].args, (self.work.name, 'recover'))
-
-    def test_liveness_refuses_clock_reversal_invalid_timeout_and_tampered_journal(self):
-        self.liveness_request()
-        tx = self.tx(); tx.arm(); self.now -= 1
-        self.assertTrue(t.controller_lost(tx.journal, self.now))
-        with self.assertRaisesRegex(t.Refused, 'liveness expired'):
-            tx.step('heartbeat')
-        tx.record('armed', controller_seen_at=float('nan'))
-        with self.assertRaisesRegex(t.Refused, 'liveness evidence'):
-            self.tx()
-        self.request['controller_timeout_seconds'] = 1800
-        (self.work / 'request.json').write_text(json.dumps(self.request))
-        with self.assertRaisesRegex(t.Refused, '90-second'):
-            self.tx()
-
-    def test_legacy_request_does_not_gain_a_heartbeat_interface(self):
-        tx = self.tx(); tx.arm()
-        with self.assertRaisesRegex(t.Refused, 'live pre-acceptance'):
-            tx.step('heartbeat')
-
     def test_full_switch_acceptance_and_no_data_rollback(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
         self.assertEqual(self.tx().journal['stage'], 'complete')
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
         self.assertEqual(self.backend.running, 'new')
         self.assertNotIn(('start', 'old'), self.backend.calls)
-        self.assertIn('new-os', (self.xen / 'bak.cfg').read_text())
-        self.assertIn('name = "bak"', (self.xen / 'bak.cfg').read_text())
+        self.assertIn('new-os', (self.xen / 'vpn-egress.cfg').read_text())
+        self.assertIn('name = "vpn-egress"', (self.xen / 'vpn-egress.cfg').read_text())
 
     def assignment_status(self):
         with patch.object(t.socket, 'gethostname', return_value='boxa-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):
-            return t.assignment_status('bak', self.backend)
+            return t.assignment_status('vpn-egress', self.backend)
 
     def test_current_assignment_distinguishes_unmanaged_pending_and_accepted(self):
         self.assertFalse(self.assignment_status()['managed'])
@@ -320,18 +225,18 @@ class Transactions(unittest.TestCase):
         self.assertFalse(value['configuration_drift']); self.assertFalse(value['autostart_drift'])
         self.assertEqual(value['runtime'], 'running')
         self.assertEqual(self.backend.calls, before)
-        line = (self.xen / 'bak.cfg').read_text().splitlines()[0]
+        line = (self.xen / 'vpn-egress.cfg').read_text().splitlines()[0]
         provenance = json.loads(line.removeprefix('# klokast-provenance: '))
         self.assertEqual(provenance['request_sha512'], t.digest(self.request))
         self.assertEqual(provenance['release_sha512'], value['release_sha512'])
-        self.assertEqual(provenance['profile'], 'shared-alpine-v1')
+        self.assertEqual(provenance['profile'], 'vpn-egress-alpine-v1')
 
     def test_assignment_reports_local_edits_without_promoting_or_repairing_them(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
-        path = self.xen / 'bak.cfg'
+        path = self.xen / 'vpn-egress.cfg'
         changed = path.read_text().replace('new-kernel', 'obsolete-kernel')
         path.write_text(changed)
-        (self.xen / 'auto/bak.cfg').unlink()
+        (self.xen / 'auto/vpn-egress.cfg').unlink()
         value = self.assignment_status()
         self.assertTrue(value['configuration_drift']); self.assertTrue(value['autostart_drift'])
         self.assertEqual(value['boot_configuration']['kernel'], '/mnt/dom0_data/new-kernel')
@@ -350,7 +255,7 @@ class Transactions(unittest.TestCase):
     def reconcile(self, state, request_sha512=None):
         with patch.object(t.socket, 'gethostname', return_value='boxa-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):
-            return t.reconcile_assignment('bak', request_sha512 or t.digest(self.request), state,
+            return t.reconcile_assignment('vpn-egress', request_sha512 or t.digest(self.request), state,
                                           'e' * 128, self.backend)
 
     def test_runtime_reconcile_preserves_release_and_survives_boot_recovery(self):
@@ -361,7 +266,7 @@ class Transactions(unittest.TestCase):
         self.assertEqual(result['runtime'], 'stopped')
         self.tx().recover()
         self.assertIsNone(self.backend.running)
-        self.assertFalse((self.xen / 'auto/bak.cfg').exists())
+        self.assertFalse((self.xen / 'auto/vpn-egress.cfg').exists())
         self.assertFalse(self.reconcile('stopped')['changed'])
         result = self.reconcile('running')
         self.assertTrue(result['autostart']); self.assertEqual(self.backend.running, 'new')
@@ -371,7 +276,7 @@ class Transactions(unittest.TestCase):
 
     def test_runtime_reconcile_repairs_generated_config_from_protected_input(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
-        path = self.xen / 'bak.cfg'
+        path = self.xen / 'vpn-egress.cfg'
         path.write_text(path.read_text().replace('new-kernel', 'obsolete-kernel'))
         result = self.reconcile('running')
         self.assertTrue(result['changed']); self.assertFalse(result['configuration_drift'])
@@ -409,7 +314,7 @@ class Transactions(unittest.TestCase):
         work = self.base / 'operations' / ('b' * 24); work.mkdir()
         request = dict(self.request, operation_id=work.name, release_sha512='f' * 128,
                        old_uuid=self.request['new_uuid'], new_uuid='33333333-3333-4333-8333-333333333333')
-        old = (self.xen / 'bak.cfg').read_bytes()
+        old = (self.xen / 'vpn-egress.cfg').read_bytes()
         new = old.decode().replace(self.request['new_uuid'], request['new_uuid']).replace('new-', 'next-').encode()
         for side, content in (('old', old), ('new', new)):
             (work / (side + '.cfg')).write_bytes(content)
@@ -433,14 +338,14 @@ class Transactions(unittest.TestCase):
         self.assertEqual(result['selection'], 'recorded-previous')
         self.assertEqual(result['release_sha512'], self.request['release_sha512'])
         self.assertEqual(result['vm_uuid'], request['old_uuid'])
-        provenance = json.loads((self.xen / 'bak.cfg').read_text().splitlines()[0].split(': ', 1)[1])
+        provenance = json.loads((self.xen / 'vpn-egress.cfg').read_text().splitlines()[0].split(': ', 1)[1])
         self.assertEqual(provenance['release_sha512'], self.request['release_sha512'])
 
     def test_next_generation_refuses_drift_as_previous_accepted_configuration(self):
         work, request, backend = self.next_generation()
         content = (work / 'old.cfg').read_bytes().replace(b'new-kernel', b'obsolete-kernel')
         (work / 'old.cfg').write_bytes(content)
-        (self.xen / 'bak.cfg').write_bytes(content)
+        (self.xen / 'vpn-egress.cfg').write_bytes(content)
         request['old_config_sha512'] = hashlib.sha512(content).hexdigest()
         request['old_artifacts'] = {k.replace('new-kernel', 'obsolete-kernel'): v
                                     for k, v in request['old_artifacts'].items()}
@@ -448,11 +353,11 @@ class Transactions(unittest.TestCase):
         with self.assertRaisesRegex(t.Refused, 'protected previous assignment'):
             t.Transaction(work, backend, lambda: self.now).arm()
         self.assertEqual(backend.calls, [])
-        self.assertEqual(t.read(self.base / 'active/bak.json')['operation_id'], self.work.name)
+        self.assertEqual(t.read(self.base / 'active/vpn-egress.json')['operation_id'], self.work.name)
 
     def test_assignment_pointer_conflicts_and_other_box_fail_closed(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
-        pointer = self.base / 'active/bak.json'
+        pointer = self.base / 'active/vpn-egress.json'
         original = t.read(pointer)
         # A reader ignores request_sha512 (doc/cryptography.md#digest-removal).
         for value in ({**original, 'request_sha512': '0' * 128}, {'operation_id': original['operation_id']}):
@@ -463,28 +368,28 @@ class Transactions(unittest.TestCase):
         t.store(pointer, original)
         with patch.object(t.socket, 'gethostname', return_value='other-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):
-            with self.assertRaisesRegex(t.Refused, 'differs'): t.assignment_status('bak', self.backend)
+            with self.assertRaisesRegex(t.Refused, 'differs'): t.assignment_status('vpn-egress', self.backend)
 
     def test_recovery_at_every_preaccept_stage(self):
         for stage in ('armed', 'stopping', 'stopped', 'starting', 'booted', 'tested'):
             with self.subTest(stage=stage):
                 (self.work / 'journal.json').unlink(missing_ok=True)
-                (self.base / 'active/bak.json').unlink(missing_ok=True)
-                (self.xen / 'bak.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
+                (self.base / 'active/vpn-egress.json').unlink(missing_ok=True)
+                (self.xen / 'vpn-egress.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
                 self.backend.running = 'old'
                 tx = self.tx(); tx.arm()
                 tx.record(stage)
                 self.backend.running = ('old' if stage == 'armed' else None if stage in {'stopping', 'stopped'} else 'new')
                 self.assertEqual(self.tx().recover(), 'recovered')
                 self.assertEqual(self.backend.running, 'old')
-                self.assertIn('old-os', (self.xen / 'bak.cfg').read_text())
+                self.assertIn('old-os', (self.xen / 'vpn-egress.cfg').read_text())
 
     def test_crash_after_shutdown_and_after_create_recovers_from_disk(self):
         for failure in ('stop', 'start'):
             with self.subTest(failure=failure):
                 (self.work / 'journal.json').unlink(missing_ok=True)
-                (self.base / 'active/bak.json').unlink(missing_ok=True)
-                (self.xen / 'bak.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
+                (self.base / 'active/vpn-egress.json').unlink(missing_ok=True)
+                (self.xen / 'vpn-egress.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
                 self.backend.running = 'old'; self.backend.crash = None
                 tx = self.tx(); tx.arm()
                 if failure == 'start': tx.step('stop')
@@ -493,14 +398,6 @@ class Transactions(unittest.TestCase):
                 self.backend.crash = None
                 self.assertEqual(self.tx().recover(), 'recovered')
                 self.assertEqual(self.backend.running, 'old')
-
-    def test_crash_after_acceptance_does_not_restore_old_disks(self):
-        tx = self.boot(); self.checks(); tx.step('tested')
-        self.backend.crash = 'persist'
-        with self.assertRaises(InterruptedError): tx.step('accept')
-        self.assertEqual(self.tx().journal['stage'], 'accepted')
-        self.backend.crash = None
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
 
     def reboot(self):
         """Rebuild the Xen files from the last lbu commit, as a diskless dom0 boot does."""
@@ -512,43 +409,15 @@ class Transactions(unittest.TestCase):
         self.backend.running = None
         self.backend.calls.clear()
 
-    def interrupted_acceptance(self):
-        tx = self.boot(); self.checks(); tx.step('tested')
-        self.backend.crash = 'persist'
-        with self.assertRaises(InterruptedError): tx.step('accept')
-        self.backend.crash = None
-        self.backend.calls.clear()
-
     def test_boot_recovery_of_a_committed_assignment_commits_nothing(self):
         # An lbu commit would also save what the boot itself wrote, for example
         # a getty that the initramfs added to /etc/inittab.
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
         self.reboot()
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
         self.assertNotIn(('persist',), self.backend.calls)
         status = self.assignment_status()
         self.assertFalse(status['configuration_drift']); self.assertFalse(status['autostart_drift'])
-
-    def test_recovery_commits_a_publication_that_the_overlay_lacks(self):
-        # Same boot: the live file already selects the candidate, the overlay does not.
-        self.interrupted_acceptance()
-        self.assertIn(self.request['new_uuid'], (self.xen / 'bak.cfg').read_text())
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
-        self.assertIn(('persist',), self.backend.calls)
-        self.reboot()
-        self.assertIn(self.request['new_uuid'], (self.xen / 'bak.cfg').read_text())
-        self.assertEqual(os.readlink(self.xen / 'auto/bak.cfg'), '../bak.cfg')
-
-    def test_boot_recovery_commits_an_interrupted_publication_once(self):
-        self.interrupted_acceptance()
-        self.reboot()
-        self.assertIn(self.request['old_uuid'], (self.xen / 'bak.cfg').read_text())
-        self.assertEqual(self.tx().recover(), 'preserve-production-data')
-        self.assertEqual(self.backend.calls.count(('persist',)), 1)
-        self.reboot()
-        self.assertIn(self.request['new_uuid'], (self.xen / 'bak.cfg').read_text())
-        self.tx().recover()
-        self.assertNotIn(('persist',), self.backend.calls)
 
     def test_a_changed_autostart_intent_is_committed(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
@@ -556,7 +425,7 @@ class Transactions(unittest.TestCase):
         self.reconcile('stopped')
         self.assertIn(('persist',), self.backend.calls)
         self.reboot()
-        self.assertFalse((self.xen / 'auto/bak.cfg').is_symlink())
+        self.assertFalse((self.xen / 'auto/vpn-egress.cfg').is_symlink())
 
     def test_recovery_finishes_pending_old_shutdown_before_restart(self):
         tx = self.tx(); tx.arm()
@@ -599,7 +468,7 @@ class Transactions(unittest.TestCase):
             if 'old-' in path: raise FileNotFoundError('retired old disk')
             return original(path)
         with patch.object(self.backend, 'lv', side_effect=retired):
-            self.assertEqual(self.tx().recover(), 'preserve-production-data')
+            self.assertEqual(self.tx().recover(), 'preserve-service-generation')
         with patch.object(self.backend, 'lv', side_effect=lambda p: {**original(p), 'uuid': 'replacement-id'}):
             with self.assertRaisesRegex(t.Refused, 'replaced or resized'): self.tx().recover()
         self.assertEqual(self.tx().journal['stage'], 'complete')
@@ -653,7 +522,7 @@ class Transactions(unittest.TestCase):
         with (self.work / 'new.cfg').open('a') as stream: stream.write('print("unsafe")\n')
         # The staged file is the configuration; its parser refuses unknown lines.
         with self.assertRaises(t.Refused): self.tx()
-        with self.assertRaises(t.Refused): t.configuration('import os\n', 'bak', self.request['old_uuid'])
+        with self.assertRaises(t.Refused): t.configuration('import os\n', 'vpn-egress', self.request['old_uuid'])
 
     def test_request_without_configuration_digests_arms(self):
         # A reader ignores them (doc/cryptography.md#digest-removal).
@@ -662,9 +531,9 @@ class Transactions(unittest.TestCase):
         t.store(self.work / 'request.json', self.request)
         self.tx().arm()
         self.assertEqual(self.tx().journal['stage'], 'armed')
-        (self.xen / 'bak.cfg').write_text((self.work / 'old.cfg').read_text() + '# changed\n')
+        (self.xen / 'vpn-egress.cfg').write_text((self.work / 'old.cfg').read_text() + '# changed\n')
         with self.assertRaisesRegex(t.Refused, 'changed before arm'):
-            (self.work / 'journal.json').unlink(); (self.base / 'active/bak.json').unlink(); self.tx().arm()
+            (self.work / 'journal.json').unlink(); (self.base / 'active/vpn-egress.json').unlink(); self.tx().arm()
 
     def test_candidate_must_have_explicit_uuid_before_old_guest_stops(self):
         path = self.work / 'new.cfg'
@@ -719,14 +588,14 @@ class Transactions(unittest.TestCase):
             self.assertEqual(self.backend.calls, [])
 
     def test_autostart_fencing_preserves_router_and_controller(self):
-        for role in ('bak', 'dmz', 'iot', 'router', 'ops', 'air'):
+        for role in ('vpn-egress', 'router', 'ops', 'air'):
             (self.xen / 'auto' / (role + '.cfg')).symlink_to('../' + role + '.cfg')
         t.fence_autostart()
         self.assertEqual({p.name for p in (self.xen / 'auto').iterdir()}, {'router.cfg', 'ops.cfg', 'air.cfg'})
 
     def test_wrong_role_pointer_blocks_boot(self):
         self.boot()
-        (self.base / 'active/bak.json').rename(self.base / 'active/dmz.json')
+        (self.base / 'active/vpn-egress.json').rename(self.base / 'active/air.json')
         with patch.object(t, 'require_dom0'), patch.object(t, 'invoke') as invoke:
             with self.assertRaisesRegex(t.Refused, 'different guest'): cli.main(['boot-recover'])
         invoke.assert_not_called()
@@ -805,12 +674,12 @@ def controller_links(role, side):
 
 
 class PersistentDataTransactions(unittest.TestCase):
-    role = 'dmz'
+    role = 'air'
     tx = Transactions.tx
 
     def setUp(self):
         Transactions.setUp(self)
-        self.request.update(kind=t.RETAINED_KIND, role=self.role, image_profile='shared-alpine-v1',
+        self.request.update(kind=t.RETAINED_KIND, role=self.role, image_profile=self.role + '-alpine-v1',
                             replacement_seconds=3600, recovery_seconds=300)
         data=self.request['old_disks']['/dev/vg0/old-data']
         self.request['new_disks']={'/dev/vg0/new-os': self.request['new_disks']['/dev/vg0/new-os'],
@@ -818,13 +687,18 @@ class PersistentDataTransactions(unittest.TestCase):
         self.request['retained_disks']={'/dev/vg0/old-data': data}
         for side in ('old','new'):
             path=self.work/(side+'.cfg')
-            value=path.read_text().replace('"bak"',json.dumps(self.role)).replace('/dev/vg0/new-data','/dev/vg0/old-data')
+            value=path.read_text().replace('"vpn-egress"',json.dumps(self.role)).replace('/dev/vg0/new-data','/dev/vg0/old-data')
             value+=controller_links(self.role,side)
             path.write_text(value)
             self.request[side+'_config_sha512']=hashlib.sha512(value.encode()).hexdigest()
-        (self.xen/'bak.cfg').unlink()
+        (self.xen/'vpn-egress.cfg').unlink()
         (self.xen/(self.role+'.cfg')).write_bytes((self.work/'old.cfg').read_bytes())
+        self.backend.overlay = self.backend.snapshot()
         self.save()
+
+    boot = Transactions.boot
+    checks = Transactions.checks
+    reboot = Transactions.reboot
 
     def save(self):
         (self.work/'request.json').write_text(json.dumps(self.request))
@@ -876,23 +750,63 @@ class PersistentDataTransactions(unittest.TestCase):
             with self.assertRaisesRegex(t.Refused,'another Xen guest'):self.tx().arm()
         self.assertEqual(self.backend.calls,[])
 
-    def test_iot_replacement_preserves_the_exclusive_data_disk(self):
-        self.request['role'] = 'iot'
-        for side in ('old', 'new'):
-            path = self.work / (side + '.cfg')
-            value = path.read_text().replace(json.dumps(self.role), '"iot"')
-            path.write_text(value)
-            self.request[side + '_config_sha512'] = hashlib.sha512(value.encode()).hexdigest()
-        (self.xen / (self.role+'.cfg')).unlink()
-        (self.xen / 'iot.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
-        self.save()
-        tx = self.tx()
-        tx.arm()
-        tx.step('stop')
-        tx.step('start')
-        self.assertEqual(tx.journal['stage'], 'booted')
-        self.assertEqual(tx.request['retained_disks'], self.request['retained_disks'])
-        self.assertEqual(set(tx.disks(('new',))), {'/dev/vg0/new-os', '/dev/vg0/old-data'})
+    def test_boot_failure_preserves_new_generation_and_resumes(self):
+        tx = self.tx(); tx.arm(); tx.step('stop')
+        self.backend.crash = 'start'
+        with self.assertRaises(InterruptedError): tx.step('start')
+        self.assertEqual(self.tx().journal['stage'], 'starting')
+        self.assertIn(self.request['new_uuid'], (self.xen / 'air.cfg').read_text())
+        self.backend.crash = None
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
+        self.assertEqual(self.backend.running, 'new')
+        self.tx().step('start')
+        self.assertEqual(self.tx().journal['stage'], 'booted')
+
+    def test_resume_after_guest_exit_starts_only_the_new_generation(self):
+        self.boot()
+        self.backend.running = None
+        self.now += 7200
+        self.tx().step('start')
+        self.assertEqual(self.backend.running, 'new')
+        self.assertEqual(self.tx().journal['stage'], 'booted')
+
+    def test_acceptance_requires_reboot_and_retained_state_checks(self):
+        self.boot()
+        t.store(self.work / 'checks.json', {'checks': dict.fromkeys(
+            ('boot', 'kernel_modules', 'identity', 'firewall', 'retained_state', 'workloads_unchanged', 'service'), True)})
+        with self.assertRaisesRegex(t.Refused, 'evidence is incomplete'): self.tx().step('tested')
+        self.checks()
+        self.now += 7200
+        self.tx().step('tested'); self.tx().step('accept'); self.tx().step('complete')
+        self.assertEqual(self.tx().journal['stage'], 'complete')
+
+    def interrupted_start(self):
+        tx = self.tx(); tx.arm(); tx.step('stop')
+        self.backend.crash = 'persist'
+        with self.assertRaises(InterruptedError): tx.step('start')
+        self.backend.crash = None
+        self.backend.calls.clear()
+
+    def test_recovery_commits_a_publication_that_the_overlay_lacks(self):
+        # Same boot: the live file already selects the candidate, the overlay does not.
+        self.interrupted_start()
+        self.assertIn(self.request['new_uuid'], (self.xen / 'air.cfg').read_text())
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
+        self.assertIn(('persist',), self.backend.calls)
+        self.reboot()
+        self.assertIn(self.request['new_uuid'], (self.xen / 'air.cfg').read_text())
+        self.assertEqual(os.readlink(self.xen / 'auto/air.cfg'), '../air.cfg')
+
+    def test_boot_recovery_commits_an_interrupted_publication_once(self):
+        self.interrupted_start()
+        self.reboot()
+        self.assertIn(self.request['old_uuid'], (self.xen / 'air.cfg').read_text())
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
+        self.assertEqual(self.backend.calls.count(('persist',)), 1)
+        self.reboot()
+        self.assertIn(self.request['new_uuid'], (self.xen / 'air.cfg').read_text())
+        self.tx().recover()
+        self.assertNotIn(('persist',), self.backend.calls)
 
     def test_boot_attempt_never_returns_to_previous_root(self):
         tx=self.tx();tx.arm();tx.step('stop');self.backend.crash='start'

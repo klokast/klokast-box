@@ -452,23 +452,15 @@ class Dom0Job(unittest.TestCase):
         record = {'state': 'complete', 'reason': 'reboot of boxa-dom0 is complete', 'result': {'state': 'complete'}}
         self.assertEqual(client.describe(record, 'boxa-dom0'), 'Reboot of boxa-dom0 is complete')
 
-    def test_status_points_out_undeclared_vms_and_containers(self):
+    def test_status_points_out_undeclared_vms(self):
         report = {'machines': [{'target': 'boxa-dom0', 'role': 'dom0', 'state': 'reachable', 'updated_at': 1,
                                 'alpine': '3.24.4', 'packages': 3}],
-                  'drift': {'vms': [{'box': 'boxa', 'guest': 'old'}],
-                            'containers': [{'target': 'boxa-dmz', 'container': 'web-proxy'}]}}
+                  'drift': {'vms': [{'box': 'boxa', 'guest': 'old'}]}}
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            issues = client.show_machines(report, {'owners': {}, 'guardians': {}}, {}, set()) + client.show_containers(report['drift'])
-        self.assertEqual(issues, ['boxa-dom0 runs the VM old, which the Platform does not declare.',
-                                  'boxa-dmz runs the container web-proxy, which no declared application lists.'])
-        for issue in issues:self.assertIn(issue, output.getvalue())
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertEqual(client.show_containers({'vms': [], 'containers': []}), [])
-            self.assertEqual(client.show_containers(None), [])
-        self.assertIn('Each running container belongs to a declared application.', output.getvalue())
-        self.assertIn('not compared with the declaration', output.getvalue())
+            issues = client.show_machines(report, {'owners': {}, 'guardians': {}}, {}, set())
+        self.assertEqual(issues, ['boxa-dom0 runs the VM old, which the Platform does not declare.'])
+        self.assertIn(issues[0], output.getvalue())
 
     def test_a_request_never_turns_an_update_job_into_a_reboot(self):
         with tempfile.TemporaryDirectory() as directory:

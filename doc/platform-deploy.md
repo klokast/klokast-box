@@ -57,27 +57,14 @@ Run `ansible/bin/provision-box --box BOX` on the owner of the box. It owns
 phase selection, inventory generation, operator gates, Ansible execution,
 logs, and temporary-file cleanup.
 
-`provision-box` does not install a router. Phases 41-69 require the accepted
-router and the controller of the box. The first router and the first controller
+`provision-box` does not install a router. The first router and the first
+controller of a new box come after the dom0 phases. The first router and the first controller
 of a new box are one separate task; see
 [provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).
 
 Phase 28 installs the
-[shared VM boot recovery](../ansible/overview-playbooks/playbooks-2x-dom0.md#28-dom0-vm-boot-recoveryyml)
+[VM boot recovery](../ansible/overview-playbooks/playbooks-2x-dom0.md#28-dom0-vm-boot-recoveryyml)
 before the first guest exists.
-
-Run SSD wipe/bootstrap phases separately from shared guest phases 41–43.
-Establish the target controller before shared guest creation.
-
-BAK phase 41, DMZ phase 42 and IoT phase 43 use
-`platform-update provision --box BOX --role ROLE` with `bak`, `dmz` or `iot`.
-All three phases require the target box's own controller for image preparation.
-Check this prerequisite before selected provisioning phases change state.
-Initial controller setup is separate work. Shared guest creation uses the same
-image and configuration as replacement; see
-[shared guest storage and replacement](platform-updates.md#dmz-creation-and-reconstruction).
-Phase 69 excludes all three roles because their image workflow owns
-configuration and enrollment.
 
 `ansible/bin/bootstrap-dom0 --node BOX` is a compatibility entrypoint for
 the same runner. It defaults to phases 10–22 and accepts only the bootstrap
@@ -220,11 +207,11 @@ health and cleanup checks only. After the updates, the owner run runs the
 
 The owner run accepts repeatable `--service-role ROLE` selection. This option
 cannot accompany `--services`, which selects all supported service roles.
-For a new schedule, the Ansible-managed default selects `--service-role vpn-egress`,
-`--service-role dmz`, `--service-role bak`, `--service-role iot`, `--service-role air` and `--service-role router`.
-Installed role selections are preserved unless explicitly changed. Select `air`
+For a new schedule, the Ansible-managed default selects `--service-role vpn-egress`
+and `--service-role air`. Installed role selections are preserved unless
+explicitly changed; the guardian run updates the router. Select `air`
 only after its supervised retained-data qualification. Busy runners are skipped
-before image preparation. Router runs last on each box. Before deploying this schedule to an installed
+before image preparation. Before deploying this schedule to an installed
 box, complete its [retained-state migration qualification](platform-updates.md#router-lifecycle-integration).
 `ops_controller_nightly_service_roles` sets the role list; an
 empty list selects no service update. The existing
@@ -233,10 +220,7 @@ role list is set. An explicit nonempty role list cannot accompany that option.
 Each selected
 role checks authority and pending work, retires eligible generations, prepares
 its image and replaces the root only when the build ID or the configuration
-identity changes. An unchanged root gets health and cleanup checks.
-A selected absent BAK, DMZ or IoT VM is created through the same qualified image
-workflow. On an installed schedule without `iot`, add it after live creation,
-replacement, reboot and data-retention qualification on that box. After acceptance, generation
+identity changes. An unchanged root gets health and cleanup checks. After acceptance, generation
 retirement runs again before image cleanup. This keeps
 only the current accepted root of each role. Retirement releases obsolete image references. Failed verification
 stops before this final cleanup.
@@ -286,11 +270,12 @@ For a legacy controller without an Instance read key, run
 key once, then repeat convergence to create the independent checkout. A legacy
 read key already held by that same controller can be preserved during replacement.
 
-## Shared guest creation without OpenSSH
+## Guest creation without OpenSSH
 
-Run `platform-update provision --box BOX --role ROLE` on the owner of the box
-for `bak`, `dmz` or `iot`. Image preparation runs on the target box's own controller.
-The [shared image and enrollment contract](architecture.md#shared-guest-image-and-enrollment)
+The first creation of a controller (`provision-ops-vm`), a runner
+(`airunner provision`) or a VPN gateway (`69-vpn-egress-provision.yml`) uses
+the qualified image of its role. Image preparation runs on the target box's own
+controller. The [image and enrollment contract](architecture.md#guest-image-and-enrollment)
 owns credentials, identity checks and runtime package policy.
 
 Resume the same command after interruption. Preserve the assigned root and

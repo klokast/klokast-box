@@ -41,7 +41,6 @@ DEFAULT_RESOURCES_REGISTRY = Path(
         "/home/smith/private/klokast/platform-resources.yml",
     )
 )
-PLATFORM_MAP_EMPTY_TARGET = "all:!all"
 CLOUD_PROVIDERS_FILE = REPO_DIR / "cloud-providers.json"
 REMOTE_CONNECT_TIMEOUT_SECONDS = 8
 REMOTE_SERVER_ALIVE_INTERVAL_SECONDS = 5
@@ -55,7 +54,6 @@ from platform_map_summary import (  # noqa: E402
     die,
     expected_air_by_box_from_plans,
     expected_app_vms_by_box_from_plans,
-    expected_shared_guests_by_box_from_plans,
     expected_tailnet_hostnames_by_box_from_plans,
     finding,
     parse_int,
@@ -65,7 +63,7 @@ from platform_map_summary import (  # noqa: E402
     summarize_box,
 )
 
-RESERVED_BOX_SUFFIXES = (*ROLE_SUFFIXES, "usr", "agent", "agt")
+RESERVED_BOX_SUFFIXES = (*ROLE_SUFFIXES, "bak", "dmz", "iot", "usr", "agent", "agt")
 HETZNER_LOCATION_HINTS = {
     "fsn": ("Falkenstein", "Germany", "DE"),
     "nbg": ("Nuremberg", "Germany", "DE"),
@@ -357,7 +355,7 @@ def shutil_which(command: str) -> str | None:
 
 def discover_boxes_from_tailnet(tailnet: dict[str, Any]) -> list[str]:
     boxes: set[str] = set()
-    pattern = re.compile(r"^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)-(bootstrap|dom0|router|bak|dmz|iot|usr|ops)$")
+    pattern = re.compile(r"^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)-(bootstrap|dom0|router|ops)$")
     for peer in tailnet.get("peers") or []:
         for name in peer.get("names") or []:
             short = str(name).split(".", 1)[0].lower()
@@ -463,10 +461,6 @@ def run_ansible_collection(
     )
 
     extra_vars: dict[str, str] = {"platform_map_artifact_dir": str(artifact_dir)}
-    if remote_scope == "dom0":
-        extra_vars["platform_map_podman_targets"] = PLATFORM_MAP_EMPTY_TARGET
-    elif remote_scope == "podman":
-        extra_vars["platform_map_dom0_targets"] = PLATFORM_MAP_EMPTY_TARGET
 
     command = [
         "ansible-playbook",
@@ -655,7 +649,6 @@ def build_summary(
         resource_plans.append(platform_resources_plan)
     expected_app_vms_by_box = expected_app_vms_by_box_from_plans(resource_plans)
     expected_tailnet_hostnames_by_box = expected_tailnet_hostnames_by_box_from_plans(resource_plans)
-    expected_shared_guests_by_box = expected_shared_guests_by_box_from_plans(resource_plans)
     expected_air_by_box = expected_air_by_box_from_plans(resource_plans)
     box_summaries = {
         box: summarize_box(
@@ -665,7 +658,6 @@ def build_summary(
             overrides=overrides,
             expected_app_vms=expected_app_vms_by_box.get(box, {}),
             expected_tailnet_hostnames=expected_tailnet_hostnames_by_box.get(box, set()),
-            expected_shared_guests=expected_shared_guests_by_box.get(box, {}),
             expected_air=expected_air_by_box.get(box),
         )
         for box in boxes
@@ -697,9 +689,6 @@ def build_summary(
             "available": bool(resource_plans),
             "source": "registry" if platform_resources_plan else ("remote_desired_json" if resource_plans else ""),
             "app_vm_count": sum(len(app_vms) for app_vms in expected_app_vms_by_box.values()),
-            "shared_guest_count": sum(
-                len(guests) for guests in expected_shared_guests_by_box.values()
-            ),
         },
         "findings": findings,
         "warnings": warnings,
@@ -1045,7 +1034,7 @@ def hostvars_for_machine(hostname: str, machine: dict[str, Any], suffix: str) ->
     return {
         "ansible_host": tail.get("dns_name") or hostname,
         "node_name": hostname.rsplit("-", 1)[0],
-        "node_domain_role": "backend" if suffix == "bak" else suffix,
+        "node_domain_role": suffix,
         "tailscale_present": bool(tail.get("present")),
         "tailscale_online": bool(tail.get("online")),
         "tailscale_tags": tail.get("tags") or [],
@@ -1056,20 +1045,16 @@ def dynamic_inventory(summary: dict[str, Any], host: str | None = None) -> dict[
     hostvars: dict[str, Any] = {}
     groups: dict[str, Any] = {
         "_meta": {"hostvars": hostvars},
-        "all": {"children": ["dom0", "router", "backend", "dmz", "iot", "ops", "air", "control_vms", "podman_vms", "app_vms", "oob_devices"]},
+        "all": {"children": ["dom0", "router", "ops", "air", "control_vms", "app_vms", "oob_devices"]},
         "dom0": {"hosts": []},
         "router": {"hosts": []},
-        "backend": {"hosts": []},
-        "dmz": {"hosts": []},
-        "iot": {"hosts": []},
         "ops": {"hosts": []},
         "air": {"hosts": []},
         "control_vms": {"children": ["ops"]},
         "app_vms": {"hosts": []},
-        "podman_vms": {"children": ["backend", "dmz", "iot"]},
         "oob_devices": {"hosts": []},
     }
-    role_group = {"dom0": "dom0", "router": "router", "bak": "backend", "dmz": "dmz", "iot": "iot", "ops": "ops", "air": "air"}
+    role_group = {"dom0": "dom0", "router": "router", "ops": "ops", "air": "air"}
     for box, data in (summary.get("boxes") or {}).items():
         groups[box] = {"hosts": []}
         for suffix, machine in (data.get("machines") or {}).items():
@@ -1152,9 +1137,9 @@ def build_parser() -> argparse.ArgumentParser:
     refresh.add_argument("--skip-ansible", action="store_true", help="only collect local/Tailscale/provider facts")
     refresh.add_argument(
         "--remote-scope",
-        choices=("full", "dom0", "podman", "none"),
+        choices=("full", "dom0", "none"),
         default="full",
-        help="remote facts to collect: full, dom0, podman, or none. Use dom0 for fast Xen/app-VM readiness checks.",
+        help="remote facts to collect: full, dom0, or none. Use dom0 for fast Xen/app-VM readiness checks.",
     )
     refresh.add_argument("--quiet-ansible", action="store_true", help="do not pass -vv to ansible-playbook")
     refresh.add_argument("--probe-oob-ssh", action="store_true", help="try a noninteractive SSH probe against online OOB devices")

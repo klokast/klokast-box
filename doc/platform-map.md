@@ -6,7 +6,7 @@ deployment server. It writes a concise runtime summary to
 not be committed.
 
 Use it before answering questions about current boxes, Tailscale enrollment,
-NanoKVM status, storage capacity, RAM pressure, Xen guests, or Podman workloads.
+NanoKVM status, storage capacity, RAM pressure, or Xen guests.
 When inspecting dom0/router/VM runtime state, run the checked-in controller
 workflow or Ansible path from the controller that owns the box; do not probe Platform hosts
 directly from a runner as `root`, because Tailnet policy is expected to
@@ -71,11 +71,9 @@ Important options:
   `cloud-providers.json` catalog and excludes supported `<cloud>-ops` hosts
   from box discovery.
 - `--skip-ansible`: refresh only local, Tailscale, and provider facts.
-- `--remote-scope full|dom0|podman|none`: choose which remote facts to collect.
-  Default `full` collects dom0/Xen/storage and Podman VM facts. Use `dom0` for
-  fast Xen and app-VM readiness checks.
-  Use `podman` for container-only checks. `none` is equivalent to
-  `--skip-ansible`.
+- `--remote-scope full|dom0|none`: choose which remote facts to collect.
+  Default `full` collects the dom0, Xen and storage facts. `dom0` is the same
+  set. `none` is equivalent to `--skip-ansible`.
 - `--overrides ~/private/klokast/platform-map-overrides.yml`: load optional local facts,
   such as the NanoKVM physical connection when the operator wants to record
   where it is currently plugged in.
@@ -92,7 +90,7 @@ absent from the new host facts and is reported as unavailable.
 Scope examples:
 
 ```sh
-# Full inventory, capacity, Xen, and Podman check.
+# Full inventory, capacity, and Xen check.
 ansible/bin/platform-map refresh --boxes boxa,boxb --remote-scope full
 
 # Fast app-VM readiness check: registry + Tailscale + dom0 Xen/LV.
@@ -107,10 +105,6 @@ ansible/bin/platform-map refresh \
   --resources-registry ~/private/klokast/platform-resources.yml \
   --remote-scope none
 ```
-
-When `--remote-scope dom0` is used, Podman VM facts are intentionally absent.
-Run the next refresh with `--remote-scope full` or `--remote-scope podman` to
-collect Podman container facts.
 
 Each refresh invalidates the prior summary and deletes prior per-host facts
 before it starts collection. If collection stops before the atomic summary
@@ -191,11 +185,10 @@ Each `boxes.<box>` object contains:
 - `name`: box name.
 - `overrides`: local override facts for that box.
 - `expected_hosts`: expected Tailscale machine names for dom0 and VMs.
-- `machines`: Tailscale presence and online state by role: `dom0`, `router`,
-  `bak`, `dmz`, `iot`, plus optional `ops` when present, running,
-  or explicitly expected.
+- `machines`: Tailscale presence and online state by role: `dom0` and
+  `router`, plus `ops` when present, running, or explicitly expected, and
+  `air` when the Instance declares the runner.
 - `dom0`: host OS, reachability, SSD/storage, and Xen facts.
-- `podman`: Podman VM facts by role: `bak`, `dmz`, and `iot`.
 - `app_vms`: compiler-managed dynamic app VMs keyed by Tailnet hostname, for
   example `boxa-usr-alice`.
 - Compiler-managed box-scoped Tailnet resources and managed IoT devices, such
@@ -236,16 +229,6 @@ Each `boxes.<box>` object contains:
   whether tags match compiled expectations.
 - `xen`: whether the guest is running and its live memory/vCPU state.
 
-`boxes.<box>.podman.<role>` contains:
-
-- `reachable`, `host`, `runner_user`, `os`.
-- `runtime`: Podman availability, rootless state, cgroup version, and network
-  backend.
-- `containers`, `pods`, `volumes`.
-- `filesystems`: mounted filesystem source, target, type, size, used, and free
-  bytes.
-- `memory`: parsed `free -b` memory and swap data.
-
 `boxes.<box>.capacity.memory` contains:
 
 - `host_total_mib`, `xen_free_mib`, `dom0_live_memory_mib`.
@@ -266,7 +249,7 @@ Findings use:
 The tool reports issues such as missing or offline expected Tailscale machines,
 unexpected box-prefixed peers, bootstrap identities still online, unmanaged Xen
 domains, app-VM Tailnet tag mismatches, running VMs missing from Tailscale,
-unmanaged Podman containers, and RAM pressure. Unknown NanoKVM physical
+and RAM pressure. Unknown NanoKVM physical
 connection is informational, not a finding, because the device is movable.
 Offline NanoKVM is an operator-access warning only when physical access is
 available and the device can be plugged into the target box on demand.
@@ -279,13 +262,8 @@ running, or marked in overrides with `expect_ops: true`.
 The [user VM model](architecture.md#box-usr-slug) requires dedicated,
 user-specific VMs. Only declared dedicated user VMs are expected.
 
-The `<box>-iot` VM is a standard workload substrate. App-scoped diagnostics should limit
-checks to roles that carry declared resources; an idle or unreachable `iot`
-role is not evidence for unrelated app failures unless that app targets `iot`.
-When private or applied resource state declares a shared guest `stopped`, the
-map records that intent and does not report its absent Xen domain or offline
-Tailnet identity as drift. Controller-private registry intent takes precedence
-over older desired-state metadata collected from a target.
+Controller-private registry intent takes precedence over older desired-state
+metadata collected from a target.
 
 Dom0 storage inspection is read-only. `lsblk` and `findmnt` are optional
 diagnostic inputs; the role falls back to `/proc/mounts`, `blkid`, and LVM
@@ -295,6 +273,6 @@ managed layout confidence remains `exact`.
 ## Security
 
 The summary includes internal hostnames, Tailscale DNS names and IPs, provider
-metadata, storage layout, capacity data, and container names. Keep everything
+metadata, storage layout, and capacity data. Keep everything
 under `/var/lib/klokast/platform-map/` out of git and avoid sharing it outside the
 operator context.

@@ -17,7 +17,6 @@ Production release admission is a separate workflow.
   recovery.
 - `platform-apply nightly` installs the nightly schedules of all controllers,
   on the platform owner.
-- `platform-apply guests --box BOX [--role bak|dmz|iot]` reconciles shared guests.
 
 Apply accepts `--dry-run --json` to show its commands without mutation. It
 validates selectors and rechecks desired state before each command. Partial

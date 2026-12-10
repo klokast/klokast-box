@@ -13,12 +13,11 @@ import tempfile
 from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
 from platform_update_metadata import mirror_stable_branch
 import vm_template_inputs
-import vm_app_compatibility
 import platform_source
 import vm_local_images
 import infrastructure_images
 import log_retention
-from platform_update_runtime import REPO, STATE, CACHE, PROFILE, HOST, now, load, write, command, require_controller
+from platform_update_runtime import REPO, STATE, CACHE, HOST, now, load, write, command, require_controller
 
 def cleanup_template(box, operation, result, dry_run=False, inventory=None, preserve_qualified=False):
     """Retire only checked unused images after controller qualification."""
@@ -286,13 +285,11 @@ def image_receipt(box, operation=None, receive=False):
         return {'operation_id': operation, 'imported': True}
 
 
-def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v1'):
+def prepare(box, profile_name, inputs_only=False):
     """Build candidate evidence; this command cannot select a production release."""
     platform_source.require_local_image(box)
-    if profile_name not in {'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'}:
+    if profile_name not in infrastructure_images.PROFILES:
         raise UpdateError('unsupported infrastructure image profile')
-    if test_app and profile_name != 'shared-alpine-v1':
-        raise UpdateError('application image tests require the shared image profile')
     if not HOST.fullmatch(box) or len(box) > 31:
         raise UpdateError("template construction requires a valid box identifier")
     if not STATE.is_dir() or not CACHE.is_dir():
@@ -303,9 +300,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise UpdateError("another template build holds the controller build lock") from error
-        profile = load(PROFILE if profile_name == 'shared-alpine-v1' else REPO / 'ansible/update-profiles' / (profile_name + '.json'))
-        if profile_name in infrastructure_images.PROFILES:
-            profile = infrastructure_images.qualify_profile(profile, repo=REPO)
+        profile = infrastructure_images.qualify_profile(load(REPO / 'ansible/update-profiles' / (profile_name + '.json')), repo=REPO)
         operation = secrets.token_hex(12)
         work = CACHE / ("build-" + operation)
         result = STATE / "builds" / operation
@@ -319,17 +314,13 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         write(result / 'selection.json', {'branch': branch, 'branch_delay_days': 0,
               'observed_at': timestamp(observed), 'metadata_sha512': metadata_sha512,
               'profile': profile['profile'], 'architecture': profile['architecture']})
-        app_test = None
-        if test_app:
-            print('platform-update: stage the unchanged catalog image for ' + test_app, file=sys.stderr)
-            app_test = vm_app_compatibility.prepare(REPO, work / 'app-test')
         import router_tailscale
         openrc = router_tailscale.OPENRC if profile_name == 'router-alpine-v3' else router_tailscale.COMMON_OPENRC
         inputs = vm_template_inputs.freeze_local(work / "inputs", profile, branch, commit,
                                           expected_profile=profile_name, apk_network_timeout=10, cache_root=CACHE,
                                           component_resolver=lambda directory: router_tailscale.freeze(directory, REPO, openrc=openrc))
         write(result / 'inputs.json', inputs)
-        if not inputs_only and not test_app:
+        if not inputs_only:
             reused = reusable_template(box, inputs, result)
             if reused:
                 # This invocation created work under the held controller lock.
@@ -356,8 +347,6 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         request = {"kind": "klokast.vm-template-build-request.v1", "box": box,
                    "operation_id": operation, "inputs_sha512": inputs["inputs_sha512"],
                    "capsule": capsule, "bootstrap": boot}
-        if app_test:
-            request['app_test'] = app_test
         write(work / "request.json", request)
         write(result / "request.json", request)
         if inputs_only:
@@ -368,8 +357,7 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
         print("platform-update: build the candidate in a networkless Xen guest on " + box, file=sys.stderr)
         arguments = work / "arguments.json"
         write(arguments, {"template_box": box, "template_operation_id": operation,
-                          "template_input_dir": str(work), "template_result_dir": str(result),
-                          "template_app_test": bool(app_test)})
+                          "template_input_dir": str(work), "template_result_dir": str(result)})
         with (result / "build.log").open("w") as log:
             try:
                 command(["ansible-playbook", "-vv", "-i", result / 'inventory/hosts.json',
@@ -422,17 +410,13 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
                 test_lifecycle.get('profile_domain') != 'vm-profile-' + operation or
                 test_lifecycle.get("stage") != "cleaned" or test_lifecycle.get("domain") != "vm-test-" + operation):
             raise UpdateError("candidate or cleanup evidence differs from the frozen build request")
-        if app_test:
-            vm_app_compatibility.verify_result(boot_test.get('application_test'), app_test['selection'])
-        elif 'application_test' in boot_test:
+        if 'application_test' in boot_test:
             raise UpdateError('unexpected application evidence without an approved test selection')
-        release_evidence = None
-        if not app_test:
-            if profile_name == 'vpn-egress-alpine-v1' and boot_test.get('service_replacement', {}).get('clean_root') is not True:
-                raise UpdateError('VPN image lacks clean reconstruction qualification')
-            release_evidence = no_application_release(inputs, candidate, normal, personalized,
-                                                      require_vpn_service=True, require_infrastructure_storage=True)
-            write(result / 'release-evidence.json', release_evidence)
+        if profile_name == 'vpn-egress-alpine-v1' and boot_test.get('service_replacement', {}).get('clean_root') is not True:
+            raise UpdateError('VPN image lacks clean reconstruction qualification')
+        release_evidence = no_application_release(inputs, candidate, normal, personalized,
+                                                  require_vpn_service=True, require_infrastructure_storage=True)
+        write(result / 'release-evidence.json', release_evidence)
         outcome = {"operation_id": operation, "inputs_sha512": inputs["inputs_sha512"], "state": "candidate-built",
                 "accepted": False, "result_directory": str(result), "artifacts": candidate["artifacts"],
                 'branch': branch, 'profile': inputs['profile'], 'architecture': inputs['architecture'],
@@ -441,19 +425,16 @@ def prepare(box, inputs_only=False, test_app=None, profile_name='shared-alpine-v
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
                 'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {}),
                 "application_test": boot_test.get("application_test"),
-                "release_evidence_sha512": release_evidence['release_sha512'] if release_evidence else None}
-        outcome['cleanup'] = {'status': 'not-run'}
-        # Diagnostic application tests never select or retire the normal image.
-        if not app_test:
-            print('platform-update: qualified build ' + operation + '; retire unused older templates', file=sys.stderr)
-            outcome['cleanup'] = cleanup_template(box, operation, result)
-            if outcome['cleanup'].get('complete') is True:
-                try:
-                    retired = outcome['cleanup']['retired_candidates']
-                    clean_template_cache(box, [operation, *retired], retired=retired)
-                    outcome['cleanup']['removed_builds'] = remove_incomplete_builds(box, operation, inputs, outcome['cleanup'])
-                except (UpdateError, OSError, ValueError, KeyError, TypeError) as error:
-                    outcome['cleanup'].update(status='deferred', complete=False, error=str(error))
+                "release_evidence_sha512": release_evidence['release_sha512']}
+        print('platform-update: qualified build ' + operation + '; retire unused older templates', file=sys.stderr)
+        outcome['cleanup'] = cleanup_template(box, operation, result)
+        if outcome['cleanup'].get('complete') is True:
+            try:
+                retired = outcome['cleanup']['retired_candidates']
+                clean_template_cache(box, [operation, *retired], retired=retired)
+                outcome['cleanup']['removed_builds'] = remove_incomplete_builds(box, operation, inputs, outcome['cleanup'])
+            except (UpdateError, OSError, ValueError, KeyError, TypeError) as error:
+                outcome['cleanup'].update(status='deferred', complete=False, error=str(error))
         write(result / 'build-result.json', outcome)
         return outcome
 

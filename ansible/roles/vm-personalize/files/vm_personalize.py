@@ -51,14 +51,12 @@ class PersonalizeError(RuntimeError):
 def validate(request):
     fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'release_sha512',
               'inputs_sha512', 'root_uuid', 'retained_uuid', 'runtime', 'files',
-              'packages', 'admin_password_hash', 'retained_receipt_sha512'}
-    if isinstance(request, dict) and 'image_profile' in request:
-        fields.add('image_profile')
-        if request['image_profile'] not in ('shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
-            raise PersonalizeError('unsupported personalization image profile')
+              'packages', 'admin_password_hash', 'retained_receipt_sha512', 'image_profile'}
     if (not isinstance(request, dict) or set(request) != fields or
             request['kind'] != 'klokast.vm-personalize.v2'):
         raise PersonalizeError('unsupported or incomplete personalization request')
+    if request['image_profile'] not in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
+        raise PersonalizeError('unsupported personalization image profile')
     patterns = {'operation_id': r'[0-9a-f]{24}', 'box': r'[a-z0-9][a-z0-9-]{0,30}',
                 'engine_commit': r'[0-9a-f]{40}', 'release_sha512': r'[0-9a-f]{128}',
                 'inputs_sha512': r'[0-9a-f]{128}',
@@ -75,8 +73,8 @@ def validate(request):
     if any(request['runtime'][k] < 1000 for k in ('uid', 'gid')):
         raise PersonalizeError('runtime ownership must not use reserved system identities')
     packages = request['packages']
-    # Only the shared guest and controller images host containers.
-    containers = request.get('image_profile', 'shared-alpine-v1') in ('shared-alpine-v1', 'ops-alpine-v1')
+    # Only the controller image hosts containers.
+    containers = request['image_profile'] == 'ops-alpine-v1'
     required = {'linux-virt', 'podman'} if containers else {'linux-virt'}
     if (not isinstance(packages, dict) or not required <= packages.keys() or
             not 3 <= len(packages) <= 512 or
@@ -227,7 +225,7 @@ def personalize(request, deadline):
         return result
     marker = json.loads(regular(ROOT, 'etc/klokast-template.json').read_bytes(), object_pairs_hook=unique)
     if marker != {'kind': 'klokast.vm-template-marker.v1', 'engine_commit': request['engine_commit'],
-                  'profile': request.get('image_profile', 'shared-alpine-v1'), 'inputs_sha512': request['inputs_sha512']}:
+                  'profile': request['image_profile'], 'inputs_sha512': request['inputs_sha512']}:
         raise PersonalizeError('cloned template provenance differs from the request')
     if package_set() != request['packages']:
         raise PersonalizeError('cloned template packages differ from the frozen set')
@@ -302,7 +300,7 @@ def personalize(request, deadline):
     receipt = {'kind': 'klokast.vm-personalization-result.v2', 'operation_id': request['operation_id'],
                'request_sha512': data.digest(request), 'release_sha512': request['release_sha512'],
                'inputs_sha512': request['inputs_sha512'], 'engine_commit': request['engine_commit'],
-               'profile': request.get('image_profile', 'shared-alpine-v1'), 'hostname': request['box'] + '-' + request['role'],
+               'profile': request['image_profile'], 'hostname': request['box'] + '-' + request['role'],
                'root_uuid': request['root_uuid'], 'retained_uuid': request['retained_uuid'],
                'retained_receipt_sha512': request['retained_receipt_sha512'],
                'runtime': request['runtime'], 'files': {k: {'sha512': hashlib.sha512(regular(ROOT, k).read_bytes()).hexdigest(),

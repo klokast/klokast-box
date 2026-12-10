@@ -11,8 +11,7 @@ INPUT = Path('/dev/xvdg')
 OUTPUT = Path('/dev/xvdh')
 KIND = 'klokast.guest-enrollment.v1'
 # Sorted. The dom0 transport holds the same closed table and checks the result.
-TAGS = {'air': ['tag:airunner'], 'ops': ['tag:ops'], 'vpn-egress': ['tag:vm', 'tag:vpn-egress'],
-        'bak': ['tag:vm'], 'dmz': ['tag:vm'], 'iot': ['tag:vm']}
+TAGS = {'air': ['tag:airunner'], 'ops': ['tag:ops'], 'vpn-egress': ['tag:vm', 'tag:vpn-egress']}
 
 
 def command(arguments, *, key=None):

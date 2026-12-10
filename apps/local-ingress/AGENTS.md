@@ -1,5 +1,7 @@
 # Local Ingress
 
+Not deployable; see [Status](README.md#status).
+
 - Runs on the standard DMZ VM as an nginx host service.
 - Exposes only LAN-presence HTTPS for the household realm.
 - Requires box access policy selecting `local-presence-control: local-lan`;

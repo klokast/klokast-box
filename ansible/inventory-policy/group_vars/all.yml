@@ -165,13 +165,6 @@ alpine_repositories:
   - "{{ alpine_mirror }}/{{ alpine_release_branch }}/main"
   - "{{ alpine_mirror }}/{{ alpine_release_branch }}/community"
 
-# Managed Podman hosts on restricted networks should prefer a reachable Docker Hub mirror
-# instead of direct `docker.io` pulls.
-podman_host_registries:
-  - location: docker.io
-    mirrors:
-      - location: docker.m.daocloud.io
-
 platform_vpn_egress:
   zone: dmz
   ipv4_address: 192.168.200.41

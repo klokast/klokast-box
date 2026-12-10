@@ -99,7 +99,7 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
     address = allocation['ipv4_address']
     if address not in zone.get('reserved_ipv4_addresses', []):
         raise ValueError('VPN egress address must be reserved')
-    guests, rules, vm_rules = [], [], []
+    guests, rules = [], []
     for box, config in sorted(configs.items()):
         if not declared(config):
             continue
@@ -126,7 +126,7 @@ def compile_network(registry, configs, topology, *, installed_profiles=None):
                              if installed_profiles and box in installed_profiles else bootstrap_dns(config)):
                 add('dns', zone['router_interface'], wan, address, resolver, protocol, [53])
         add('tailscale', zone['router_interface'], wan, address, '', 'udp', [3478, 41641])
-    return guests, rules, vm_rules
+    return guests, rules
 
 
 # Public download hosts of Platform tools that China blocks or poisons on the

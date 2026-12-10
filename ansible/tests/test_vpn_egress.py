@@ -97,7 +97,7 @@ class VPNEgressTests(ResourceTestCase):
     def test_controller_seed_downloads_have_no_workload_router_grant(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         configs = {'boxa': self.config(), 'boxb': {}}
-        _, rules, _ = vpn.compile_network({'boxes': configs}, configs, topology)
+        _, rules = vpn.compile_network({'boxes': configs}, configs, topology)
         seeds = [r for r in rules if r['resource'] == 'vpn-subscription-seed']
         self.assertEqual(seeds, [])
         self.assertFalse(any(r['source'] == topology['control_zones']['ops']['vm_ipv4_address'] for r in rules))
@@ -144,10 +144,10 @@ class VPNEgressTests(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         config = self.config()
         registry = {'boxes': {'boxa': config}}
-        guests, rules, vm_rules = vpn.compile_network(registry, registry['boxes'], topology)
+        guests, rules = vpn.compile_network(registry, registry['boxes'], topology)
         self.assertEqual(guests[0]['hostname'], 'boxa-vpn-egress')
         self.assertFalse(any(v['ports'] == [7890] for v in rules))
-        self.assertTrue(all(v['app'] == 'platform' and v['source'] == '192.168.200.41' for v in rules + vm_rules))
+        self.assertTrue(all(v['app'] == 'platform' and v['source'] == '192.168.200.41' for v in rules))
         subscription = next(v for v in rules if v['resource'] == 'vpn-egress-subscription')
         self.assertEqual(subscription['ports'], [5000])
         config['vpn_egress']['clients'] = ['boxa-bak']
@@ -159,7 +159,7 @@ class VPNEgressTests(ResourceTestCase):
         config = self.config()
         config['bootstrap_dns'] = ['223.5.5.5', '119.29.29.29']
         registry = {'boxes': {'boxa': config}}
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
+        _, rules = vpn.compile_network(registry, registry['boxes'], topology)
         bootstrap = [r for r in rules if r['source'] == '192.168.200.41' and r['ports'] == [53]]
         self.assertEqual({r['destination'] for r in bootstrap}, set(config['bootstrap_dns']))
         self.assertEqual([r for r in rules if r['source'] != '192.168.200.41'], [])
@@ -440,7 +440,7 @@ class VPNEgressTests(ResourceTestCase):
         import vpn_egress_provisioning as provisioning
         topology = model.load_topology(repo_root=REPO_ROOT)
         registry = {'boxes': {'boxa': self.config()}}
-        _, rules, _ = vpn.compile_network(registry, registry['boxes'], topology)
+        _, rules = vpn.compile_network(registry, registry['boxes'], topology)
         self.assertTrue(rules)
         self.assertFalse(any(22 in rule['ports'] or 'bootstrap' in rule['resource'] for rule in rules))
         with patch.object(provisioning.Path, 'home', side_effect=AssertionError('SSH key must not be read')):
@@ -620,7 +620,7 @@ class InstalledRoutingNetworkTests(ResourceTestCase):
                 'bootstrap_dns':FR['bootstrap-dns'],'routing_profile':FR,
                 'vpn_egress':{}}
         topology=model.load_topology(repo_root=REPO_ROOT)
-        _,rules,_=vpn.compile_network({'boxes':{'boxa':config}},{'boxa':config},topology,installed_profiles={'boxa':CN})
+        _, rules = vpn.compile_network({'boxes':{'boxa':config}},{'boxa':config},topology,installed_profiles={'boxa':CN})
         self.assertEqual({r['destination'] for r in rules if r['resource']=='vpn-egress-dns'},set(CN['bootstrap-dns']))
         self.assertFalse(any(r['ports']==[7890] for r in rules))
 

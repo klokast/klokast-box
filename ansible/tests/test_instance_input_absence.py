@@ -97,11 +97,11 @@ class StableConsumerTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'ansible/lib'))
         from consumer_absence_commands import stable
         view = Path('/tmp/fixture-view')
-        value = {'input': str(view / '.run/platform-resources/shared-guests-apply-abcdefgh/boxa.yml'),
+        value = {'input': str(view / '.run/platform-resources/box-access-apply-abcdefgh/boxa.yml'),
                  'data': '/srv/app/abcdefgh',
                  'remote': '/home/neo/.cache/klokast-platform-resources/verify-12345678/desired.json'}
         result = stable(value, view)
-        self.assertEqual(result['input'], '<view>/.run/platform-resources/shared-guests-apply-<temporary>/boxa.yml')
+        self.assertEqual(result['input'], '<view>/.run/platform-resources/box-access-apply-<temporary>/boxa.yml')
         self.assertEqual(result['data'], value['data'])
         self.assertIn('verify-<temporary>', result['remote'])
 
@@ -127,21 +127,12 @@ class InputAbsenceTest(unittest.TestCase):
         self.check_fixture({'schema_version': 1, 'apps': {}, 'boxes': {'boxa': {}, 'boxb': {}}})
 
     def test_all_supported_wrappers_with_enabled_app_intent(self):
-        single = {'active_master': 'boxa'}
-        pair = dict(single, passive_backup='boxb')
-        apps = {app: {'enabled': True, 'placement': dict(pair)}
-                for app in ('nextcloud', 'nextcloud-v2', 'immich')}
-        apps['nextcloud-v2']['runtime_state'] = 'stopped'
-        # torrent and household-vpn are not deployable; the compiler refuses them.
-        apps.update({app: {'enabled': True, 'placement': dict(single)}
-                     for app in ('local-ingress', 'static-site')})
-        for app, resource, ip, mac in (
-                ('music', 'local-audio-endpoint', '192.168.150.60', '02:00:00:00:00:01'),
-                ('print-server', 'printer', '192.168.150.78', '02:00:00:00:00:02')):
-            apps[app] = {'enabled': True, 'placement': {'boxes': ['boxa']},
-                         'devices': {resource: {'boxa': {'ipv4_address': ip, 'mac': mac,
-                                                       'hostname': 'boxa-' + resource}}}}
-        apps['print-server']['app_vms'] = {'cups': {'boxa': {'vm_ipv4_address': '192.168.100.30'}}}
+        # Only an application on its own app VM is deployable. The compiler refuses the
+        # applications that need a shared zone VM, so their wrappers run undeclared.
+        apps = {'print-server': {'enabled': True, 'placement': {'boxes': ['boxa']},
+                                 'devices': {'printer': {'boxa': {'ipv4_address': '192.168.150.78', 'mac': '02:00:00:00:00:02',
+                                                                  'hostname': 'boxa-printer'}}},
+                                 'app_vms': {'cups': {'boxa': {'vm_ipv4_address': '192.168.100.30'}}}}}
         capabilities = ['overlay', 'local-lan', 'vpn-egress', 'edge-ingress']
         value = {'schema_version': 1, 'apps': apps, 'boxes': {
             box: {'access': {'available_capabilities': capabilities, 'enabled_capabilities': capabilities}}
@@ -176,13 +167,11 @@ class InputAbsenceTest(unittest.TestCase):
             self.assertEqual(data['inventory']['hostvars']['boxa-ops']['ansible_memtotal_mb'],123)
             commands = data['controller-commands']['commands']
             self.assertIn('print-server/preflight', commands)
-            for app in ('household-vpn', 'local-ingress', 'music', 'torrent',
-                        'nextcloud', 'static-site', 'immich'):
+            for app in ('household-vpn', 'local-ingress', 'music', 'torrent', 'static-site', 'immich'):
                 self.assertIn(app + '/verify', commands)
                 self.assertIn(app + '/install', commands)
             self.assertIn('nextcloud-v2/infra-prepare', commands)
             if value['apps']:
-                self.assertEqual(commands['nextcloud-v2/verify']['result'], 'success')
-                self.assertTrue(commands['music/verify']['events'])
+                self.assertEqual(commands['print-server/preflight']['result'], 'success')
 
 if __name__=='__main__':unittest.main()

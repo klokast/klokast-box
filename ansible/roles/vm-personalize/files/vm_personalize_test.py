@@ -170,7 +170,7 @@ def verify_boot(run, operation, inputs_sha512):
 def fixture(root, retained):
     runtime = {'uid': 2000, 'gid': 2000, 'subuid': [[200000, 65536]], 'subgid': [[300000, 65536]]}
     request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': 'a' * 24, 'box': 'boxa', 'role': 'iot',
-               'engine_commit': 'b' * 40, 'release_sha512': 'c' * 128, 'inputs_sha512': 'd' * 128,
+               'image_profile': 'ops-alpine-v1', 'engine_commit': 'b' * 40, 'release_sha512': 'c' * 128, 'inputs_sha512': 'd' * 128,
                'root_uuid': '11111111-1111-4111-8111-111111111111',
                'retained_uuid': '22222222-2222-4222-8222-222222222222',
                'runtime': runtime, 'files': {k: '# synthetic approved configuration\n' for k in p.FILES},
@@ -181,7 +181,7 @@ def fixture(root, retained):
              'etc/shadow': 'root:!:20000:0:99999:7:::\n',
              'lib/apk/db/installed': ''.join('P:' + k + '\nV:' + v + '\n\n' for k, v in request['packages'].items()),
              'etc/klokast-template.json': json.dumps({'kind': 'klokast.vm-template-marker.v1',
-                 'engine_commit': request['engine_commit'], 'profile': 'shared-alpine-v1', 'inputs_sha512': request['inputs_sha512']})}
+                 'engine_commit': request['engine_commit'], 'profile': request['image_profile'], 'inputs_sha512': request['inputs_sha512']})}
     files.update({'etc/init.d/' + v: '#!/sbin/openrc-run\n' for v in ('networking', 'nftables', 'tailscale')})
     for name, content in files.items():
         path = root / name; path.parent.mkdir(parents=True, exist_ok=True)

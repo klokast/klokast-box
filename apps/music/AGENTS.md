@@ -1,5 +1,7 @@
 # Music App Instructions
 
+Not deployable; see [Status](README.md#status).
+
 This app provides local music playback through a low-trust Raspberry Pi audio
 endpoint. Keep app-specific automation under `apps/music/`.
 

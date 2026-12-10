@@ -62,6 +62,36 @@ class CleanIdentity(unittest.TestCase):
         self.assertIsNone(vpn.domain_list(FR))
 
 
+class ServiceAccount(unittest.TestCase):
+    """A fresh image gets the recorded numeric identities of the VPN account and its named primary group."""
+    def account(self, users, groups):
+        def user(key):
+            if key not in users: raise KeyError(key)
+            return users[key]
+        def group(key):
+            if key not in groups: raise KeyError(key)
+            return groups[key]
+        commands = []
+        with patch.object(guest.pwd, 'getpwuid', side_effect=user), patch.object(guest.pwd, 'getpwnam', side_effect=user), \
+                patch.object(guest.grp, 'getgrgid', side_effect=group), patch.object(guest.grp, 'getgrnam', side_effect=group), \
+                patch.object(guest.personalize, 'run', side_effect=commands.append):
+            guest.service_account(102, 103)
+        return commands
+
+    def test_missing_account_and_group_are_created_with_the_recorded_ids(self):
+        self.assertEqual([argv[:3] for argv in self.account({}, {})], [['addgroup', '-g', '103'], ['adduser', '-D', '-H']])
+        self.assertIn('vpn-egress', self.account({}, {})[1][-2:])
+
+    def test_an_identity_conflict_refuses_before_any_change(self):
+        other = SimpleNamespace(gr_name='other', gr_gid=103)
+        moved = SimpleNamespace(gr_name='vpn-egress', gr_gid=104)
+        for groups in ({103: other}, {'vpn-egress': moved}):
+            with self.subTest(groups=groups), self.assertRaisesRegex(RuntimeError, 'group identity'):
+                self.account({}, groups)
+        with self.assertRaisesRegex(RuntimeError, 'account identity'):
+            self.account({102: SimpleNamespace(pw_name='neo', pw_uid=102, pw_gid=1000)}, {})
+
+
 class DomainListDownloads(unittest.TestCase):
     """The controller downloads the list once; its router selects the path."""
 

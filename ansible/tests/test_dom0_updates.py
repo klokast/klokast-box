@@ -265,18 +265,18 @@ class Dom0Updates(unittest.TestCase):
     def test_reboot_test_accepts_guests_replaced_after_the_acceptance(self):
         # A VM update after the acceptance gives the guest a new Xen UUID.
         from types import SimpleNamespace
-        accepted = {'tailscale_id': 'node', 'domains': {'bak': 'old-uuid'}, 'bundle': {'kernel_release': 'test-lts'},
+        accepted = {'tailscale_id': 'node', 'domains': {'air': 'old-uuid'}, 'bundle': {'kernel_release': 'test-lts'},
                     'operation': 'b' * 24}
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(self.native, 'BASE', Path(directory)), \
                 patch.object(self.native, 'read', return_value=dict(accepted)), \
                 patch.object(self.native, 'clean'), patch.object(self.native, 'identity', return_value='node'), \
-                patch.object(self.native, 'domains', return_value={'bak': 'new-uuid'}), \
+                patch.object(self.native, 'domains', return_value={'air': 'new-uuid'}), \
                 patch.object(self.native, 'run', return_value='test-lts'), \
                 patch.object(self.native, 'boot_id', return_value='boot'), \
                 patch.object(self.native, 'save'):
             record = self.native.test_reboot(SimpleNamespace(operation='a' * 24))
-        self.assertEqual(record['domains'], {'bak': 'new-uuid'})
+        self.assertEqual(record['domains'], {'air': 'new-uuid'})
 
     def test_reboot_test_after_a_trial_update_has_no_trial_selection(self):
         from types import SimpleNamespace
@@ -742,10 +742,10 @@ class DeclaredGuests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.openrc(root)
-            result, calls = self.start(root, ['bak'], [])
+            result, calls = self.start(root, ['air'], [])
             self.assertEqual(result, {'state': 'waiting', 'reason': 'klokast-vm-update-recovery has not started'})
             self.openrc(root, started=['klokast-vm-update-recovery'], starting=['xendomains'])
-            result, calls = self.start(root, ['bak'], [])
+            result, calls = self.start(root, ['air'], [])
             self.assertEqual(result['reason'], 'xendomains has not finished the boot autostart')
             self.assertEqual(calls, [])
 
@@ -754,8 +754,8 @@ class DeclaredGuests(unittest.TestCase):
             root = Path(temporary)
             self.openrc(root, started=['xendomains', *self.native.RECOVERY_SERVICES])
             (root / 'xen').mkdir()
-            for name in ('bak', 'print', 'exit'): (root / 'xen' / (name + '.cfg')).touch()
-            result, calls = self.start(root, ['bak', 'exit', 'ops', 'print'], ['bak', 'old'],
+            for name in ('air', 'print', 'exit'): (root / 'xen' / (name + '.cfg')).touch()
+            result, calls = self.start(root, ['air', 'exit', 'ops', 'print'], ['air', 'old'],
                                        create={'exit': (1, 'libxl: error: no memory')})
         # A guest that runs is not started again, and an undeclared guest is not touched.
         self.assertEqual([c[-1].rsplit('/', 1)[-1] for c in calls], ['exit.cfg', 'print.cfg'])
@@ -767,9 +767,9 @@ class DeclaredGuests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             self.openrc(root, started=self.native.RECOVERY_SERVICES, failed=['xendomains'])
-            (root / 'xen').mkdir(); (root / 'xen' / 'bak.cfg').touch()
-            result, _calls = self.start(root, ['bak'], [])
-        self.assertEqual((result['state'], result['started']), ('done', ['bak']))
+            (root / 'xen').mkdir(); (root / 'xen' / 'air.cfg').touch()
+            result, _calls = self.start(root, ['air'], [])
+        self.assertEqual((result['state'], result['started']), ('done', ['air']))
         self.assertEqual(result['autostart'], [])
 
     def test_host_verification_no_longer_compares_the_guests_of_the_old_boot(self):
@@ -851,7 +851,7 @@ class DeclaredGuests(unittest.TestCase):
         playbook = (ROOT / 'ansible/playbooks/74-dom0-update.yml').read_text()
         self.assertIn("'start-guests'", playbook)
         self.assertIn("select('match', '^[a-z][a-z0-9-]{0,30}$')", playbook)
-        for value in ('bak,bak', 'Bak', 'bak;reboot', '../ops'):
+        for value in ('air,air', 'Air', 'air;reboot', '../ops'):
             with patch.object(sys, 'argv', ['helper', 'start-guests', '--box', 'boxa', '--operation', 'a' * 24,
                                             '--guests', value]):
                 with self.assertRaisesRegex(RuntimeError, 'invalid Xen guest names'):
@@ -859,17 +859,17 @@ class DeclaredGuests(unittest.TestCase):
 
     def test_declared_guests_are_the_platform_roles_and_the_app_vms_of_the_box(self):
         import machine_status
-        declared = {'boxa-dom0': 'running', 'boxa-router': 'running', 'boxa-bak': 'running', 'boxa-iot': 'stopped',
-                    'boxa-ops': 'running', 'boxb-dmz': 'running'}
+        declared = {'boxa-dom0': 'running', 'boxa-router': 'running', 'boxa-air': 'running', 'boxa-vpn-egress': 'stopped',
+                    'boxa-ops': 'running', 'boxb-air': 'running'}
         plan = {'app_vm_specs': [
             {'node': 'boxa', 'runtime_state': 'running', 'tailnet_hostname': 'boxa-print', 'guest_spec': {'guest_name': 'print'}},
             {'node': 'boxa', 'runtime_state': 'stopped', 'tailnet_hostname': 'boxa-exit', 'guest_spec': {'guest_name': 'exit'}},
             {'node': 'boxb', 'runtime_state': 'running', 'tailnet_hostname': 'boxb-exit', 'guest_spec': {'guest_name': 'exit'}}]}
         with patch.object(machine_status, 'machines', return_value=declared):
             guests = machine_status.declared_guests({}, plan, 'boxa')
-        self.assertEqual(guests, {'router': 'boxa-router', 'bak': 'boxa-bak', 'ops': 'boxa-ops', 'print': 'boxa-print'})
+        self.assertEqual(guests, {'router': 'boxa-router', 'air': 'boxa-air', 'ops': 'boxa-ops', 'print': 'boxa-print'})
 
-    GUESTS = {'bak': 'boxa-bak', 'ops': 'boxa-ops', 'print': 'boxa-print'}
+    GUESTS = {'air': 'boxa-air', 'ops': 'boxa-ops', 'print': 'boxa-print'}
 
     def run_stage(self, results, online, seconds=None, held=frozenset()):
         published, actions = [], []
@@ -890,55 +890,55 @@ class DeclaredGuests(unittest.TestCase):
             except RuntimeError as error:return error, published, actions
 
     def done(self, **values):
-        return dict({'state': 'done', 'started': [], 'failed': {}, 'running': ['bak', 'ops', 'print'],
-                     'autostart': ['bak', 'ops', 'print']}, **values)
+        return dict({'state': 'done', 'started': [], 'failed': {}, 'running': ['air', 'ops', 'print'],
+                     'autostart': ['air', 'ops', 'print']}, **values)
 
     def test_the_job_reports_each_vm_as_it_comes_online(self):
         waiting = {'state': 'waiting', 'reason': 'xendomains has not finished the boot autostart'}
-        online = [set(), {'boxa-bak', 'k001-ops'}, {'boxa-bak'}, {'boxa-bak', 'boxa-ops', 'boxa-print'}]
+        online = [set(), {'boxa-air', 'k001-ops'}, {'boxa-air'}, {'boxa-air', 'boxa-ops', 'boxa-print'}]
         warnings, published, actions = self.run_stage([waiting, waiting, self.done(started=['print'])], online)
         self.assertEqual(warnings, ['The job started boxa-print, which Xen did not start at boot.'])
-        self.assertEqual(actions, [('start-guests', ['bak', 'ops', 'print'])] * 3)
+        self.assertEqual(actions, [('start-guests', ['air', 'ops', 'print'])] * 3)
         self.assertEqual(published, [
-            'starting the VMs of boxa-dom0: boxa-bak, boxa-ops, boxa-print',
+            'starting the VMs of boxa-dom0: boxa-air, boxa-ops, boxa-print',
             'waiting for Xen to start the VMs of boxa-dom0: xendomains has not finished the boot autostart',
             'started boxa-print, which Xen did not start at boot',
-            '0 of 3 VMs of boxa-dom0 are online; waiting for boxa-bak, boxa-ops, boxa-print',
+            '0 of 3 VMs of boxa-dom0 are online; waiting for boxa-air, boxa-ops, boxa-print',
             '1 of 3 VMs of boxa-dom0 are online; waiting for boxa-ops, boxa-print',
-            'all 3 VMs of boxa-dom0 are online: boxa-bak, boxa-ops, boxa-print'])
+            'all 3 VMs of boxa-dom0 are online: boxa-air, boxa-ops, boxa-print'])
 
     def test_a_vm_that_its_health_check_stopped_stays_stopped(self):
-        done = self.done(running=['bak', 'ops'], autostart=['bak', 'ops'])
-        warnings, _published, actions = self.run_stage([done], lambda: {'boxa-bak', 'boxa-ops'}, held={'print', 'exit'})
-        self.assertEqual(actions, [('start-guests', ['bak', 'ops'])])
+        done = self.done(running=['air', 'ops'], autostart=['air', 'ops'])
+        warnings, _published, actions = self.run_stage([done], lambda: {'boxa-air', 'boxa-ops'}, held={'print', 'exit'})
+        self.assertEqual(actions, [('start-guests', ['air', 'ops'])])
         self.assertEqual(warnings, ['boxa-print stays stopped: its health check stopped it. Restart it with `kk restart boxa-print`'])
 
     def test_autostart_links_are_compared_with_the_declaration(self):
-        done = self.done(autostart=['bak', 'old', 'ops'])
+        done = self.done(autostart=['air', 'old', 'ops'])
         warnings, _published, _actions = self.run_stage([done], lambda: set(self.GUESTS.values()))
         self.assertEqual(warnings, [
             'Xen does not start boxa-print at boot: /etc/xen/auto/print.cfg is missing on boxa-dom0.',
             '/etc/xen/auto/old.cfg on boxa-dom0 starts the VM old at each boot, but the Platform does not declare it.'])
 
     def test_undeclared_vms_are_stopped_after_the_declared_vms_are_online(self):
-        done = self.done(running=['bak', 'old', 'ops', 'print', 'test'])
+        done = self.done(running=['air', 'old', 'ops', 'print', 'test'])
         stopped = {'state': 'done', 'stopped': ['old', 'test'], 'failed': {}}
         warnings, published, actions = self.run_stage([done, stopped], lambda: set(self.GUESTS.values()))
         self.assertEqual(actions[-1], ('stop-guests', ['old', 'test']))
-        self.assertEqual(published[-2:], ['all 3 VMs of boxa-dom0 are online: boxa-bak, boxa-ops, boxa-print',
+        self.assertEqual(published[-2:], ['all 3 VMs of boxa-dom0 are online: boxa-air, boxa-ops, boxa-print',
                                           'stopping old, test on boxa-dom0, which the Platform does not declare'])
         self.assertEqual(warnings, ['The job stopped the VM old, test on boxa-dom0, which the Platform does not declare.'])
 
     def test_a_vm_that_does_not_stop_fails_the_job_without_a_forced_destroy(self):
-        done = self.done(running=['bak', 'old', 'ops', 'print'])
+        done = self.done(running=['air', 'old', 'ops', 'print'])
         stopped = {'state': 'done', 'stopped': [], 'failed': {'old': 'did not shut down within 4 minutes'}}
         error, _published, _actions = self.run_stage([done, stopped], lambda: set(self.GUESTS.values()))
         self.assertIn('cannot stop old (did not shut down within 4 minutes) on boxa-dom0, which the Platform does '
                       'not declare. The job never force-destroys a VM', str(error))
 
     def test_a_vm_that_does_not_come_online_fails_the_job_by_name(self):
-        error, published, actions = self.run_stage([self.done(running=['bak', 'old', 'ops', 'print'])],
-                                                   lambda: {'boxa-bak', 'boxa-ops'}, seconds=180)
+        error, published, actions = self.run_stage([self.done(running=['air', 'old', 'ops', 'print'])],
+                                                   lambda: {'boxa-air', 'boxa-ops'}, seconds=180)
         self.assertIsInstance(error, RuntimeError)
         self.assertIn('boxa-print did not come online within 3 minutes after the reboot of boxa-dom0. '
                       'Check that it runs in xl list on boxa-dom0', str(error))
@@ -948,7 +948,7 @@ class DeclaredGuests(unittest.TestCase):
         self.assertEqual([a for a, _ in actions], ['start-guests'])
 
     def test_a_vm_that_xen_cannot_start_fails_the_job_by_name(self):
-        done = self.done(started=['bak'], failed={'print': 'libxl: error: no memory'})
+        done = self.done(started=['air'], failed={'print': 'libxl: error: no memory'})
         error, _published, _actions = self.run_stage([done], lambda: set())
         self.assertIn('Xen could not start boxa-print (libxl: error: no memory) on boxa-dom0', str(error))
 
@@ -960,7 +960,7 @@ class DeclaredGuests(unittest.TestCase):
 
     def test_the_helper_stops_only_the_named_running_guests_cleanly(self):
         calls = []
-        states = iter([{'old': 'u', 'gone': 'u', 'bak': 'u'}, {'old': 'u', 'bad': 'u'}, {'old': 'u'}, {}, {}, {}])
+        states = iter([{'old': 'u', 'gone': 'u', 'air': 'u'}, {'old': 'u', 'bad': 'u'}, {'old': 'u'}, {}, {}, {}])
         def run(argv, **kwargs):
             calls.append(argv)
             return subprocess_result(1 if argv[-1] == 'bad' else 0, 'cannot shut down' if argv[-1] == 'bad' else '')

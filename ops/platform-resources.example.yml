@@ -44,15 +44,6 @@ boxes:
 apps:
   # Enabled steady/persistent apps may set runtime_state: running|stopped.
   # Omit it for the default running state. enabled: false always means stopped.
-  nextcloud:
-    enabled: false
-    placement:
-      active_master: ""
-      passive_backup: ""
-    ingress_mode: tailscale
-    resources:
-      cloudflare-tunnel-egress: false
-
   nextcloud-v2:
     enabled: false
     placement:

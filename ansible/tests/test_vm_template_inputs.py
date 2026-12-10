@@ -66,7 +66,7 @@ class InputsTests(unittest.TestCase):
         package.write_bytes(tar_member(".SIGN.RSA.example.pub", b"signature") +
                             tar_member(".PKGINFO", b"pkgname = example\npkgver = 1-r0\narch = x86_64\n") +
                             tar_member("usr/bin/example", b"payload"))
-        manifest = {"kind": v.KIND, "engine_commit": "a" * 40, "profile": "shared-alpine-v1",
+        manifest = {"kind": v.KIND, "engine_commit": "a" * 40, "profile": "ops-alpine-v1",
                     "profile_sha512": "b" * 128, "branch": "v3.23", "architecture": "x86_64",
                     "world": ["example"], "repositories": [v.ORIGIN + "/v3.23/" + n for n in ("main", "community")],
                     "keys": {"example.pub": v.sha512(root / "keys/example.pub")},
@@ -83,7 +83,7 @@ class InputsTests(unittest.TestCase):
             self.seal(root, manifest)
             v.verify_inputs(root, manifest, expected_profile='dom0-alpine-v1')
             with self.assertRaises(UpdateError):
-                v.verify_inputs(root, manifest)
+                v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             for runtime in ([], ['absent'], ['example', 'example'], ['../example']):
                 invalid = dict(manifest, dom0_world=runtime)
                 self.seal(root, invalid)
@@ -147,10 +147,10 @@ class InputsTests(unittest.TestCase):
             manifest['tailscale'] = {'synthetic': True}
             self.seal(root, manifest)
             with self.assertRaises(UpdateError):
-                v.verify_inputs(root, manifest)
+                v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             with patch('router_tailscale.verify'):
                 v.verify_inputs(root, manifest, expected_profile='router-alpine-v2')
-            manifest['profile'] = 'shared-alpine-v1'
+            manifest['profile'] = 'ops-alpine-v1'
             del manifest['tailscale']
             self.seal(root, manifest)
             with self.assertRaises(UpdateError):
@@ -165,12 +165,12 @@ class InputsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.fixture(root)
-            v.verify_inputs(root, manifest)
+            v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
-            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__))
+            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), expected_profile='ops-alpine-v1')
             self.assertEqual(result["sha512"], v.sha512(capsule))
             with tarfile.open(capsule) as archive:
-                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_dmz_personalize.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_app_compatibility.py", "static_site_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
+                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_infrastructure_storage.py", "vm_control_personalize.py", "vm_control_storage_test.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_app_compatibility.py", "static_site_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
 
     def test_forged_or_changed_inputs_fail_before_native_commands(self):
         changes = [lambda m: m.update(engine_commit="main"), lambda m: m.update(world=[["example"]]),
@@ -186,7 +186,7 @@ class InputsTests(unittest.TestCase):
                 change(manifest)
                 self.seal(root, manifest)
                 with self.assertRaises(UpdateError):
-                    v.verify_inputs(root, manifest)
+                    v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
 
     def test_byte_change_extra_key_and_symlink_directory_are_rejected(self):
         for mutation in ("bytes", "extra-key", "symlink"):
@@ -200,7 +200,7 @@ class InputsTests(unittest.TestCase):
                 else:
                     (root / "packages").rename(root / "elsewhere")
                     (root / "packages").symlink_to(root / "elsewhere", target_is_directory=True)
-                with self.assertRaises(UpdateError): v.verify_inputs(root, manifest)
+                with self.assertRaises(UpdateError): v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
 
     def test_duplicate_identity_and_wrong_filename_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -221,11 +221,11 @@ class InputsTests(unittest.TestCase):
             (root / "keys/example.pub").rename(root / "keys" / name)
             manifest["keys"] = {name: v.sha512(root / "keys" / name)}
             self.seal(root, manifest)
-            v.verify_inputs(root, manifest)
+            v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
 
     def test_bootstrap_cannot_run_as_root(self):
         with patch.object(v.os, "geteuid", return_value=0), patch.object(v, "invoke") as invoke:
-            with self.assertRaises(UpdateError): v.bootstrap("missing", "missing", "missing")
+            with self.assertRaises(UpdateError): v.bootstrap("missing", "missing", "missing", expected_profile='ops-alpine-v1')
             invoke.assert_not_called()
 
     def tools_fixture(self, root, **packages):
@@ -252,7 +252,7 @@ class InputsTests(unittest.TestCase):
                 v.builder_packages(root, manifest, {"tool", "absent"})
             for tools, expected in (({"tool"}, 3), (None, 6)):
                 with patch.object(v, "invoke") as invoke, self.assertRaisesRegex(UpdateError, "boot kernel"):
-                    v.bootstrap(root, root / ("boot-" + str(expected)), Path(__file__), tools=tools)
+                    v.bootstrap(root, root / ("boot-" + str(expected)), Path(__file__), tools=tools, expected_profile='ops-alpine-v1')
                 self.assertEqual(len(invoke.call_args_list), expected)
 
     def test_builder_tool_with_an_unresolved_dependency_is_rejected(self):
@@ -294,12 +294,12 @@ class InputsTests(unittest.TestCase):
                 profile = json.loads((REPO / 'ansible/update-profiles' / (name + '.json')).read_text())
                 with self.subTest(profile=name):
                     self.assertFalse({'mkinitfs', 'tzdata'} & set(profile['packages']))
-            profile = json.loads((REPO / 'ansible/update-profiles/shared-alpine-v1.json').read_text())
+            profile = json.loads((REPO / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
             closure = sorted(set(profile['packages']) | v.BUILDER)
-            manifest = self.freeze_closure(root, 'shared-alpine-v1', closure)
+            manifest = self.freeze_closure(root, 'ops-alpine-v1', closure)
             self.assertLessEqual(v.BUILDER, {record['name'] for record in manifest['packages']})
             with self.assertRaisesRegex(UpdateError, 'closure lacks required packages: mkinitfs$'):
-                self.freeze_closure(root, 'shared-alpine-v1', [name for name in closure if name != 'mkinitfs'])
+                self.freeze_closure(root, 'ops-alpine-v1', [name for name in closure if name != 'mkinitfs'])
 
     def test_runner_closure_requires_ssh_tools_and_the_claude_code_libraries(self):
         # github-cli, mosh and ansible pull these in; the extracted Claude Code binary links libgcc and libstdc++.
@@ -344,7 +344,7 @@ class InputsTests(unittest.TestCase):
             (root / "etc/runlevels/default/unexpected-daemon").symlink_to("/etc/init.d/unexpected-daemon")
             (root / "etc/shadow").write_text("root::0:0:99999:7:::\n")
             inputs.mkdir()
-            for name in ("guest_enrollment.py","guest-enrollment.openrc","infrastructure-finalize.py","vm_infrastructure_personalize.py","ops_network.py","vm_ops_data.py","vm_controller_state.py","vm_guest_identity.py","vm_dmz_personalize.py"):
+            for name in ("guest_enrollment.py","guest-enrollment.openrc","infrastructure-finalize.py","vm_infrastructure_personalize.py","ops_network.py","vm_ops_data.py","vm_controller_state.py","vm_guest_identity.py","vm_infrastructure_storage.py","vm_control_personalize.py","vm_control_storage_test.py"):
                 (inputs/name).write_text("# isolated finalizer module\n")
             (inputs / "service-finalize.py").write_text("# isolated service finalizer\n")
             (inputs / "smoke.py").write_text("# fixed test job\n")
@@ -356,7 +356,7 @@ class InputsTests(unittest.TestCase):
             (inputs / "vm_app_compatibility.py").write_text("# component validator\n")
             (inputs / "static_site_test.py").write_text("# component adapter\n")
             manifest = {"repositories": [], "packages": [{"name": "example", "version": "1"}], "world": ["example"],
-                        "engine_commit": "a" * 40, "profile": "shared-alpine-v1", "inputs_sha512": "b" * 128}
+                        "engine_commit": "a" * 40, "profile": "ops-alpine-v1", "inputs_sha512": "b" * 128}
             with patch.object(guest, "ROOT", root), patch.object(guest, "INPUT", inputs), \
                     patch.object(guest, "install_tailscale") as tailscale:
                 guest.baseline(manifest)
@@ -418,15 +418,15 @@ class InputsTests(unittest.TestCase):
             manifest = self.fixture(root)
             manifest['tailscale'] = self.tailscale_component(root)
             self.seal(root, manifest)
-            v.verify_inputs(root, manifest)
+            v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
             v.capsule(root, capsule, REPO / 'ansible/roles/vm-template-builder/files/vm-template-build-guest',
-                      *[Path(__file__)] * 8)
+                      *[Path(__file__)] * 8, expected_profile='ops-alpine-v1')
             with tarfile.open(capsule) as archive:
                 self.assertEqual(archive.getnames()[3:5], ['components/tailscale_1.102.4_amd64.tgz', 'components/tailscale-openrc'])
             (root / 'components/tailscale-openrc').write_text('changed\n')
             with self.assertRaisesRegex(UpdateError, 'Tailscale archive or binary hashes changed'):
-                v.verify_inputs(root, manifest)
+                v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
 
     def test_alpine_tailscale_package_cannot_accompany_the_upstream_component(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -437,11 +437,11 @@ class InputsTests(unittest.TestCase):
                                 tar_member(".PKGINFO", b"pkgname = tailscale\npkgver = 1-r0\narch = x86_64\n"))
             manifest['packages'].append(v.read_package(package))
             self.seal(root, manifest)
-            v.verify_inputs(root, manifest)  # an image frozen before this component
+            v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')  # an image frozen before this component
             manifest['tailscale'] = self.tailscale_component(root)
             self.seal(root, manifest)
             with self.assertRaisesRegex(UpdateError, 'Alpine Tailscale package'):
-                v.verify_inputs(root, manifest)
+                v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
 
     def test_profiles_request_no_alpine_tailscale_and_freeze_requires_the_resolver(self):
         for path in sorted((REPO / 'ansible/update-profiles').glob('*.json')):
@@ -450,13 +450,14 @@ class InputsTests(unittest.TestCase):
                 self.assertFalse({'tailscale', 'tailscale-openrc'} & set(profile['packages']))
                 if 'podman' in profile['packages']:
                     self.assertIn('openresolv', profile['packages'])
-        profile = json.loads((REPO / 'ansible/update-profiles/shared-alpine-v1.json').read_text())
+        profile = json.loads((REPO / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(UpdateError, 'requires the upstream Tailscale resolver'):
-                v.freeze(Path(temporary) / 'inputs', profile, 'v3.24', 'a' * 40)
+                v.freeze(Path(temporary) / 'inputs', profile, 'v3.24', 'a' * 40, expected_profile='ops-alpine-v1')
             profile['packages'].append('tailscale')
             with self.assertRaisesRegex(UpdateError, 'must not be requested from Alpine APK'):
-                v.freeze(Path(temporary) / 'inputs', profile, 'v3.24', 'a' * 40, component_resolver=lambda directory: {})
+                v.freeze(Path(temporary) / 'inputs', profile, 'v3.24', 'a' * 40, expected_profile='ops-alpine-v1',
+                         component_resolver=lambda directory: {})
             self.assertFalse((Path(temporary) / 'inputs').exists())
 
     def test_native_runner_test_creates_its_account_without_the_podman_test(self):

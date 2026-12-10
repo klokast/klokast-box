@@ -288,7 +288,6 @@
     required_guest_keys = json_env("DOM0_HEALTH_REQUIRED_GUEST_KEYS", [])
     optional_guest_keys = json_env("DOM0_HEALTH_OPTIONAL_GUEST_KEYS", [])
     optional_bridge_names = json_env("DOM0_HEALTH_OPTIONAL_BRIDGE_NAMES", [])
-    shared_guest_runtime_states = json_env("DOM0_HEALTH_SHARED_GUEST_RUNTIME_STATES", {})
     guest_memory_tolerance_mib = int(env("DOM0_HEALTH_GUEST_MEMORY_TOLERANCE_MIB", "1"))
     dom0_bridges = json_env("DOM0_HEALTH_DOM0_BRIDGES", [])
     tailscale_persist_paths = json_env("DOM0_HEALTH_TAILSCALE_PERSIST_PATHS", [])
@@ -436,12 +435,7 @@
     expected_guests = []
     for key in required_guest_keys:
         if key in node_xen_guest_specs:
-            runtime_role = "bak" if key == "backend" else key
-            runtime_state = (
-                (shared_guest_runtime_states.get(runtime_role) or {})
-                .get("runtime_state", "running")
-            )
-            expected_guests.append((key, node_xen_guest_specs[key], True, runtime_state))
+            expected_guests.append((key, node_xen_guest_specs[key], True, "running"))
     for key in optional_guest_keys:
         spec = node_xen_guest_specs.get(key)
         if not spec:
@@ -455,12 +449,7 @@
             or any(Path(path).exists() for path in lvs)
         )
         if optional_present:
-            runtime_role = "bak" if key == "backend" else key
-            runtime_state = (
-                (shared_guest_runtime_states.get(runtime_role) or {})
-                .get("runtime_state", "running")
-            )
-            expected_guests.append((key, spec, False, runtime_state))
+            expected_guests.append((key, spec, False, "running"))
 
     checked_guest_names = []
     desired_guest_runtime_states = {}
@@ -830,7 +819,6 @@
     DOM0_HEALTH_REQUIRED_GUEST_KEYS: "{{ dom0_health_required_guest_keys | to_json }}"
     DOM0_HEALTH_OPTIONAL_GUEST_KEYS: "{{ dom0_health_optional_guest_keys | to_json }}"
     DOM0_HEALTH_OPTIONAL_BRIDGE_NAMES: "{{ dom0_health_optional_bridge_names | to_json }}"
-    DOM0_HEALTH_SHARED_GUEST_RUNTIME_STATES: "{{ dom0_health_shared_guest_runtime_states | to_json }}"
     DOM0_HEALTH_GUEST_MEMORY_TOLERANCE_MIB: "{{ dom0_health_guest_memory_tolerance_mib }}"
     DOM0_HEALTH_EFI_PARTITION_DEVICE: "{{ efi_partition_device }}"
     DOM0_HEALTH_EFI_PARTITION_FS: "{{ efi_partition_fs }}"

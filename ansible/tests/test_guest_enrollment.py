@@ -108,8 +108,7 @@ class GuestTests(unittest.TestCase):
                         self.module.validate(dict(self.request,**{field:value}),ATTEMPT)
 
     def test_each_image_role_accepts_only_its_own_tags(self):
-        expected={'air':['tag:airunner'],'ops':['tag:ops'],'vpn-egress':['tag:vm','tag:vpn-egress'],
-                  'bak':['tag:vm'],'dmz':['tag:vm'],'iot':['tag:vm']}
+        expected={'air':['tag:airunner'],'ops':['tag:ops'],'vpn-egress':['tag:vm','tag:vpn-egress']}
         self.assertEqual(self.module.TAGS,expected)
         for role,tags in expected.items():
             with self.subTest(role=role),tempfile.TemporaryDirectory() as temporary:
@@ -173,9 +172,9 @@ class TransportTests(unittest.TestCase):
         self.assertFalse(any(KEY in ' '.join(c) for c in self.calls))
         self.assertFalse(any(c[:2]==['xl','shutdown'] for c in self.calls))
 
-    def test_shared_roles_bind_their_own_domain_hostname_and_tag(self):
-        tags={'vpn-egress':['tag:vm','tag:vpn-egress'],'ops':['tag:ops']}
-        for role in ('bak','dmz','iot','vpn-egress','ops'):
+    def test_each_role_binds_its_own_domain_hostname_and_tag(self):
+        tags={'vpn-egress':['tag:vm','tag:vpn-egress'],'ops':['tag:ops'],'air':['tag:airunner']}
+        for role in ('vpn-egress','ops','air'):
             with self.subTest(role=role):
                 self.current=None
                 self.state={'stage':'prepared','box':'boxa','role':role,
@@ -185,7 +184,7 @@ class TransportTests(unittest.TestCase):
                     domain.assert_called_once_with(role)
                 result=self.module.enroll(self.work,self.state,"disk = []\nextra = ''\n",KEY)
                 self.assertEqual(result['state']['enrollment_result']['hostname'],'boxa-'+role)
-                self.assertEqual(result['state']['enrollment_result']['tags'],tags.get(role,['tag:vm']))
+                self.assertEqual(result['state']['enrollment_result']['tags'],tags[role])
                 self.assertFalse(self.loops)
                 self.assertNotIn(KEY,(self.work/'assignment.json').read_text())
 
@@ -251,27 +250,3 @@ class TransportTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
-
-
-class SharedGuestTests(GuestTests):
-    role = 'bak'
-
-    def setUp(self):
-        super().setUp()
-        self.request.update(hostname='boxa-'+self.role, tags=['tag:vm'])
-        self.running['Self'].update(HostName='boxa-'+self.role, Tags=['tag:vm'])
-
-    def tree(self, root):
-        super().tree(root)
-        marker=root/'etc/klokast-infrastructure.json'
-        value=json.loads(marker.read_text())
-        value['configuration']['role']=self.role
-        marker.write_text(json.dumps(value))
-
-
-class DMZGuestTests(SharedGuestTests):
-    role = 'dmz'
-
-
-class IoTGuestTests(SharedGuestTests):
-    role = 'iot'

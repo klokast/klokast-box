@@ -3,6 +3,13 @@
 Small public static website for `https://www.klokast.ai`, served through one
 Cloudflare Tunnel from the active DMZ VM.
 
+## Status
+
+Not deployable. The shared `bak`, `dmz` and `iot` VMs that ran its containers
+are removed, and the resource compiler refuses an Instance that declares the
+application. A deployment needs its own VMs, as a
+[connector](../../doc/connectors.md). The code below is kept for that work.
+
 ## Publishing Model
 
 Use the private GitHub repository `klokast/klokast-site` as the website source.

@@ -83,7 +83,7 @@ class RetentionTests(unittest.TestCase):
 
     def test_unregistered_logs_are_reported_and_kept(self):
         stray = self.file('/srv/app/debug.log')
-        result = self.clean('boxa-bak')
+        result = self.clean('boxa-vpn-egress')
         self.assertTrue(stray.exists())
         self.assertEqual([r['path'] for r in result['unregistered']], [str(stray)])
 

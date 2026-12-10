@@ -178,7 +178,7 @@ the image builds and replacements, and the controller jobs.
 - Remove the tools that make changes outside the approved processes possible,
   when the role does not need them. For example, `<box>-air` and the other VM
   images, except the controller image, contain
-  [no runtime `apk`](architecture.md#shared-guest-image-and-enrollment). Thus
+  [no runtime `apk`](architecture.md#guest-image-and-enrollment). Thus
   nobody can add a package outside the provisioning playbooks and the image
   builds. An update replaces the image.
 - Retained storage keeps only declared state. For example, each `<box>-air`

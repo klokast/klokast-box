@@ -2,6 +2,13 @@
 
 This directory owns the Immich application automation for the Platform.
 
+## Status
+
+Not deployable. The shared `bak`, `dmz` and `iot` VMs that ran its containers
+are removed, and the resource compiler refuses an Instance that declares the
+application. A deployment needs its own VMs, as a
+[connector](../../doc/connectors.md). The code below is kept for that work.
+
 ## Deployment Model
 
 The deployment is active/passive:

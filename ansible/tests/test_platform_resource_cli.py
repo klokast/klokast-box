@@ -59,11 +59,11 @@ class ResourceCliTest(ResourceTestCase):
                     self.assertIn('apply-box-access', output.getvalue())
 
     def test_mutation_stops_when_commit_or_controller_check_fails(self):
-        for command in ('apply', 'apply-shared-guests', 'apply-box-access'):
+        for command in ('apply', 'apply-box-access'):
             for refused in ('assert_approved_commit', 'require_box_owner'):
                 with self.subTest(command=command, refused=refused):
                     args = SimpleNamespace(command=command, registry='/unused', app=[],
-                        box=['boxa'], shared_guest_role=[], check=False,
+                        box=['boxa'] if command == 'apply-box-access' else [], check=False,
                         magicdns_suffix='tail.test.ts.net', approved_commit='c' * 40)
                     with patch.object(self.cli, 'parse_args', return_value=args), \
                             patch.object(self.cli, 'registry_source_input'), \
@@ -74,14 +74,12 @@ class ResourceCliTest(ResourceTestCase):
                             patch.object(runtime, 'require_box_owner') as controller, \
                             patch.object(runtime, 'vm_update_installation_lock') as lock, \
                             patch.object(runtime, 'run_ansible') as resources, \
-                            patch.object(runtime, 'run_shared_guests') as shared, \
                             patch.object(runtime, 'run_box_access') as access:
                         (commit if refused == 'assert_approved_commit' else controller).side_effect = SystemExit(1)
                         with self.assertRaises(SystemExit):
                             self.cli.main()
                         lock.assert_not_called()
                         resources.assert_not_called()
-                        shared.assert_not_called()
                         access.assert_not_called()
 
     def test_rejected_registry_source_stops_before_compilation(self):
@@ -115,17 +113,15 @@ class ResourceCliTest(ResourceTestCase):
                 patch.object(runtime, 'authority_boxes', return_value=['boxa']), \
                 patch.object(runtime, 'require_box_owner') as owner, \
                 patch.object(runtime, 'vm_update_installation_lock', side_effect=lock), \
-                patch.object(runtime, 'run_shared_guests', side_effect=checked) as guests, \
                 patch.object(runtime, 'run_ansible', side_effect=checked) as resources:
             self.cli.main()
-        guests.assert_called_once()
         resources.assert_called_once()
         # The owner of each selected box applies the resources.
         owner.assert_called_once_with('boxa')
         self.assertFalse(held[0])
 
     def test_app_scoped_apply_is_allowed(self):
-        args = argparse.Namespace(command="apply", app=["nextcloud-v2"])
+        args = argparse.Namespace(command="apply", app=["nextcloud-v2"], box=[])
         self.cli.assert_command_scope(args)
 
     def test_app_scoped_verify_compiles_only_requested_app(self):

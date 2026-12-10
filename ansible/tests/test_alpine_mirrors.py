@@ -150,7 +150,7 @@ class MirrorTests(unittest.TestCase):
         response=MagicMock()
         response.open.return_value.__enter__.return_value.read.return_value=b'{}'
         with patch.object(metadata.urllib.request,'build_opener',return_value=response) as factory:
-            self.assertEqual(metadata.fetch_json('https://alpinelinux.org/releases.json')[0],{})
+            self.assertEqual(metadata.read_json('https://alpinelinux.org/releases.json')[0],{})
         self.assertEqual(factory.call_args.args[0].proxies,{})
 
     def test_repository_choice_preserves_release_and_rejects_mixed_origins(self):
@@ -228,4 +228,4 @@ class MirrorTests(unittest.TestCase):
             self.assertIn('ARG ALPINE_MIRROR', text, str(path))
             self.assertIn('test -n "$ALPINE_MIRROR"', text, str(path))
             self.assertIn('-u all_proxy apk add', text, str(path))
-        self.assertGreaterEqual(found, 4)
+        self.assertGreaterEqual(found, 3)

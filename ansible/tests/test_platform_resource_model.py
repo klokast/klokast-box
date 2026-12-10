@@ -8,11 +8,15 @@ import platform_resource_guests as guests
 
 
 class ResourceModelTest(ResourceTestCase):
-    def test_shared_usr_compute_is_rejected(self):
+    def test_shared_zone_vm_compute_is_rejected(self):
         manifest = self.user_shell_manifest()
-        manifest['resources']['compute'] = [{'id': 'runtime', 'type': 'podman_workload', 'zone': 'usr'}]
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            model.validate_manifest_resources('user-shell', manifest, model.load_topology(repo_root=REPO_ROOT))
+        for zone in ('usr', 'bak', 'dmz', 'iot'):
+            for kind in model.SHARED_VM_COMPUTE_TYPES:
+                manifest['resources']['compute'] = [{'id': 'runtime', 'type': kind, 'zone': zone}]
+                with self.subTest(zone=zone, kind=kind), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    model.refuse_shared_vm_compute('user-shell', manifest)
+        manifest['resources']['compute'] = [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr'}]
+        model.refuse_shared_vm_compute('user-shell', manifest)
 
     def test_dedicated_app_cannot_recreate_fixed_usr_name(self):
         manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr',

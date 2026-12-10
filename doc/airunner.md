@@ -95,7 +95,7 @@ DNS, web and Tailscale transport, operator SSH/Mosh, and controller maintenance.
 New runner images contain the SSH client for Git access, but no OpenSSH server.
 New guests enroll directly in Tailscale on their first networked boot. Image
 construction and filesystem personalization stay networkless. First creation uses the
-[common enrollment transport](architecture.md#shared-guest-image-and-enrollment)
+[common enrollment transport](architecture.md#guest-image-and-enrollment)
 with the `ts-authkey-airunner` broker.
 
 Normal boots and replacement images preserve this runner's Tailscale state and

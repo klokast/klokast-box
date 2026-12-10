@@ -17,23 +17,23 @@ class ProbeTransport(unittest.TestCase):
             json.dumps(value) if value is not None else '', error)
 
     def root(self):
-        return self.result({'identity': {'hostname': 'boxa-bak', 'tailscale_hostname': 'boxa-bak'},
+        return self.result({'identity': {'hostname': 'boxa-vpn-egress', 'tailscale_hostname': 'boxa-vpn-egress'},
             'retained_uuid': None, 'online': True})
 
     @patch.object(probe.subprocess, 'run')
-    def test_probe_collects_root_state_then_workloads(self, run):
-        run.side_effect = [self.root(), self.result({'running': []})]
-        value = probe.probe('boxa', 'bak', repair=True)
-        self.assertEqual(value['workloads'], {'running': []})
-        self.assertEqual(run.call_count, 2)
+    def test_probe_collects_root_state_in_one_call(self, run):
+        run.side_effect = [self.root()]
+        value = probe.probe('boxa', 'vpn-egress', repair=True)
+        self.assertEqual(value['workloads'], {})
+        self.assertEqual(run.call_count, 1)
 
     @patch.object(probe.subprocess, 'run')
     def test_failed_dial_or_guest_check_is_an_error_with_its_native_text(self, run):
-        for error in ('dial failure: i/o timeout', 'shared guest subordinate numeric ownership differs'):
+        for error in ('dial failure: i/o timeout', 'VPN account does not use its named primary group'):
             with self.subTest(error=error):
                 run.reset_mock(); run.return_value = self.result(error=error)
-                with self.assertRaisesRegex(RuntimeError, 'service probe failed for boxa-bak: ' + error):
-                    probe.probe('boxa', 'bak', repair=True)
+                with self.assertRaisesRegex(RuntimeError, 'service probe failed for boxa-vpn-egress: ' + error):
+                    probe.probe('boxa', 'vpn-egress', repair=True)
                 self.assertEqual(run.call_count, 1)
 
 
@@ -46,7 +46,7 @@ class ReceiptTransport(unittest.TestCase):
             setattr(self, name, context.start()); self.addCleanup(context.stop)
 
     def receipt(self):
-        return images.local_action('boxa', 'shared-alpine-v1', 'a'*40, 'image-receipt', 'b'*24)
+        return images.local_action('boxa', 'vpn-egress-alpine-v1', 'a'*40, 'image-receipt', 'b'*24)
 
     def test_receipt_reads_the_single_json_answer(self):
         self.run.return_value = subprocess.CompletedProcess([], 0, '{"files":{}}', '')
@@ -59,7 +59,7 @@ class ReceiptTransport(unittest.TestCase):
         self.assertEqual(self.run.call_count, 1); self.run.reset_mock()
         for action in ('prepare', 'cleanup-before', 'cleanup'):
             with self.subTest(action=action), self.assertRaises(RuntimeError):
-                images.local_action('boxa', 'shared-alpine-v1', 'a'*40, action,
+                images.local_action('boxa', 'vpn-egress-alpine-v1', 'a'*40, action,
                                     None if action == 'prepare' else 'b'*24)
             self.assertEqual(self.run.call_count, 1); self.run.reset_mock()
 

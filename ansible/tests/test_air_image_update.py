@@ -161,28 +161,27 @@ class MacCommands(unittest.TestCase):
                              'Stop job before it changes boxa-air with `kk update --cancel '+'b'*24+'`')
     def test_a_nightly_run_that_updates_the_target_stops_the_request_before_the_start(self):
         import argparse,contextlib,io
-        run={'id':'c'*24,'kind':'owner','box':'boxa','started':'2026-12-06T01:00:00Z',
-             'machines':[{'target':'boxa-bak','job':'d'*24,'state':'complete'},{'target':'boxa-dmz','job':'e'*24,'state':'running'},
-                         {'target':'boxa-iot','job':'f'*24,'state':'queued'}]}
-        for target,code,lines in (
-                ('boxa-iot',1,['not started: this run will update boxa-iot. Cancel this update with `kk update --cancel '+'f'*24+
-                               '`. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`']),
-                ('boxa-dmz',1,['not started: this run updates boxa-dmz now. Cancel this update with `kk update --cancel '+'e'*24+
-                               '`. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`']),
-                ('boxa-bak',0,['boxa-bak is not part of this run']),('boxa-ops',0,['boxa-ops is not part of this run'])):
+        cancel='. Cancel this update with `kk update --cancel '+'e'*24+'`. Cancel the whole nightly run with `kk update --cancel '+'c'*24+'`'
+        for target,air,code,lines in (
+                ('boxa-air','queued',1,['not started: this run will update boxa-air'+cancel]),
+                ('boxa-air','running',1,['not started: this run updates boxa-air now'+cancel]),
+                ('boxa-vpn-egress','running',0,['boxa-vpn-egress is not part of this run']),
+                ('boxa-ops','running',0,['boxa-ops is not part of this run'])):
+            run={'id':'c'*24,'kind':'owner','box':'boxa','started':'2026-12-06T01:00:00Z',
+                 'machines':[{'target':'boxa-vpn-egress','job':'d'*24,'state':'complete'},{'target':'boxa-air','job':'e'*24,'state':air}]}
             calls=[]
             def remote(user,host,argv,**kwargs):
                 calls.append((host,argv[1:]))
                 if argv[1:]==['--running']:return [run] if host=='boxa-ops' else []
                 return {'state':'waiting','operation':'b'*24,'request':'new'}
-            with self.subTest(target=target),patch.object(self.client,'declared_boxes',return_value=['boxa']), \
+            with self.subTest(target=target,air=air),patch.object(self.client,'declared_boxes',return_value=['boxa']), \
                     patch.object(self.client,'authority',return_value={'controllers':['boxa','boxb'],'owners':{'boxa':'boxa'},'guardians':{'boxa':'boxb'}}), \
                     patch.object(self.client,'remote',side_effect=remote),contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(self.client.image_update(argparse.Namespace(instance='/fixture',target=target,detach=True)),code)
             said=[line.split(' kk: ',1)[1] for line in output.getvalue().splitlines() if ' kk: ' in line]
             # Each controller tells its running nightly runs; the request starts only for a machine outside them.
             self.assertEqual(said[0],'boxa-ops runs the nightly owner run '+'c'*24+' of boxa, which started at 2026-12-06T01:00:00Z: '
-                             'boxa-bak complete, boxa-dmz running, boxa-iot queued')
+                             'boxa-vpn-egress complete, boxa-air '+air)
             self.assertEqual(said[1:2],lines)
             self.assertEqual([c[1][0] for c in calls if c[1][0]!='--running'],[] if code else ['start'])
             self.assertEqual([c[0] for c in calls if c[1]==['--running']],['boxa-ops','boxb-ops'])
@@ -210,8 +209,8 @@ class MacCommands(unittest.TestCase):
         code,out,calls=self.cancel(['--cancel','b'*24],[{'state':'absent'},{'state':'absent'}])
         self.assertEqual(code,2);self.assertIn('no job or nightly run with ID '+'b'*24+' runs on the controllers',out)
         # A refusal of the controller that has the job stops the request.
-        code,out,calls=self.cancel(['--cancel','b'*24],[RuntimeError('boxa-ops: VM update: job '+'b'*24+' already changes boxa-dmz')])
-        self.assertEqual((code,len(calls)),(2,1));self.assertIn('already changes boxa-dmz',out)
+        code,out,calls=self.cancel(['--cancel','b'*24],[RuntimeError('boxa-ops: VM update: job '+'b'*24+' already changes boxa-vpn-egress')])
+        self.assertEqual((code,len(calls)),(2,1));self.assertIn('already changes boxa-vpn-egress',out)
         for argv,message in ((['boxa-air','--cancel','b'*24],'name no target'),(['--cancel','B'*24],'24 hexadecimal characters'),
                              (['--cancel','b'*24,'--detach'],'not allowed with argument'),(['boxa-air','--resume','b'*24],'unrecognized arguments: --resume')):
             error=io.StringIO()
@@ -220,25 +219,25 @@ class MacCommands(unittest.TestCase):
                 except SystemExit:pass
             self.assertIn(message,error.getvalue())
     def test_cancel_of_a_nightly_run_or_of_one_of_its_updates(self):
-        answer={'state':'cancel requested','nightly':True,'operation':'e'*24,'run':'c'*24,'kind':'owner','box':'boxa','target':'boxa-dmz'}
+        answer={'state':'cancel requested','nightly':True,'operation':'e'*24,'run':'c'*24,'kind':'owner','box':'boxa','target':'boxa-vpn-egress'}
         code,out,_=self.cancel(['--cancel','e'*24],[answer])
         self.assertEqual(code,0)
-        self.assertIn(' kk: cancel of job '+'e'*24+' of the nightly run '+'c'*24+' on boxa-ops accepted: boxa-dmz stops at its next '
-                      'check, at the latest before it changes. Follow progress with `kk log -f boxa-dmz`',out)
+        self.assertIn(' kk: cancel of job '+'e'*24+' of the nightly run '+'c'*24+' on boxa-ops accepted: boxa-vpn-egress stops at its next '
+                      'check, at the latest before it changes. Follow progress with `kk log -f boxa-vpn-egress`',out)
         answer={'state':'cancel requested','nightly':True,'operation':'c'*24,'run':'c'*24,'kind':'owner','box':'boxa'}
         code,out,_=self.cancel(['--cancel','c'*24],[answer])
         self.assertEqual(code,0)
         self.assertIn(' kk: cancel of the nightly owner run '+'c'*24+' of boxa on boxa-ops accepted: it starts no further machine update',out)
     def test_cancel_of_a_running_job_follows_it_until_it_stops(self):
-        running={'state':'updating','operation':'b'*24,'box':'boxa','role':'dmz','progress':'image build: run the boot tests','cancel_requested':True}
+        running={'state':'updating','operation':'b'*24,'box':'boxa','role':'vpn-egress','progress':'image build: run the boot tests','cancel_requested':True}
         stopped={'state':'cancelled','operation':'b'*24,'reason':'cancelled on request before the update changed the VM'}
         code,out,calls=self.cancel(['--cancel','b'*24],[running,stopped])
         self.assertEqual(code,0,out)
-        self.assertEqual(calls[1],('boxa-ops',['status','--box','boxa','--role','dmz','--operation','b'*24]))
-        self.assertIn(' kk: cancel of job '+'b'*24+' accepted. The current stage ends first; then the job stops before it changes boxa-dmz\n',out)
-        self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-dmz',out)
+        self.assertEqual(calls[1],('boxa-ops',['status','--box','boxa','--role','vpn-egress','--operation','b'*24]))
+        self.assertIn(' kk: cancel of job '+'b'*24+' accepted. The current stage ends first; then the job stops before it changes boxa-vpn-egress\n',out)
+        self.assertIn('Image build: run the boot tests; cancel requested: the job stops before it changes boxa-vpn-egress',out)
         self.assertIn('Cancelled: cancelled on request before the update changed the VM',out)
-        self.assertIn(' kk: request it again: kk update boxa-dmz\n',out)
+        self.assertIn(' kk: request it again: kk update boxa-vpn-egress\n',out)
     def test_a_long_stage_prints_its_current_task_instead_of_the_same_line(self):
         import contextlib,io
         stage={'state':'updating','operation':'b'*24,'progress':'configuring the replacement boxa-ops','progress_at':1,
@@ -262,7 +261,7 @@ class MacCommands(unittest.TestCase):
             'boxa-ops: Configuring the replacement boxa-ops (6 min in this stage): ops-controller : Install the Apply toolchain (this task for 2 min)'])
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
-                        'boxb':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxc':{}},
+                        'boxb':{},'boxc':{}},
                'controllers':['boxa','boxb'],'platform-owner':'boxa','airunners':['boxb-air','cloud-ops']}
         (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
         return value
@@ -313,27 +312,26 @@ class MacCommands(unittest.TestCase):
 
     def test_machine_groups_sort_by_package_count_then_role_and_target(self):
         import machine_status
-        counts={'dom0':13,'router':16,'bak':22,'dmz':22,'iot':22,'vpn-egress':25,'ops':37,'air':48}
-        groups=[['boxa-'+role,'boxb-'+role] for role in ('dom0','router')]
-        groups.append(['boxa-bak','boxb-bak','boxa-dmz','boxb-dmz','boxa-iot','boxb-iot'])
-        groups.extend([['boxa-'+role,'boxb-'+role] for role in ('vpn-egress','ops','air')])
+        counts={'dom0':13,'router':22,'vpn-egress':22,'ops':37,'air':48}
+        # Each profile forms one group; equal counts sort by role.
+        groups=[['boxa-'+role,'boxb-'+role] for role in ('dom0','router','vpn-egress','ops','air')]
         rows=[]
         for role,count in counts.items():
             for box in ('boxb','boxa'):
                 row=machine_status.summary({'target':box+'-'+role,'state':'reachable','packages':[{}]*count})
                 if box=='boxb' and role=='ops':row['packages']=36
-                if box=='boxa' and role=='iot':
+                if box=='boxa' and role=='vpn-egress':
                     row['state']='unreachable';row['error']='no answer';del row['packages']
                 rows.append(row)
         def render(rows):
             output=io.StringIO()
             with contextlib.redirect_stdout(output):issues=self.client.show_machines({'machines':rows},{'owners':{},'guardians':{}},{},set())
-            self.assertEqual(issues,['boxa-iot is unreachable (no answer).'])
+            self.assertEqual(issues,['boxa-vpn-egress is unreachable (no answer).'])
             blocks=output.getvalue().split('\n\n')
             self.assertEqual(blocks[0].split()[0],'TARGET')
             self.assertEqual([[line.split()[0] for line in block.splitlines() if not line.startswith('- ')]
                               for block in blocks[1:]],groups)
-            self.assertIn('- boxa-iot is unreachable. Cause: no answer',output.getvalue())
+            self.assertIn('- boxa-vpn-egress is unreachable. Cause: no answer',output.getvalue())
         render(rows)
         render(list(reversed(rows)))
         # Counts, rather than a fixed role list, determine group order.
@@ -528,7 +526,7 @@ class MacCommands(unittest.TestCase):
     def test_the_owner_runs_vm_work_and_the_guardian_runs_ops_router_and_dom0_work(self):
         with tempfile.TemporaryDirectory() as directory:
             self.declared(directory)
-            for box,role,expected in (('boxa','dmz','boxa'),('boxb','air','boxb'),('boxc','iot','boxa'),
+            for box,role,expected in (('boxa','vpn-egress','boxa'),('boxb','air','boxb'),('boxc','vpn-egress','boxa'),
                                       ('boxa','vpn-egress','boxa'),('boxa','ops','boxb'),('boxa','router','boxb'),
                                       ('boxb','router','boxa'),('boxb','dom0','boxa'),('boxc','dom0','boxa'),
                                       ('boxc','router','boxa')):
@@ -562,7 +560,7 @@ class ControllerJobs(unittest.TestCase):
                 (self.job.cycle.source,'require_controller',{'return_value':None}),
                 (self.job.cycle.source,'snapshot',{'return_value':authority_fixture.view('boxa',authority_fixture.instance(
                     airunners=['boxa-air','boxb-air'],
-                    boxes=('boxa','boxb')) | {'boxes':{'boxa':{'substrate':{'shared-guests':{'iot':{'runtime-state':'stopped'}}}},'boxb':{}}})})):
+                    boxes=('boxa','boxb')) | {'boxes':{'boxa':{'vpn-egress':{'clients':[]}},'boxb':{}}})})):
             m=patch.object(obj,name,**kwargs);m.start();self.addCleanup(m.stop)
     def test_status_reports_the_published_stage_only_while_updating(self):
         import platform_maintenance
@@ -593,9 +591,9 @@ class ControllerJobs(unittest.TestCase):
             if progress:(directory/'progress.json').write_text(json.dumps(progress))
         stage={'progress':'configuring the replacement boxa-ops','updated_at':1000.0,'stages':[]}
         job('a'*24,'boxa','ops','updating',dict(stage,task='ops-controller : Clone\nrepositories',task_at=1300.0))
-        job('b'*24,'boxb','dmz','updating',stage)  # A stage without a task yet.
-        job('c'*24,'boxb','iot','updating')  # The job has not published a stage yet.
-        job('d'*24,'boxb','bak','complete',dict(stage,task='x',task_at=1300.0))
+        job('b'*24,'boxb','vpn-egress','updating',stage)  # A stage without a task yet.
+        job('c'*24,'boxb','router','updating')  # The job has not published a stage yet.
+        job('d'*24,'boxa','air','complete',dict(stage,task='x',task_at=1300.0))
         job('e'*24,'boxb','air','updating',dict(stage,task='x',task_at=1300.0))  # Its worker process ended.
         with patch.object(self.job.time,'time',return_value=1420.5), \
                 patch.object(self.job,'running',side_effect=lambda operation:operation!='e'*24):
@@ -635,17 +633,17 @@ class ControllerJobs(unittest.TestCase):
             (directory/'image-job.json').write_text(json.dumps(dict(operation=operation,**fields)))
         job('a'*24,box='boxa',state='failed',error='old failure',created_at=1.5)            # superseded by a later job
         job('b'*24,box='boxa',state='complete',reason='update verified',created_at=2.5,changed_at=9.5)
-        job('c'*24,box='boxa',role='dmz',state='failed',error='x'*600,reason='stage',created_at=3.5)
-        job('d'*24,box='boxb',role='iot',state='updating',reason='preparing the image',created_at=4.5)
-        job('e'*24,box='boxb',role='bak',state='waiting',reason='checking the lock',created_at=5.5)
+        job('c'*24,box='boxa',role='vpn-egress',state='failed',error='x'*600,reason='stage',created_at=3.5)
+        job('d'*24,box='boxb',role='vpn-egress',state='updating',reason='preparing the image',created_at=4.5)
+        job('e'*24,box='boxb',role='router',state='waiting',reason='checking the lock',created_at=5.5)
         (self.job.cycle.ROOT/('f'*24)).mkdir()                                                  # maintenance record without a job
         with patch.object(self.job,'running',side_effect=lambda operation:operation=='d'*24):
             rows=self.job.latest()
         self.assertEqual(rows,[
             {'target':'boxa-air','operation':'b'*24,'state':'complete','created_at':2,'finished_at':9,'detail':'update verified'},
-            {'target':'boxa-dmz','operation':'c'*24,'state':'failed','created_at':3,'detail':'x'*500},
-            {'target':'boxb-bak','operation':'e'*24,'state':'interrupted','created_at':5,'detail':'checking the lock'},
-            {'target':'boxb-iot','operation':'d'*24,'state':'updating','created_at':4,'detail':'preparing the image'}])
+            {'target':'boxa-vpn-egress','operation':'c'*24,'state':'failed','created_at':3,'detail':'x'*500},
+            {'target':'boxb-router','operation':'e'*24,'state':'interrupted','created_at':5,'detail':'checking the lock'},
+            {'target':'boxb-vpn-egress','operation':'d'*24,'state':'updating','created_at':4,'detail':'preparing the image'}])
         self.job.cycle.source.require_controller.assert_called()
 
     def test_history_lists_each_job_and_each_machine_update_of_the_kept_runs(self):
@@ -654,11 +652,11 @@ class ControllerJobs(unittest.TestCase):
                                                                 reboot=True,created_at=1.5,changed_at=9.5)))
         # An ended run has its kept record and its latest record; the history names each machine update once.
         ended={'id':'b'*24,'kind':'owner','box':'boxa','state':'complete','started':'2026-12-05T01:00:00Z','machines':[
-            {'target':'boxa-dmz','job':'c'*24,'state':'complete','started':'2026-12-05T01:00:05Z','finished':'2026-12-05T01:29:05Z'}]}
+            {'target':'boxa-vpn-egress','job':'c'*24,'state':'complete','started':'2026-12-05T01:00:05Z','finished':'2026-12-05T01:29:05Z'}]}
         for name in ('20261205T010000.000000Z-owner-boxa.json','owner-boxa.json'):(self.nightly/name).write_text(json.dumps(ended))
         # An older kept run of a plan; a newer run replaced its latest record.
         older=dict(ended,id='d'*24,plan='e'*24,started='2026-12-04T01:00:00Z',machines=[
-            {'target':'boxa-bak','job':'f'*24,'state':'failed','error':'image build failed','started':'2026-12-04T01:00:05Z',
+            {'target':'boxa-air','job':'f'*24,'state':'failed','error':'image build failed','started':'2026-12-04T01:00:05Z',
              'finished':'2026-12-04T01:05:05Z'}])
         (self.nightly/'20261204T010000.000000Z-owner-boxa.json').write_text(json.dumps(older))
         # A running guardian run whose process ended: the history shows its updates as interrupted.
@@ -672,9 +670,9 @@ class ControllerJobs(unittest.TestCase):
              'detail':'','created_at':1796522405},
             {'target':'boxb-dom0','operation':'3'*24,'state':'interrupted','by':'nightly','run_started':1796522400,'detail':''},
             {'target':'boxa-dom0','operation':'a'*24,'state':'complete','created_at':1,'finished_at':9,'detail':'','reboot':True,'by':'manual'},
-            {'target':'boxa-dmz','operation':'c'*24,'state':'complete','by':'nightly','run_started':1796432400,'detail':'',
+            {'target':'boxa-vpn-egress','operation':'c'*24,'state':'complete','by':'nightly','run_started':1796432400,'detail':'',
              'created_at':1796432405,'finished_at':1796434145},
-            {'target':'boxa-bak','operation':'f'*24,'state':'failed','by':'plan','run_started':1796346000,'detail':'image build failed',
+            {'target':'boxa-air','operation':'f'*24,'state':'failed','by':'plan','run_started':1796346000,'detail':'image build failed',
              'created_at':1796346005,'finished_at':1796346305}])
         (self.nightly/'owner-boxa.json').write_text('{')
         with self.assertRaisesRegex(ValueError,'owner-boxa.json: Expecting'):self.job.history()
@@ -690,7 +688,7 @@ class ControllerJobs(unittest.TestCase):
         with patch.object(self.job.subprocess,'Popen'):
             self.job.launch_job('boxa','a'*24)
             with self.assertRaisesRegex(RuntimeError,'another update target'):self.job.launch_job('boxb','a'*24)
-            with self.assertRaisesRegex(RuntimeError,'another update target'):self.job.launch_job('boxa','a'*24,'dmz')
+            with self.assertRaisesRegex(RuntimeError,'another update target'):self.job.launch_job('boxa','a'*24,'vpn-egress')
     def test_start_selects_the_operation_and_refuses_one_from_the_request(self):
         tool=str(Path(__file__).resolve().parents[1]/'bin/vm-image-update')
         result=subprocess.run([sys.executable,tool,'start','--box','boxa','--role','air','--operation','a'*24],capture_output=True,text=True)
@@ -698,18 +696,20 @@ class ControllerJobs(unittest.TestCase):
     def test_request_uses_the_common_target_authority(self):
         with patch.object(self.job.subprocess,'Popen') as launch:
             with self.assertRaisesRegex(RuntimeError,'belong to its guardian boxb-ops'):self.job.start('boxa','ops')
-            with self.assertRaisesRegex(RuntimeError,'belongs to boxb-ops'):self.job.start('boxb','dmz')
-            with self.assertRaisesRegex(RuntimeError,'declared stopped'):self.job.start('boxa','iot')
-            with self.assertRaisesRegex(RuntimeError,'not declared'):self.job.start('boxc','dmz')
+            with self.assertRaisesRegex(RuntimeError,'belongs to boxb-ops'):self.job.start('boxb','air')
+            with self.assertRaisesRegex(RuntimeError,'VPN gateway is not declared'):self.job.start('boxb','vpn-egress')
+            with self.assertRaisesRegex(RuntimeError,'not declared'):self.job.start('boxc','air')
+            for role in ('bak','dmz','iot','usr'):
+                with self.assertRaisesRegex(RuntimeError,'service target is not declared'):self.job.start('boxa',role)
             launch.assert_not_called()
             record=self.job.start('boxb','ops')
         self.assertEqual((record['role'],record['reason'],record['request']),('ops','checking that no other update work is ongoing','new'))
         self.assertEqual(launch.call_args.args[0][2:],['worker','--box','boxb','--role','ops','--operation',record['operation']])
     def test_roles_on_one_box_have_separate_jobs(self):
         with patch.object(self.job.subprocess,'Popen'):
-            record=self.job.start('boxa','dmz')
+            record=self.job.start('boxa','vpn-egress')
         self.assertEqual(self.job.status('boxa')['state'],'absent')
-        self.assertEqual(self.job.status('boxa',role='dmz')['operation'],record['operation'])
+        self.assertEqual(self.job.status('boxa',role='vpn-egress')['operation'],record['operation'])
     def test_completed_job_is_not_relaunched_and_a_new_request_starts_a_new_job(self):
         directory=self.job.cycle.ROOT/('a'*24);directory.mkdir()
         (directory/'image-job.json').write_text(json.dumps({'state':'complete','box':'boxa','operation':'a'*24,'created_at':1}))
@@ -737,7 +737,7 @@ class ControllerJobs(unittest.TestCase):
         process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)','ops-controller-nightly'])
         self.addCleanup(process.wait);self.addCleanup(process.kill)
         (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':process.pid,
-            'started':'2026-12-06T01:00:00Z','machines':[{'target':'boxa-dmz','job':'d'*24,'state':'complete'},
+            'started':'2026-12-06T01:00:00Z','machines':[{'target':'boxa-vpn-egress','job':'d'*24,'state':'complete'},
                                                          {'target':'boxa-air','job':'e'*24,'state':'queued'}]}))
         with patch.object(self.job.subprocess,'Popen') as launch:
             with self.assertRaisesRegex(RuntimeError,'^not started: the nightly owner run of boxa, which started at '
@@ -746,7 +746,7 @@ class ControllerJobs(unittest.TestCase):
                 self.job.start('boxa','air')
             launch.assert_not_called()
             # A machine that the run updated already, or that it does not update, starts.
-            self.assertEqual(self.job.start('boxa','dmz')['request'],'new')
+            self.assertEqual(self.job.start('boxa','vpn-egress')['request'],'new')
     def test_cancel_selects_a_job_or_a_nightly_update_by_its_id(self):
         self.assertEqual(self.job.cancel('a'*24),{'state':'absent','operation':'a'*24})
         with patch.object(self.job.nightly_runs,'cancel',return_value=({'id':'c'*24,'kind':'owner','box':'boxb'},
@@ -760,7 +760,7 @@ class ControllerJobs(unittest.TestCase):
             self.assertEqual(result.returncode,2);self.assertIn('cancel needs --operation ID and no --box or --role',result.stderr)
     def test_request_restarts_the_failed_or_interrupted_job_with_its_operation(self):
         # Only the operation of the failed job holds its recorded VM transaction.
-        for state,previous,role,operation in (('failed','failed','dmz','a'*24),('updating','interrupted','air','b'*24)):
+        for state,previous,role,operation in (('failed','failed','vpn-egress','a'*24),('updating','interrupted','air','b'*24)):
             with self.subTest(state=state):
                 directory=self.job.cycle.ROOT/operation;directory.mkdir()
                 (directory/'image-job.json').write_text(json.dumps(
@@ -999,7 +999,7 @@ class PendingImageJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
-            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='iot',created_at=1)))
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='vpn-egress',created_at=1)))
             def lock(*,wait=False,waiting=None):
                 # The holder is reported once; then a cancel request stops the wait.
                 waiting();waiting();reasons.append(json.loads(path.read_text())['reason'])
@@ -1011,7 +1011,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.events,'record') as event, \
                     patch.object(job.cycle.runtime,'vm_update_installation_lock',side_effect=lock), \
                     patch.object(job.cycle,'step') as update:
-                job.worker('boxa','b'*24,'iot')
+                job.worker('boxa','b'*24,'vpn-egress')
             update.assert_not_called()
             self.assertEqual(read.call_count,2)
             self.assertEqual(reasons,['the update job '+'d'*24+' of boxb-ops runs on this controller; this job starts when it ends'])
@@ -1235,7 +1235,7 @@ class PendingImageJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
-            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='dmz',created_at=time.time())))
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='vpn-egress',created_at=time.time())))
             def step(*_args,before_change,**_kwargs):
                 # The request arrives during the image build; the build ends, then the check stops the job.
                 (directory/job.CANCEL).touch();before_change();raise AssertionError('the VM change must not start')
@@ -1245,7 +1245,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.inputs,'update_checkout',return_value=None),patch.object(job.inputs,'revision',return_value=None), \
                     patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
                     patch.object(job.cycle,'step',side_effect=step):
-                job.worker('boxa','b'*24,'dmz')
+                job.worker('boxa','b'*24,'vpn-egress')
             saved=json.loads(path.read_text())
             self.assertEqual((saved['state'],saved['reason']),('cancelled','cancelled on request before the update changed the VM'))
             self.assertFalse((directory/job.CANCEL).exists())
@@ -1271,20 +1271,20 @@ class PendingImageJob(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
-            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='dmz',created_at=1)))
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='vpn-egress',created_at=1)))
             with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
                     patch.object(signal,'signal'),patch.object(signal,'alarm'),patch.object(job.air_maintenance,'remote') as runner, \
                     patch.object(job.cycle.runtime,'vm_update_installation_lock',return_value=contextlib.nullcontext()), \
                     patch.object(job.cycle.service,'step') as probe, \
                     patch.object(job.cycle,'step',return_value={'state':'complete','replaced':False,'image':'old'}) as update:
-                job.worker('boxa','b'*24,'dmz')
+                job.worker('boxa','b'*24,'vpn-egress')
                 runner.assert_not_called();probe.assert_not_called()
-                update.assert_called_once_with('update','boxa','b'*24,'dmz',lock_held=True,before_change=ANY)
+                update.assert_called_once_with('update','boxa','b'*24,'vpn-egress',lock_held=True,before_change=ANY)
                 saved=json.loads(path.read_text())
                 self.assertEqual((saved['state'],saved['reason'],saved['checks']),
                     ('complete','image and configuration unchanged; health checks passed',['No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK']))
                 update.return_value={'state':'skipped','reason':'declared stopped'}
-                with self.assertRaisesRegex(RuntimeError,'boxa-dmz update is skipped: declared stopped'):job.worker('boxa','b'*24,'dmz')
+                with self.assertRaisesRegex(RuntimeError,'boxa-vpn-egress update is skipped: declared stopped'):job.worker('boxa','b'*24,'vpn-egress')
             self.assertEqual(json.loads(path.read_text())['state'],'failed')
 
     def test_owner_work_refuses_while_the_guardian_works_on_the_box(self):

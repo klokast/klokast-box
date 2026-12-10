@@ -125,7 +125,7 @@ class RunnerImageTests(unittest.TestCase):
                 self.assertIn('policy drop',firewall)
                 self.assertNotIn(['rc-update','add','sshd','default'],commands)
                 self.assertIn(['rc-update','add','guest-enrollment','default'],commands)
-        for name in ('ops-alpine-v1','vpn-egress-alpine-v1','shared-alpine-v1','air-alpine-v1','router-alpine-v3'):
+        for name in ('ops-alpine-v1','vpn-egress-alpine-v1','air-alpine-v1','router-alpine-v3'):
             packages=json.loads((ROOT/'ansible/update-profiles'/(name+'.json')).read_text())['packages']
             self.assertFalse({'openssh','openssh-server','openssh-openrc'}&set(packages),name)
 

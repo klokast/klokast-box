@@ -31,8 +31,8 @@ Run read-only Platform health checks against steady-state infrastructure.
 
 Options:
   --box BOX               Box short name, for example boxa
-  --target TARGET         Check target. Supported: all, dom0, router, podman,
-                          ops, air, map, resources, updates, paths. Default: all
+  --target TARGET         Check target. Supported: all, dom0, router, ops, air,
+                          map, resources, paths. Default: all
   --inventory PATH        Base Ansible inventory. Default: ansible/execution-inventory/hosts
   --magicdns-suffix NAME  Tailscale MagicDNS suffix. Default: auto-discovered
   --target-disk-device DEV
@@ -47,7 +47,7 @@ Options:
                           Read an alternate legacy registry only for this
                           read-only check
   --remote-scope SCOPE    platform-map remote scope for --target map/all.
-                          Supported: full, dom0, podman, none. Default: full
+                          Supported: full, dom0, none. Default: full
   --strict                Make platform-map warning findings fail validation
   --probe-oob-ssh         Probe online NanoKVM/OOB devices over SSH during map refresh
   -h, --help              Show this help
@@ -57,13 +57,12 @@ Examples:
   ansible/bin/platform-check --box boxa --target all
   ansible/bin/platform-check --box boxa --target dom0
   ansible/bin/platform-check --box boxa --target router
-  ansible/bin/platform-check --box boxa --target podman
   ansible/bin/platform-check --box boxa --target paths
   ansible/bin/platform-check --box boxa --target map --remote-scope dom0
   ansible/bin/platform-check --box boxa --target dom0 -- -vvv
 
 Extra ansible-playbook args after -- apply to live Ansible assertion targets
-(dom0, router, podman, ops). They are ignored by map/resources targets.
+(dom0, router, ops). They are ignored by map/resources targets.
 EOF
 }
 
@@ -123,15 +122,15 @@ PY
 
 validate_target() {
   case "$TARGET" in
-    all|dom0|router|podman|ops|air|map|resources|updates|paths) ;;
-    *) die "unsupported --target $TARGET; supported targets: all, dom0, router, podman, ops, air, map, resources, updates, paths" ;;
+    all|dom0|router|ops|air|map|resources|paths) ;;
+    *) die "unsupported --target $TARGET; supported targets: all, dom0, router, ops, air, map, resources, paths" ;;
   esac
 }
 
 validate_remote_scope() {
   case "$REMOTE_SCOPE" in
-    full|dom0|podman|none) ;;
-    *) die "unsupported --remote-scope $REMOTE_SCOPE; supported scopes: full, dom0, podman, none" ;;
+    full|dom0|none) ;;
+    *) die "unsupported --remote-scope $REMOTE_SCOPE; supported scopes: full, dom0, none" ;;
   esac
 }
 
@@ -157,23 +156,6 @@ target_limit() {
   case "$1" in
     dom0) printf '%s\n' "${BOX}-dom0" ;;
     router) printf '%s\n' "${BOX}-router" ;;
-    podman)
-      python3 - "$SHARED_GUEST_VARS_FILE" "$BOX" <<'PY'
-import json
-import sys
-
-path, box = sys.argv[1:3]
-with open(path, encoding="utf-8") as handle:
-    payload = json.load(handle)
-states = (payload.get("platform_shared_guest_runtime_states") or {}).get(box) or {}
-hosts = [
-    f"{box}-{role}"
-    for role in ("bak", "dmz", "iot")
-    if (states.get(role) or {}).get("runtime_state", "running") == "running"
-]
-print(",".join(hosts))
-PY
-      ;;
     ops) printf '%s\n' "${BOX}-ops" ;;
     *) die "no Ansible limit configured for target $1" ;;
   esac
@@ -183,7 +165,6 @@ target_playbook() {
   case "$1" in
     dom0) printf '%s\n' "$ANSIBLE_DIR/playbooks/72-platform-check-dom0.yml" ;;
     router) printf '%s\n' "$ANSIBLE_DIR/playbooks/72-platform-check-router.yml" ;;
-    podman) printf '%s\n' "$ANSIBLE_DIR/playbooks/72-platform-check-podman.yml" ;;
     ops) printf '%s\n' "$ANSIBLE_DIR/playbooks/72-platform-check-ops.yml" ;;
     *) die "no playbook configured for target $1" ;;
   esac
@@ -235,32 +216,6 @@ preflight() {
     --output "$GENERATED_INVENTORY" \
     --target-disk-device "$TARGET_DISK_DEVICE" \
     --magicdns-suffix "$MAGICDNS_SUFFIX"
-
-  registry="$(resolve_resources_registry)"
-  if [ -n "$registry" ]; then
-    set -- "$PLATFORM_RESOURCES" --registry "$registry"
-    if [ "$COMPATIBILITY_REGISTRY" -eq 1 ]; then
-      set -- "$@" --compatibility-registry
-    fi
-    "$@" show-box-configs >"$RESOURCE_PLAN_FILE"
-  else
-    printf '{}\n' >"$RESOURCE_PLAN_FILE"
-  fi
-  python3 - "$RESOURCE_PLAN_FILE" "$SHARED_GUEST_VARS_FILE" "$BOX" <<'PY'
-import json
-import sys
-
-plan_path, output_path, box = sys.argv[1:4]
-with open(plan_path, encoding="utf-8") as handle:
-    plan = json.load(handle)
-config = (plan.get("box_configs") or {}).get(box) or {}
-states = config.get("shared_guests") or {
-    role: {"runtime_state": "running"} for role in ("bak", "dmz", "iot")
-}
-with open(output_path, "w", encoding="utf-8") as handle:
-    json.dump({"platform_shared_guest_runtime_states": {box: states}}, handle)
-    handle.write("\n")
-PY
 }
 
 run_direct_check() {
@@ -273,10 +228,6 @@ run_direct_check() {
   limit="$(target_limit "$check_target")"
   extra_vars="$(target_extra_vars "$check_target")"
   [ -f "$playbook" ] || die "check playbook not found: $playbook"
-  if [ -z "$limit" ]; then
-    printf 'platform-check: skipping %s; every selected shared guest is intentionally stopped\n' "$check_target"
-    return 0
-  fi
 
   env ANSIBLE_CONFIG="$ANSIBLE_CONFIG_PATH" ansible-inventory \
     -i "$INVENTORY" \
@@ -294,7 +245,6 @@ run_direct_check() {
     -vv
     --limit "$limit"
     -e "$extra_vars"
-    -e "@$SHARED_GUEST_VARS_FILE"
   )
   cmd+=("${EXTRA_ARGS[@]}")
 
@@ -507,12 +457,7 @@ GENERATED_INVENTORY="$RUN_DIR/inventory.yml"
 KNOWN_HOSTS_FILE="$RUN_DIR/known_hosts"
 MAP_DIR="$RUN_DIR/platform-map"
 MAP_STATE_FILE="$MAP_DIR/current.json"
-RESOURCE_PLAN_FILE="$RUN_DIR/resources-plan.json"
-SHARED_GUEST_VARS_FILE="$RUN_DIR/shared-guest-vars.json"
 
-if [ "$TARGET" = "updates" ]; then
-  exec "$SCRIPT_DIR/platform-update" status
-fi
 if [ "$TARGET" = "paths" ]; then
   exec "$SCRIPT_DIR/platform-tailnet-paths" --box "$BOX"
 fi
@@ -520,7 +465,7 @@ fi
 preflight
 
 case "$TARGET" in
-  dom0|router|podman|ops)
+  dom0|router|ops)
     run_required_step "$TARGET" run_direct_check "$TARGET"
     ;;
   air)
@@ -533,12 +478,10 @@ case "$TARGET" in
     run_required_step "resources" run_resources_check
     ;;
   all)
-    run_required_step "updates" "$SCRIPT_DIR/platform-update" status
     run_required_step "paths" "$SCRIPT_DIR/platform-tailnet-paths" --box "$BOX"
     run_required_step "map" run_map_check
     run_required_step "dom0" run_direct_check dom0
     run_required_step "router" run_direct_check router
-    run_required_step "podman" run_direct_check podman
     if machine_expected_from_map air; then
       run_required_step "air" "$SCRIPT_DIR/airunner" verify --box "$BOX"
     fi

@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="Recover interrupted shared VM updates before guest autostart"
+description="Recover interrupted service VM updates before guest autostart"
 
 depend() {
     need localmount xenstored xenconsoled
@@ -7,7 +7,7 @@ depend() {
 }
 
 start() {
-    ebegin "Verify and recover shared VM boot assignments"
+    ebegin "Verify and recover service VM boot assignments"
     if /usr/local/sbin/vm-update-transaction boot-recover; then
         eend 0
         return 0

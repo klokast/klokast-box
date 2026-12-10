@@ -5,12 +5,8 @@ import hashlib
 import json
 import re
 
-ROLES = ("bak", "dmz", "iot")
 BRANCH = re.compile(r"v([0-9]+)\.([0-9]+)")
 DIGEST = re.compile(r"[0-9a-f]{128}")
-REPORT_KIND = "klokast.vm-update-report.v1"
-VERIFY_AGE = dt.timedelta(hours=2)
-METADATA_AGE = dt.timedelta(hours=24)
 
 
 class UpdateError(Exception):
@@ -47,221 +43,11 @@ def timestamp(value):
     return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def fresh(value, now, limit):
-    try:
-        age = now - utc(value)
-        return dt.timedelta(0) <= age <= limit
-    except (UpdateError, TypeError):
-        return False
-
-
 def branch_number(value):
     found = BRANCH.fullmatch(value or "")
     if not found:
         raise UpdateError("an explicit stable Alpine branch is required")
     return tuple(int(v) for v in found.groups())
-
-
-def next_branch(current, available):
-    """Never skip an intermediate stable branch or use latest-stable."""
-    major, minor = branch_number(current)
-    successor = f"v{major}.{minor + 1}"
-    return successor if successor in available else current
-
-
-def repository_support(releases, branch, now):
-    """Community has its own EOL. Never inherit main's EOL for community."""
-    result = {"main": "unknown", "community": "unknown"}
-    for entry in releases.get("release_branches", []):
-        if entry.get("rel_branch") != branch:
-            continue
-        for repository in entry.get("repos", []):
-            name = repository.get("name")
-            if name not in result:
-                continue
-            expiry = repository.get("eol_date")
-            if name == "main":
-                expiry = expiry or entry.get("eol_date")
-            try:
-                end = dt.date.fromisoformat(expiry)
-                result[name] = "supported" if now.date() < end else "unsupported"
-            except (ValueError, TypeError):
-                pass
-    return result
-
-
-def parse_apk_database(content, compare=None):
-    """Read APK v2 installed/index records; never execute or extract them."""
-    packages = {}
-    for block in content.strip().split("\n\n"):
-        fields = {}
-        for line in block.splitlines():
-            if len(line) >= 2 and line[1] == ":" and line[0] in "PV oA".replace(" ", ""):
-                key = line[0]
-                if key in fields:
-                    raise UpdateError("package record has duplicate identity fields")
-                fields[key] = line[2:]
-        if not fields:
-            continue
-        if not fields.get("P") or not fields.get("V"):
-            raise UpdateError("package record has no name or version")
-        name = fields["P"]
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", name) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.~-]*", fields["V"]):
-            raise UpdateError("package identity uses an unsupported format")
-        item = {"version": fields["V"], "origin": fields.get("o", name), "architecture": fields.get("A", "")}
-        if name in packages:
-            if compare is None:
-                raise UpdateError("package index contains multiple versions; native resolution is required")
-            order = compare(packages[name]["version"], item["version"])
-            if order not in ("<", "=", ">") or (order == "=" and packages[name] != item):
-                raise UpdateError("package index contains conflicting package identities")
-            if order != "<":
-                continue
-        packages[name] = item
-    if not packages:
-        raise UpdateError("package database is empty or uses an unsupported format")
-    return packages
-
-
-def findings(code, message, severity="warning", scope="installation"):
-    return {"code": code, "message": message, "severity": severity, "scope": scope}
-
-
-def compare_packages(installed, indexes, secdb, compare):
-    """compare must call native apk version -t; no custom version algorithm."""
-    if set(indexes) != {"main", "community"}:
-        raise UpdateError("both signed repository indexes are required")
-    available = {}
-    for repository in ("main", "community"):
-        for name, package in indexes[repository].items():
-            if name in available:
-                order = compare(available[name]["version"], package["version"])
-                if order not in ("<", "=", ">"):
-                    raise UpdateError("native APK comparison failed")
-                if order != "<":
-                    continue
-            available[name] = {**package, "repository": repository}
-    updates, missing, security = [], [], []
-    fixes = {}
-    # Vulnerability data is advisory and cannot control package eligibility.
-    try:
-        for repository, document in secdb.items():
-            for entry in document["packages"]:
-                package = entry["pkg"]
-                if not isinstance(package["secfixes"], dict):
-                    raise ValueError()
-                for version, issues in package["secfixes"].items():
-                    if (not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.~-]*", version) or
-                            not isinstance(issues, list) or any(not isinstance(issue, str) for issue in issues)):
-                        raise ValueError()
-                fixes[(repository, package["name"])] = package["secfixes"]
-    except (KeyError, TypeError, ValueError, AttributeError):
-        fixes = {}
-    for name, old in sorted(installed.items()):
-        new = available.get(name)
-        if new is None:
-            missing.append(name)
-            continue
-        order = compare(old["version"], new["version"])
-        if order not in ("<", "=", ">"):
-            raise UpdateError("native APK comparison failed")
-        if order == "<":
-            updates.append({"name": name, "installed": old["version"], "available": new["version"], "repository": new["repository"]})
-        for version, issues in fixes.get((new["repository"], old["origin"]), {}).items():
-            try:
-                if compare(old["version"], version) == "<":
-                    security.append({"name": name, "fixed_version": version, "issues": sorted(issues),
-                                     "available": compare(new["version"], version) in ("=", ">")})
-            except UpdateError:
-                # A bad advisory version cannot suppress signed package updates.
-                continue
-    return updates, missing, security
-
-
-def assess_host(host, fact, metadata, required_packages, compare, now):
-    result = {"host": host, "profile": "unsupported", "update_status": "unknown",
-              "replacement_ready": False, "findings": [], "facts": fact or {},
-              "updates": [], "missing_packages": [], "security_fixes": []}
-    def add(code, message, severity="warning"):
-        result["findings"].append(findings(code, message, severity, host))
-    if not fact or not fresh(fact.get("observed_at"), now, VERIFY_AGE):
-        add("inventory.unknown", "Fresh VM facts are not available.", "critical")
-        return result
-    role = fact.get("role")
-    if role not in ROLES or fact.get("os", {}).get("id") != "alpine" or fact.get("architecture") != "x86_64":
-        add("replacement.unsupported", "Replacement supports only shared Alpine x86_64 bak, dmz, and iot VMs.")
-        return result
-    result["profile"] = "shared-alpine-v1"
-    if fact.get("kernel") not in fact.get("module_releases", []):
-        add("kernel.modules-mismatch", "The running kernel has no matching installed module directory.", "critical")
-    if not fact.get("tailscale", {}).get("running_version"):
-        add("tailscale.unknown", "The running Tailscale daemon version is unknown.")
-    branch = fact.get("branch", "")
-    result["branch"] = branch
-    try:
-        branch_number(branch)
-    except UpdateError:
-        add("branch.unknown", "The installed stable Alpine branch is unknown.")
-        return result
-    # A fact or a file on the guest cannot establish accepted update authority.
-    add("replacement.not-adopted", "A verified retained-data adoption and controller release assignment are required.")
-    if fact.get("configuration", {}).get("status") != "verified":
-        add("configuration.unknown", "Configuration hashes have no verified approved baseline.")
-    evidence = metadata.get(branch, {})
-    if not fresh(evidence.get("observed_at"), now, METADATA_AGE) or evidence.get("signature_verified") is not True or evidence.get("error"):
-        add("metadata.unknown", "Fresh official metadata and native APK signature verification are required.", "critical")
-        if evidence.get("error"):
-            result["metadata_error"] = evidence["error"]
-        return result
-    support = repository_support(evidence.get("releases", {}), branch, now)
-    result["support"] = support
-    for repository, state in support.items():
-        if state != "supported":
-            add("branch." + state, repository + " support is " + state + ".", "critical")
-    try:
-        installed = fact["packages"]
-        if not installed:
-            raise UpdateError("installed package inventory is empty")
-        updates, missing, security = compare_packages(installed, evidence["indexes"], evidence.get("security", {}), compare)
-        result.update(updates=updates, missing_packages=missing, security_fixes=security)
-        missing_required = sorted(set(required_packages) - set(installed))
-        if missing_required:
-            add("profile.incomplete", "Required base packages are absent: " + ", ".join(missing_required))
-        if missing:
-            add("packages.missing", "Installed packages are absent from the approved repositories.", "critical")
-        if security:
-            add("security.available", "Vulnerability fixes are reported as advisory package information.", "warning")
-        if missing or missing_required:
-            result["update_status"] = "blocked"
-        else:
-            result["update_status"] = "updates-available" if updates else "packages-current"
-        result["next_branch"] = next_branch(branch, [entry.get("rel_branch") for entry in evidence["releases"].get("release_branches", [])])
-        if result["next_branch"] != branch:
-            add("branch.advance", "The next stable branch requires a complete build and compatibility tests.")
-    except (KeyError, TypeError, ValueError, UpdateError):
-        result["update_status"] = "unknown"
-        add("packages.unknown", "Package or security comparison failed; no current-version claim is available.")
-    return result
-
-
-def health(report, verification, now, selected_hosts=None, report_max_age_hours=30):
-    """Keep full discovery evidence while scoring only the selected release scope."""
-    output = []
-    limit = dt.timedelta(hours=report_max_age_hours)
-    if not report or report.get("kind") != REPORT_KIND or not fresh(report.get("generated_at"), now, limit):
-        output.append(findings("discovery.overdue", "Update discovery exceeds the Instance report age limit.", "critical"))
-    if report and report.get("complete") is not True:
-        output.append(findings("discovery.incomplete", "The latest discovery did not complete.", "critical"))
-    if not verification or not fresh(verification.get("generated_at"), now, limit):
-        output.append(findings("verification.overdue", "Release verification exceeds the Instance report age limit.", "critical"))
-    if report:
-        output.extend(report.get("findings", []))
-        for host in report.get("hosts", []):
-            if selected_hosts is None or host.get("host") in selected_hosts:
-                output.extend(host.get("findings", []))
-    if verification:
-        output.extend(verification.get("findings", []))
-    return output
 
 
 def validate_release(release, engine, profile, artifact_hashes):
@@ -467,7 +253,7 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
               "application_tests", "component_sha512", "release_sha512"}
     if (not isinstance(release, dict) or set(release) != fields or
             release.get("kind") != (RELEASE_KIND if maintenance is None else LEGACY_RELEASE_KIND) or
-            release.get("profile") not in {'shared-alpine-v1', 'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
+            release.get("profile") not in {'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
             release.get("qualification_profile") != release['profile'].replace('-v1', '-no-application-v1') or
             release.get("architecture") != "x86_64" or
             release.get("application_tests") != {"status": "not-run", "executed": False}):
@@ -505,9 +291,9 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     if router:
         verify_router_qualification(inputs, candidate)
     names = [row["name"] for row in manifest]
-    # Only the shared guest and controller images host containers.
+    # Only the controller image hosts containers.
     required_packages = ({'linux-virt','dhcpcd','dnsmasq','nftables'} if router else
-                         {'linux-virt','podman'} if release['profile'] in ('shared-alpine-v1', 'ops-alpine-v1') else
+                         {'linux-virt','podman'} if release['profile'] == 'ops-alpine-v1' else
                          {'linux-virt'})
     if (len(names) != len(set(names)) or
             not required_packages <= set(names) or

@@ -132,11 +132,7 @@ def main():
         run(['mount', '-o', 'remount,rw', '/'])
         run(['/sbin/mdev', '-s'])
         value = validate(json.loads(content))
-        if value['role'] in ('bak','dmz','iot'):
-            import vm_dmz_personalize
-            vm_dmz_personalize.finalize(value,digest,initialize=True)
-        else:
-            finalize(value, digest)
+        finalize(value, digest)
         if value.get('replacement'):
             result['preservation'] = preserve_controller(value)
         os.sync()

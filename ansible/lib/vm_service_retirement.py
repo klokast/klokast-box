@@ -48,7 +48,7 @@ def released(m, work, record):
         if Path(proof['data_lv']).exists() or Path(proof['data_lv']).is_symlink():
             raise RuntimeError('retired service LV name is present again; preserve image references')
     for name in proof['files']:
-        if name not in ('kernel', 'initramfs', 'new.cfg', 'vpn-egress.cfg', 'bak.cfg', 'dmz.cfg', 'iot.cfg', 'router.cfg', 'ops.cfg', 'air.cfg'):
+        if name not in ('kernel', 'initramfs', 'new.cfg', 'vpn-egress.cfg', 'router.cfg', 'ops.cfg', 'air.cfg'):
             raise RuntimeError('retirement proof names an unexpected boot file')
         if (work/name).exists() or (work/name).is_symlink():
             raise RuntimeError('retired service boot file remains; preserve image references')
@@ -119,7 +119,7 @@ def resource(m, work, record, request=None, *, boot_config=None, unused=False, a
                         journal['stage'] == 'complete' and record['reboot_verification']['status'] == 'complete')
         if (not finished or
                 request['new_disks'] != record['new_disks'] or request['new_uuid'] != record['new_uuid'] or
-                len(record['new_disks']) not in ((1,2) if record.get('role') in ('bak','iot','vpn-egress') else (2,) if record.get('role') in ('dmz','router','ops','air') else (1,))):
+                len(record['new_disks']) not in ((1,2) if record.get('role') == 'vpn-egress' else (2,) if record.get('role') in ('router','ops','air') else (1,))):
             raise RuntimeError('service generation has incomplete or conflicting ownership evidence')
         root = generation_root(record)
         if root in request.get('retained_disks', {}):
@@ -129,7 +129,7 @@ def resource(m, work, record, request=None, *, boot_config=None, unused=False, a
         names = ('kernel','initramfs','new.cfg')
         expected = {Path(k).name:v for k,v in request['new_artifacts'].items()}
     else:
-        if record.get('stage') != 'ready' or record.get('role') not in ('vpn-egress','bak','dmz','iot','ops','air'):
+        if record.get('stage') != 'ready' or record.get('role') not in ('vpn-egress','ops','air'):
             raise RuntimeError('original service assignment is not ready')
         root = record.get('root_lv','/dev/vg0/lv_'+record['role']); identity = {'uuid':record['lv_uuid']}
         tag = record.get('lv_tag'); names = ('kernel','initramfs',record['role']+'.cfg')

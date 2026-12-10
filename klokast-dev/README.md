@@ -144,10 +144,10 @@ Follow the job with `kk log -f BOX-dom0`. Run `kk reboot BOX-dom0` again to
 restart it after a failure.
 
 Use `kk update BOX-ROLE` to request a safe image update of one VM, for example
-`kk update k001-dmz`. The owner of the box runs the job; for `ops` and `dom0`,
+`kk update k001-vpn-egress`. The owner of the box runs the job; for `ops` and `dom0`,
 the guardian of the box runs it. `kk` calculates both from your Instance
-checkout; see [controller authority](../doc/architecture.md#authority). `ROLE` is `air`, `bak`,
-`dmz`, `iot`, `router`, `vpn-egress` or `ops`. All roles use the same
+checkout; see [controller authority](../doc/architecture.md#authority). `ROLE` is `air`,
+`router`, `vpn-egress` or `ops`. All roles use the same
 controller job and the same [replacement workflow](../doc/platform-updates.md#common-vm-replacement)
 as the nightly schedule. The job replaces the VM root when its image or its
 [configuration](../doc/platform-updates.md#configuration-identity) changed;
@@ -171,7 +171,7 @@ updates, and says if each run includes the target. A refusal gives the commands
 to cancel the job and the run, for example:
 
 ```text
-2026-12-06T01:31:02Z macbook kk: k002-ops runs the nightly owner run 5f0c2a81d94be7130c6a77e2 of k002, which started at 2026-12-06T01:00:04Z: k002-bak complete, k002-dmz running, k002-iot queued, k002-vpn-egress queued, k002-air queued
+2026-12-06T01:31:02Z macbook kk: k002-ops runs the nightly owner run 5f0c2a81d94be7130c6a77e2 of k002, which started at 2026-12-06T01:00:04Z: k002-vpn-egress running, k002-air queued
 2026-12-06T01:31:02Z macbook kk: not started: this run will update k002-air. Cancel this update with `kk update --cancel 9a3e17c4b05d28f6e1a4c903`. Cancel the whole nightly run with `kk update --cancel 5f0c2a81d94be7130c6a77e2`
 ```
 
@@ -222,9 +222,9 @@ Use the ID with `kk update --cancel ID`. Use `kk status TARGET` or
 ```text
 ID                        MACHINE    START       TIME   BY       DURATION  STATUS
 63176545f09350219288be8b  k002-air   2026-12-09  01:00  nightly  -         On-going: preparing and verifying the replacement image
-9a3e17c4b05d28f6e1a4c903  k002-dmz   2026-12-09  00:31  nightly  29min     Success
+9a3e17c4b05d28f6e1a4c903  k002-ops   2026-12-09  00:31  nightly  29min     Success
 041ccd154114f0e0c2e150bb  k001-air   2026-12-08  12:00  manual   24min     Failed: image build failed: ...
-5f0c2a81d94be7130c6a77e2  k001-iot   2026-12-07  16:08  plan     5min      Cancelled: cancelled on request before k001-iot changed
+5f0c2a81d94be7130c6a77e2  k001-ops   2026-12-07  16:08  plan     5min      Cancelled: cancelled on request before k001-ops changed
 c19e5d2a7b4f08e63a91d0b5  k001-air   -           -      plan     -         Skipped: the run ended before this update started
 ```
 
@@ -239,13 +239,13 @@ example:
 ```text
 2026-11-30T16:08:01Z k002-ops platform: started update plan a64bd806e947a604e7bd47c0. Ctrl-C or closing the terminal does not stop the task. Follow progress with `kk log -f`
 2026-11-30T16:08:22Z k001-ops k001: started the owner run of update plan a64bd806e947a604e7bd47c0, which updates the VMs; run log /var/lib/klokast/ops-nightly/20261130T160822.104512Z-owner-k001.log
-2026-11-30T16:08:22Z k001-ops k001-bak: update started
+2026-11-30T16:08:22Z k001-ops k001-vpn-egress: update started
 ```
 
 The controllers run the plan: Ctrl-C or a closed terminal stops only the display.
 
 - The owner of each box updates its VMs at the same time as the other owners,
-  in the order of the nightly run (`bak`, `dmz`, `iot`, `vpn-egress`, `air`).
+  in the order of the nightly run (`vpn-egress`, `air`).
   The services of all boxes can stop at the same time.
 - Then, one box at a time, the guardian of each box replaces its router and
   its ops VM and updates its dom0. The guardian waits until the owner run of
@@ -290,10 +290,8 @@ not live health checks. An application with one dedicated VM uses that VM's
 hostname suffix as its display name, such as `print` for `print-server`.
 Other applications keep their Instance name. `kk status NAME` accepts either
 name; `kk app` still uses the Instance name. Machines names each VM that runs
-on a dom0 but that the Platform does not declare. Applications names each
-container that runs on a BAK, DMZ or IoT VM but that no declared application
-lists. An application that the Instance does not declare shows only in these
-two lists. COMMAND names the MacBook command,
+on a dom0 but that the Platform does not declare. An application that the
+Instance does not declare shows only in this list. COMMAND names the MacBook command,
 `kk app NAME`, of a present application that supplies a client; otherwise it is `-`.
 Credentials shows each reachable controller's checks, as in
 `kk setup --controller BOX-ops --check`: `present`, `missing` for a required
@@ -456,7 +454,7 @@ kk log view k001-dom0 /var/log/messages  # read one file in vi -R
 kk log get k002-ops /var/lib/klokast/ops-nightly/20261116T190000.000000Z-owner-k002.log
 ```
 
-`MACHINE` is a name from the report, for example `k001-ops` or `k002-dmz`.
+`MACHINE` is a name from the report, for example `k001-ops` or `k002-router`.
 `PATH` is an exact path from `kk log files MACHINE`; the controller refuses any other
 file. `get` writes to `~/Downloads/klokast-logs/MACHINE/` by default and does
 not replace an existing file; use `--to DIRECTORY` to select another directory.
