@@ -408,8 +408,6 @@ def build_inputs(request):
     """Build inputs are disposable: a build is never resumed. Keep all compact evidence."""
     inputs = {'capsule.tar': request['capsule'], 'bootstrap-kernel': request['bootstrap']['kernel'],
               'bootstrap-initramfs': request['bootstrap']['initramfs']}
-    if 'app_test' in request:
-        inputs['app-test.tar'] = request['app_test']['capsule']
     return inputs
 
 
@@ -449,7 +447,7 @@ def failed_builds(box, referenced):
 
 def require_qualification(candidate):
     release = read(candidate['work'] / 'release-evidence.json')
-    if ('app_test' in candidate['request'] or release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
+    if (release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
             release.get('inputs_sha512') != candidate['request']['inputs_sha512'] or
             release.get('profile') != candidate['scope'][0] or
             release.get('architecture') != candidate['scope'][1] or

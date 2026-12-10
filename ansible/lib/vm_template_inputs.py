@@ -495,7 +495,7 @@ def personalization_fixture(repo, output, *, containers=True):
                  'podman_vm_firewall_input_tcp_rules': [], 'podman_vm_firewall_input_udp_rules': [],
                  'podman_vm_firewall_forward_egress_interfaces': []}
     files = {
-        'etc/hostname': 'boxa-iot\n',
+        'etc/hostname': 'boxa-ops\n',
         'etc/hosts': '127.0.0.1 localhost\n::1 localhost\n',
         'etc/network/interfaces': 'auto lo\niface lo inet loopback\n',
         'etc/resolv.conf': '# Synthetic networkless test.\nnameserver 192.0.2.53\n',
@@ -548,7 +548,7 @@ def air_root_files(repo):
             for target, (source, mode) in sorted(AIR_ROOT_FILES.items())}
 
 
-def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test_job, app_library, app_adapter,
+def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test_job,
             personalize_job, personalize_test_job, personalize_config, *, expected_profile):
     """Produce a flat, bounded input tar disk; dom0 never mounts this disk."""
     directory, output = Path(directory), Path(output)
@@ -612,8 +612,6 @@ def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test
         archive.add(smoke_job, arcname="smoke.py", recursive=False)
         archive.add(retained_job, arcname="retained_data.py", recursive=False)
         archive.add(retained_test_job, arcname="retained_data_test.py", recursive=False)
-        archive.add(app_library, arcname="vm_app_compatibility.py", recursive=False)
-        archive.add(app_adapter, arcname="static_site_test.py", recursive=False)
         archive.add(personalize_job, arcname="vm_personalize.py", recursive=False)
         archive.add(personalize_test_job, arcname="vm_personalize_test.py", recursive=False)
         archive.add(personalize_config, arcname="personalization-config.json", recursive=False)

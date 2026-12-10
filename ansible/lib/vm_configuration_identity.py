@@ -53,7 +53,7 @@ RECIPES = {
                             'klokast-ops/tailscale/bin/ts-authkey-mint',
                             'klokast-ops/tailscale/policy.hujson.j2') + tuple(
             'ansible/bin/' + name for name in (
-                'klokast', 'platform-ansible', 'platform-inventory', 'platform-known-hosts',
+                'klokast', 'platform-inventory', 'platform-known-hosts',
                 'platform-maintenance', 'platform-registry', 'platform-source', 'platform-tailscale-ssh')),
     },
     'vpn-egress': {

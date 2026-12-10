@@ -172,7 +172,7 @@ def baseline(manifest):
         if 'claude' in manifest:
             install_claude(manifest['claude'])
     put("usr/local/libexec/klokast-template-test", (INPUT / "smoke.py").read_text(), 0o700)
-    for name in ('retained_data.py', 'retained_data_test.py', 'vm_app_compatibility.py', 'static_site_test.py',
+    for name in ('retained_data.py', 'retained_data_test.py',
                  'vm_personalize.py', 'vm_personalize_test.py', 'personalization-config.json'):
         put("usr/local/libexec/" + name, (INPUT / name).read_text(), 0o700 if name == 'retained_data.py' else 0o600)
     put("etc/hostname", "klokast-template\n")

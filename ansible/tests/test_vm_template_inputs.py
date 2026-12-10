@@ -2,7 +2,6 @@
 """Input-integrity and isolation checks for disposable VM template builds."""
 import copy
 import gzip
-import hashlib
 import importlib.util
 from importlib.machinery import SourceFileLoader
 import io
@@ -167,10 +166,10 @@ class InputsTests(unittest.TestCase):
             manifest = self.fixture(root)
             v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
-            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), expected_profile='ops-alpine-v1')
+            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), expected_profile='ops-alpine-v1')
             self.assertEqual(result["sha512"], v.sha512(capsule))
             with tarfile.open(capsule) as archive:
-                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_infrastructure_storage.py", "vm_control_personalize.py", "vm_control_storage_test.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_app_compatibility.py", "static_site_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
+                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_infrastructure_storage.py", "vm_control_personalize.py", "vm_control_storage_test.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
 
     def test_forged_or_changed_inputs_fail_before_native_commands(self):
         changes = [lambda m: m.update(engine_commit="main"), lambda m: m.update(world=[["example"]]),
@@ -353,8 +352,6 @@ class InputsTests(unittest.TestCase):
             (inputs / "vm_personalize.py").write_text("# personalization primitive\n")
             (inputs / "vm_personalize_test.py").write_text("# synthetic personalization test\n")
             (inputs / "personalization-config.json").write_text("{}\n")
-            (inputs / "vm_app_compatibility.py").write_text("# component validator\n")
-            (inputs / "static_site_test.py").write_text("# component adapter\n")
             manifest = {"repositories": [], "packages": [{"name": "example", "version": "1"}], "world": ["example"],
                         "engine_commit": "a" * 40, "profile": "ops-alpine-v1", "inputs_sha512": "b" * 128}
             with patch.object(guest, "ROOT", root), patch.object(guest, "INPUT", inputs), \
@@ -421,7 +418,7 @@ class InputsTests(unittest.TestCase):
             v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
             v.capsule(root, capsule, REPO / 'ansible/roles/vm-template-builder/files/vm-template-build-guest',
-                      *[Path(__file__)] * 8, expected_profile='ops-alpine-v1')
+                      *[Path(__file__)] * 6, expected_profile='ops-alpine-v1')
             with tarfile.open(capsule) as archive:
                 self.assertEqual(archive.getnames()[3:5], ['components/tailscale_1.102.4_amd64.tgz', 'components/tailscale-openrc'])
             (root / 'components/tailscale-openrc').write_text('changed\n')
@@ -527,95 +524,6 @@ class HostBoundaryTests(unittest.TestCase):
         self.assertNotIn("qdisk", config)
         self.assertNotIn("/dev/vg", config)
         self.assertNotIn("/etc/xen/auto", config)
-
-    def test_component_disk_is_readonly_and_missing_or_changed_evidence_blocks_success(self):
-        import vm_app_compatibility as app
-        selection = {'kind': 'klokast.vm-app-test-input.v1', 'app': 'static-site-web',
-                     'image_ref': 'ghcr.io/static-web-server/static-web-server@sha256:' + 'a' * 64,
-                     'manifest_sha256': 'a' * 64, 'image_id': 'b' * 64,
-                     'archive': {'sha512': 'c' * 128, 'bytes': 100},
-                     'config_sha512': 'd' * 128, 'adapter_sha512': 'e' * 128}
-        for mode in ('valid', 'missing', 'changed', 'normal-failed', 'normal-input-changed',
-                     'profile-failed', 'profile-receipt-changed', 'stage-source-changed'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
-                work = Path(temporary)
-                for name in ('root.slot', 'kernel.slot', 'initramfs.slot', 'app-test.tar'):
-                    (work / name).write_bytes(b'opaque bytes')
-                request = {'operation_id': 'a' * 24, 'inputs_sha512': 'b' * 128,
-                           'app_test': {'selection': selection, 'capsule': {'sha512': 'f' * 128, 'bytes': 100}}}
-                build = {'kernel_release': 'test-kernel', 'packages': {'linux-virt': '1-r0', 'podman': '2-r0'},
-                         'artifacts': {name: {'bytes': 12} for name in ('kernel', 'initramfs')}}
-                def boot(work, name, identity, config, request, **kwargs):
-                    text = config.read_text()
-                    self.assertIn('vif = []', text)
-                    self.assertIn('phy:/dev/loop4,xvde,r', text)
-                    self.assertIn('klokast_app_capsule=' + 'f' * 128, text)
-                    if name.startswith(('vm-personalize-', 'vm-profile-')):
-                        self.assertIn('phy:/dev/loop6,xvdf,r', text)
-                        self.assertEqual(kwargs['timeout'], 300)
-                        prepared = {'kind': 'klokast.vm-template-personalize-stage.v1', 'success': True,
-                                    'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
-                                    'production_data_used': False, 'request_sha512': '1' * 128, 'receipt_sha512': '2' * 128,
-                                    'source_root_sha512': hashlib.sha512(b'opaque bytes').hexdigest()}
-                        if name.startswith('vm-personalize-'):
-                            self.assertIn('phy:/dev/loop5,xvdd,w', text)
-                            self.assertIn('klokast_personalize_stage=1', text)
-                            if mode == 'stage-source-changed': prepared['source_root_sha512'] = '0' * 128
-                            (work / 'test-result.slot').write_text(json.dumps(prepared))
-                        else:
-                            self.assertIn('phy:/dev/loop5,xvda,w', text)
-                            self.assertIn('klokast_personalized=1', text)
-                            profile = {**prepared, 'kind': 'klokast.vm-template-personalized-test.v1',
-                                       'kernel_release': 'test-kernel', 'success': mode != 'profile-failed',
-                                       'tests': dict.fromkeys(('personalized_boot', 'configuration', 'retained_mount',
-                                           'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'), True)}
-                            if mode == 'profile-receipt-changed': profile['receipt_sha512'] = '0' * 128
-                            (work / 'test-result.slot').write_text(json.dumps(profile))
-                        return
-                    if name.startswith('vm-openrc-'):
-                        self.assertIn('init=/sbin/init klokast_openrc=1', text)
-                        self.assertNotIn('init=/usr/local/libexec/klokast-template-test', text)
-                        self.assertEqual(kwargs['timeout'], 300)
-                        self.assertEqual((work / 'test-result.slot').read_bytes().strip(b'\0'), b'')
-                        normal = {'kind': 'klokast.vm-template-openrc-test.v1', 'success': mode != 'normal-failed',
-                                  'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
-                                  'kernel_release': 'test-kernel', 'tests': dict.fromkeys(('openrc_boot', 'cgroup_v2',
-                                      'kernel_modules', 'tailscale_offline', 'default_rootless_podman'), True)}
-                        if mode == 'normal-input-changed': normal['inputs_sha512'] = '0' * 128
-                        (work / 'test-result.slot').write_text(json.dumps(normal))
-                        return
-                    self.assertEqual(kwargs['timeout'], 600)
-                    result = {'kind': 'klokast.vm-template-test-result.v1', 'success': True,
-                              'operation_id': request['operation_id'], 'inputs_sha512': request['inputs_sha512'],
-                              'kernel_release': 'test-kernel',
-                              'tests': {k: True for k in ('boot', 'kernel_modules', 'tailscale_offline',
-                                        'rootless_podman', 'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization')}}
-                    if mode != 'missing':
-                        result['application_test'] = {'kind': 'klokast.vm-app-test-result.v1',
-                            'selection': copy.deepcopy(selection), 'tests': dict.fromkeys(app.TESTS, True),
-                            'production_qualified': mode == 'changed'}
-                    (work / 'test-result.slot').write_text(json.dumps(result))
-                with patch.object(self.host, 'SLOTS', {'root': 12}), \
-                        patch.object(self.host.os, 'posix_fallocate'), \
-                        patch.object(self.host, 'domain', return_value=None), \
-                        patch.object(self.host, 'attach_loop', side_effect=['/dev/loop' + str(i) for i in range(7)]) as attach, \
-                        patch.object(self.host, 'detach_loop') as detach, \
-                        patch.object(self.host, 'boot_guest', side_effect=boot):
-                    if mode == 'valid':
-                        result = self.host.smoke_test(work, request, build)
-                        self.assertFalse(result['application_test']['production_qualified'])
-                    else:
-                        message = ('personalized' if mode.startswith(('stage-', 'profile-')) else
-                                   ('OpenRC boot tests' if mode.startswith('normal-') else 'component test evidence'))
-                        with self.assertRaisesRegex(RuntimeError, message):
-                            self.host.smoke_test(work, request, build)
-                    self.assertEqual(attach.call_args.kwargs, {'readonly': True})
-                    self.assertEqual(detach.call_count, 7 if mode == 'valid' or mode.startswith(('stage-', 'profile-')) else 5)
-                self.assertEqual((work / 'root.slot').read_bytes(), b'opaque bytes')
-                self.assertFalse((work / 'test-root.slot').exists())
-                lifecycle = json.loads((work / 'test-lifecycle.json').read_text())
-                self.assertEqual(lifecycle['stage'], 'cleaned')
-                self.assertNotIn('restore_domain', lifecycle)
 
     def test_wrong_uuid_prevents_cleanup_of_another_guest(self):
         with self.assertRaisesRegex(RuntimeError, "UUID changed"):

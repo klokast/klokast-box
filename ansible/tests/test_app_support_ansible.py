@@ -79,6 +79,36 @@ if args[-1] == 'show':
 '''
 
 
+# The test driver maps arguments to the library calls. No installed command
+# exists: the application callers import app_support.ansible directly.
+DRIVER = r"""
+import argparse, json, os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib/klokast'))
+from app_support.ansible import AnsibleInvocationError, run_ping, run_playbook
+parser = argparse.ArgumentParser()
+parser.add_argument('operation', choices=('playbook', 'ping'))
+for option in ('repo-root', 'config', 'magicdns-suffix', 'limit', 'playbook'):
+    parser.add_argument('--' + option)
+for option in ('role-path', 'inventory', 'box'):
+    parser.add_argument('--' + option, action='append')
+parser.add_argument('--extra-vars-stdin', action='store_true')
+args = parser.parse_args()
+arguments = dict(repo_root=args.repo_root, config=args.config, role_paths=args.role_path,
+                 inventories=args.inventory, boxes=args.box, magicdns_suffix=args.magicdns_suffix,
+                 limit=args.limit, env=os.environ)
+try:
+    if args.operation == 'ping':
+        run_ping(**arguments)
+    else:
+        run_playbook(playbook=args.playbook, extra_vars=json.load(sys.stdin) if args.extra_vars_stdin else None,
+                     **arguments)
+except AnsibleInvocationError as error:
+    print('driver: ' + str(error), file=sys.stderr)
+    raise SystemExit(error.exit_code)
+"""
+
+
 class InvocationFixture(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='app-invocation-test-')
@@ -99,15 +129,14 @@ class InvocationFixture(unittest.TestCase):
         (self.bin / 'python3').symlink_to(sys.executable)
         package = self.bin.parent / 'lib/klokast/app_support'
         shutil.copytree(ROOT / 'ansible/lib/app_support', package, ignore=shutil.ignore_patterns('__pycache__'))
-        self.cli = self.bin / 'platform-ansible'
-        shutil.copy2(ROOT / 'ansible/bin/platform-ansible', self.cli)
+        self.cli = self.bin / 'invoke'
+        self.script(self.cli, DRIVER)
         self.env = {**os.environ, 'PATH': str(self.bin) + os.pathsep + os.environ['PATH'],
                     'TMPDIR': str(self.temp), 'RECORDS': str(self.records), 'READY': str(self.ready),
                     'ANSIBLE_SSH_EXECUTABLE': '/explicit/transport',
                     'ANSIBLE_SSH_COMMON_ARGS': '-o BatchMode=yes',
                     'ANSIBLE_SSH_EXTRA_ARGS': '-o ConnectTimeout=17',
                     'ANSIBLE_SSH_TRANSFER_METHOD': 'piped', 'ANSIBLE_SSH_USETTY': 'false',
-                    'KLOKAST_PLATFORM_ANSIBLE': str(self.cli),
                     'PYTHONDONTWRITEBYTECODE': '1'}
 
     def script(self, path, source):
@@ -237,20 +266,6 @@ class SharedInvocationTest(InvocationFixture):
         self.assertIn('cannot start ansible-playbook', result.stderr)
         self.assert_clean()
 
-    def test_invalid_json_and_missing_installed_module_fail_without_processes(self):
-        for value in ('{"password":"private-sentinel"', '["private-sentinel"]'):
-            with self.subTest(value=value):
-                result = self.run_command(variables=value)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn('JSON object', result.stderr)
-                self.assertNotIn('private-sentinel', result.stderr)
-                self.assertEqual(self.events(), [])
-                self.assert_clean()
-        (self.bin.parent / 'lib/klokast/app_support/ansible.py').unlink()
-        result = self.run_command()
-        self.assertEqual(result.returncode, 2)
-        self.assertIn('converge the controller toolchain', result.stderr)
-
     def test_python_api_preserves_environment_and_returns_safe_errors(self):
         original = dict(self.env)
         kwargs = dict(playbook='selected.yml', repo_root=self.repo, config='config',
@@ -337,18 +352,16 @@ class ApplicationInvocationTest(InvocationFixture):
 class InvocationDeliveryTest(unittest.TestCase):
     def test_installation_and_offline_verification_cover_new_interface(self):
         tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        copy = next(t['ansible.builtin.copy'] for t in tasks
-                    if t.get('ansible.builtin.copy', {}).get('dest') == '/usr/local/bin/platform-ansible')
-        self.assertEqual((copy['owner'], copy['group'], copy['mode']), ('root', 'root', '0755'))
-        self.assertEqual(copy['src'], '{{ playbook_dir }}/../bin/platform-ansible')
+        # The library stays for its application callers; the command has none.
+        self.assertIn({'path': '/usr/local/bin/platform-ansible', 'state': 'absent'},
+                      [t.get('ansible.builtin.file') for t in tasks])
         self.assertTrue(any(t.get('ansible.builtin.import_tasks') == 'development-modules.yml' for t in tasks))
         modules = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-modules.yml').read_text())
         self.assertIn("for relative in ('', 'app_support'):", modules[0]['ansible.builtin.command']['argv'][3])
         verify = yaml.safe_load((ROOT / 'ansible/roles/ops-controller-verification/tasks/main.yml').read_text())
-        self.assertIn('platform-ansible', next(t['ansible.builtin.set_fact'] for t in verify
+        self.assertNotIn('platform-ansible', next(t['ansible.builtin.set_fact'] for t in verify
                            if 'ops_controller_check_required_commands' in t.get('ansible.builtin.set_fact', {}))['ops_controller_check_required_commands'])
-        self.assertTrue(any(t.get('ansible.builtin.command') ==
-                            {'argv': ['/usr/local/bin/platform-ansible', '--help']} for t in verify))
+        self.assertFalse((ROOT / 'ansible/bin/platform-ansible').exists())
 
 
 if __name__ == '__main__':

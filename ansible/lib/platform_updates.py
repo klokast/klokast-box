@@ -30,15 +30,6 @@ def unique_object(pairs):
     return result
 
 
-def utc(value):
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
-        raise UpdateError("evidence time must use UTC with whole seconds")
-    try:
-        return dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-    except ValueError as error:
-        raise UpdateError("evidence time is invalid") from error
-
-
 def timestamp(value):
     return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -319,53 +310,3 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
             any(value is not True for value in release["tests"].values()) or
             release["component_sha512"] != component_digests(candidate, normal, personalized, maintenance)):
         raise UpdateError("no-application release test evidence is incomplete")
-
-
-def check_dependencies(target, dependencies):
-    """The required controller, DNS, dom0 and artifact graph must be closed."""
-    roots = ("controller", "dom0", "dns", "artifacts", "recovery")
-    visited, visiting = set(), set()
-    def visit(node):
-        if node == target or node in visiting or node not in dependencies:
-            raise UpdateError("update dependencies are cyclic, unknown, or depend on the target")
-        if node in visited:
-            return
-        visiting.add(node)
-        edges = dependencies[node]
-        if not isinstance(edges, list) or any(not isinstance(edge, str) for edge in edges):
-            raise UpdateError("dependency graph is invalid")
-        for edge in edges:
-            visit(edge)
-        visiting.remove(node)
-        visited.add(node)
-    for root in roots:
-        visit(root)
-
-
-# This state machine is shared safety logic, not a privileged executor.
-# Recovery is monotonic: after acceptance, old data must never be restored.
-STAGES = ("staged", "armed", "fenced", "stopped", "checkpointed", "booted", "tested", "accepted", "opened", "complete")
-
-
-def transition(journal, stage, now):
-    current = journal["stage"]
-    if current not in STAGES or stage not in STAGES or STAGES.index(stage) != STAGES.index(current) + 1:
-        raise UpdateError("operation stage cannot be skipped, repeated, or reversed")
-    if utc(journal["deadline"]) <= now and STAGES.index(current) < STAGES.index("accepted"):
-        raise UpdateError("replacement exceeded its recorded deadline; recover the recorded old release")
-    if stage == "accepted" and (journal.get("checks_passed") is not True or journal.get("checkpoint_healthy") is not True):
-        raise UpdateError("acceptance requires healthy services and a usable retained-data checkpoint")
-    return {**journal, "stage": stage, "updated_at": timestamp(now)}
-
-
-def recovery_action(journal):
-    stage = journal.get("stage")
-    if stage not in STAGES:
-        raise UpdateError("unknown journal stage; keep production fenced")
-    if STAGES.index(stage) >= STAGES.index("accepted"):
-        return "preserve-production-data"
-    if STAGES.index(stage) < STAGES.index("stopped"):
-        return "verify-old-release"
-    if stage == "stopped":
-        return "restart-recorded-old-release"
-    return "restore-recorded-checkpoint-and-old-release"

@@ -494,13 +494,6 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(plan['kept_candidates'], [self.ids[0], self.ids[1], self.ids[-1]])
         self.assertFalse(set(self.ids[:2]) & {v['operation_id'] for v in plan['removals']})
 
-    def test_diagnostic_candidate_cannot_retire_normal_image(self):
-        path = self.base / 'staging' / self.ids[-1] / 'request.json'
-        value = c.read(path); value['app_test'] = {}
-        path.write_bytes(c.canonical(value))
-        with self.assertRaisesRegex(c.Refused, 'qualification'):
-            c.plan('a', self.ids[-1], set())
-
     def test_interrupted_cleanup_keeps_current_image_and_reports_partial_old_image(self):
         plan = c.plan('a', self.ids[-1], set())
         original = c.checked_file

@@ -22,7 +22,7 @@ class RunnerImageTests(unittest.TestCase):
             job=ROOT/'ansible/roles/vm-template-builder/files/vm-template-build-guest'
             output=directory/'capsule.tar'
             with patch.object(vm_template_inputs,'verify_inputs'):
-                vm_template_inputs.capsule(directory,output,job,*([job]*8),expected_profile='air-alpine-v1')
+                vm_template_inputs.capsule(directory,output,job,*([job]*6),expected_profile='air-alpine-v1')
             with tarfile.open(output) as archive:
                 for name in ('guest_enrollment.py','guest-enrollment.openrc','air-firewall.nft'):
                     self.assertIn(name,archive.getnames())

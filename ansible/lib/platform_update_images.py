@@ -115,8 +115,7 @@ def saved_image(directory, box, profile, architecture):
         return None
     request = load(directory / 'request.json')
     frozen = load(directory / 'inputs.json')
-    if (request.get('box') != box or
-            'app_test' in request or frozen.get('profile') != profile or
+    if (request.get('box') != box or frozen.get('profile') != profile or
             frozen.get('architecture') != architecture):
         return None
     operation = directory.name
@@ -335,8 +334,6 @@ def prepare(box, profile_name, inputs_only=False):
                                                    containers='podman' in {v['name'] for v in inputs['packages']})
         capsule = vm_template_inputs.capsule(work / "inputs", work / "capsule.tar", job, job.with_name("vm-template-smoke-guest"),
                                             retained / "retained_data.py", retained / "retained_data_test.py",
-                                            REPO / 'ansible/lib/vm_app_compatibility.py',
-                                            REPO / 'apps/static-site/ansible/roles/static-site-runtime/files/vm_compatibility.py',
                                             REPO / 'ansible/roles/vm-personalize/files/vm_personalize.py',
                                             REPO / 'ansible/roles/vm-personalize/files/vm_personalize_test.py',
                                             work / 'personalization-config.json', expected_profile=profile_name)
@@ -424,7 +421,6 @@ def prepare(box, profile_name, inputs_only=False):
                 'artifact_directory': '/mnt/dom0_data/klokast-vm-templates/candidates/' + operation,
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
                 'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {}),
-                "application_test": boot_test.get("application_test"),
                 "release_evidence_sha512": release_evidence['release_sha512']}
         print('platform-update: qualified build ' + operation + '; retire unused older templates', file=sys.stderr)
         outcome['cleanup'] = cleanup_template(box, operation, result)

@@ -72,16 +72,6 @@
         - {source: capsule.tar, target: capsule.tar}
         - {source: boot/kernel, target: bootstrap-kernel}
         - {source: boot/initramfs, target: bootstrap-initramfs}
-    - name: Stage the unchanged catalog application image as opaque input
-      ansible.builtin.copy:
-        src: "{{ template_input_dir }}/app-test.tar"
-        dest: "/mnt/dom0_data/klokast-vm-templates/staging/{{ template_operation_id }}/app-test.tar"
-        owner: root
-        group: root
-        mode: '0600'
-      vars:
-        ansible_remote_tmp: '/mnt/dom0_data/.ansible-template-{{ template_operation_id }}'
-      when: template_app_test | default(false) | bool
   always:
     - name: Remove this build's temporary upload storage
       ansible.builtin.file:
@@ -100,14 +90,6 @@
   ansible.builtin.copy:
     src: vm_router_image_test_dom0.py
     dest: "/mnt/dom0_data/klokast-vm-templates/staging/{{ template_operation_id }}/vm_router_image_test_dom0.py"
-    owner: root
-    group: root
-    mode: '0600'
-
-- name: Stage the fixed component evidence validator
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../lib/vm_app_compatibility.py"
-    dest: "/mnt/dom0_data/klokast-vm-templates/staging/{{ template_operation_id }}/vm_app_compatibility.py"
     owner: root
     group: root
     mode: '0600'

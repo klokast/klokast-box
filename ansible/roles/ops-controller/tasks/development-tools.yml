@@ -214,13 +214,10 @@
     group: root
     mode: '0644'
 
-- name: Install the shared application Ansible invocation command
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../bin/platform-ansible'
-    dest: /usr/local/bin/platform-ansible
-    owner: root
-    group: root
-    mode: '0755'
+- name: Remove the retired shared application Ansible invocation command
+  ansible.builtin.file:
+    path: /usr/local/bin/platform-ansible
+    state: absent
 
 - name: Install development controller entry points
   ansible.builtin.copy:

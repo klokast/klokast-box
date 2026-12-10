@@ -97,36 +97,6 @@ class MirrorBranchTests(unittest.TestCase):
 
 
 class SafetyRulesTests(unittest.TestCase):
-    def test_dependencies_are_closed_acyclic_and_independent(self):
-        graph = {v:[] for v in ("controller", "dom0", "dns", "artifacts", "recovery")}
-        u.check_dependencies("boxa-ops", graph)
-        for edge in ("boxa-ops", "missing", "artifacts"):
-            bad = copy.deepcopy(graph); bad["artifacts"] = [edge]
-            with self.assertRaises(u.UpdateError): u.check_dependencies("boxa-ops", bad)
-        bad = copy.deepcopy(graph); bad["dns"]=["controller"]; bad["controller"]=["dns"]
-        with self.assertRaises(u.UpdateError): u.check_dependencies("boxa-ops", bad)
-
-    def test_failure_at_every_stage_preserves_post_acceptance_writes(self):
-        for stage in u.STAGES:
-            action = u.recovery_action({"stage":stage})
-            if u.STAGES.index(stage) >= u.STAGES.index("accepted"):
-                self.assertEqual(action, "preserve-production-data")
-            elif stage == "stopped":
-                self.assertEqual(action, "restart-recorded-old-release")
-            elif u.STAGES.index(stage) >= u.STAGES.index("checkpointed"):
-                self.assertEqual(action, "restore-recorded-checkpoint-and-old-release")
-        with self.assertRaises(u.UpdateError): u.recovery_action({"stage":"unknown"})
-
-    def test_deadline_and_acceptance_cannot_be_bypassed(self):
-        journal = {"stage":"staged", "deadline":u.timestamp(NOW + dt.timedelta(minutes=30))}
-        with self.assertRaises(u.UpdateError): u.transition(journal, "booted", NOW)
-        with self.assertRaises(u.UpdateError): u.transition(journal, "armed", NOW + dt.timedelta(minutes=30))
-        journal["stage"]="tested"
-        with self.assertRaises(u.UpdateError): u.transition(journal, "accepted", NOW)
-        journal.update(checks_passed=True, checkpoint_healthy=True)
-        accepted = u.transition(journal, "accepted", NOW)
-        self.assertEqual(u.transition(accepted, "opened", NOW + dt.timedelta(hours=3))["stage"], "opened")
-
     def test_release_requires_matching_boot_artifacts(self):
         artifacts = {v:"a"*128 for v in ("root", "kernel", "initramfs")}
         release = {"kind":"klokast.vm-release.v1", "engine_commit":"a"*40, "profile":"ops-alpine-v1", "branch":"v3.23", "architecture":"x86_64",

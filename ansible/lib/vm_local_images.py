@@ -54,7 +54,7 @@ def validate(box, operation, files):
     expected = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}),
                                       legacy=release.get('kind') == LEGACY_RELEASE_KIND)
     if (request.get('kind') != 'klokast.vm-template-build-request.v1' or
-            request.get('box') != box or request.get('operation_id') != operation or 'app_test' in request or
+            request.get('box') != box or request.get('operation_id') != operation or
             request.get('inputs_sha512') != inputs['inputs_sha512'] or
             candidate.get('box') != box or candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or release != expected or
