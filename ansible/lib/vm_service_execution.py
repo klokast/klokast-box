@@ -199,8 +199,9 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         if verification['status']=='pending':
             progress('rebooting '+name+' to verify a clean restart')
             if after['boot_id']==verification['before']['boot_id']:
-                if service.authority(box,role) != 'running':
-                    raise RuntimeError('service runtime intent changed before reboot; preserve the pending verification')
+                try: service.authority(box,role)
+                except RuntimeError as error:
+                    raise RuntimeError(str(error)+' before reboot; preserve the pending verification') from None
                 # The guest drops the SSH session while it reboots. ssh then exits without restoring
                 # its stdio to blocking mode, so it must not share the controller stdio that Ansible uses next.
                 reboot = subprocess.run(['tailscale','ssh',('smith' if role=='ops' else 'neo')+'@'+box+'-'+role,'doas','/sbin/reboot'],

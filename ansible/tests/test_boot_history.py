@@ -232,7 +232,7 @@ class KkBoots(unittest.TestCase):
     BOOTS = [dict(at=1000 + i, end='no stop record', source='boot', corrected=False) for i in range(5)]
 
     def test_selected_machines_show_all_boots_newest_first(self):
-        machine = dict(target='boxa-dom0', declared='running', boots=[*self.BOOTS,
+        machine = dict(target='boxa-dom0', boots=[*self.BOOTS,
             dict(at=9000, end='clean', stopped_at=9600, source='boot', operation='c' * 24, work='reboot', kernel='6.18', corrected=True),
             dict(at=12000, end='running', source='live')])
         code, out, calls = self.run_kk([machine], 'boxa-dom0', 'boxa-router')
@@ -244,17 +244,17 @@ class KkBoots(unittest.TestCase):
         self.assertIn('NO STOP RECORD', rows[2])
 
     def test_without_a_machine_the_list_is_short(self):
-        code, out, _ = self.run_kk([dict(target=t, declared='running', boots=self.BOOTS) for t in ('boxa-dom0', 'boxb-dom0')])
+        code, out, _ = self.run_kk([dict(target=t, boots=self.BOOTS) for t in ('boxa-dom0', 'boxb-dom0')])
         self.assertEqual((code, sum(line.startswith('box') for line in out.splitlines())), (0, 6))
 
     def test_an_unread_source_needs_attention_and_hides_nothing_else(self):
         code, out, _ = self.run_kk([
-            dict(target='boxa-router', declared='running', boots=[], error='no answer', history_error='boxa-dom0: no answer'),
-            dict(target='boxb-vpn-egress', declared='stopped', boots=[])])
+            dict(target='boxa-router', boots=[], error='no answer', history_error='boxa-dom0: no answer'),
+            dict(target='boxb-vpn-egress', boots=[])])
         self.assertEqual(code, 1)
         self.assertIn('boxa-router did not report its current boot: no answer', out)
         self.assertIn('The boot history was not read from boxa-dom0: no answer', out)
-        self.assertIn('no recorded boot; declared stopped', out)
+        self.assertRegex(out, r'boxb-vpn-egress +- +- +no recorded boot\n')
 
     def test_an_invalid_name_does_not_connect(self):
         code, out, calls = self.run_kk([], '--', '-x;y')

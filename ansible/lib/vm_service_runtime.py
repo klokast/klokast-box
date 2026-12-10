@@ -21,29 +21,26 @@ def resume_command(box, record):
     return 'ansible/bin/platform-update update --box '+box+' --role '+record['role']+' --resume '+record['operation_id']
 
 
-def declared_state(instance, box, role):
-    """Return the declared runtime state of BOX-ROLE, from Instance only."""
+def require_declared(instance, box, role):
+    """Refuse BOX-ROLE unless the Instance declares it. A declared service VM runs."""
     declared = instance['boxes'].get(box)
     if declared is None or role not in ROLES: raise RuntimeError('service target is not declared')
     if role == 'ops':
         if box not in instance.get('controllers', []): raise RuntimeError('controller VM is not declared')
-        return 'running'
-    if role == 'air':
+    elif role == 'air':
         if box+'-air' not in instance['airunners']:
             raise RuntimeError('runner VM is not declared in Instance')
-        return 'running'
-    if role == 'vpn-egress' and not declared.get('vpn-egress'):
+    elif role == 'vpn-egress' and not declared.get('vpn-egress'):
         raise RuntimeError('VPN gateway is not declared')
-    return 'running'
 
 
 def target(view, box, role):
-    """Return the declared runtime state of BOX-ROLE after the authority check.
+    """Refuse BOX-ROLE unless the Instance declares it and this controller has the authority for it.
 
     The guardian of the box replaces its ops VM and its router; the owner of the box manages its other VMs.
     See doc/architecture.md#controller.
     """
-    state = declared_state(view['instance'], box, role)
+    require_declared(view['instance'], box, role)
     try:
         if role in platform_source.GUARDED_ROLES:
             platform_source.require_guardian(view, box)
@@ -51,16 +48,14 @@ def target(view, box, role):
             platform_source.require_owner(view, box)
     except platform_source.SourceError as error:
         raise RuntimeError(str(error)) from None
-    return state
 
 
 def authority(box, role):
-    return target(platform_source.snapshot(), box, role)
+    target(platform_source.snapshot(), box, role)
 
 
 def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=None, receipt=None, checksum=''):
-    if authority(box, role) != 'running' and action != 'status':
-        raise RuntimeError('service runtime intent changed; preserve the operation and inspect before resume')
+    authority(box, role)
     with tempfile.TemporaryDirectory(prefix='service-step-') as temporary:
         output = Path(temporary) / 'result.json'
         variables = {'service_box':box,'service_role':role,'service_action':action,'service_operation':operation,

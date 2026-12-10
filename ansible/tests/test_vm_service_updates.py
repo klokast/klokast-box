@@ -63,8 +63,8 @@ class InfrastructureAuthority(unittest.TestCase):
         import authority_fixture
         instance=authority_fixture.instance(('boxa','boxb'),airunners=['boxa-air','boxb-air'])
         view=authority_fixture.view('boxa',instance)
-        self.assertEqual(service.target(view,'boxb','ops'),'running')
-        self.assertEqual(service.target(view,'boxa','air'),'running')
+        self.assertIsNone(service.target(view,'boxb','ops'))
+        self.assertIsNone(service.target(view,'boxa','air'))
         for box,role,message in (('boxa','ops','belong to its guardian boxb-ops'),('boxb','air','belongs to boxb-ops')):
             with self.assertRaisesRegex(RuntimeError,message):service.target(view,box,role)
         view=authority_fixture.view('boxb',instance)
@@ -123,7 +123,7 @@ class StepErrors(unittest.TestCase):
             if error_text is not None:
                 Path(variables['service_result_path'] + '.error').write_text(error_text)
             return type('Result', (), {'returncode': 2})()
-        with patch.object(service, 'authority', return_value='running'), \
+        with patch.object(service, 'authority', return_value=None), \
                 patch.object(service.inputs, 'save', side_effect=lambda path, value: Path(path).write_text(json.dumps(value))), \
                 patch.object(service.subprocess, 'run', side_effect=playbook):
             with self.assertRaises(RuntimeError) as caught:
@@ -494,11 +494,11 @@ class ServiceDecisions(unittest.TestCase):
         state=dict(record,journal={'stage':'booted'},reboot_verification={
             'status':'pending','before':{'boot_id':'original-boot'}})
         self.step.side_effect=[{'pending':[record],'installed':None},state,state]
-        self.authority.side_effect=['running','stopped']
+        self.authority.side_effect=[None,RuntimeError('VPN gateway is not declared')]
         with patch.object(updates.inputs,'recover',return_value=(Path('/frozen'),{'service_configuration':record['requested_configuration'],'service_receipt':{}})), \
              patch.object(service,'wait_probe',return_value=after), \
              patch.object(updates.subprocess,'run') as reboot:
-            with self.assertRaisesRegex(RuntimeError,'runtime intent changed before reboot'):
+            with self.assertRaisesRegex(RuntimeError,'VPN gateway is not declared before reboot; preserve the pending verification'):
                 updates.execute('boxa','vpn-egress',resume=record['operation_id'])
             reboot.assert_not_called()
 
@@ -563,7 +563,7 @@ class ServiceDecisions(unittest.TestCase):
         for role in ('bak','dmz','iot','usr'):
             with self.assertRaisesRegex(RuntimeError,'not declared'):updates.target(view,'boxa',role)
         instance['boxes']['boxa']={'vpn-egress':{'clients':[]}}
-        self.assertEqual(updates.target(view,'boxa','vpn-egress'),'running')
+        self.assertIsNone(updates.target(view,'boxa','vpn-egress'))
 
 
 class FinalizerInputs(unittest.TestCase):
@@ -818,7 +818,7 @@ class ScheduledServices(unittest.TestCase):
 
     def test_one_image_per_profile(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value='running'), \
+             patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[]}), \
              patch.object(updates,'execute',return_value={'state':'complete'}) as execute, \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
@@ -837,7 +837,7 @@ class ScheduledServices(unittest.TestCase):
             if options.get('retire'): return {'state': 'complete'}
             if started: options['operation_started']('a'*24, Path('/frozen'), {})
             raise RuntimeError('frozen service execution failed; inspect /frozen/execution.log' + (resume if started else ''))
-        with patch.object(updates, 'authority', return_value='running'), \
+        with patch.object(updates, 'authority', return_value=None), \
              patch.object(updates, 'step', return_value={'pending': [], 'installed': {'image': 'c'*24}}), \
              patch.object(updates, 'execute', side_effect=execute) as executed, \
              patch.object(updates, 'close_unbooted', **close) as closing, \
@@ -871,7 +871,7 @@ class ScheduledServices(unittest.TestCase):
 
     def test_installed_profile_cleans_before_build_and_after_unchanged_health(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value='running'), \
+             patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[],'installed':{'image':'c'*24}}), \
              patch.object(updates,'execute',return_value={'state':'complete','replaced':False}), \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
@@ -894,7 +894,7 @@ class ScheduledServices(unittest.TestCase):
 
     def test_pending_operation_stops_before_upstream_work(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value='running'), \
+             patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[{'role':'air','operation_id':'b'*24}]}), \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.infrastructure_images,'local_action') as prepare:
@@ -910,7 +910,7 @@ class ScheduledServices(unittest.TestCase):
             events.append(args[3])
             return {'state':'candidate-reused','operation_id':'b'*24}
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value='running'), \
+             patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[]}), \
              patch.object(updates,'execute',side_effect=execute) as update, \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
@@ -922,7 +922,7 @@ class ScheduledServices(unittest.TestCase):
 
     def test_failed_vpn_verification_stops_before_final_retirement_and_cleanup(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value='running'), \
+             patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[]}), \
              patch.object(updates,'execute',side_effect=[{'state':'complete'},RuntimeError('VPN verification incomplete')]) as update, \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \

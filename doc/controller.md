@@ -266,8 +266,7 @@ development-controller access.
 
 A request selects one declared guest of a common lifecycle role. The controller
 applies the same target check as `platform-update update`: it refuses an
-undeclared guest, a guest declared stopped and a box that it does not own or
-guard. A request cannot select an image, grant first-migration or data-discard
+undeclared guest and a box that it does not own or guard. A request cannot select an image, grant first-migration or data-discard
 consent, or move controller authority. `air-update` selects only its own runner.
 
 The controller starts no second update of a machine. It refuses a request for

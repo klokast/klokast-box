@@ -63,15 +63,14 @@ def dom0_of(target):
 
 
 def check():
-    """Record the current boot of each declared running machine of the owned boxes on the dom0 of its box.
+    """Record the current boot of each declared machine of the owned boxes on the dom0 of its box.
 
     Each controller writes only the history of the boxes that it owns; see doc/architecture.md#controller.
     """
     view = platform_source.snapshot()
     owned = platform_source.owned_boxes(view)
     declared = machine_status.machines(view['instance'])
-    boots, errors = observe([target for target, state in declared.items()
-                             if state == 'running' and machine_status.box_of(target) in owned])
+    boots, errors = observe([target for target in declared if machine_status.box_of(target) in owned])
     observations = {}
     for target, boot in boots.items(): observations.setdefault(dom0_of(target), {})[target] = boot
     # A dom0 that does not answer cannot store the boots of its box.
@@ -163,12 +162,11 @@ def show(targets):
             return host, (boots, updates, None)
         except (RuntimeError, OSError) as error: return host, ({}, {}, str(error)[-300:])
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool: stored = dict(pool.map(read, hosts))
-    # This command never contacts a machine that is declared stopped.
-    live, errors = observe([target for target in selected if declared[target] == 'running'])
+    live, errors = observe(selected)
     rows = []
     for target in selected:
         boots, updates, error = stored[dom0_of(target)]
-        row = {'target': target, 'declared': declared[target],
+        row = {'target': target,
                'boots': describe(target, boots.get(target, []), live.get(target), updates.get(target, []))}
         if error: row['history_error'] = dom0_of(target) + ': ' + error
         if target in errors: row['error'] = errors[target]

@@ -859,8 +859,7 @@ class DeclaredGuests(unittest.TestCase):
 
     def test_declared_guests_are_the_platform_roles_and_the_app_vms_of_the_box(self):
         import machine_status
-        declared = {'boxa-dom0': 'running', 'boxa-router': 'running', 'boxa-air': 'running', 'boxa-vpn-egress': 'stopped',
-                    'boxa-ops': 'running', 'boxb-air': 'running'}
+        declared = ['boxa-air', 'boxb-air', 'boxa-dom0', 'boxa-ops', 'boxa-router']
         plan = {'app_vm_specs': [
             {'node': 'boxa', 'runtime_state': 'running', 'tailnet_hostname': 'boxa-print', 'guest_spec': {'guest_name': 'print'}},
             {'node': 'boxa', 'runtime_state': 'stopped', 'tailnet_hostname': 'boxa-exit', 'guest_spec': {'guest_name': 'exit'}},

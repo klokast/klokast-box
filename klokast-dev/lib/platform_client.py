@@ -85,7 +85,7 @@ POLL_SECONDS=15
 REPEAT_SECONDS=120
 # A long stage prints its current playbook task at most this often.
 TASK_SECONDS=60
-ROLES=('air','bak','dmz','iot','router','vpn-egress','ops')
+ROLES=('air','router','vpn-egress','ops')
 LIST_HINT='List the machines with `kk status`'
 
 
@@ -646,7 +646,9 @@ def machine_report(controller,target,machine,jobs=None):
     state=machine.get('state');issues=[target+' is unreachable.'] if state=='unreachable' else [];help_lines=[];notes=[]
     section('Machine')
     shown={'stopped-health':'stopped by its health check'}.get(state,state)
-    for line in ('Machine: '+target,'Declared state: '+str(machine.get('declared')),'State: '+str(shown)):bullet(line)
+    # Only an appliance has a declared state: a declared VM runs.
+    for line in ('Machine: '+target,*(('Declared state: '+str(machine['declared']),) if 'declared' in machine else ()),
+                 'State: '+str(shown)):bullet(line)
     if state=='unreachable':bullet('Cause: '+str(machine.get('error'))[-300:])
     if state=='stopped-health':
         stop=machine.get('health_stop') or {}
@@ -1186,8 +1188,7 @@ def boot_history(args):
     for machine in value['machines']:
         found=boot_rows(machine,None if args.machines else BOOTS_SHORT)
         rows+=([None] if rows and found else [])+found
-        if not found:rows.append((machine['target'],'-','-','no recorded boot'+(
-            '; declared stopped' if machine.get('declared')!='running' else '')))
+        if not found:rows.append((machine['target'],'-','-','no recorded boot'))
         if machine.get('error'):issues.append(machine['target']+' did not report its current boot: '+str(machine['error']))
     histories=sorted({str(m['history_error']) for m in value['machines'] if m.get('history_error')})
     issues+=['The boot history was not read from '+error for error in histories]

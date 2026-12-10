@@ -112,17 +112,18 @@ done
 
 
 def machines(instance):
-    """Return each declared machine with its declared runtime state, by role and then by box.
+    """Return the declared machines, by role and then by box. A declared machine runs.
 
     The same role on different boxes is listed together, for comparison.
     """
-    rows = {}
+    rows = []
     for box in sorted(instance['boxes']):
-        rows[('dom0', box)] = 'running'
+        rows.append(('dom0', box))
         for role in sorted(PROFILES):
-            try: rows[(role, box)] = vm_service_runtime.declared_state(instance, box, role)
+            try: vm_service_runtime.require_declared(instance, box, role)
             except RuntimeError: continue
-    return {box + '-' + role: rows[(role, box)] for role, box in sorted(rows)}
+            rows.append((role, box))
+    return [box + '-' + role for role, box in sorted(rows)]
 
 
 def history(lines):
@@ -257,12 +258,9 @@ def add_updates(row, histories):
     return dict(row, updates=entries)
 
 
-def observe(target, declared):
-    row = {'target': target, 'declared': declared}
-    # Status never starts a machine and does not contact a machine that is declared stopped.
-    if declared != 'running': return dict(row, state='stopped')
-    try: return dict(row, state='reachable', **probe(target))
-    except (RuntimeError, OSError) as error: return dict(row, state='unreachable', error=str(error))
+def observe(target):
+    try: return dict(target=target, state='reachable', **probe(target))
+    except (RuntimeError, OSError) as error: return dict(target=target, state='unreachable', error=str(error))
 
 
 def summary(row):
@@ -287,7 +285,7 @@ def resource_plan():
 def declared_guests(instance, plan, box):
     """Map each Xen guest that the Platform declares running on the box to its Tailscale name."""
     declared = machines(instance)
-    guests = {role: box + '-' + role for role in PROFILES if declared.get(box + '-' + role) == 'running'}
+    guests = {role: box + '-' + role for role in PROFILES if box + '-' + role in declared}
     # The app VMs come from the application declarations of the Instance.
     for spec in plan['app_vm_specs']:
         if spec['node'] == box and spec.get('runtime_state', 'running') == 'running':
@@ -453,7 +451,7 @@ def restart(target):
 
 def health_targets(instance, plan):
     """The declared running machines whose role has a health check, in a fixed order."""
-    targets = [name for name, state in machines(instance).items() if state == 'running' and role_of(name) in HEALTH]
+    targets = [name for name in machines(instance) if role_of(name) in HEALTH]
     targets += [spec['node_hostname'] for spec in plan['app_vm_specs'] if spec['app'] in APPLIANCES.values()
                 and spec.get('runtime_state', 'running') == 'running' and spec['node_hostname'].rsplit('-', 1)[-1] in HEALTH]
     return sorted(targets)
@@ -504,7 +502,7 @@ def report(target=None):
         return dict(appliance(target), observed_at=int(time.time()))
     if target:
         if target not in declared: raise RuntimeError(target + ' is not a declared machine. List the machines with `kk status`')
-        row = observe(target, declared[target])
+        row = observe(target)
         histories, role = row.get('history', {}), role_of(target)
         if row['state'] == 'reachable' and role != 'dom0':
             try: histories = history(run_probe(target[:-len(role)] + 'dom0', HISTORY_PROBE).splitlines()[1:])
@@ -514,7 +512,7 @@ def report(target=None):
             except (RuntimeError, OSError) as error: row['health_error'] = str(error)[-300:]
         return dict(add_updates(row, histories), observed_at=int(time.time()))
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        rows = list(pool.map(lambda item: observe(*item), declared.items()))
+        rows = list(pool.map(observe, declared))
     # A dom0 states the history of the machines of its own box only.
     histories = {name: entries for row in rows for name, entries in row.get('history', {}).items()
                  if role_of(name) and name[:-len(role_of(name))] == row['target'][:-len('dom0')]}

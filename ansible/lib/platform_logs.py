@@ -36,14 +36,14 @@ def run_log(action):
 
 
 def platform_machines():
-    """Return the declared machines of the platform scope with their declared state."""
+    """Return the declared machines of the platform scope."""
     import machine_status
     import platform_source
     view = platform_source.snapshot()
     owned = platform_source.owned_boxes(view)
     declared = machine_status.machines(view['instance'])
-    return {name: state for name, state in declared.items()
-            if log_retention.role_of(name) != 'ops' and machine_status.box_of(name) in owned}
+    return [name for name in declared
+            if log_retention.role_of(name) != 'ops' and machine_status.box_of(name) in owned]
 
 
 def outside(machine):
@@ -90,13 +90,13 @@ def platform(action, apply=False, files=False, machine=None, log=None):
     declared = platform_machines()
     if machine is not None and machine not in declared:
         raise RuntimeError(outside(machine))
-    selected = {machine: declared[machine]} if machine else declared
-    stopped = {name: {'machine': name, 'state': 'stopped'} for name, state in selected.items() if state != 'running'}
-    running = sorted(name for name in selected if name not in stopped)
+    selected = sorted([machine] if machine else declared)
     task = 'files' if files else 'apply' if apply else action
-    values, output = playbook(task, running, log) if running else ({}, None)
-    if output is not None: shutil.rmtree(output, ignore_errors=True)
-    return [dict(values, **stopped)[name] for name in sorted(selected)]
+    # A controller that owns no box has no machine in its platform scope.
+    if not selected: return []
+    values, output = playbook(task, selected, log)
+    shutil.rmtree(output, ignore_errors=True)
+    return [values[name] for name in selected]
 
 
 def execute(action, scope, apply=False, files=False, machine=None):
@@ -128,8 +128,6 @@ def fetch(machine, path, stream):
         declared = platform_machines()
         if machine not in declared:
             raise RuntimeError(outside(machine))
-        if declared[machine] != 'running':
-            raise RuntimeError(machine + ' is declared stopped, so it has no log files to copy')
         values, output = playbook('fetch', [machine], log, path)
         try:
             data = output / (machine + '.data')

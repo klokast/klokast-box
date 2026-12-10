@@ -25,7 +25,6 @@ class MachineStatus(unittest.TestCase):
         # The same role on different boxes is listed together.
         self.assertEqual(list(rows),['boxb-air','boxa-dom0','boxb-dom0','boxc-dom0','boxa-ops','boxb-ops',
             'boxa-router','boxb-router','boxc-router','boxa-vpn-egress'])
-        self.assertEqual(set(rows.values()),{'running'})
         for role in ('bak','dmz','iot','usr'): self.assertNotIn('boxa-'+role,rows)
 
     def test_role_health_runs_the_tool_of_the_role_and_validates_its_checks(self):

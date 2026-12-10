@@ -33,7 +33,7 @@ Use status to list the machines and the applications, with the last update time 
 and the unfinished operations. Use status SECTION to show only machines, credentials, applications,
 controllers or runners. Use status TARGET to read the details of one machine or application.
 Use boots to show when the machines started and how the previous boots ended; name machines to see only those.
-ROLE is air, bak, dmz, iot, router, vpn-egress or ops (the controller VM of the box).
+ROLE is air, router, vpn-egress or ops (the controller VM of the box).
 Run update or reboot again to restart an interrupted or failed job; follow a running job with log -f TARGET.
 update refuses a machine that a job or a nightly run updates now or later, and names the IDs to cancel.
 Use update --cancel ID to stop a job, a nightly run, or one update of a nightly run before it changes a machine.

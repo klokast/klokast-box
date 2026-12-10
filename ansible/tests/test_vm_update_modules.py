@@ -105,7 +105,7 @@ class ModuleContracts(unittest.TestCase):
                 '    return Path(__file__).resolve().parents[3], {"service_configuration": {}}\n')
             (public/'ansible/lib/vm_service_updates.py').write_text(
                 'from pathlib import Path\nimport sys\nROOT = Path("/unused")\n'
-                'def authority(box, role): return "running"\n'
+                'def authority(box, role): return None\n'
                 'def finish(*args, **kw):\n'
                 '    print("live progress", flush=True)\n'
                 '    print("live diagnostic", file=sys.stderr, flush=True)\n'

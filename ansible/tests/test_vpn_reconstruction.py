@@ -189,7 +189,7 @@ class RebuildAndSelection(unittest.TestCase):
         cleanup={'status':'complete','retired_candidates':['b'*24],'unknown_unchanged':[],'log':'/cleanup.log'}
         with tempfile.TemporaryDirectory() as temporary:
             catalog=Path(temporary);(catalog/'build.lock').touch()
-            patches=[patch.object(updates,'authority',return_value='running'),
+            patches=[patch.object(updates,'authority',return_value=None),
                 patch.object(updates.inputs,'revision',return_value='c'*40),
                 patch.object(updates,'step',side_effect=step),
                 patch.object(updates.images,'local_action',side_effect=[{'state':'candidate-reused','operation_id':'a'*24},receipt,cleanup]),

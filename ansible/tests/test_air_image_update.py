@@ -371,9 +371,9 @@ class MacCommands(unittest.TestCase):
                      'started':'2026-11-14T09:00:00Z','finished':'2026-11-14T09:20:04Z'},
                  ('boxb-ops',(base+'ops-controller-nightly','--status','--box','boxa','--guardian')):{'state':'none'},
                  ('boxa-ops',(base+'machine-status','list')):{'observed_at':1794560000,'machines':[
-                     {'target':'boxa-dom0','declared':'running','state':'reachable','updated_at':1791430986,'alpine':'3.23.6','packages':95},
-                     {'target':'boxa-dmz','declared':'running','state':'reachable','updated_at':1794543961,'alpine':'3.24.4','packages':143},
-                     {'target':'boxb-iot','declared':'stopped','state':'stopped'}]}}
+                     {'target':'boxa-dom0','state':'reachable','updated_at':1791430986,'alpine':'3.23.6','packages':95},
+                     {'target':'boxa-dmz','state':'reachable','updated_at':1794543961,'alpine':'3.24.4','packages':143},
+                     {'target':'boxb-exit','declared':'stopped','state':'stopped'}]}}
         used={}
         def remote(user,host,argv,**kw):
             if argv==['/usr/local/sbin/platform-source','controllers']:
@@ -414,7 +414,7 @@ class MacCommands(unittest.TestCase):
             for line in ('TARGET     ALPINE  PACKAGES  UPDATE STARTED    UPDATE FINISHED   STATUS',
                          'boxa-dom0  3.23.6  95        2025-11-24 09:00  2025-11-24 10:00  update complete',
                          'boxa-dmz   3.24.4  143       2026-11-14 03:10  2026-11-14 03:40  update complete',
-                         'boxb-iot   -       -         -                 -                 stopped; no update run recorded',
+                         'boxb-exit  -       -         -                 -                 stopped; no update run recorded',
                          'NAME       boxa     boxb    boxc    COMMAND',
                          'present  Tailscale policy and enrollment client  fixture',
                          'nextcloud  absent   absent  absent  -',
@@ -463,7 +463,7 @@ class MacCommands(unittest.TestCase):
                 'started':'2026-11-14T13:30:01Z','finished':'2026-11-14T15:10:00Z','error':'boxb: incomplete VM operation',
                 'window':{'start':'2026-11-14T09:00:00Z','end':'2026-11-14T15:00:00Z','on_schedule':False,'overran':True},
                 'guarded':[{'box':'boxb','state':'failed','error':'incomplete VM operation'}]}
-            answers[('boxa-ops',(base+'machine-status','list'))]['machines'][1]={'target':'boxa-dmz','declared':'running',
+            answers[('boxa-ops',(base+'machine-status','list'))]['machines'][1]={'target':'boxa-dmz',
                 'state':'unreachable','error':'no answer in 30 seconds'}
             probes['boxa']={'available':False,'workspace':False,'maintenance':True,'attached':0,'busy_pids':[],'error':'SSH connection failed'}
             code,output=run(directory);self.assertEqual(code,1,output);lines=output.splitlines()

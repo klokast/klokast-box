@@ -90,7 +90,7 @@ class ManualDom0(unittest.TestCase):
         error = io.StringIO()
         with patch.object(client, 'declared_boxes', return_value=['boxa']), contextlib.redirect_stderr(error), \
                 patch.object(client, 'remote') as remote:
-            code = client.main(['--instance', 'fixture', 'reboot', 'boxa-dmz'])
+            code = client.main(['--instance', 'fixture', 'reboot', 'boxa-router'])
         self.assertNotEqual(code, 0)
         self.assertIn('kk reboot accepts only a BOX-dom0 target', error.getvalue())
         remote.assert_not_called()

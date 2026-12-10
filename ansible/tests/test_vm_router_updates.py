@@ -35,7 +35,7 @@ class RouterUpdates(unittest.TestCase):
         self.assertEqual(vm_service_runtime.profile('router'),'router-alpine-v3')
         import authority_fixture
         # The guardian of a box replaces its router; a box without a guardian cannot replace it.
-        self.assertEqual(vm_service_runtime.target(authority_fixture.view('boxa'),'boxb','router'),'running')
+        self.assertIsNone(vm_service_runtime.target(authority_fixture.view('boxa'),'boxb','router'))
         with self.assertRaisesRegex(RuntimeError,'belong to its guardian boxb-ops'):
             vm_service_runtime.target(authority_fixture.view('boxa'),'boxa','router')
         view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),boxes=('boxa',)))
@@ -69,7 +69,7 @@ class RouterUpdates(unittest.TestCase):
         variables=dict(service_configuration=state['requested_configuration'],service_receipt={},router_verification={})
         with patch.object(vm_service_runtime,'step',return_value=state) as step, \
              patch.object(vm_service_runtime,'wait_probe',return_value=self.after), \
-             patch.object(vm_service_runtime,'authority',return_value='running'), \
+             patch.object(vm_service_runtime,'authority',return_value=None), \
              patch.object(router,'verify_network',side_effect=RuntimeError('router policy failed')):
             with self.assertRaisesRegex(RuntimeError,'router policy failed.*--resume'):
                 vm_service_execution.finish('boxa','router',Path('/frozen'),variables,{},'a'*24,'b'*24,'c'*128)

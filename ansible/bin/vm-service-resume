@@ -18,8 +18,7 @@ def main():
                                     image_key='service_image', root=updates.ROOT)
     if work/'public' != REPO:
         raise RuntimeError('service worker does not run from the recorded snapshot')
-    if updates.authority(request['box'], request['role']) != 'running':
-        raise RuntimeError('service runtime intent changed before frozen execution')
+    updates.authority(request['box'], request['role'])
     result = updates.finish(request['box'], request['role'], work, variables,
                             request['observed'], request['operation'], request['image'],
                             request['inputs_sha512'], resume=request['resume'], abandon=request['abandon'])

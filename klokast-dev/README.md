@@ -253,9 +253,8 @@ The controllers run the plan: Ctrl-C or a closed terminal stops only the display
   of that box stay unchanged.
 
 Each update replaces a machine only when its image or its configuration
-changed, and a dom0 update with a new image reboots its box. Machines that are
-declared stopped are not updated, and a busy runner and the dom0 of its box are
-skipped. Follow a plan that runs, or read the events of a plan that ended,
+changed, and a dom0 update with a new image reboots its box. A busy runner and
+the dom0 of its box are skipped. Follow a plan that runs, or read the events of a plan that ended,
 with `kk log -f` or `kk log`. While a plan runs, `kk update --all` joins it;
 after the plan ended, it starts a new plan. The command first prints the
 nightly runs that run now; each run of the plan waits until the nightly run of
@@ -266,8 +265,8 @@ plan starts a new attempt. See the
 update reports its resume command in the events and in `kk status`.
 
 Use `kk status` to list the machines. The controller target check remains
-the authority for each request: it refuses a machine that is declared stopped
-and a box that the controller does not own or guard.
+the authority for each request: it refuses a machine that the Instance does not
+declare and a box that the controller does not own or guard.
 
 Each runner keeps its own workspace, and `kk air` opens the runner that you
 select. An application with a primary box must supply its own client command,
@@ -332,8 +331,8 @@ of that update: `update complete`, `update running`, `update waiting`,
 `update failed:` with the message, or `no update run recorded`. It shows
 `update record not read` when the controller with the record did not answer.
 A machine that is not reachable shows its state first, for example
-`unreachable; update complete`. The command does not contact a machine that is
-declared stopped.
+`unreachable; update complete`. The command does not contact an appliance that
+is declared stopped.
 
 Use `kk status TARGET` for the details of one machine or one application. For
 a machine it shows the time of the last update, the time at which the image
