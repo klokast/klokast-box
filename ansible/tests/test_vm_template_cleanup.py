@@ -257,8 +257,7 @@ class Cleanup(unittest.TestCase):
                   'stage': 'ready', 'operation_id': self.ids[0]}
         c.store(work/'assignment.json', record)
         with patch.object(c, 'BASE', self.base/'templates'), \
-             patch.object(c, 'recovery_references', side_effect=lambda: []), \
-             patch.object(c, 'controller_qualification_references', side_effect=lambda: []):
+             patch.object(c, 'recovery_references', side_effect=lambda: []):
             self.assertIn(self.ids[0], c.references())
             c.store(work/'retired.json', {
                 'kind': 'klokast.bak-generation-retired.v1', 'record_sha512': c.digest(record),
@@ -273,20 +272,6 @@ class Cleanup(unittest.TestCase):
                          [str(self.base / 'candidates' / image) for image in (self.ids[1], self.ids[0])])
         for invalid in ({'image': '../elsewhere'}, {'previous': current}, {'image': self.ids[0], 'previous': []}):
             with self.subTest(invalid=invalid), self.assertRaises(c.Refused): c.controller_image_references(invalid)
-
-    def test_incomplete_controller_qualification_retains_its_image(self):
-        with patch.object(c, 'BASE', self.base / 'templates'), patch.object(c, 'safe'):
-            work = self.base / 'klokast-infrastructure/qualification' / self.ids[0]
-            work.mkdir(parents=True)
-            request = {'box': 'a', 'operation_id': work.name, 'image': self.ids[1]}
-            c.store(work / 'request.json', request)
-            self.assertEqual(c.controller_qualification_references(), [str(c.BASE / 'candidates' / self.ids[1])])
-            result = {'kind': 'klokast.ops-replacement-qualification.v1', 'image': request['image'],
-                      'box': 'a', 'complete': True, 'test_disks_removed': False}
-            c.store(work / 'result.json', result)
-            self.assertTrue(c.controller_qualification_references())
-            (work / 'result.json').write_text(json.dumps(dict(result, test_disks_removed=True)))
-            self.assertEqual(c.controller_qualification_references(), [])
 
     def test_keep_exact_qualified_build_and_preserve_references_not_mtime(self):
         plan = c.plan('a', self.ids[0], {self.ids[1]})
@@ -307,22 +292,6 @@ class Cleanup(unittest.TestCase):
         final = c.plan('a', self.ids[-1], {self.ids[0]})
         self.assertEqual(final['kept_candidates'], [self.ids[0], self.ids[-1]])
         self.assertEqual(c.apply(final)['retired_candidates'], self.ids[1:-1])
-
-    def test_two_image_qualification_retains_both_until_matching_cleanup_proof(self):
-        with patch.object(c, 'BASE', self.base / 'templates'), patch.object(c, 'safe'):
-            work = self.base / 'klokast-infrastructure/qualification' / self.ids[0]
-            work.mkdir(parents=True)
-            request = {'box': 'a', 'operation_id': work.name, 'image': self.ids[1], 'next_image': self.ids[2]}
-            c.store(work / 'request.json', request)
-            expected = [str(c.BASE / 'candidates' / v) for v in (self.ids[1], self.ids[2])]
-            self.assertEqual(c.controller_qualification_references(), expected)
-            result = dict(request, kind='klokast.ops-replacement-qualification.v1', complete=True, test_disks_removed=True)
-            c.store(work / 'result.json', dict(result, next_image=self.ids[3]))
-            self.assertEqual(c.controller_qualification_references(), expected)
-            (work / 'result.json').write_text(json.dumps(result))
-            self.assertEqual(c.controller_qualification_references(), [])
-            (work / 'request.json').write_text(json.dumps(dict(request, next_image='../invalid')))
-            with self.assertRaises(c.Refused): c.controller_qualification_references()
 
     def legacy_copy(self, operation, kind='klokast.vm-release.v3'):
         stage = self.base / 'staging' / operation

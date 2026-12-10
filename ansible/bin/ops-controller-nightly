@@ -87,18 +87,6 @@ def authority():
     return platform_source.snapshot()
 
 
-def pending(record):
-    if not record: raise RuntimeError('the ops VM has no recorded accepted replacement before nightly updates')
-    if record['stage'] != 'accepted': return True
-    return record.get('reboot_verification', {}).get('status') in ('required', 'pending')
-
-
-def resume_command(box, record):
-    value = 'ansible/bin/provision-ops-vm --box ' + box + ' --resume ' + record['operation_id']
-    if record['stage'] == 'accepted': value += ' --verify-reboot'
-    return value
-
-
 class Cancelled(Exception):
     """A cancel request stops a machine update before it changes its machine."""
 
@@ -284,19 +272,10 @@ def replace_router(view, box, dry_run, updates=None):
 
 
 def ops_common(box):
-    """Return True when the common VM lifecycle manages the ops VM of the guarded BOX.
-
-    An incomplete legacy controller operation stops the guardian run before it changes the box.
-    """
+    """Return True when the common VM lifecycle manages the ops VM of the guarded BOX."""
     with runtime.vm_update_installation_lock():
         replacement.authority(box)
-        observed = replacement.records(box)
-    if observed.get('common'):
-        return True
-    record = observed['replacement.json']
-    if record and pending(record):
-        raise RuntimeError('incomplete legacy controller operation; resume with: ' + resume_command(box, record))
-    return False
+        return replacement.common_lifecycle(box)
 
 
 def replace_ops(box, dry_run, common, updates=None):

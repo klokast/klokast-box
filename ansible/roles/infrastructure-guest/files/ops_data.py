@@ -41,12 +41,8 @@ def verify(infra, value):
     return info
 
 
-def save(driver, state, pending):
+def save(driver, state):
     driver.write(driver.BASE / 'assignment.json', state)
-    if pending is not None:
-        # Accepted replay must keep the data attachment and revised boot file.
-        pending.update(data_volume=state['data_volume'], boot_config=state['boot_config'])
-        driver.write(driver.BASE / 'replacement.json', pending)
 
 
 def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1):
@@ -54,12 +50,8 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
         raise RuntimeError('controller data setup supports the existing size or the 50 GiB migration size')
     path = driver.BASE / 'assignment.json'
     state = driver.read(path)
-    pending_path = driver.BASE / 'replacement.json'
-    pending = driver.read(pending_path) if pending_path.exists() else None
-    if (state.get('box') != box or state.get('role') != 'ops' or state.get('stage') != 'ready' or
-            (pending and (pending['stage'] != 'accepted' or pending['uuid'] != state['uuid'] or
-                          pending.get('reboot_verification', {}).get('status') in ('required', 'pending')))):
-        raise RuntimeError('finish controller replacement and reboot verification before adding retained data')
+    if state.get('box') != box or state.get('role') != 'ops' or state.get('stage') != 'ready':
+        raise RuntimeError('the controller assignment is not ready; retained data is not added')
     # Normalize the first-install assignment only from its protected files.
     state.setdefault('root_lv', '/dev/vg0/lv_ops')
     state.setdefault('root_partition', '')
@@ -87,7 +79,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
             info = driver.infra.lv_info(Path(DEVICE))
             actual = int(float(info['lv_size']))
             if free < requested - actual: raise RuntimeError('insufficient capacity to grow controller retained storage')
-            value['resize_bytes'] = requested; save(driver, state, pending)
+            value['resize_bytes'] = requested; save(driver, state)
             if actual < requested:
                 driver.run(['lvextend', '--yes', '--size', str(requested)+'B', DEVICE])
             verify(driver.infra, value)
@@ -97,10 +89,8 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
                 if driver.read(evidence) != {'box': box, 'filesystem_uuid': value['filesystem_uuid'], 'mounted': True}:
                     raise RuntimeError('controller resized data mount verification differs')
                 value['bytes'] = requested; value.pop('resize_bytes', None)
-                save(driver, state, pending)
+                save(driver, state)
             return {'changed': True, 'data_volume': value}
-        if pending is not None and (pending.get('data_volume') != value or pending.get('boot_config') != state['boot_config']):
-            if not dry_run: save(driver, state, pending)
         return {'changed': False, 'data_volume': value}
     if value is None:
         driver.require_boot(state); driver.require_live(state)
@@ -118,7 +108,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
                  'old_live_boot_config': driver.boot_text(driver.XEN / 'ops.cfg')}
         state['data_volume'] = value
         if dry_run: return {'changed': True, 'data_volume': value}
-        save(driver, state, pending)
+        save(driver, state)
     if dry_run: return {'changed': False, 'data_volume': value}
     info = driver.infra.lv_info(Path(DEVICE))
     if info is None:
@@ -128,7 +118,7 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
                     '--addtag', value['tag'], 'vg0'])
         info = driver.infra.lv_info(Path(DEVICE))
     if value['lv_uuid'] is None and value['tag'] in info['lv_tags'].split(','):
-        value['lv_uuid'] = info['lv_uuid']; save(driver, state, pending)
+        value['lv_uuid'] = info['lv_uuid']; save(driver, state)
     verify(driver.infra, value)
     require_no_dom0_reference(driver)
     require_exclusive(driver, current)
@@ -156,12 +146,12 @@ def attach(driver, box, complete=False, evidence=None, dry_run=False, size_gib=1
         raise RuntimeError('live controller boot file changed during data attachment')
     state['boot_config'] = new_boot
     if value['stage'] == 'allocated': value['stage'] = 'attached'
-    save(driver, state, pending)
+    save(driver, state)
     driver.run(['vgcfgbackup', 'vg0'])
     driver.install_boot(work)
     if complete:
         observed = driver.read(evidence)
         if observed != {'box': box, 'filesystem_uuid': value['filesystem_uuid'], 'mounted': True}:
             raise RuntimeError('controller retained data mount verification differs')
-        value['stage'] = 'ready'; save(driver, state, pending)
+        value['stage'] = 'ready'; save(driver, state)
     return {'changed': True, 'data_volume': value}

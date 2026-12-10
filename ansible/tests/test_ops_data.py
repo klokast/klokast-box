@@ -3,13 +3,13 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-import test_ops_replacement as existing
+import test_ops_replacement as records
 from test_infrastructure_guest import load, ROOT
 
 
 class ControllerDataTests(unittest.TestCase):
     def setUp(self):
-        self.fixture = existing.ReplacementTests(); self.fixture.setUp()
+        self.fixture = records.ControllerRecordTests(); self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.m = self.fixture.m
         self.data = load('ops_data_fixture', ROOT/'ansible/roles/infrastructure-guest/files/ops_data.py')
@@ -99,7 +99,7 @@ class ControllerDataTests(unittest.TestCase):
         self.fixture.lvs[self.data.DEVICE]['lv_uuid']='reused-name'
         with self.assertRaisesRegex(RuntimeError,'identity differs'):self.attach()
 
-    def test_ready_volume_replays_and_replacement_keeps_attachment(self):
+    def test_ready_volume_replays_and_enters_the_boot_configuration(self):
         volume=self.attach()['data_volume']
         proof=self.fixture.root/'mount.json'
         proof.write_text(json.dumps({'box':'boxa','filesystem_uuid':volume['filesystem_uuid'],'mounted':True}))
@@ -108,17 +108,6 @@ class ControllerDataTests(unittest.TestCase):
         state=self.m.read(self.m.BASE/'assignment.json')
         cfg=self.m.infra.configuration(Path('/work'),'ops',dict(state,bridge='br-ops'))
         self.assertIn(self.data.DEVICE+',xvdb,w',cfg)
-        from unittest.mock import patch
-        old_guest=self.fixture.guest
-        def guest(value):
-            result=old_guest(value)
-            if value.get('data_volume'):result['config']['disks'].append({'pdev_path':self.data.DEVICE,'vdev':'xvdb'})
-            return result
-        with patch.object(self.fixture,'guest',side_effect=guest):
-            self.fixture.replace();self.fixture.accept()
-            after=self.fixture.state()
-            self.assertEqual(after['data_volume']['lv_uuid'],volume['lv_uuid'])
-            self.assertEqual(after['configuration']['ops_data_uuid'],volume['filesystem_uuid'])
 
     def test_insufficient_capacity_and_other_guest_reference_stop_setup(self):
         original=self.command
@@ -156,10 +145,6 @@ class ControllerDataTests(unittest.TestCase):
             native=load('ops_data_mount_fixture',ROOT/'ansible/roles/infrastructure-guest/files/ops_data.py')
             with self.assertRaisesRegex(RuntimeError,'mounted in dom0'):
                 native.require_no_dom0_reference(self.m)
-
-    def test_unfinished_storage_blocks_replacement(self):
-        self.attach()
-        with self.assertRaisesRegex(RuntimeError,'finish the retained'):self.fixture.replace()
 
 
 class GuestDataTests(unittest.TestCase):

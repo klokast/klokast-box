@@ -29,7 +29,7 @@ def view(local='boxa', controllers=('boxa', 'boxb')):
 class NightlyFixture(unittest.TestCase):
     def setUp(self):
         self.m = load('ops_nightly_test', ROOT / 'ansible/bin/ops-controller-nightly')
-        self.observed = {'assignment.json': {}, 'replacement.json': None, 'common': True}
+        self.common = True
         self.view = view()
         # A test of the order of the service updates uses the real loop.
         self.service_runs = self.m.service_runs
@@ -42,7 +42,7 @@ class NightlyFixture(unittest.TestCase):
             (self.m.inputs, 'record_run', {}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
-            (self.m.replacement, 'records', {'return_value': self.observed}),
+            (self.m.replacement, 'common_lifecycle', {'side_effect': lambda box: self.common}),
             # After replacement.authority: self.mock_authority is the nightly Instance view.
             (self.m, 'authority', {'side_effect': lambda: self.view}),
             (self.m, 'service_run', {'return_value': {'state':'complete','replaced':True}}),
@@ -95,21 +95,10 @@ class GuardianTests(NightlyFixture):
                     self.m.guardian_run(other, False, False)
 
     def test_unmigrated_controller_never_schedules_root_data_migration(self):
-        self.observed['common'] = False
+        self.common = False
         self.assertTrue(self.m.guardian_run('boxb', False, False)['guarded'][0]['ops']['migration_required'])
         # The router does not depend on the retained data of the ops VM.
         self.mock_service_run.assert_called_once_with('boxb', 'router', False, {}, None)
-
-    def test_legacy_pending_replacement_or_reboot_requires_exact_resume(self):
-        self.observed['common'] = False
-        for state in ({'stage':'booted'}, {'stage':'accepted','reboot_verification':{'status':'required'}},
-                      {'stage':'accepted','reboot_verification':{'status':'pending'}}):
-            self.observed['replacement.json'] = dict(state,operation_id='a'*24)
-            with contextlib.redirect_stderr(None):
-                result = self.m.guardian_run('boxb', False, False)
-            self.assertEqual(result['state'], 'failed')
-            self.assertIn('--resume '+'a'*24, result['error'])
-        self.mock_service_run.assert_not_called()
 
     def test_a_box_without_a_guardian_refuses_the_guardian_run(self):
         self.view = view('boxa', ('boxa',))
@@ -476,36 +465,6 @@ class UpdatePlanTests(NightlyFixture):
                      ['--box', 'boxa', '--status', '--plan', PLAN], ['--run-plan', PLAN, '--plan', PLAN]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(None), self.assertRaises(SystemExit):
                 self.m.main(argv)
-
-
-class DurableRebootTests(unittest.TestCase):
-    def setUp(self):
-        import test_ops_replacement as fixtures
-        self.f = fixtures.ReplacementTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
-        self.f.replace(); self.f.accept()
-        self.evidence = self.f.root / 'reboot.json'
-        self.before = {'guard': {'box': 'boxa', 'configured': True, 'guardians': {'boxa': 'boxb'}},
-                       'identity': {'tailscale': 'one'}, 'boot_id': 'first'}
-        self.evidence.write_text(json.dumps(self.before))
-
-    def record(self, complete=False):
-        return self.f.m.reboot_record('boxa', self.f.state()['operation_id'], self.evidence, complete)
-
-    def test_disconnect_preserves_original_identity_and_requires_new_boot(self):
-        self.record()
-        self.assertEqual(self.f.state()['reboot_verification']['status'], 'pending')
-        with self.assertRaisesRegex(RuntimeError, 'new boot proof'): self.record(True)
-        after = dict(self.before, boot_id='second'); self.evidence.write_text(json.dumps(after))
-        self.record()
-        self.assertEqual(self.f.state()['reboot_verification']['before'], self.before)
-        self.record(True)
-        self.assertEqual(self.f.state()['reboot_verification']['status'], 'complete')
-
-    def test_changed_identity_refuses_and_keeps_pending_record(self):
-        self.record()
-        self.evidence.write_text(json.dumps(dict(self.before, boot_id='second', identity={'tailscale': 'foreign'})))
-        with self.assertRaisesRegex(RuntimeError, 'identity'): self.record(True)
-        self.assertEqual(self.f.state()['reboot_verification']['status'], 'pending')
 
 
 class LocalImageTests(unittest.TestCase):

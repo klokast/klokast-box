@@ -1,11 +1,11 @@
-"""Frozen inputs survive source changes; accepted images do not allocate disks."""
+"""Frozen inputs survive source changes."""
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-import test_ops_replacement as fixtures
+from test_infrastructure_guest import ROOT  # noqa: F401  (adds ansible/lib to the import path)
 import ops_replacement_inputs as inputs
 
 
@@ -58,8 +58,8 @@ class InputsTests(unittest.TestCase):
             inputs.run(['git', '-C', repo, 'commit', '-qm', 'first'])
             inputs.run(['git', '-C', repo, 'remote', 'add', 'origin', repo])
             self.repos[name] = repo
-        for name, value in (('ROOT', self.base / 'snapshots'), ('INSTANCE', self.repos['instance'])):
-            p = patch.object(inputs, name, value); p.start(); self.addCleanup(p.stop)
+        self.snapshots = self.base / 'snapshots'
+        p = patch.object(inputs, 'INSTANCE', self.repos['instance']); p.start(); self.addCleanup(p.stop)
         original = inputs.run
         def run(argv):
             if argv[0] == '/usr/local/bin/klokast':
@@ -68,6 +68,12 @@ class InputsTests(unittest.TestCase):
                     '_meta': {'hostvars': {'boxa-ops': {'node_name': 'boxa'}}}}}})
             return original(argv)
         p = patch.object(inputs, 'run', side_effect=run); p.start(); self.addCleanup(p.stop)
+
+    def freeze(self, variables):
+        return inputs.freeze(self.repos['public'], variables, configuration_key='service_configuration', root=self.snapshots)
+
+    def recover(self, record):
+        return inputs.recover(record, configuration_key='service_configuration', image_key='service_image', root=self.snapshots)
 
     def test_vpn_artifacts_are_frozen_and_later_cache_changes_do_not_affect_resume(self):
         config = {'box':'boxa','engine_commit':inputs.revision(self.repos['public']),
@@ -78,16 +84,16 @@ class InputsTests(unittest.TestCase):
         variables={'service_configuration':config,'service_image':'a'*24,
                    'vpn_runtime':{'vpn_egress_binary':str(binary),'vpn_egress_domain_list':str(domains),
                                   'vpn_egress_subscription_seed':str(seed), 'vpn_egress_subscription_mtime':'202610140900.00'}}
-        work,checksum=inputs.freeze(self.repos['public'],variables,configuration_key='service_configuration')
+        work,checksum=inputs.freeze(self.repos['public'],variables,configuration_key='service_configuration',root=self.snapshots)
         record={'requested_configuration':config,'image':'a'*24,'inputs_sha512':checksum}
         binary.write_bytes(b'changed');domains.write_text('changed');seed.unlink()
-        _,saved=inputs.recover(record,configuration_key='service_configuration',image_key='service_image')
+        _,saved=inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=self.snapshots)
         self.assertEqual(Path(saved['vpn_runtime']['vpn_egress_binary']).read_bytes(),b'approved executable')
         self.assertEqual(Path(saved['vpn_runtime']['vpn_egress_subscription_seed']).read_text(), 'proxies: [fixture]')
         self.assertEqual(saved['vpn_runtime']['vpn_egress_subscription_mtime'], '202610140900.00')
         (work/'artifacts/vpn_egress_subscription_seed').write_bytes(b'damaged')
         with self.assertRaisesRegex(RuntimeError,'artifact checksum'):
-            inputs.recover(record,configuration_key='service_configuration',image_key='service_image')
+            inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=self.snapshots)
 
     def test_first_vpn_creation_reuses_the_bound_snapshot_without_current_private_cache(self):
         import vpn_egress_provisioning as vpn
@@ -108,27 +114,27 @@ class InputsTests(unittest.TestCase):
     def test_resume_uses_original_commits_and_inventory_after_both_sources_advance(self):
         config = {'box': 'boxa', 'engine_commit': inputs.revision(self.repos['public']),
                   'instance_commit': inputs.revision(self.repos['instance'])}
-        variables = {'ops_replace_configuration': config, 'ops_replace_image': 'a' * 24}
-        work, checksum = inputs.freeze(self.repos['public'], variables)
+        variables = {'service_configuration': config, 'service_image': 'a' * 24}
+        work, checksum = self.freeze(variables)
         record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha512': checksum}
         for repo in self.repos.values():
             (repo / 'input').write_text('second')
             inputs.run(['git', '-C', repo, 'commit', '-qam', 'second'])
-        self.assertEqual(inputs.recover(record)[0], work)
+        self.assertEqual(self.recover(record)[0], work)
         self.assertEqual((work / 'public/input').read_text(), 'first')
         self.assertEqual((work / 'instance/input').read_text(), 'first')
         (work / 'inventory/hosts.json').write_text('{}')
-        with self.assertRaisesRegex(RuntimeError, 'inventory snapshot changed'): inputs.recover(record)
+        with self.assertRaisesRegex(RuntimeError, 'inventory snapshot changed'): self.recover(record)
 
     def test_missing_and_changed_snapshot_refuse_unfinished_resume(self):
         with self.assertRaisesRegex(RuntimeError, 'no verified source snapshot'):
-            inputs.recover({'requested_configuration': {}})
+            self.recover({'requested_configuration': {}})
         config = {'engine_commit': inputs.revision(self.repos['public']),
                   'instance_commit': inputs.revision(self.repos['instance'])}
-        work, checksum = inputs.freeze(self.repos['public'], {'ops_replace_configuration': config, 'ops_replace_image': 'a' * 24})
+        work, checksum = self.freeze({'service_configuration': config, 'service_image': 'a' * 24})
         record = {'requested_configuration': config, 'image': 'a' * 24, 'inputs_sha512': checksum}
         (work / 'public/input').write_text('tampered')
-        with self.assertRaisesRegex(RuntimeError, 'uncommitted changes'): inputs.recover(record)
+        with self.assertRaisesRegex(RuntimeError, 'uncommitted changes'): self.recover(record)
 
     def test_later_pushes_keep_recorded_commits_but_a_dropped_commit_refuses(self):
         config = {'box': 'boxa', 'engine_commit': inputs.revision(self.repos['public'], True),
@@ -136,13 +142,13 @@ class InputsTests(unittest.TestCase):
         for repo in self.repos.values():
             (repo / 'input').write_text('pushed during the build')
             inputs.run(['git', '-C', repo, 'commit', '-qam', 'later'])
-        work, _ = inputs.freeze(self.repos['public'], {'ops_replace_configuration': dict(config), 'ops_replace_image': 'a' * 24})
+        work, _ = self.freeze({'service_configuration': dict(config), 'service_image': 'a' * 24})
         self.assertEqual((work / 'public/input').read_text(), 'first')
         self.assertEqual((work / 'instance/input').read_text(), 'first')
         dropped = dict(config, engine_commit=inputs.revision(self.repos['public']))
         inputs.run(['git', '-C', self.repos['public'], 'reset', '-q', '--hard', 'HEAD~1'])
         with self.assertRaisesRegex(RuntimeError, 'no longer on upstream main'):
-            inputs.freeze(self.repos['public'], {'ops_replace_configuration': dropped, 'ops_replace_image': 'a' * 24})
+            self.freeze({'service_configuration': dropped, 'service_image': 'a' * 24})
 
     def test_a_run_keeps_its_recorded_commit_after_a_later_push_but_not_after_a_checkout_move(self):
         p = patch.dict(inputs.RUN, clear=True); p.start(); self.addCleanup(p.stop)
@@ -179,54 +185,6 @@ class InputsTests(unittest.TestCase):
         (self.repos['public'] / 'input').write_text('dirty')
         with self.assertRaisesRegex(RuntimeError, 'uncommitted'):
             inputs.revision(self.repos['public'], True)
-
-
-class AcceptedTests(unittest.TestCase):
-    def setUp(self):
-        self.f = fixtures.ReplacementTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
-        self.f.replace(); self.f.accept()
-
-    def test_configuration_changes_report_convergence_without_disk_or_restart(self):
-        before = list(self.f.events)
-        config = json.loads(self.f.config.read_text()); config.update(engine_commit='e' * 40, instance_commit='f' * 40)
-        self.f.config.write_text(json.dumps(config))
-        result = self.f.replace()
-        self.assertFalse(result['changed']); self.assertTrue(result['configuration_update_needed'])
-        self.assertEqual(self.f.events, before); self.assertEqual(len(self.f.lvs), 2)
-
-    def test_convergence_record_survives_accepted_operation_replay(self):
-        value = {'engine_commit': 'e' * 40, 'instance_commit': 'f' * 40}
-        self.f.config.write_text(json.dumps(value))
-        self.assertTrue(self.f.m.record_convergence('boxa', self.f.config)['changed'])
-        self.f.resume()
-        self.assertEqual(self.f.m.read(self.f.m.BASE / 'assignment.json')['convergence'], value)
-        self.assertFalse(self.f.m.record_convergence('boxa', self.f.config)['changed'])
-
-    def test_snapshot_metadata_does_not_enter_the_guest_configuration(self):
-        f = fixtures.ReplacementTests(); f.setUp()
-        try:
-            value = json.loads(f.config.read_text())
-            value.update(kind='klokast.infrastructure-config.v1', bridge='br-ops', address='192.168.125.10/24',
-                         gateway='192.168.125.254', bootstrap_source='192.168.125.1', public_key='ssh-ed25519 AAAA test',
-                         agent_uid=1004, agent_gid=1004, bootstrap_dns=['223.5.5.5', '119.29.29.29'], input_snapshot='a' * 24,
-                         identity_before={'tailscale_id': 'preserved'})
-            f.config.write_text(json.dumps(value))
-            f.replace()
-            finalizer = fixtures.load('snapshot_finalizer_contract', fixtures.ROOT / 'ansible/roles/vm-template-builder/files/vm-infrastructure-finalize')
-            finalizer.validate(f.state()['configuration'])
-            self.assertEqual(f.state()['configuration']['bootstrap_dns'], ['223.5.5.5', '119.29.29.29'])
-            self.assertEqual(f.state()['requested_configuration']['input_snapshot'], 'a' * 24)
-            self.assertNotIn('identity_before', f.state()['configuration'])
-        finally: f.doCleanups()
-
-    def test_step_mode_stops_before_each_destructive_transition(self):
-        f = fixtures.ReplacementTests(); f.setUp()
-        try:
-            stages = []
-            for _ in range(5):
-                stages.append(f.m.replace('boxa', 'a' * 24, f.config, f.receipt, one_step=True)['stage'])
-            self.assertEqual(stages, ['copied', 'stopped', 'finalized', 'boot-requested', 'booted'])
-        finally: f.doCleanups()
 
 
 if __name__ == '__main__': unittest.main()

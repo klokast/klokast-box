@@ -184,13 +184,10 @@ Use `converge-ops-controller --box BOX` on the controller of the box for
 explicit configuration changes; verified convergence updates the current common
 assignment without changing its boot request.
 
-Historical operations recorded by `provision-ops-vm --replace-existing` retain
-that interface for `--resume OPERATION`, `--verify-reboot` and permitted pre-boot
-recovery. Their snapshots remain under `~/private/klokast/ops-replacement-inputs/`.
-Complete them before first migration. Common operations use
-`~/private/klokast/vm-replacement-inputs/` and the resume command reported by
-`platform-update`. Old commands refuse a controller owned by the common lifecycle.
-Initial controller provisioning without a local controller is separate work.
+Common operations keep their input snapshots under
+`~/private/klokast/vm-replacement-inputs/` and report their resume command
+through `platform-update`. Initial controller provisioning without a local
+controller is separate work.
 
 ### Nightly schedule
 
@@ -250,9 +247,8 @@ A changed image uses the existing replacement and reboot verification commands.
 Incomplete operations block the next scheduled run of that role. Use the exact resume command in the result.
 A failed router or ops VM update is recorded in the guardian run and stops the
 updates after it on that box. It does not stop the owner runs. A failed credential check stops
-the guardian run. Historical controller operations
-can still report `provision-ops-vm --resume` with `--verify-reboot`; common
-operations report `platform-update update --role ROLE --resume OPERATION`. After boot, automatic rollback remains prohibited. Private
+the guardian run. Operations report
+`platform-update update --role ROLE --resume OPERATION`. After boot, automatic rollback remains prohibited. Private
 nightly logs and the machine-readable result are under
 `/var/lib/klokast/ops-nightly`; each run kind and box keeps the last 10 completed run
 logs. One scheduled run holds `run.lock` at a time. Another run waits up to 2
@@ -264,24 +260,6 @@ earlier errors in `cron.log`. `--dry-run-plan` prints its plan and writes no
 record. `ops-controller-nightly --status --box BOX [--guardian]` reads the latest run of
 that kind and box; a `running` record without its process is `interrupted`. Cron
 installs no provider credentials.
-
-For a historical controller operation, qualify reboot persistence from its guardian
-with the command below. Common replacement includes this check before acceptance:
-
-```sh
-ansible/bin/provision-ops-vm --box BOX --resume OPERATION --verify-reboot
-```
-
-This explicit test requires the accepted controller of the guarded box, holds the existing installation
-lock, and reboots only that controller. It compares the boot ID, machine identity,
-SSH host key, Instance read key, recovery keys when present, and Tailscale identity before and
-after reboot, then runs the normal health checks. The protected replacement
-record stores the baseline before reboot and completion after health passes.
-Resume a pending verification with the same flag; a detected new boot is checked
-without another restart. A new explicit test after completion requests a new
-reboot. It does not prepare another
-image. Repeat `--resume OPERATION` without this flag for health verification
-without another reboot. `--dry-run-plan` also supports this test.
 
 Controller images have no OpenSSH server. If a replaced controller cannot
 connect to the Tailnet, keep both disks and use the dom0 Xen console through
@@ -307,62 +285,6 @@ For a legacy controller without an Instance read key, run
 `KLOKAST_INSTANCE_ORIGIN` set as described above. Register the displayed public
 key once, then repeat convergence to create the independent checkout. A legacy
 read key already held by that same controller can be preserved during replacement.
-
-Legacy adoption requires an exact reviewed LV UUID and the SHA-512 of
-`/etc/xen/ops.cfg`:
-
-```sh
-ansible/bin/provision-ops-vm --box BOX --adopt-existing \
-  --expected-lv-uuid LV_UUID --expected-config-sha512 CONFIG_SHA512
-```
-
-The wrapper starts a bounded controller job and returns its private log path.
-A job start is not completion. Read the log until Ansible completes. The target
-record `/mnt/dom0_data/klokast-infrastructure/ops/replacement.json` contains the
-operation ID even when the terminal disconnects. Resume and rollback consume
-that record. Keep the selected image and all pending records until the operation
-is accepted or reconciled. Disk rollback before normal boot leaves both disks
-in place. After normal boot, automatic rollback stops for private-state
-reconciliation. Do not start the previous generation by hand.
-
-Run native qualification on the target's own controller before live replacement:
-
-```sh
-ansible/bin/provision-ops-vm --box BOX --qualify-replacement --image BUILD_ID
-# Qualify an update between two independently prepared image builds:
-ansible/bin/provision-ops-vm --box BOX --qualify-replacement \
-  --image FIRST_BUILD_ID --next-image SECOND_BUILD_ID
-```
-
-This replaces a synthetic legacy controller and verifies unchanged-image replay
-after a configuration change. It records the selected image for each step. With
-a different `--next-image`, the second step replaces the managed root with that
-separate qualified local build. Both images
-remain protected from cleanup until the test disks are removed. It uses the
-same guest-recipe compatibility check as deployment for both selected builds,
-before downloading test tools or allocating disks. An older qualified build can
-have an obsolete finalizer; its qualification receipt alone does not make it
-compatible with the current replacement code. The command does not rebuild it.
-It uses the
-production replacement functions with separate guest names, test disks and boot
-files, and no guest network interfaces. It covers
-partitioned legacy adoption, state transfer to a raw root, a second replacement
-of that managed root when a different build is selected, preserved numeric ownership and machine keys, new journal
-writes, unchanged replay, and refusal of rollback after boot. It checks every
-test disk UUID and tag before cleanup. Failure retains the scoped records and
-disks for inspection. Test inputs and evidence stay on that box. The command
-persists the resulting LVM recovery metadata on diskless dom0. It refuses to
-commit unrelated pending dom0 configuration changes. The command uses bounded
-jobs and reports the private log, as the replacement command does.
-Qualification downloads verified packages for its disposable test environment.
-It does not rebuild the selected image. Replacement itself does not download
-image inputs or build an image.
-State preservation rejects links except the generated image-record inventory
-link to the fixed public `ansible/inventory-policy/group_vars` directory. It
-copies that link without following it. Managed configuration is still rebuilt.
-Offline interruption tests additionally exercise each durable stage and two
-selected image IDs: `python3 -m unittest discover -s ansible/tests -p
- test_ops_replacement.py`.
 
 ## Shared guest creation without OpenSSH
 

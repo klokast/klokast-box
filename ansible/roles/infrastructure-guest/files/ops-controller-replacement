@@ -1,9 +1,13 @@
 #!/usr/bin/python3
-"""Replace only a recorded controller disk; guest filesystems stay inside Xen."""
+"""Keep the dom0 record of a controller before its first common VM update.
+
+A new controller has this record until platform-update migrates it; the common
+VM lifecycle then owns it. This command attaches its retained data and records
+its convergence.
+"""
 import argparse
 import ast
 import fcntl
-import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -12,11 +16,8 @@ from pathlib import Path
 import re
 import shutil
 import socket
-import time
-import uuid
 
-from xen_build_runtime import (attach_loop, boot_guest, checksum, detach_loop, domain,
-                               read_slot, require_identity, loop_devices, run, safe_directory, safe_file, write)
+from xen_build_runtime import checksum, domain, require_identity, run, safe_directory, safe_file, write
 loader = importlib.machinery.SourceFileLoader('infrastructure_guest', str(Path(__file__).with_name('infrastructure-guest-dom0')))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 infra = importlib.util.module_from_spec(spec)
@@ -26,10 +27,6 @@ XEN = Path('/etc/xen')
 IMAGES = Path('/mnt/dom0_data/klokast-vm-templates/candidates')
 MIB = 1024**2
 GUEST = 'ops'
-FINALIZER = 'finalize-ops'
-LEGACY_DISK = Path('/dev/vg0/lv_ops')
-LEGACY_BOOT = Path('/mnt/dom0_data/xen_images')
-ROOT_BYTES = 100 * 1024 * MIB
 
 
 def read(path):
@@ -109,79 +106,6 @@ def require_legacy_owner():
         raise RuntimeError('common VM lifecycle owns ops; use platform-update update --role ops')
 
 
-def adopt(box, expected_lv, expected_config):
-    require_legacy_owner()
-    path = BASE / 'assignment.json'
-    cfg = XEN / 'ops.cfg'
-    values = config_values(cfg)
-    info = infra.lv_info(LEGACY_DISK)
-    if (info is None or info['lv_uuid'] != expected_lv or checksum(cfg) != expected_config or
-            values.get('name') != GUEST or values.get('disk') != ['phy:' + str(LEGACY_DISK) + ',xvda,w'] or
-            'root=/dev/xvda3' not in values.get('extra', '').split()):
-        raise RuntimeError('legacy controller disk or boot configuration differs from adoption inputs')
-    current = domain(GUEST)
-    if not current:
-        raise RuntimeError('legacy adoption requires a running controller with verified recovery access')
-    identity = current['config']['c_info']['uuid']
-    uuid.UUID(identity)
-    if path.exists():
-        state = read(path)
-        if state.get('lv_uuid') == expected_lv and state.get('legacy_config_sha512') == expected_config:
-            require_disk(state); require_live(state)
-            return {'changed': False, 'state': state}
-        raise RuntimeError('an assignment already exists; do not replace adoption evidence')
-    work = BASE / 'legacy'
-    work.mkdir(mode=0o700, exist_ok=True)
-    artifacts = {}
-    for field, name in (('kernel', 'kernel'), ('ramdisk', 'initramfs')):
-        source = Path(values[field])
-        if source != LEGACY_BOOT / ('ops-' + name):
-            raise RuntimeError('legacy boot artifact path is not the established ops path')
-        safe_file(source, 256 * MIB)
-        shutil.copyfile(source, work / name); (work / name).chmod(0o600)
-        artifacts[name] = {'sha512': checksum(work / name), 'bytes': (work / name).stat().st_size}
-    retained = dict(values, uuid=identity, kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'))
-    (work / 'ops.cfg').write_text(''.join(key + ' = ' + repr(value) + '\n' for key, value in retained.items()))
-    (work / 'ops.cfg').chmod(0o600)
-    state = {'kind': 'klokast.infrastructure-assignment.v1', 'box': box, 'role': 'ops',
-             'stage': 'ready', 'origin': 'legacy-adoption', 'root_lv': str(LEGACY_DISK),
-             'root_partition': '3', 'lv_uuid': expected_lv, 'uuid': identity,
-             'legacy_config_sha512': expected_config, 'work': str(work), 'artifacts': artifacts,
-             'boot_config': boot_text(work / 'ops.cfg')}
-    require_live(state)
-    write(path, state)
-    return {'changed': True, 'state': state}
-
-
-def qualified(box, operation, receipt):
-    # The controller validates the complete public receipt. Dom0 compares its
-    # protected candidate and every artifact with that same receipt before stop.
-    value = read(receipt)
-    if (value.get('kind') != 'klokast.vm-image-receipt.v1' or value.get('box') != box or
-            value.get('operation_id') != operation):
-        raise RuntimeError('image receipt identity differs')
-    files = value['files']
-    import vm_local_images
-    vm_local_images.validate(box, operation, files)
-    if files['inputs.json'].get('profile') != 'ops-alpine-v1':
-        raise RuntimeError('selected image is not an ops controller image')
-    image = IMAGES / operation
-    safe_directory(image)
-    candidate = read(image / 'candidate.json')
-    if candidate != files['candidate.json'] or candidate.get('success') is not True:
-        raise RuntimeError('local candidate differs from qualified public receipt')
-    release = files['release-evidence.json']
-    if (release.get('profile') != 'ops-alpine-v1' or release.get('artifacts') != candidate['artifacts'] or
-            not release.get('tests') or any(v is not True for v in release['tests'].values())):
-        raise RuntimeError('controller image qualification is incomplete')
-    for name in ('root', 'kernel', 'initramfs'):
-        item = candidate['artifacts'][name]
-        safe_file(image / name, 5 * 1024 * MIB)
-        if checksum(image / name) != item['sha512'] or (image / name).stat().st_size != item['bytes']:
-            raise RuntimeError('controller image artifact checksum differs: ' + name)
-    return candidate
-
-
 def install_boot(work):
     require_legacy_owner()
     target = XEN / 'ops.cfg'
@@ -199,240 +123,6 @@ def install_boot(work):
     infra.commit()
 
 
-def stop_old(state):
-    auto = XEN / 'auto/ops.cfg'
-    if auto.is_symlink() and os.readlink(auto) == str(XEN / 'ops.cfg'):
-        auto.unlink()
-    elif auto.exists() or auto.is_symlink():
-        raise RuntimeError('controller autostart ownership differs')
-    infra.commit()
-    current = require_live(state)
-    if current:
-        run(['xl', 'shutdown', str(current['domid'])])
-        end = time.monotonic() + 120
-        while require_live(state):
-            if time.monotonic() >= end:
-                raise RuntimeError('controller did not stop; keep its disk and retry after inspection')
-            time.sleep(2)
-
-
-def finalize(work, state):
-    if domain(GUEST):
-        raise RuntimeError('old controller must be stopped before private-state preservation')
-    name = FINALIZER
-    interrupted = domain(name)
-    if interrupted:
-        require_identity(interrupted, state['uuid'])
-        config = interrupted['config']
-        disks = config.get('disks', [])
-        if (config.get('nics') or len(disks) != (5 if state.get('data_volume') else 4) or
-                not same_device(disks[0].get('pdev_path'), state['root_lv']) or
-                not same_device(disks[3].get('pdev_path'), state['previous']['root_lv']) or
-                disks[3].get('readwrite') != 0 or
-                (state.get('data_volume') and not same_device(disks[4].get('pdev_path'), state['data_volume']['path']))):
-            raise RuntimeError('interrupted finalizer attachment differs; preserve its disks')
-        run(['xl', 'destroy', str(interrupted['domid'])])
-        if domain(name): raise RuntimeError('interrupted finalizer remains; preserve attachments')
-    for name in ('config', 'result'):
-        path = work / (name + '.slot')
-        for device in loop_devices(path): detach_loop(path, device)
-    content = json.dumps(state['configuration'], sort_keys=True, separators=(',', ':')).encode()
-    request = {'operation_id': state['operation_id'], 'inputs_sha512': hashlib.sha512(content).hexdigest()}
-    loops = {}
-    try:
-        for name in ('config', 'result'):
-            path = work / (name + '.slot')
-            with path.open('wb') as stream:
-                if name == 'config': stream.write(content + b'\0')
-                stream.truncate(MIB); stream.flush(); os.fsync(stream.fileno())
-            path.chmod(0o600)
-            loops[name] = attach_loop(path, readonly=name == 'config')
-        guest = dict(state, config_sha512=request['inputs_sha512'], bridge='br-ops')
-        cfg = work / 'finalize.cfg'
-        cfg.write_text(infra.configuration(work, 'ops', guest, bootstrap=True, loops=loops))
-        cfg.chmod(0o600)
-        console = work / (FINALIZER + '.log')
-        if console.exists(): console.rename(work / ('finalize-ops-' + uuid.uuid4().hex + '.log'))
-        boot_guest(work, FINALIZER, state['uuid'], cfg, request,
-                   kind='klokast.infrastructure-finalize.v1', timeout=1200)
-        result = read_slot(work / 'result.slot')
-        if (result.get('success') is not True or result.get('operation_id') != request['operation_id'] or
-                result.get('inputs_sha512') != request['inputs_sha512'] or
-                result.get('preservation', {}).get('complete') is not True):
-            raise RuntimeError('isolated controller state preservation failed; retain both disks and inspect protected evidence')
-        write(work / 'preservation.json', result)
-    finally:
-        if domain(FINALIZER) is None:
-            for name, device in loops.items(): detach_loop(work / (name + '.slot'), device)
-
-
-def replace(box, image_id=None, config_path=None, receipt=None, operation=None, action='replace', inputs_sha512=None, one_step=False):
-    require_legacy_owner()
-    assignment = BASE / 'assignment.json'
-    pending = BASE / 'replacement.json'
-    old = read(assignment)
-    if old.get('data_volume', {}).get('stage', 'ready') != 'ready':
-        raise RuntimeError('finish the retained controller data setup before replacement')
-    if old.get('box') != box or old.get('role') != 'ops' or old.get('stage') != 'ready':
-        raise RuntimeError('target has no accepted controller assignment; adopt the exact legacy disk first')
-    if pending.exists():
-        state = read(pending)
-        if state.get('box') != box or (operation and state['operation_id'] != operation):
-            raise RuntimeError('replacement operation differs from the protected record')
-        if action == 'replace':
-            selected = read(config_path)
-            if state['stage'] == 'rolled-back' or state['image'] != image_id:
-                if state['stage'] not in ('accepted', 'rolled-back') or state.get('reboot_verification', {}).get('status') in ('required', 'pending'):
-                    raise RuntimeError('another controller replacement is pending; resume its recorded operation')
-                state = None
-    elif action != 'replace':
-        raise RuntimeError('no protected controller replacement exists to resume')
-    else:
-        state = None
-    if state is None:
-        candidate = qualified(box, image_id, receipt)
-        require_disk(old); require_live(old)
-        if old.get('image') == image_id:
-            return {'changed': False, 'operation_id': old['operation_id'], 'stage': 'accepted'}
-        infra.capacity(ROOT_BYTES)
-        op = uuid.uuid4().hex[:24]
-        work = BASE / op; work.mkdir(mode=0o700)
-        configuration = read(config_path)
-        if configuration.get('box') != box or configuration.get('role') != 'ops':
-            raise RuntimeError('replacement configuration differs from controller target')
-        state = {'kind': 'klokast.ops-replacement.v1', 'box': box, 'role': 'ops', 'operation_id': op,
-                 'stage': 'allocated', 'inputs_sha512': inputs_sha512, 'reboot_verification': {'status': 'required'} if inputs_sha512 else {}, 'image': image_id, 'uuid': str(uuid.uuid4()),
-                 'lv_tag': 'klokast-ops-' + op, 'root_lv': '/dev/vg0/ops_' + op,
-                 'root_partition': '', 'work': str(work), 'artifacts': candidate['artifacts'],
-                 'requested_configuration': configuration, 'previous': old,
-                 'configuration': dict(configuration, replacement={'guardian': configuration['guardian'],
-                                       'old_root_partition': old['root_partition'], 'accounts': configuration['accounts']})}
-        if old.get('data_volume'):
-            state['data_volume'] = old['data_volume']
-            state['configuration']['ops_data_uuid'] = old['data_volume']['filesystem_uuid']
-        for field in ('guardian', 'engine_commit', 'instance_commit', 'accounts', 'identity_before', 'input_snapshot'):
-            state['configuration'].pop(field, None)
-        shutil.copyfile(receipt, work / 'receipt.json'); (work / 'receipt.json').chmod(0o600)
-        if pending.exists(): write(Path(read(pending)['work']) / 'recovery.json', read(pending))
-        write(pending, state)
-    if (state.get('kind') != 'klokast.ops-replacement.v1' or state.get('role') != 'ops' or
-            state.get('box') != box or not re.fullmatch('[0-9a-f]{24}', state.get('operation_id', '')) or
-            not re.fullmatch('[0-9a-f]{24}', state.get('image', '')) or
-            state.get('stage') not in ('allocated', 'copied', 'stopped', 'finalized', 'boot-requested', 'booted', 'accepted', 'rolled-back')):
-        raise RuntimeError('protected replacement record has an unsupported identity or stage')
-    work = Path(state['work'])
-    if work != BASE / state['operation_id']:
-        raise RuntimeError('protected replacement work path differs')
-    safe_directory(work)
-    old = state.get('previous')
-    if state['stage'] != 'accepted':
-        if not isinstance(old, dict):
-            raise RuntimeError('unfinished controller replacement lacks its source generation')
-        require_disk(old); require_boot(old)
-    if action == 'rollback':
-        if state['stage'] in ('boot-requested', 'booted', 'accepted'):
-            raise RuntimeError('automatic rollback refused after replacement boot: newer private state must be reconciled; both disks are retained')
-        if domain(FINALIZER):
-            raise RuntimeError('isolated guest remains active; rollback is not safe')
-        current = domain(GUEST)
-        if current: require_live(old)
-        install_boot(Path(old['work']))
-        if not current: run(['xl', 'create', XEN / 'ops.cfg'])
-        state['stage'] = 'rolled-back'; write(pending, state)
-        return {'changed': True, 'operation_id': state['operation_id'], 'stage': 'rolled-back'}
-    if state['stage'] == 'rolled-back':
-        raise RuntimeError('operation was rolled back; select an image explicitly for a new replacement')
-    if state['stage'] == 'accepted':
-        require_disk(state); require_boot(state)
-        if not require_live(state):
-            raise RuntimeError('accepted controller is not running; inspect before recovery')
-        accepted = dict(state, kind='klokast.infrastructure-assignment.v1', stage='ready')
-        if read(assignment).get('operation_id') != state['operation_id']: write(assignment, accepted)
-        desired = read(config_path) if config_path else state['requested_configuration']
-        applied = read(assignment).get('convergence', state['requested_configuration'])
-        return {'changed': False, 'operation_id': state['operation_id'], 'stage': 'accepted',
-                'configuration_update_needed': any(applied.get(k) != desired.get(k) for k in ('engine_commit', 'instance_commit'))}
-    if action == 'accept':
-        if state['stage'] != 'booted' or not require_live(state):
-            raise RuntimeError('only a running verified replacement can be accepted')
-        require_disk(state); require_boot(state)
-        state['stage'] = 'accepted'; write(pending, state)
-        write(assignment, dict(state, kind='klokast.infrastructure-assignment.v1', stage='ready'))
-        return {'changed': True, 'operation_id': state['operation_id'], 'stage': 'accepted'}
-    qualified(box, state['image'], work / 'receipt.json')
-    lv = Path(state['root_lv'])
-    info = infra.lv_info(lv)
-    if info is None:
-        if state['stage'] != 'allocated' or state.get('lv_uuid'):
-            raise RuntimeError('recorded replacement disk is absent; preserve operation evidence')
-        run(['lvcreate', '--yes', '--size', str(ROOT_BYTES) + 'B', '--name', lv.name,
-             '--addtag', state['lv_tag'], 'vg0'])
-        info = infra.lv_info(lv)
-    if state['lv_tag'] not in info['lv_tags'].split(',') or (state.get('lv_uuid') and state['lv_uuid'] != info['lv_uuid']):
-        raise RuntimeError('replacement disk identity differs')
-    state['lv_uuid'] = info['lv_uuid']; write(pending, state)
-    if state['stage'] == 'allocated':
-        run(['dd', 'if=' + str(IMAGES / state['image'] / 'root'), 'of=' + str(lv), 'bs=4M', 'conv=fsync'], timeout=300)
-        for name in ('kernel', 'initramfs'):
-            shutil.copyfile(IMAGES / state['image'] / name, work / name); (work / name).chmod(0o600)
-        state['stage'] = 'copied'; write(pending, state)
-        if one_step: return {'changed': True, 'operation_id': state['operation_id'], 'stage': state['stage']}
-    if state['stage'] == 'copied':
-        stop_old(old)
-        state['stage'] = 'stopped'; write(pending, state)
-        if one_step: return {'changed': True, 'operation_id': state['operation_id'], 'stage': state['stage']}
-    if state['stage'] == 'stopped':
-        finalize(work, state)
-        state['stage'] = 'finalized'; write(pending, state)
-        if one_step: return {'changed': True, 'operation_id': state['operation_id'], 'stage': state['stage']}
-    if state['stage'] == 'finalized':
-        cfg = work / 'ops.cfg'
-        cfg.write_text(infra.configuration(work, 'ops', dict(state, bridge='br-ops'))); cfg.chmod(0o600)
-        state['boot_config'] = boot_text(cfg)
-        # Write before any normal boot. An uncertain boot is a private-write
-        # boundary, even if no domain is visible after a controller disconnect.
-        state['stage'] = 'boot-requested'; write(pending, state)
-        if one_step: return {'changed': True, 'operation_id': state['operation_id'], 'stage': state['stage']}
-    if state['stage'] == 'boot-requested':
-        require_boot(state)
-        current = require_live(state)
-        install_boot(work)
-        if not current: run(['xl', 'create', work / 'ops.cfg'])
-        require_live(state)
-        state['stage'] = 'booted'; write(pending, state)
-    if state['stage'] == 'booted' and not require_live(state):
-        raise RuntimeError('replacement stopped after normal boot; inspect it before recovery')
-    return {'changed': True, 'operation_id': state['operation_id'], 'stage': state['stage']}
-
-
-def reboot_record(box, operation, evidence, complete=False):
-    require_legacy_owner()
-    path = BASE / 'replacement.json'
-    state = read(path)
-    current = read(BASE / 'assignment.json')
-    if (state.get('box') != box or state.get('operation_id') != operation or state.get('stage') != 'accepted' or
-            current.get('lv_uuid') != state['lv_uuid']):
-        raise RuntimeError('reboot verification requires the current accepted operation')
-    require_disk(state); require_boot(state)
-    if not require_live(state): raise RuntimeError('reboot verification requires the running accepted disk')
-    value = read(evidence)
-    # The guard status of the controller names its box; Instance names its guardian.
-    if (value.get('guard', {}).get('configured') is not True or value['guard'].get('box') != box or
-            not value['guard'].get('guardians', {}).get(box) or not value.get('identity') or not value.get('boot_id')):
-        raise RuntimeError('reboot identity evidence is incomplete')
-    saved = state.get('reboot_verification', {})
-    if complete:
-        before = saved.get('before')
-        if (saved.get('status') != 'pending' or before['boot_id'] == value['boot_id'] or
-                before['identity'] != value['identity'] or before['guard']['guardians'][box] != value['guard']['guardians'][box]):
-            raise RuntimeError('reboot identity or new boot proof differs; resume verification')
-        state['reboot_verification'] = dict(saved, status='complete', after=value)
-    elif saved.get('status') != 'pending':
-        state['reboot_verification'] = {'status': 'pending', 'before': value}
-    write(path, state)
-    return {'changed': True, 'reboot_verification': state['reboot_verification']}
-
-
 def record_convergence(box, configuration):
     if common_owner():
         return json.loads(run(['/usr/local/sbin/vm-update-transaction','converged','--role','ops',
@@ -440,11 +130,8 @@ def record_convergence(box, configuration):
     path = BASE / 'assignment.json'
     if not path.exists(): return {'changed': False, 'reason': 'no managed assignment'}
     current = read(path)
-    pending = read(BASE / 'replacement.json') if (BASE / 'replacement.json').exists() else None
-    if (current.get('box') != box or current.get('stage') != 'ready' or
-            (pending and (pending['stage'] not in ('accepted', 'rolled-back') or
-                          pending.get('reboot_verification', {}).get('status') == 'pending'))):
-        raise RuntimeError('unfinished replacement blocks explicit convergence recording')
+    if current.get('box') != box or current.get('stage') != 'ready':
+        raise RuntimeError('the controller assignment is not ready; convergence is not recorded')
     require_disk(current); require_boot(current)
     if not require_live(current): raise RuntimeError('converged controller is not running')
     value = read(configuration)
@@ -456,51 +143,33 @@ def record_convergence(box, configuration):
     return {'changed': changed, 'convergence': value}
 
 
+if __name__ == '__main__': main()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True)
-    parser.add_argument('--action', choices=('adopt', 'replace', 'resume', 'rollback', 'accept', 'converged', 'reboot-start', 'reboot-complete', 'data-attach', 'data-ready'), required=True)
-    parser.add_argument('--one-step', action='store_true')
-    parser.add_argument('--inputs-sha512')
+    parser.add_argument('--action', choices=('converged', 'data-attach', 'data-ready'), required=True)
     parser.add_argument('--dry-run-plan', action='store_true')
-    parser.add_argument('--image')
     parser.add_argument('--config', type=Path)
-    parser.add_argument('--receipt', type=Path)
-    parser.add_argument('--operation')
     parser.add_argument('--data-gib', type=int, default=1)
-    parser.add_argument('--expected-lv-uuid')
-    parser.add_argument('--expected-config-sha512')
     args = parser.parse_args()
     if (os.geteuid() != 0 or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box) or
             socket.gethostname().split('.')[0] != args.box + '-dom0'):
-        parser.error('replacement requires root on the selected target dom0')
-    if args.action == 'replace' and (not re.fullmatch('[0-9a-f]{24}', args.image or '') or not args.config or not args.receipt):
-        parser.error('replacement requires a qualified image, configuration and receipt')
-    if args.action in ('resume', 'rollback', 'accept') and not re.fullmatch('[0-9a-f]{24}', args.operation or ''):
-        parser.error('recovery requires the protected operation ID')
+        parser.error('controller records require root on the selected target dom0')
     BASE.mkdir(mode=0o700, parents=True, exist_ok=True); safe_directory(BASE)
     with (IMAGES.parent / 'build.lock').open('a+') as build, (BASE / 'operation.lock').open('a+') as lock:
         fcntl.flock(build, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.action != 'converged': require_legacy_owner()
-        if args.action in ('data-attach', 'data-ready'):
-            import ops_data, sys
-            if not (BASE / 'assignment.json').exists():
-                if not args.expected_lv_uuid or not args.expected_config_sha512 or args.dry_run_plan:
-                    raise RuntimeError('record the existing controller with reviewed LV UUID and boot checksum before data setup')
-                adopt(args.box, args.expected_lv_uuid, args.expected_config_sha512)
-            print(json.dumps(ops_data.attach(sys.modules[__name__], args.box,
-                complete=args.action == 'data-ready', evidence=args.config, dry_run=args.dry_run_plan, size_gib=args.data_gib)))
-            return
-        if args.action in ('reboot-start', 'reboot-complete'):
-            print(json.dumps(reboot_record(args.box, args.operation, args.config, args.action == 'reboot-complete')))
-            return
         if args.action == 'converged':
             print(json.dumps(record_convergence(args.box, args.config)))
             return
-        result = (adopt(args.box, args.expected_lv_uuid, args.expected_config_sha512) if args.action == 'adopt' else
-                  replace(args.box, args.image, args.config, args.receipt, args.operation, args.action, args.inputs_sha512, args.one_step))
-    print(json.dumps(result, sort_keys=True))
+        require_legacy_owner()
+        if not (BASE / 'assignment.json').exists():
+            raise RuntimeError('the controller has no recorded assignment; create it with provision-ops-vm before data setup')
+        import ops_data, sys
+        print(json.dumps(ops_data.attach(sys.modules[__name__], args.box,
+            complete=args.action == 'data-ready', evidence=args.config, dry_run=args.dry_run_plan, size_gib=args.data_gib)))
 
 
 if __name__ == '__main__': main()

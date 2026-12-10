@@ -14,8 +14,7 @@ from vm_guest_identity import IDENTITY, preserve_identity
 
 DATA = Path('/srv/retained')
 DEVICE = '/dev/xvde'
-EXTRA_OPS = ('home/smith/private/klokast/ops-replacement-inputs',
-             'home/smith/private/klokast/vm-replacement-inputs',
+EXTRA_OPS = ('home/smith/private/klokast/vm-replacement-inputs',
              'var/lib/klokast/ops-nightly')
 DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith(('var/lib/', 'var/log/'))),

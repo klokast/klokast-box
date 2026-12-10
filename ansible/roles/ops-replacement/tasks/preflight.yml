@@ -14,7 +14,7 @@
       - inventory_hostname == ops_replace_box ~ '-ops'
     fail_msg: 'Only the guardian of {{ ops_replace_box }} replaces {{ ops_replace_box }}-ops; see doc/architecture.md#controller.'
 - name: Inspect the running target before a new operation
-  when: ops_replace_action in ['adopt', 'replace']
+  when: ops_replace_action == 'replace'
   block:
     - name: Check controller identity, read key, recovery access and credential custody
       ansible.builtin.shell: |

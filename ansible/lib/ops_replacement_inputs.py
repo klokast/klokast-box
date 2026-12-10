@@ -9,7 +9,6 @@ import shutil
 import sys
 import uuid
 
-ROOT = Path('/home/smith/private/klokast/ops-replacement-inputs')
 INSTANCE = Path('/home/smith/private/klokast/instance')
 
 
@@ -142,8 +141,7 @@ def static_inventory(graph):
     return {'all': group('all')}
 
 
-def freeze(repo, variables, *, configuration_key='ops_replace_configuration', root=None):
-    root = ROOT if root is None else root
+def freeze(repo, variables, *, configuration_key, root):
     config = variables[configuration_key]
     # The operation keeps the commits it recorded at its start. Pushes during
     # a long image build must not abort it.
@@ -183,8 +181,7 @@ def freeze(repo, variables, *, configuration_key='ops_replace_configuration', ro
     return work, checksum(manifest)
 
 
-def recover(record, *, configuration_key='ops_replace_configuration', image_key='ops_replace_image', root=None):
-    root = ROOT if root is None else root
+def recover(record, *, configuration_key, image_key, root):
     config = record['requested_configuration']
     token = config.get('input_snapshot', '')
     if not re.fullmatch('[0-9a-f]{24}', token):

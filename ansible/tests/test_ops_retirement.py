@@ -33,7 +33,7 @@ class CommitTests(unittest.TestCase):
 
 class ReferenceTests(unittest.TestCase):
     def setUp(self):
-        self.f = fixtures.ReplacementTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
+        self.f = fixtures.ControllerRecordTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
         self.m, self.state = self.f.m, self.f.old
 
     def test_live_guest_disk_and_boot_references_refuse(self):

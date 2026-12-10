@@ -54,8 +54,7 @@ EXCEPTIONS = {
     # Planned connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
     'ECDSA SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py',
                       'doc/connectors.md', 'doc/klokast-instance-specification.md'},
-    'Ed25519 SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py',
-                        'ansible/roles/infrastructure-guest/files/ops-replacement-fixture-guest'},
+    'Ed25519 SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py'},
     # doc/cryptography.md#enforcement: the live probes send these offers, which
     # the server must refuse.
     'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},

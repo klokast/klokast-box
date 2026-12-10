@@ -46,13 +46,9 @@ Setup records ownership before allocation, attaches the LV, and formats it
 inside the controller only. It records the filesystem UUID, updates persistent
 boot configuration, and selects mirrors from that box. Repeating this command
 reuses the same volume and selection. It refuses unknown disks, changed UUIDs,
-other guest attachments, dom0 mount references, and unfinished replacement.
+other guest attachments and dom0 mount references. A controller without its
+dom0 assignment record is refused; `provision-ops-vm` creates that record.
 After an interruption, run the same command. Do not delete or format the LV.
-For an older controller without a protected assignment, first inspect its root
-LV UUID and `/etc/xen/ops.cfg` SHA-512 through Ansible on its guardian.
-Pass those exact values as `ops_data_expected_lv_uuid` and
-`ops_data_expected_config_sha512` extra variables. Setup uses the existing
-controller adoption checks before allocation; it never guesses ownership.
 
 On the target box's own controller, as `smith`:
 

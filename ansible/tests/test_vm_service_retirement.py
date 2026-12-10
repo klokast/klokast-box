@@ -177,7 +177,7 @@ class Retirement(unittest.TestCase):
             retirement.retire(self.m,'boxa')
         self.assertEqual(retirement.retire(self.m,'boxa')['plan_sha512'],proposed['plan_sha512'])
 
-    def original_infrastructure(self, role='ops', *, adopted=False):
+    def original_infrastructure(self, role='ops', *, untagged=False):
         work,record=self.records[0]
         root='/dev/vg0/lv_'+role;data=root+'_data'
         identity={'uuid':'data','bytes':50*1024**3}
@@ -188,10 +188,11 @@ class Retirement(unittest.TestCase):
         assignment={'stage':'ready','role':role,'uuid':'initial',
             'lv_uuid':'initial-lv','root_lv':root,'lv_tag':'original-'+role,
             'artifacts':{name:{'sha512':self.m.checksum(original/name)} for name in ('kernel','initramfs')}}
-        if adopted:
+        if untagged:
+            # The record of an adopted legacy controller root has no ownership tag.
             self.volumes[root]['tag']=''
             assignment.pop('lv_tag')
-            assignment.update(origin='legacy-adoption',legacy_config_sha512='f'*128)
+            assignment.update(origin='legacy-adoption')
         self.t.store(original/'assignment.json',assignment)
         record.update(role=role,old_disks={root:self.volumes[root]['identity'],data:identity})
         record['new_disks'][data]=identity
@@ -245,12 +246,6 @@ class Retirement(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'current '+role+' reboot verification'):
                     retirement.retire(self.m,'boxa',role=role)
                 self.assertIn(root,self.volumes)
-
-    def test_adopted_controller_root_retires_with_its_protected_evidence(self):
-        root,data,identity,_,_=self.original_infrastructure(adopted=True)
-        result=retirement.retire(self.m,'boxa',role='ops')
-        self.assertEqual(result['removed_disks'],[root])
-        self.assertEqual(self.volumes[data]['identity'],identity)
 
     def abandoned_infrastructure(self, role='ops'):
         root,data,identity,_,_=self.original_infrastructure(role)
@@ -429,25 +424,12 @@ class Retirement(unittest.TestCase):
             retirement.retire(self.m,'boxa',role='ops')
         self.assertIn(next(p for p in record['new_disks'] if p!=data),self.volumes)
 
-    def test_untagged_controller_requires_adoption_and_unchanged_tags(self):
-        root,_,_,_,original=self.original_infrastructure(adopted=True)
-        self.volumes[root]['tag']='different-owner'
+    def test_an_untagged_original_root_is_left_unchanged(self):
+        root,_,_,_,_=self.original_infrastructure(untagged=True)
         proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        self.assertEqual(proposal['items'],[]);self.assertTrue(proposal['unknown_unchanged'])
-        self.volumes[root]['tag']=''
-        record=self.m.read(original/'assignment.json');record.pop('origin')
-        self.t.store(original/'assignment.json',record)
-        proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        self.assertEqual(proposal['items'],[]);self.assertTrue(proposal['unknown_unchanged'])
-
-    def test_adopted_controller_tag_change_stops_saved_plan_replay(self):
-        root,_,_,_,_=self.original_infrastructure(adopted=True)
-        proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        work=self.base/'retirement-ops'/proposal['plan_sha512'];work.mkdir()
-        self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
-        self.volumes[root]['tag']='different-owner'
-        with self.assertRaisesRegex(RuntimeError,'adoption evidence'):
-            retirement.retire(self.m,'boxa',role='ops')
+        self.assertEqual(proposal['items'],[])
+        self.assertIn('lacks protected ownership evidence',str(proposal['unknown_unchanged']))
+        retirement.retire(self.m,'boxa',role='ops')
         self.assertIn(root,self.volumes)
 
     def test_reused_lv_name_stops_interrupted_deletion(self):
