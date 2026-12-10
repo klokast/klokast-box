@@ -15,6 +15,16 @@ import vm_service_updates as updates
 
 
 class ModuleContracts(unittest.TestCase):
+    def test_recovery_install_reads_the_assignment_of_each_supported_role(self):
+        import yaml
+        sys.path.insert(0, str(REPO/'ansible/roles/vm-update-recovery/files'))
+        from vm_update_native import ROLES
+        tasks = yaml.safe_load((REPO/'ansible/roles/vm-update-recovery/tasks/main.yml').read_text())
+        [task] = [t for t in tasks if isinstance(t.get('ansible.builtin.command'), dict)
+                  and 'assignment-status' in t['ansible.builtin.command'].get('argv', [])]
+        # A removed role fails this check, and the role then never persists the installed recovery code.
+        self.assertEqual(sorted(task['loop']), sorted(ROLES))
+
     def test_service_playbook_admits_router_and_checks_target_before_execution(self):
         import yaml
         if not shutil.which('ansible-playbook'):

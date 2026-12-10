@@ -47,10 +47,10 @@
     argv: [/usr/local/sbin/vm-update-transaction, check-storage]
   changed_when: false
 
-- name: Verify protected shared VM assignment records can be read
+- name: Verify protected VM assignment records can be read
   ansible.builtin.command:
     argv: [/usr/local/sbin/vm-update-transaction, assignment-status, --role, "{{ item }}"]
-  loop: [bak, dmz, iot, router]
+  loop: [air, ops, router, vpn-egress]
   changed_when: false
 
 - name: Install boot recovery before Xen guest autostart
