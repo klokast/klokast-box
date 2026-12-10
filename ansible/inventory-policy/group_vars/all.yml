@@ -36,7 +36,6 @@ platform_zones:
     router_ipv4_prefix: 24
     router_ipv4_netmask: 255.255.255.0
     vm_interface: eth0
-    vm_ipv4_address: 192.168.100.10
     cidr: 192.168.100.0/24
     dom0_ipv4_address: 192.168.100.1
   dmz:
@@ -48,7 +47,6 @@ platform_zones:
     router_ipv4_prefix: 24
     router_ipv4_netmask: 255.255.255.0
     vm_interface: eth0
-    vm_ipv4_address: 192.168.200.10
     reserved_ipv4_addresses: [192.168.200.41]
     cidr: 192.168.200.0/24
   iot:
@@ -60,7 +58,6 @@ platform_zones:
     router_ipv4_prefix: 24
     router_ipv4_netmask: 255.255.255.0
     vm_interface: eth0
-    vm_ipv4_address: 192.168.150.10
     cidr: 192.168.150.0/24
   usr:
     role: usr
@@ -71,8 +68,6 @@ platform_zones:
     router_ipv4_prefix: 24
     router_ipv4_netmask: 255.255.255.0
     vm_interface: eth0
-    # Reserved former shared VM address. Dedicated VMs must not use it.
-    vm_ipv4_address: 192.168.175.10
     reserved_ipv4_addresses:
       - 192.168.175.11
     cidr: 192.168.175.0/24

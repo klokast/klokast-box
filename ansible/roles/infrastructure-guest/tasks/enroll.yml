@@ -29,9 +29,6 @@
       air: {wrapper: /usr/local/sbin/ts-authkey-airunner, tags: 'tag:airunner'}
       ops: {wrapper: /usr/local/sbin/ts-authkey-ops, tags: 'tag:ops'}
       vpn-egress: {wrapper: /usr/local/sbin/ts-authkey-vm, tags: 'tag:vm,tag:vpn-egress'}
-      bak: {wrapper: /usr/local/sbin/ts-authkey-vm, tags: 'tag:vm'}
-      dmz: {wrapper: /usr/local/sbin/ts-authkey-vm, tags: 'tag:vm'}
-      iot: {wrapper: /usr/local/sbin/ts-authkey-vm, tags: 'tag:vm'}
   block:
     - name: Check for a prior Tailnet identity before issuing another credential
       ansible.builtin.command: /usr/bin/tailscale status --json

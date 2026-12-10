@@ -351,12 +351,12 @@
         (router_household_direct_egress_enabled | default(false) | bool)
         or ("direct-wan-web-egress-tcp" not in verify_router_nft_conf.stdout)
       - '"lan-wan-web-egress-tcp" not in verify_router_nft_conf.stdout'
-      - '"backend-vm-wan-web-egress-tcp" in verify_router_nft_conf.stdout'
-      - '"dmz-vm-wan-web-egress-tcp" in verify_router_nft_conf.stdout'
-      - '"iot-vm-wan-web-egress-tcp" in verify_router_nft_conf.stdout'
+      - '"backend-vm-wan-web-egress-tcp" not in verify_router_nft_conf.stdout'
+      - '"dmz-vm-wan-web-egress-tcp" not in verify_router_nft_conf.stdout'
+      - '"iot-vm-wan-web-egress-tcp" not in verify_router_nft_conf.stdout'
       - '"usr-vm-wan-web-egress-tcp" not in verify_router_nft_conf.stdout'
       - '"ops-vm-wan-web-egress-tcp" in verify_router_nft_conf.stdout'
-      - '"dom0-iot-bootstrap-ssh" in verify_router_nft_conf.stdout'
+      - '"dom0-iot-bootstrap-ssh" not in verify_router_nft_conf.stdout'
       - '"ops-backend-tailscale-underlay" not in verify_router_nft_conf.stdout'
       - '"managed-vm-tailscale-source-egress" in verify_router_nft_conf.stdout'
       - '"managed-vm-tailscale-stun-egress" in verify_router_nft_conf.stdout'
@@ -364,9 +364,6 @@
       - verify_router_nft_conf.stdout is search('udp dport [^\\n]*3478[^\\n]* accept comment "managed-vm-tailscale-stun-egress"')
       - verify_router_nft_conf.stdout is not search('iifname "' ~ router_ops_interface ~ '"[^\\n]*udp sport [^\\n]*41642[^\\n]*41643[^\\n]* accept comment "managed-vm-tailscale-source-egress"')
       - '"managed-vm-tailscale-udp41641-egress" not in verify_router_nft_conf.stdout'
-      - >-
-        (router_zone_wan_tcp_egress_exceptions | default([]) | length == 0)
-        or ((router_zone_wan_tcp_egress_exceptions | default([]) | map(attribute='comment') | list | first) in verify_router_nft_conf.stdout)
       - not (verify_router_nft_conf.stdout is search('iifname \\{[^\\n]+\\} oifname \"' ~ router_wan_interface ~ '\" accept'))
       - >-
         (router_household_direct_egress_enabled | default(false) | bool)
@@ -417,12 +414,12 @@
         (router_household_direct_egress_enabled | default(false) | bool)
         or ("direct-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout)
       - '"lan-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout'
-      - '"backend-vm-wan-web-egress-tcp" in verify_router_nft_ruleset.stdout'
-      - '"dmz-vm-wan-web-egress-tcp" in verify_router_nft_ruleset.stdout'
-      - '"iot-vm-wan-web-egress-tcp" in verify_router_nft_ruleset.stdout'
+      - '"backend-vm-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout'
+      - '"dmz-vm-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout'
+      - '"iot-vm-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout'
       - '"usr-vm-wan-web-egress-tcp" not in verify_router_nft_ruleset.stdout'
       - '"ops-vm-wan-web-egress-tcp" in verify_router_nft_ruleset.stdout'
-      - '"dom0-iot-bootstrap-ssh" in verify_router_nft_ruleset.stdout'
+      - '"dom0-iot-bootstrap-ssh" not in verify_router_nft_ruleset.stdout'
       - '"ops-backend-tailscale-underlay" not in verify_router_nft_ruleset.stdout'
       - '"managed-vm-tailscale-source-egress" in verify_router_nft_ruleset.stdout'
       - '"managed-vm-tailscale-stun-egress" in verify_router_nft_ruleset.stdout'
@@ -430,9 +427,6 @@
       - verify_router_nft_ruleset.stdout is search('udp dport [^\\n]*3478[^\\n]* accept comment "managed-vm-tailscale-stun-egress"')
       - verify_router_nft_ruleset.stdout is not search('iifname "' ~ router_ops_interface ~ '"[^\\n]*udp sport [^\\n]*41642[^\\n]*41643[^\\n]* accept comment "managed-vm-tailscale-source-egress"')
       - '"managed-vm-tailscale-udp41641-egress" not in verify_router_nft_ruleset.stdout'
-      - >-
-        (router_zone_wan_tcp_egress_exceptions | default([]) | length == 0)
-        or ((router_zone_wan_tcp_egress_exceptions | default([]) | map(attribute='comment') | list | first) in verify_router_nft_ruleset.stdout)
       - >-
         (router_household_direct_egress_enabled | default(false) | bool)
         or not (verify_router_nft_ruleset.stdout is search('iifname \"' ~ router_lan_interface ~ '\" .* oifname \"' ~ router_wan_interface ~ '\"'))

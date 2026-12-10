@@ -42,12 +42,8 @@ class RouterRoleTest(unittest.TestCase):
 
     def test_tailscale_wan_egress_uses_source_ports_and_stun(self):
         rules = yaml.safe_load(ROUTER_VARS)['router_tailscale_udp_egress_rules']
-        expected = [
-            {'interface': '{{ platform_zones.' + role + '.router_interface }}',
-             'source': '{{ platform_zones.' + role + '.vm_ipv4_address }}',
-             'source_ports': [41641], 'destination_ports': [3478]}
-            for role in ('bak', 'dmz', 'iot')
-        ] + [{'interface': '{{ platform_control_zones.ops.router_interface }}',
+        # Each zone VM gets its Tailscale grants from its own declaration.
+        expected = [{'interface': '{{ platform_control_zones.ops.router_interface }}',
               'source': '{{ platform_control_zones.ops.vm_ipv4_address }}',
               'source_ports': [41641], 'destination_ports': [3478]}]
         self.assertCountEqual(rules, expected)

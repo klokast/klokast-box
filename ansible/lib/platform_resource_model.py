@@ -441,8 +441,7 @@ def load_topology(*, repo_root):
             )
         for key in ("hostname_suffix", "bridge", "router_interface", "vm_interface"):
             validate_iface(zone.get(key), f"platform_zones.{zone_name}.{key}")
-        for key in ("router_ipv4_address", "vm_ipv4_address"):
-            validate_ip(zone.get(key), f"platform_zones.{zone_name}.{key}")
+        validate_ip(zone.get("router_ipv4_address"), f"platform_zones.{zone_name}.router_ipv4_address")
         validate_ip(zone.get("cidr"), f"platform_zones.{zone_name}.cidr")
 
     ops_zone = control_zones.get("ops") or {}

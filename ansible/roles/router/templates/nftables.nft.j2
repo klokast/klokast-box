@@ -26,9 +26,6 @@ table inet filter {
         tcp flags syn tcp option maxseg size set rt mtu
         include "/etc/klokast/app-resources/router-forward.nft"
         include "/etc/klokast/app-resources/router-forward.d/*.nft"
-        {% for rule in router_interzone_tcp_rules | default([]) %}
-        iifname "{{ rule.in_interface }}" oifname "{{ rule.out_interface }}" ip saddr {{ rule.source }} ip daddr {{ rule.destination }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
-        {% endfor %}
         {% for rule in router_tailscale_interzone_udp_rules | default([]) %}
         iifname "{{ rule.in_interface }}" oifname "{{ rule.out_interface }}" ip saddr {{ rule.source }} ip daddr {{ rule.destination }} udp dport {{ rule.port }} accept comment "{{ rule.comment }}"
         {% endfor %}
@@ -39,9 +36,6 @@ table inet filter {
         iifname "{{ rule.interface }}" oifname "{{ router_local_presence_vpn_gateway_interface }}" ip saddr {{ rule.source }} ip daddr != { {% for cidr in router_local_presence_bypass_cidrs | default([]) %}{{ cidr }}{% if not loop.last %}, {% endif %}{% endfor %} } accept comment "{{ rule.name }}-vpn-gateway-egress"
         {% endfor %}
         {% endif %}
-        {% for rule in router_zone_wan_tcp_egress_exceptions | default([]) %}
-        iifname "{{ rule.interface }}" ip saddr {{ rule.source }} oifname "{{ router_wan_interface }}" ip daddr {{ rule.destination }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
-        {% endfor %}
         {% for rule in router_wan_web_egress_rules | default([]) %}
         {% if rule.comment is defined %}
         {% set rule_comment = rule.comment %}

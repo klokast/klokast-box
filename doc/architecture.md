@@ -449,7 +449,7 @@ Dedicated per-user application VM.
 
 The `usr` zone contains dedicated per-user VMs. Applications must request a
 user-specific hostname.
-Addresses `192.168.175.10` and `192.168.175.11` are reserved; neither is an
+Address `192.168.175.11` is reserved for the runner `<box>-air`; it is not an
 application endpoint.
 
 Role:

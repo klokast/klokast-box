@@ -85,8 +85,8 @@ router_household_direct_egress_enabled: >-
 
 router_dns_upstreams: '{{ platform_bootstrap_dns }}'
 
-# Keep zone-to-WAN egress explicit and source scoped. Rootless Podman
-# containers inherit the VM source address, while IoT DHCP clients do not.
+# Keep zone-to-WAN egress explicit and source scoped. Each zone VM gets its
+# grants from its own declaration; IoT DHCP clients get none.
 router_web_tcp_egress_ports: &router_web_tcp_egress_ports
   - 53
   - 80
@@ -96,21 +96,6 @@ router_web_udp_egress_ports: &router_web_udp_egress_ports
   - 123
 
 router_base_wan_web_egress_rules:
-  - interface: "{{ platform_zones.bak.router_interface }}"
-    source: "{{ platform_zones.bak.vm_ipv4_address }}"
-    tcp_ports: *router_web_tcp_egress_ports
-    udp_ports: *router_web_udp_egress_ports
-    comment: backend-vm-wan-web-egress
-  - interface: "{{ platform_zones.dmz.router_interface }}"
-    source: "{{ platform_zones.dmz.vm_ipv4_address }}"
-    tcp_ports: *router_web_tcp_egress_ports
-    udp_ports: *router_web_udp_egress_ports
-    comment: dmz-vm-wan-web-egress
-  - interface: "{{ platform_zones.iot.router_interface }}"
-    source: "{{ platform_zones.iot.vm_ipv4_address }}"
-    tcp_ports: *router_web_tcp_egress_ports
-    udp_ports: *router_web_udp_egress_ports
-    comment: iot-vm-wan-web-egress
   # The controller asks the router for DNS. TCP 5000 serves VPN subscription downloads.
   - interface: "{{ platform_control_zones.ops.router_interface }}"
     source: "{{ platform_control_zones.ops.vm_ipv4_address }}"
@@ -259,32 +244,6 @@ router_base_static_interfaces:
 
 router_static_interfaces: "{{ router_local_presence_static_interfaces + router_base_static_interfaces }}"
 
-# Keep service-specific WAN exceptions narrow. The bootstrap ISO builder on the
-# backend VM uploads artifacts to NanoKVM over SSH on the shared residential
-# LAN, so allow only that exact flow instead of reopening generic SSH egress.
-router_zone_wan_tcp_egress_exceptions:
-  - interface: "{{ platform_zones.bak.router_interface }}"
-    source: "{{ platform_zones.bak.vm_ipv4_address }}"
-    destination: 192.168.1.26
-    port: 22
-    comment: backend-oob-ssh
-
-# Keep inter-zone service paths narrow. DMZ public-ingress connectors may reach
-# only the declared backend app upstream port by default.
-router_interzone_tcp_rules:
-  - in_interface: "{{ platform_zones.bak.router_interface }}"
-    out_interface: "{{ platform_zones.dmz.router_interface }}"
-    source: "{{ platform_zones.bak.dom0_ipv4_address }}"
-    destination: "{{ platform_zones.dmz.vm_ipv4_address }}"
-    port: 22
-    comment: dom0-dmz-bootstrap-ssh
-  - in_interface: "{{ platform_zones.bak.router_interface }}"
-    out_interface: "{{ platform_zones.iot.router_interface }}"
-    source: "{{ platform_zones.bak.dom0_ipv4_address }}"
-    destination: "{{ platform_zones.iot.vm_ipv4_address }}"
-    port: 22
-    comment: dom0-iot-bootstrap-ssh
-
 # Same-box Tailscale direct transport between the controller and the VM zones.
 # Tailnet ACLs still authorize overlay services; these rules only permit the
 # WireGuard underlay, so management traffic of the box does not use a relay.
@@ -301,18 +260,6 @@ router_tailscale_interzone_udp_rules: >-
   {{ rules }}
 # Workload Tailscale transport remains source-scoped.
 router_tailscale_udp_egress_rules:
-  - interface: "{{ platform_zones.bak.router_interface }}"
-    source: "{{ platform_zones.bak.vm_ipv4_address }}"
-    source_ports: [41641]
-    destination_ports: [3478]
-  - interface: "{{ platform_zones.dmz.router_interface }}"
-    source: "{{ platform_zones.dmz.vm_ipv4_address }}"
-    source_ports: [41641]
-    destination_ports: [3478]
-  - interface: "{{ platform_zones.iot.router_interface }}"
-    source: "{{ platform_zones.iot.vm_ipv4_address }}"
-    source_ports: [41641]
-    destination_ports: [3478]
   - interface: "{{ platform_control_zones.ops.router_interface }}"
     source: "{{ platform_control_zones.ops.vm_ipv4_address }}"
     source_ports: [41641]

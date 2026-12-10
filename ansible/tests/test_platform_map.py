@@ -30,15 +30,6 @@ class PlatformMapTest(unittest.TestCase):
         self.mod = load_module()
         self.summary = platform_map_summary
 
-    def test_fixed_usr_is_unmanaged_even_with_old_host_expectations(self):
-        summary = self.summarize(include_usr=True, expected_tailnet_hostnames={'boxa-usr'})
-        self.assertNotIn('usr', summary['machines'])
-        self.assertNotIn('usr', summary['dom0']['xen']['expected_guests'])
-        self.assertNotIn('boxa-usr', summary['expected_hosts'])
-        codes = {item['code'] for item in summary['findings']}
-        self.assertIn('unmanaged_xen_domain', codes)
-        self.assertIn('unexpected_tailscale_machine', codes)
-
     def test_expect_usr_override_is_rejected(self):
         with self.assertRaises(SystemExit):
             self.summary.summarize_box('boxa', tailnet_index={}, remote_facts={},
@@ -180,7 +171,6 @@ class PlatformMapTest(unittest.TestCase):
         self,
         include_app_vm=True,
         app_vm_tags=None,
-        include_usr=False,
         include_ops=True,
         include_oob=False,
         extra_peers=None,
@@ -189,8 +179,6 @@ class PlatformMapTest(unittest.TestCase):
             self.peer("boxa-dom0", ["tag:dom0"]),
             self.peer("boxa-router", ["tag:vm"]),
         ]
-        if include_usr:
-            peers.append(self.peer("boxa-usr", ["tag:vm"]))
         if include_ops:
             peers.append(self.peer("boxa-ops", ["tag:ops"]))
         if include_oob:
@@ -205,7 +193,7 @@ class PlatformMapTest(unittest.TestCase):
         peers.extend(extra_peers or [])
         return self.summary.peer_index({"peers": peers})
 
-    def dom0_fact(self, include_usr=False, include_ops=True, include_app_domain=True):
+    def dom0_fact(self, include_ops=True, include_app_domain=True):
         expected_guests = {
             "router": {"guest_name": "router", "memory_mb": 512, "vcpus": 1, "autostart": True},
         }
@@ -214,9 +202,6 @@ class PlatformMapTest(unittest.TestCase):
             "Domain-0                                     0  1024     2     r-----      10.0",
             "router                                       1   512     1     -b----       1.0",
         ]
-        if include_usr:
-            expected_guests["usr"] = {"guest_name": "usr", "memory_mb": 1024, "vcpus": 1, "autostart": True}
-            live_domains.append("usr                                        5  1024     1     -b----       1.0")
         if include_ops:
             expected_guests["ops"] = {"guest_name": "ops", "memory_mb": 4096, "vcpus": 2, "autostart": True}
             live_domains.append("ops                                          6  4096     2     -b----       1.0")
@@ -259,7 +244,6 @@ class PlatformMapTest(unittest.TestCase):
         expected_tailnet_hostnames=None,
         app_vm_tags=None,
         include_app_vm=True,
-        include_usr=False,
         include_ops=True,
         include_oob=False,
         extra_peers=None,
@@ -269,12 +253,11 @@ class PlatformMapTest(unittest.TestCase):
             tailnet_index=self.tailnet_index(
                 include_app_vm=include_app_vm,
                 app_vm_tags=app_vm_tags,
-                include_usr=include_usr,
                 include_ops=include_ops,
                 include_oob=include_oob,
                 extra_peers=extra_peers,
             ),
-            remote_facts={"boxa-dom0": self.dom0_fact(include_usr=include_usr, include_ops=include_ops)},
+            remote_facts={"boxa-dom0": self.dom0_fact(include_ops=include_ops)},
             overrides={},
             expected_app_vms=expected_app_vms or {},
             expected_tailnet_hostnames=expected_tailnet_hostnames or set(),
@@ -350,7 +333,6 @@ class PlatformMapTest(unittest.TestCase):
 
     def test_absent_optional_usr_vm_does_not_create_missing_findings(self):
         summary = self.summarize(
-            include_usr=False,
             include_ops=False,
             include_app_vm=False,
         )
@@ -416,7 +398,6 @@ class PlatformMapTest(unittest.TestCase):
     def test_expected_resource_tailnet_hosts_are_not_unexpected(self):
         summary = self.summarize(
             include_app_vm=False,
-            include_usr=False,
             include_ops=False,
             expected_tailnet_hostnames={"boxa-audio", "boxa-music"},
             extra_peers=[

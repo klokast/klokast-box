@@ -434,14 +434,6 @@
     path: /usr/local/sbin/ksa-cloudflare
     state: absent
 
-- name: Remove the retired auth key wrappers of the removed shared zone VMs
-  ansible.builtin.file:
-    path: "/usr/local/sbin/{{ item }}"
-    state: absent
-  loop:
-    - ts-authkey-dmz
-    - ts-authkey-iot
-
 - name: Remove obsolete controller GitHub deploy-key material
   ansible.builtin.file:
     path: "{{ item }}"

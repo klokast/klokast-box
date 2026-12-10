@@ -137,7 +137,6 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
         )
         reserved_ips = {
             str(ipaddress.ip_address(zone["router_ipv4_address"])),
-            str(ipaddress.ip_address(zone["vm_ipv4_address"])),
             *zone.get("reserved_ipv4_addresses", []),
         }
         dom0_ip = zone.get("dom0_ipv4_address")

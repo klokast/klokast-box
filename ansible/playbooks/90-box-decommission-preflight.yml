@@ -7,9 +7,6 @@
     decommission_required_hosts:
       - "{{ decommission_box_name }}-dom0"
       - "{{ decommission_box_name }}-router"
-      - "{{ decommission_box_name }}-bak"
-      - "{{ decommission_box_name }}-dmz"
-      - "{{ decommission_box_name }}-iot"
   tasks:
     - name: Assert required decommission variables are set
       ansible.builtin.assert:

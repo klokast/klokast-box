@@ -374,9 +374,6 @@ def expected_guests_for_box(
             guest: default_expected_guest(suffix, guest)
             for suffix, guest in EXPECTED_GUEST_BY_SUFFIX.items()
         }
-    # Old host facts cannot make a removed shared guest managed again.
-    for retired in ("usr", "bak", "dmz", "iot"):
-        expected_guests.pop(retired, None)
     expected_guests.pop("air", None)
     if expected_air:
         expected_guests['air'] = {**expected_air, 'role': 'air', 'autostart': True,
