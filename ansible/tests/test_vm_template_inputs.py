@@ -525,6 +525,15 @@ class HostBoundaryTests(unittest.TestCase):
         self.assertNotIn("/dev/vg", config)
         self.assertNotIn("/etc/xen/auto", config)
 
+    def test_failed_guest_stage_names_its_console_and_native_error(self):
+        error = self.host.guest_failure('candidate base boot tests failed',
+            {'success': False, 'error': "AttributeError: module 'service_finalizer' has no attribute 'accounts'\x1b[2J"},
+            'vm-test-' + 'a' * 24)
+        self.assertEqual(str(error), "candidate base boot tests failed (console log vm-test-" + 'a' * 24 + ".log): "
+                         "AttributeError: module 'service_finalizer' has no attribute 'accounts'?[2J")
+        error = self.host.guest_failure('stage failed', {'success': True, 'tests': {'boot': True}}, 'vm-openrc-x')
+        self.assertIn('the guest recorded no error; success=True, tests={"boot": true}', str(error))
+
     def test_wrong_uuid_prevents_cleanup_of_another_guest(self):
         with self.assertRaisesRegex(RuntimeError, "UUID changed"):
             self.host.require_identity({"config": {"c_info": {"uuid": "other"}}}, "expected")

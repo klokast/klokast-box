@@ -707,6 +707,24 @@ class Dom0Updates(unittest.TestCase):
                              'EFI storage cannot hold this bundle; full log on the controller: ' + str(path))
             self.assertEqual(platform_update_runtime.failure(['/usr/bin/xl'], 1, None), 'xl failed with exit status 1')
 
+    def test_failed_step_joins_a_wrapped_ansible_message(self):
+        import platform_update_runtime
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'build.log'
+            with path.open('w') as log:
+                log.write("fatal: [boxa-dom0]: FAILED! => \n    assertion: template_build.rc | default(1) == 0\n"
+                          "    msg: 'Candidate construction failed on boxa-dom0: vm-template-build-dom0: RuntimeError:\n"
+                          "        candidate base boot tests failed (console log vm-test-x.log): AttributeError:\n"
+                          "        module ''service_finalizer'' has no attribute ''accounts''. No release was accepted.'\n"
+                          "\nPLAY RECAP ****\n")
+                message = platform_update_runtime.failure(
+                    ['ansible-playbook', '-i', 'hosts', 'ansible/playbooks/74-platform-update-template.yml'], 2, log)
+            self.assertEqual(message, 'ansible-playbook 74-platform-update-template.yml failed with exit status 2: '
+                             'Candidate construction failed on boxa-dom0: vm-template-build-dom0: RuntimeError: '
+                             'candidate base boot tests failed (console log vm-test-x.log): AttributeError: '
+                             "module 'service_finalizer' has no attribute 'accounts'. No release was accepted.; "
+                             'full log on the controller: ' + str(path))
+
 
 class DeclaredGuests(unittest.TestCase):
     """After a host reboot, the job starts the declared guests, not the guests that ran before."""

@@ -76,6 +76,23 @@ def command(argv, *, timeout=120, log=None):
         raise UpdateError("required controller tool is unavailable") from error
 
 
+def message_value(lines, index):
+    """Return the msg value at lines[index]; the Ansible YAML output wraps it on more-indented lines."""
+    line = lines[index]
+    indent = len(line) - len(line.lstrip())
+    parts = [line.split('msg:', 1)[1].strip()]
+    for following in lines[index + 1:]:
+        if not following.strip() or len(following) - len(following.lstrip()) <= indent:
+            break
+        parts.append(following.strip())
+    if parts[0] in ('|', '|-', '>', '>-'):
+        parts = parts[1:]
+    text = ' '.join(parts)
+    if len(text) > 1 and text[0] == text[-1] and text[0] in '\'"':
+        text = text[1:-1].replace("''", "'") if text[0] == "'" else text[1:-1]
+    return text
+
+
 def failure(argv, code, log):
     """Name the failed step, its remote cause when the log shows one, and the log."""
     name = Path(str(argv[0])).name
@@ -93,8 +110,9 @@ def failure(argv, code, log):
     except OSError:
         lines = []
     causes = [m.group(1) for m in map(re.compile(r'^\s*(?:\w+Error|\w+Exception): (.+)$').match, lines) if m]
-    msgs = [line.split('msg:', 1)[1].strip() for line in lines if line.lstrip().startswith('msg:')]
-    cause = (causes or msgs or [''])[-1][:500]
+    msgs = [message_value(lines, index) for index, line in enumerate(lines) if line.lstrip().startswith('msg:')]
+    # A guest error can have 1000 characters; keep it whole after its prefix.
+    cause = ''.join(c if c.isprintable() else '?' for c in (causes or msgs or [''])[-1][:1500])
     return message + (": " + cause if cause else "") + "; full log on the controller: " + path
 
 

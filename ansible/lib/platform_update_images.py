@@ -361,7 +361,7 @@ def prepare(box, profile_name, inputs_only=False):
                          REPO / "ansible/playbooks/74-platform-update-template.yml", "--limit", box + "-dom0",
                          "-e", "@" + str(arguments)], timeout=3600, log=log)
             except UpdateError as error:
-                raise UpdateError("candidate construction failed; inspect " + str(result / "build.log")) from error
+                raise UpdateError("candidate construction failed: " + str(error)) from error
         candidate = load(result / "candidate.json")
         lifecycle = load(result / "lifecycle.json")
         test_lifecycle = load(result / "test-lifecycle.json")

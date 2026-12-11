@@ -127,7 +127,7 @@ def prepare(run):
         with open('/dev/xvdd', 'rb', buffering=0) as disk:
             fcntl.ioctl(disk.fileno(), 0x125d, struct.pack('i', 0))
     Path('/etc/klokast-service-test.json').write_text(json.dumps(value, sort_keys=True)+'\n')
-    return {'finalized': True, 'invalid_groups_refused': True, 'clean_root': True, 'production_data_used': False}
+    return {'finalized': True, 'clean_root': True, 'production_data_used': False}
 
 
 def verify(run):

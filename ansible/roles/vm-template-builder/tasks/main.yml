@@ -157,8 +157,13 @@
   ansible.builtin.assert:
     that: [template_build.rc | default(1) == 0]
     fail_msg: >-
-      Candidate construction failed. Inspect the controller build log and the
-      root-owned operation staging directory on dom0. No release was accepted.
+      Candidate construction failed on {{ inventory_hostname }}:
+      {{ template_build_error }}. No release was accepted.
+  vars:
+    # The builder prints its error as its last output line.
+    template_build_error: >-
+      {{ (template_build.stdout | default('') | trim).splitlines() | last
+      | default(template_build.msg | default('the builder gave no output')) }}
 
 - name: Remove public input staging after successful candidate publication
   ansible.builtin.file:

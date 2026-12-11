@@ -103,8 +103,7 @@ def verify_vpn_service_qualification(candidate, normal):
     first, second = normal.get('service_replacement', {}), reboot.get('service_replacement', {})
     checks = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
     prepared = boot.get('service_replacement')
-    legacy = {'finalized': True, 'invalid_groups_refused': True, 'production_data_used': False}
-    if (prepared not in (legacy, dict(legacy, clean_root=True)) or
+    if (prepared != {'finalized': True, 'clean_root': True, 'production_data_used': False} or
             reboot.get('success') is not True or reboot.get('operation_id') != boot.get('operation_id') or
             reboot.get('inputs_sha512') != candidate.get('inputs_sha512') or
             any(proof.get('tests') != checks or proof.get('production_data_used') is not False
