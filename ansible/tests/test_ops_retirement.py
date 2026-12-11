@@ -30,6 +30,21 @@ class CommitTests(unittest.TestCase):
                                  ([['mount', '-o', 'remount,ro', device, target]] if window else []))
 
 
+class PersistTests(unittest.TestCase):
+    def test_errors_name_each_unrelated_lbu_change(self):
+        lvm = 'U  etc/lvm/backup/vg0'
+        for statuses, message in (
+                ([lvm + '\nU  usr/local/sbin/vm-update-transaction\nA  etc/foo'],
+                 'unrelated dom0 changes prevent LVM metadata persistence; '
+                 'lbu status: U  usr/local/sbin/vm-update-transaction; A  etc/foo$'),
+                ([lvm, 'U  etc/hosts'], 'changed during retirement persistence; lbu status: U  etc/hosts$')):
+            outputs = iter(statuses)
+            def run(argv):
+                return SimpleNamespace(stdout=next(outputs) if argv == ['lbu', 'status'] else '')
+            with self.subTest(statuses=statuses), patch.object(retirement, 'commit'), \
+                    self.assertRaisesRegex(RuntimeError, message):
+                retirement.persist(SimpleNamespace(run=run))
+
 
 class ReferenceTests(unittest.TestCase):
     def setUp(self):

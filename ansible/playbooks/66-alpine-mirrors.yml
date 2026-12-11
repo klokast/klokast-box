@@ -47,13 +47,17 @@
                 if restore:
                     run(['mount', '-o', 'remount,ro', *restore])
         status = run(['lbu', 'status'])
-        if any(not re.fullmatch(r'[ADU]\s+etc/apk/repositories', row) for row in status.splitlines()):
-            raise SystemExit('unrelated dom0 changes require review before mirror persistence')
+        unrelated = [row for row in status.splitlines() if not re.fullmatch(r'[ADU]\s+etc/apk/repositories', row)]
+        if unrelated:
+            raise SystemExit('unrelated dom0 changes require review before mirror persistence; lbu status: ' +
+                             '; '.join(unrelated))
         if status:
             commit()
             print('persisted')
-        if run(['lbu', 'status']):
-            raise SystemExit('dom0 configuration changed during mirror persistence; inspect lbu status')
+        status = run(['lbu', 'status'])
+        if status:
+            raise SystemExit('dom0 configuration changed during mirror persistence; lbu status: ' +
+                             '; '.join(status.splitlines()))
         PY
       register: alpine_mirror_persistence
       changed_when: "'persisted' in alpine_mirror_persistence.stdout"

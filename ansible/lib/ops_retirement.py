@@ -84,10 +84,15 @@ def commit(m):
 
 
 def persist(m):
+    # lbu status prints one change flag and one path per line, never file content.
     status = m.run(['lbu', 'status']).stdout.strip()
-    if any(not re.fullmatch(r'[ADU]\s+etc/lvm/(?:backup/vg0|archive/vg0_[A-Za-z0-9_-]+\.vg)', line)
-           for line in status.splitlines()):
-        raise RuntimeError('unrelated dom0 changes prevent LVM metadata persistence')
+    unrelated = [line for line in status.splitlines()
+                 if not re.fullmatch(r'[ADU]\s+etc/lvm/(?:backup/vg0|archive/vg0_[A-Za-z0-9_-]+\.vg)', line)]
+    if unrelated:
+        raise RuntimeError('unrelated dom0 changes prevent LVM metadata persistence; lbu status: ' +
+                           '; '.join(unrelated))
     if status: commit(m)
-    if m.run(['lbu', 'status']).stdout.strip():
-        raise RuntimeError('dom0 metadata changed during retirement persistence')
+    status = m.run(['lbu', 'status']).stdout.strip()
+    if status:
+        raise RuntimeError('dom0 metadata changed during retirement persistence; lbu status: ' +
+                           '; '.join(status.splitlines()))
