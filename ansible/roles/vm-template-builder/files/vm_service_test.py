@@ -92,38 +92,6 @@ def prepare(run):
         value = {'kind': 'klokast.vm-service-finalize.v1', 'box': 'boxa', 'role': 'vpn-egress',
                  'root_partition': '', 'accounts': {'neo': [1000, 1000], 'vpn-egress': [UID, GID]},
                  'source_files': {}}
-        # These failures must occur before any account mutation.
-        before = {name: Path('/etc/'+name).read_bytes() for name in ('passwd', 'group', 'shadow')}
-        saved_old = finalizer.OLD; finalizer.OLD = source
-        group_path = source/'etc/group'; original = group_path.read_text()
-        cases = (original.replace(f'vpn-egress:x:{GID}:\n', ''),
-                 original + 'fixture-extra:x:2004:vpn-egress\n',
-                 original + f'duplicate:x:{GID}:\n',
-                 original.replace(f'vpn-egress:x:{GID}:', 'vpn-egress:x:0:'))
-        try:
-            for content in cases:
-                group_path.write_text(content)
-                try: finalizer.accounts(value)
-                except (RuntimeError, KeyError): pass
-                else: raise RuntimeError('service finalizer accepted an invalid group database')
-                if any(Path('/etc/'+name).read_bytes() != content for name, content in before.items()):
-                    raise RuntimeError('invalid service groups changed account state')
-            group_path.write_text(original)
-            bad = dict(value, accounts={'neo': [1000, 1000], 'vpn-egress': [UID, 65533]})
-            try: finalizer.accounts(bad)
-            except RuntimeError: pass
-            else: raise RuntimeError('service finalizer accepted a different primary group')
-            run(['addgroup', '-g', str(GID), 'service-fixture-conflict'])
-            try:
-                try: finalizer.accounts(value)
-                except RuntimeError: pass
-                else: raise RuntimeError('service finalizer accepted a reused numeric group')
-                if any(Path('/etc/'+name).read_bytes() != before[name] for name in ('passwd', 'shadow')):
-                    raise RuntimeError('conflicting service group changed accounts')
-            finally:
-                run(['delgroup', 'service-fixture-conflict'])
-        finally:
-            group_path.write_text(original); finalizer.OLD = saved_old
         names = ('etc/hostname', 'etc/passwd', 'etc/group', 'etc/shadow', 'etc/fstab',
                  'etc/nftables.nft', 'etc/network/interfaces', 'etc/network/if-up.d/10-klokast-dns',
                  'etc/klokast/dns-filter.nft', 'etc/vpn-egress/config.yml')

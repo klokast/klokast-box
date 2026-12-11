@@ -586,6 +586,14 @@ class FinalizerInputs(unittest.TestCase):
         for key,value in [('source_files',{}),('accounts',{'neo':[1000,1000]}),('root_partition','../../sda'),('role','ops')]:
             with self.subTest(key=key),self.assertRaises(RuntimeError):self.m.validate(dict(self.value,**{key:value}))
 
+    def test_guest_image_tests_use_only_existing_finalizer_names(self):
+        # The image tests run only in a Xen guest; a removed name fails there late.
+        import re
+        files=ROOT/'ansible/roles/vm-template-builder/files'
+        for name in ('vm_service_test.py','vm_router_image_test.py'):
+            for used in set(re.findall(r'\bfinalizer\.([A-Za-z_]\w*)',(files/name).read_text())):
+                with self.subTest(file=name,name=used):self.assertTrue(hasattr(self.m,used))
+
 
 class NativePreparation(unittest.TestCase):
     def setUp(self):
