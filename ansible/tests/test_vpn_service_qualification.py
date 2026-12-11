@@ -15,8 +15,11 @@ class VPNServiceEvidence(unittest.TestCase):
             'service_replacement':{'finalized':True,'clean_root':True,'production_data_used':False},
             'service_reboot_test':{'success':True,'operation_id':'b'*24,'inputs_sha512':'a'*128,'service_replacement':second}}}
         verify_vpn_service_qualification(candidate,normal)
+        # An installed image built before the field was removed stays valid.
+        old=copy.deepcopy(candidate);old['boot_test']['service_replacement']['invalid_groups_refused']=True
+        verify_vpn_service_qualification(old,normal)
         for change in ('missing','failed','same-boot','wrong-input','missing-ownership','not-clean',
-                       'old-evidence','old-evidence-not-clean'):
+                       'old-evidence-false','old-evidence-not-clean'):
             value=copy.deepcopy(candidate)
             boot=value['boot_test']; reboot=boot['service_reboot_test']
             if change=='missing': del boot['service_replacement']
@@ -25,9 +28,9 @@ class VPNServiceEvidence(unittest.TestCase):
             elif change=='wrong-input': reboot['inputs_sha512']='c'*128
             elif change=='missing-ownership': del reboot['service_replacement']['tests']['file_access']
             elif change=='not-clean': boot['service_replacement']['clean_root']=False
+            elif change=='old-evidence-false': boot['service_replacement']['invalid_groups_refused']=False
             else:
-                # Images built before the test of the removed account copy stopped.
                 boot['service_replacement']['invalid_groups_refused']=True
-                if change=='old-evidence-not-clean': del boot['service_replacement']['clean_root']
+                del boot['service_replacement']['clean_root']
             with self.subTest(change=change),self.assertRaises(UpdateError):
                 verify_vpn_service_qualification(value,normal)

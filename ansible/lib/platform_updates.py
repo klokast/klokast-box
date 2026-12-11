@@ -103,6 +103,11 @@ def verify_vpn_service_qualification(candidate, normal):
     first, second = normal.get('service_replacement', {}), reboot.get('service_replacement', {})
     checks = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
     prepared = boot.get('service_replacement')
+    # Builds before a5ae5e1b also recorded invalid_groups_refused for a removed
+    # account-copy test. It proves nothing that this check needs, and the
+    # installed images must stay valid until their replacement.
+    if isinstance(prepared, dict) and prepared.get('invalid_groups_refused') is True:
+        prepared = {k: v for k, v in prepared.items() if k != 'invalid_groups_refused'}
     if (prepared != {'finalized': True, 'clean_root': True, 'production_data_used': False} or
             reboot.get('success') is not True or reboot.get('operation_id') != boot.get('operation_id') or
             reboot.get('inputs_sha512') != candidate.get('inputs_sha512') or
