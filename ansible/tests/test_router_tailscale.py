@@ -86,6 +86,16 @@ class TailscaleSourceTests(unittest.TestCase):
         with self.assertRaises(UpdateError):
             source.select(b'{"Version":"1.102.4","Version":"1.102.5"}')
 
+    def test_failed_metadata_read_names_the_url_and_native_error(self):
+        import urllib.error
+        opener = source.urllib.request.OpenerDirector()
+        with patch.object(source.urllib.request, 'build_opener', return_value=opener), \
+                patch.object(opener, 'open', side_effect=urllib.error.URLError(TimeoutError('timed out'))):
+            with self.assertRaises(UpdateError) as caught:
+                source.fetch_metadata()
+        self.assertEqual(str(caught.exception), 'cannot read fresh upstream Tailscale stable metadata from ' +
+                         source.METADATA + ': <urlopen error timed out>')
+
     def test_signed_archive_shape_and_frozen_binary_hashes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

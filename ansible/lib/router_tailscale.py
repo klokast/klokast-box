@@ -12,6 +12,7 @@ import subprocess
 import tarfile
 import urllib.request
 
+from command_failure import exception
 from platform_updates import UpdateError
 
 METADATA = 'https://pkgs.tailscale.com/stable/?mode=json'
@@ -51,7 +52,7 @@ def select(raw):
     try:
         value = json.loads(raw, object_pairs_hook=unique)
     except (ValueError, UnicodeError) as error:
-        raise UpdateError('upstream Tailscale stable metadata is not valid JSON') from error
+        raise UpdateError('upstream Tailscale stable metadata is not valid JSON: ' + exception(error)) from error
     if not isinstance(value, dict):
         raise UpdateError('upstream Tailscale stable metadata is not an object')
     version = value.get('Version')
@@ -73,7 +74,8 @@ def fetch_metadata():
                 raise UpdateError('Tailscale stable metadata redirected or failed')
             raw = response.read(MAX_METADATA + 1)
     except (OSError, TimeoutError) as error:
-        raise UpdateError('cannot read fresh upstream Tailscale stable metadata') from error
+        raise UpdateError('cannot read fresh upstream Tailscale stable metadata from ' + METADATA + ': ' +
+                          exception(error)) from error
     return select(raw)
 
 
@@ -139,7 +141,7 @@ def inspect_archive(path, version):
                         value.update(chunk)
                     binaries[member.name.rsplit('/', 1)[1] + '_sha512'] = value.hexdigest()
     except (OSError, tarfile.TarError) as error:
-        raise UpdateError('signed Tailscale archive cannot be inspected') from error
+        raise UpdateError('signed Tailscale archive cannot be inspected: ' + exception(error)) from error
     return binaries
 
 
@@ -159,7 +161,7 @@ def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
     try:
         components.mkdir(mode=0o700)
     except OSError as error:
-        raise UpdateError('Tailscale source requires a new empty component directory') from error
+        raise UpdateError('Tailscale source requires a new empty component directory: ' + exception(error)) from error
     try:
         # The verifier's own reason: a network failure, a timeout, and a bad signature need different actions.
         proof = download(archive_name, components, limit=MAX_ARCHIVE)
