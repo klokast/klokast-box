@@ -11,6 +11,10 @@ import time
 
 import vm_personalize as p
 
+# The controller fixture (vm_template_inputs.personalization_fixture) names
+# this machine in etc/hostname.
+HOSTNAME = 'boxa-ops'
+
 
 def ssh_fixture(retained, deadline):
     """Generate disposable keys; no private key fixture is committed to Git."""
@@ -78,7 +82,7 @@ def prepare_boot(run, operation, inputs_sha512, source_sha512):
         final['entries'].update(ssh_fixture(p.RETAINED, deadline))
         final['receipt_sha512'] = p.data.digest(final)
         p.data.create_record(p.RETAINED / '.klokast-final-result.json', final)
-        request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': operation, 'box': 'boxa', 'role': 'iot',
+        request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': operation, 'box': 'boxa', 'role': 'ops',
                    'image_profile': marker['profile'],
                    'engine_commit': marker['engine_commit'], 'inputs_sha512': inputs_sha512,
                    'release_sha512': p.data.digest({'synthetic_release': operation, 'inputs_sha512': inputs_sha512}),
@@ -115,7 +119,7 @@ def verify_boot(run, operation, inputs_sha512):
     receipt = p.data.read_record(Path('/etc/klokast-personalization.json'))
     if (request['operation_id'] != operation or request['inputs_sha512'] != inputs_sha512 or
             receipt['request_sha512'] != p.data.digest(request) or receipt['adoption_accepted'] is not False or
-            run(['hostname']) != 'boxa-iot'):
+            run(['hostname']) != HOSTNAME):
         raise RuntimeError('personalized boot provenance or hostname differs')
     for name, record in receipt['files'].items():
         path = p.regular(Path('/'), name)
@@ -169,14 +173,14 @@ def verify_boot(run, operation, inputs_sha512):
 
 def fixture(root, retained):
     runtime = {'uid': 2000, 'gid': 2000, 'subuid': [[200000, 65536]], 'subgid': [[300000, 65536]]}
-    request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': 'a' * 24, 'box': 'boxa', 'role': 'iot',
+    request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': 'a' * 24, 'box': 'boxa', 'role': 'ops',
                'image_profile': 'ops-alpine-v1', 'engine_commit': 'b' * 40, 'release_sha512': 'c' * 128, 'inputs_sha512': 'd' * 128,
                'root_uuid': '11111111-1111-4111-8111-111111111111',
                'retained_uuid': '22222222-2222-4222-8222-222222222222',
                'runtime': runtime, 'files': {k: '# synthetic approved configuration\n' for k in p.FILES},
                'packages': {'linux-virt': '1-r0', 'tailscale': '2-r0', 'podman': '3-r0'},
                'admin_password_hash': '!'}
-    request['files']['etc/hostname'] = 'boxa-iot\n'
+    request['files']['etc/hostname'] = HOSTNAME + '\n'
     files = {'etc/passwd': 'root:x:0:0:root:/root:/bin/ash\n', 'etc/group': 'root:x:0:\nwheel:x:10:\n',
              'etc/shadow': 'root:!:20000:0:99999:7:::\n',
              'lib/apk/db/installed': ''.join('P:' + k + '\nV:' + v + '\n\n' for k, v in request['packages'].items()),

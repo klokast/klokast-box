@@ -15,6 +15,7 @@ sys.path.insert(0, str(REPO / 'ansible/roles/vm-personalize/files'))
 import vm_personalize as p
 
 
+import vm_personalize_test
 from vm_personalize_test import fixture
 
 
@@ -139,13 +140,27 @@ class Personalization(unittest.TestCase):
                 with self.subTest(podman='podman' in packages):
                     output = Path(temporary) / ('podman' if 'podman' in packages else 'plain')
                     vm_template_inputs.personalization_fixture(REPO, output, containers='podman' in packages)
-                    self.assertEqual(set(json.loads(output.read_text())), set(p.approved_files(packages)))
+                    files = json.loads(output.read_text())
+                    self.assertEqual(set(files), set(p.approved_files(packages)))
+                    # The in-guest test request must accept the controller fixture.
+                    self.assertEqual(files['etc/hostname'], vm_personalize_test.HOSTNAME + '\n')
+                    request = copy.deepcopy(self.request)
+                    request.update(files=files, packages=dict(packages, tailscale='1', openresolv='1'),
+                                   image_profile='ops-alpine-v1' if 'podman' in packages else 'air-alpine-v1')
+                    p.validate(request)
+
+    def test_removed_zone_roles_are_refused(self):
+        for role in ('bak', 'dmz', 'iot'):
+            changed = copy.deepcopy(self.request); changed['role'] = role
+            changed['files']['etc/hostname'] = 'boxa-' + role + '\n'
+            with self.subTest(role=role), self.assertRaisesRegex(p.PersonalizeError, 'machine'):
+                p.validate(changed)
 
     def test_path_injection_and_extra_files_are_refused(self):
         for name in ('etc/../shadow', 'etc/init.d/arbitrary', 'etc/apk/repositories', '/outside'):
             changed = copy.deepcopy(self.request); changed['files'][name] = 'bad\n'
             with self.assertRaises(p.PersonalizeError): p.validate(changed)
-        changed = copy.deepcopy(self.request); changed['files']['etc/hostname'] = 'other-iot\n'
+        changed = copy.deepcopy(self.request); changed['files']['etc/hostname'] = 'other-ops\n'
         with self.assertRaises(p.PersonalizeError): p.validate(changed)
 
     def test_account_collision_and_subordinate_overlap_are_refused(self):

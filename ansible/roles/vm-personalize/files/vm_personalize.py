@@ -64,7 +64,7 @@ def validate(request):
                 'root_uuid': r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
                 'retained_uuid': r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'}
     if (any(not isinstance(request[k], str) or not re.fullmatch(p, request[k]) for k, p in patterns.items()) or
-            request['role'] not in {'bak', 'dmz', 'iot'} or request['root_uuid'] == request['retained_uuid']):
+            request['role'] not in {'air', 'ops', 'vpn-egress'} or request['root_uuid'] == request['retained_uuid']):
         raise PersonalizeError('personalization source, machine, or filesystem identity is invalid')
     # Reuse the numeric ownership contract of the retained-data primitive.
     data.validate({'kind': 'klokast.vm-retained-copy.v1', 'operation_id': request['operation_id'],
