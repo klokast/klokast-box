@@ -326,11 +326,6 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
     import dom0_updates
     result = {'box': box}
     try:
-        if dom0 and not dry_run:
-            waiting = dom0_updates.execute(box, status=True).get('pending')
-            if waiting:
-                raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
-                                   box + ' --role dom0 --resume ' + waiting['operation'])
         controller = box in view['instance']['controllers']
         locked = controller and not dry_run
         # A cancel of the run also stops its wait for the locks of the guarded controller.
@@ -344,7 +339,13 @@ def guard_box(view, box, dom0, dry_run, updates=None, plan=None):
                 print('guardian: ' + skip, flush=True)
                 result.update(state='skipped', reason=skip)
                 return result
-            # All checks come before the first change of the box.
+            # All checks come before the first change of the box. The dom0 status takes the
+            # build lock of the dom0, so it waits for the locks: the owner run can build an image.
+            if dom0 and not dry_run:
+                waiting = dom0_updates.execute(box, status=True).get('pending')
+                if waiting:
+                    raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' +
+                                       box + ' --role dom0 --resume ' + waiting['operation'])
             common = ops_common(box) if controller else False
             command(['sh', '-s'], stdin=CREDENTIALS, timeout=120)
             with updating(updates, box + '-router') as entry:

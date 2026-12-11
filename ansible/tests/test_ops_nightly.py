@@ -132,7 +132,7 @@ class GuardianTests(NightlyFixture):
             return {} if kwargs.get('status') else {'state': 'complete', 'box': box}
         with patch.object(dom0_updates, 'execute', side_effect=execute):
             result = self.m.guardian_run('boxb', True, False)
-        self.assertEqual(order, ['dom0 status', 'lock boxb', 'router', 'ops', 'dom0', 'unlock boxb'])
+        self.assertEqual(order, ['lock boxb', 'dom0 status', 'router', 'ops', 'dom0', 'unlock boxb'])
         self.assertEqual((result['guarded'][0]['ops_update'], result['guarded'][0]['dom0']['state']), ('unchanged', 'complete'))
 
     def test_the_dom0_update_takes_the_locks_of_the_new_ops_vm(self):
@@ -149,7 +149,7 @@ class GuardianTests(NightlyFixture):
             return {} if kwargs.get('status') else {'state': 'complete', 'box': box}
         with patch.object(dom0_updates, 'execute', side_effect=execute):
             result = self.m.guardian_run('boxb', True, False)
-        self.assertEqual(order, ['dom0 status', 'lock boxb', 'router', 'ops', 'unlock boxb', 'lock boxb', 'dom0', 'unlock boxb'])
+        self.assertEqual(order, ['lock boxb', 'dom0 status', 'router', 'ops', 'unlock boxb', 'lock boxb', 'dom0', 'unlock boxb'])
         self.assertEqual(result['guarded'][0]['ops_update'], 'replaced')
 
     def test_the_run_record_holds_the_start_end_and_result_of_each_machine_update(self):
@@ -343,8 +343,8 @@ class UpdatePlanTests(NightlyFixture):
                 import dom0_updates
                 with contextlib.redirect_stdout(None), patch.object(dom0_updates, 'execute', return_value={}) as dom0:
                     result = self.m.guardian_run('boxb', True, False, plan=PLAN)
-                # Only the check for an unfinished dom0 update ran.
-                dom0.assert_called_once_with('boxb', status=True)
+                # The dom0 status needs the build lock of the dom0; a skipped box does not read it.
+                dom0.assert_not_called()
                 self.assertEqual((result['state'], result['guarded'][0]['state']), ('skipped', 'skipped'))
                 self.assertIn(cause, result['guarded'][0]['reason'])
                 self.assertEqual(result['reason'], result['guarded'][0]['reason'])
