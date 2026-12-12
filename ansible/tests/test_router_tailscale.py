@@ -86,6 +86,17 @@ class TailscaleSourceTests(unittest.TestCase):
         with self.assertRaises(UpdateError):
             source.select(b'{"Version":"1.102.4","Version":"1.102.5"}')
 
+    def test_each_tailscaled_listens_on_the_port_that_the_firewalls_open(self):
+        # The router WAN rule and the Huawei IPv6 pinhole open only UDP 41641. A random
+        # port leaves every path to the router on a DERP relay.
+        repo = Path(source.__file__).resolve().parents[2]
+        self.assertIn('udp dport 41641 accept', (repo / 'ansible/roles/router/templates/nftables.nft.j2').read_text())
+        for service in (source.OPENRC, source.COMMON_OPENRC):
+            arguments = [line for line in service.read_text().splitlines() if line.startswith('command_args=')]
+            with self.subTest(service=service.name):
+                self.assertEqual(len(arguments), 1)
+                self.assertIn(' --port=41641', arguments[0])
+
     def test_failed_metadata_read_names_the_url_and_native_error(self):
         import urllib.error
         opener = source.urllib.request.OpenerDirector()

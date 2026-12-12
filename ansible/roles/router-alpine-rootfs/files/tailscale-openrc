@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
 name="Tailscale"
 command="/usr/local/sbin/tailscaled"
-command_args="--state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock"
+command_args="--state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock --port=41641"
 command_background=true
 pidfile="/run/tailscale/tailscaled.pid"
 depend() {
