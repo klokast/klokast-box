@@ -157,8 +157,10 @@ VM lifecycle, and rebuild with a new key. Removing the App installation does
 not revoke its deploy keys; revoke those explicitly at GitHub if the controller
 is unavailable. Same-controller replacement preserves the App credential.
 A new controller requires the installation of its own App credential;
-do not copy credentials between controllers. Keep recovery material in the
-human password manager. Setup and recovery commands are in the
+do not copy credentials between controllers. Nobody keeps a copy of a private
+key: the controller file is the only one. To recover a lost controller, delete
+its key in the App settings, generate a new key and install it; the old key is
+unknown after a loss, so it must not stay valid. Setup and recovery commands are in the
 [runner Git runbook](../klokast-dev/runbooks/26-air-github-app.md).
 
 ## Workspace

@@ -16,9 +16,10 @@ Set a homepage URL, disable webhooks and user authorization, and select only:
 - No other repository, organization or account permissions.
 
 Install the App on **Only select repositories**, selecting **klokast-box** only.
-Record its App ID and installation ID. Generate a PEM private key and keep it
-in the human password manager. Do not paste the PEM in chat or commit it.
-Repeat provider setup with an independent App credential for another controller.
+Record its App ID and installation ID. For each controller, generate its own
+private key on the App's General page. Do not keep a copy, paste it in chat or
+commit it: delete the downloaded file after the installation. The controller
+file is the only copy; see [custody](../../doc/airunner.md#runner-git-credentials).
 
 On each controller as `smith`, install the broker from the updated source:
 
@@ -35,7 +36,8 @@ From the admin laptop, send the downloaded PEM directly to the controller:
 ```sh
 klokast-dev/bin/install-air-github-app \
   --controller BOX-ops --app-id APP_ID --installation-id INSTALLATION_ID \
-  --pem "$HOME/.config/klokast/secrets/klokast-air-git.pem"
+  --pem ~/Downloads/klokast-air-git.YYYY-MM-DD.private-key.pem
+rm ~/Downloads/klokast-air-git.YYYY-MM-DD.private-key.pem
 ```
 
 The installer sends credentials through SSH stdin. The broker verifies the
@@ -89,8 +91,9 @@ convergence. If the controller is unavailable, use GitHub repository Settings
 > Deploy keys to revoke the grant. Deleting the App or its credential does not
 delete previously issued deploy keys.
 
-Restore the App credential to a reconstructed controller with the laptop
-installer. A new controller needs its own configured App credential.
+A reconstructed or new controller gets a new private key: delete the key of
+the lost controller in the App settings, generate a new key, and install it
+with the laptop installer. Nobody keeps an old key to restore.
 Existing runner keys continue to work during a controller outage.
 
 Broker events are recorded in `/var/log/klokast/secret-authority.jsonl` on the

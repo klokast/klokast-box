@@ -25,8 +25,9 @@ EPILOG = """where to find the values (GitHub organization klokast, as an owner):
                      .../settings/installations/NUMBER.
   --pem              On the "General" page of the App, "Generate a private key"
                      downloads a new .pem file. Make one key for each
-                     controller, keep it in the password manager, and delete
-                     the downloaded copy after the installation.
+                     controller and delete the file after the installation:
+                     the controller keeps the only copy. To replace a lost
+                     controller, delete its key there and make a new one.
 
 example:
   klokast-dev/bin/install-air-github-app --controller k002-ops \\
