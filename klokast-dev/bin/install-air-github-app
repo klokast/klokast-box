@@ -1,18 +1,55 @@
 #!/usr/bin/env python3
-"""Install the runner GitHub App credential through the controller's broker."""
+"""Install the runner GitHub App credential on one controller.
+
+The broker of the controller (ksa-air-git) uses this credential to register
+the Git key of each runner of its box (BOX-air) as a deploy key of
+klokast-box. Each controller has its own credential: use a private key that
+no other controller has. The PEM goes to the broker over SSH stdin; it is not
+printed, not put on a command line and not kept on the laptop by this command.
+The broker checks the App permissions and the selected repository, then
+stores the credential in root-only /etc/klokast/secret-authority/air-git.json.
+"""
 import argparse
+import sys
 import json
 from pathlib import Path
 import re
 import subprocess
 
 
+EPILOG = """where to find the values (GitHub organization klokast, as an owner):
+  --app-id           Organization Settings > Developer settings > GitHub Apps >
+                     klokast-air-git > General: "App ID".
+  --installation-id  Organization Settings > GitHub Apps > klokast-air-git >
+                     Configure: the number at the end of the page address
+                     .../settings/installations/NUMBER.
+  --pem              On the "General" page of the App, "Generate a private key"
+                     downloads a new .pem file. Make one key for each
+                     controller, keep it in the password manager, and delete
+                     the downloaded copy after the installation.
+
+example:
+  klokast-dev/bin/install-air-github-app --controller k002-ops \\
+    --app-id 123456 --installation-id 12345678 \\
+    --pem ~/Downloads/klokast-air-git.2026-12-13.private-key.pem
+
+After the installation, the controller can provision runner Git access:
+  ansible-playbook ... ansible/playbooks/69-air-user-bootstrap.yml --limit BOX-air
+Procedure: klokast-dev/runbooks/26-air-github-app.md
+"""
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--controller', required=True, help='<box>-ops hostname of a declared controller')
-    parser.add_argument('--app-id', required=True, type=int)
-    parser.add_argument('--installation-id', required=True, type=int)
-    parser.add_argument('--pem', required=True, type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=EPILOG,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--controller', required=True, metavar='BOX-ops',
+                        help='the controller that receives the credential, for example k002-ops')
+    parser.add_argument('--app-id', required=True, type=int, metavar='NUMBER',
+                        help='the App ID of the klokast-air-git GitHub App')
+    parser.add_argument('--installation-id', required=True, type=int, metavar='NUMBER',
+                        help='the ID of its installation on the klokast organization')
+    parser.add_argument('--pem', required=True, type=Path, metavar='FILE',
+                        help='a private key file of the App, made for this controller only')
     args = parser.parse_args()
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}-ops', args.controller):
         parser.error('--controller must be a box controller hostname')
@@ -27,8 +64,13 @@ def main():
         return subprocess.run(['tailscale', 'ssh', 'smith@' + args.controller,
                                'doas', '/usr/local/sbin/ksa-air-git', 'configure'],
                               input=payload, text=True, timeout=180, check=False).returncode
-    except (OSError, subprocess.TimeoutExpired):
-        print('install-air-github-app: cannot read the PEM or reach the controller; no credential was printed')
+    except OSError as error:
+        print(f'install-air-github-app: cannot read {args.pem} or start tailscale ssh to {args.controller}: '
+              f'{error}', file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired:
+        print(f'install-air-github-app: {args.controller} did not answer within 180 seconds; '
+              'check that it is online with: tailscale ping ' + args.controller, file=sys.stderr)
         return 1
 
 
