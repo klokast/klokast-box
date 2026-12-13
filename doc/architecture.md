@@ -339,8 +339,8 @@ process or provider, and a compromised public list maintainer:
   access. The router forward rule for redirected traffic accepts only public
   destinations, so a client cannot use it to reach DMZ services.
 - A gateway outage stops the public TCP and the DNS of the VMs of the box; it
-  has no direct fallback. The router, dom0 and a controller with its own uplink
-  do not depend on the gateway. Redirected Tailscale control and relay
+  has no direct fallback. The router and dom0 do not depend on the gateway; see
+  [WAN uplinks](#wan-uplinks). Redirected Tailscale control and relay
   connections use the direct path through the gateway, so an outage can also
   stop them for a VM. Its direct peer UDP path stays available.
 - Until [flow control inside a zone](#flow-control-inside-a-zone) is
@@ -1157,6 +1157,34 @@ A concrete application flow must also be authorized.
 
 Unknown resource fields, unsupported capabilities, and missing required capabilities fail closed.
 
+<a id="wan-uplinks"></a>
+### WAN uplinks
+
+Two machines of a box have an address on the upstream LAN: dom0 and the
+router. The upstream DHCP server shows them as `<box>-dom0` and
+`<box>-router`. All other machines sit behind the router.
+
+- The router is the gateway of all VMs. Its WAN address carries their
+  traffic after the router firewall and NAT.
+- Dom0 has its own WAN address because it is the management path to the
+  router. The router is a guest of dom0, and the guardian replaces it through
+  the Tailscale of dom0. A dom0 behind its router would lose its remote path
+  when the router fails: a bad image, a crash or a failed update. Only the
+  NanoKVM would remain. A dom0 update also reboots dom0 before the router
+  starts, and the guardian verifies dom0 in this period. On the WAN, dom0
+  listens only on the Tailscale UDP port 41641, which accepts only
+  authenticated peers. It does not forward packets and runs no OpenSSH server.
+- The ops VM has no WAN address. The router decides its public traffic, as
+  for the other VMs; see [controller network](#controller-network). Ops
+  reaches its dom0 on `br-ops` without the router. When the router of a box
+  fails, its ops also loses the Tailnet, and the guardian on the other box
+  repairs the router through dom0.
+- `<box>-air`, `<box>-vpn-egress` and the application VMs use the router as
+  their gateway.
+
+Both WAN clients must notice a change of the upstream LAN; see
+[WAN uplink change](#wan-uplink-change).
+
 ### Flow control inside a zone
 
 Not implemented. A zone is a network segment: one bridge, one subnet and one
@@ -1217,7 +1245,12 @@ network map, which comes from the authenticated control plane. `tailscale ssh`
 uses the same source. Ansible and the controller wrappers use
 [`platform-known-hosts`](cli-tools.md#platform-and-controller-wrappers) as the
 OpenSSH `KnownHostsCommand`, with strict checking and no `known_hosts` file. A
-controller does not trust a key on first use and keeps no copy. A replaced
+controller does not trust a key on first use and keeps no copy. The file
+`/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf` applies the same rule to
+every other `ssh` on the controller: it expands a short name to the MagicDNS
+name and then reads the key only from `platform-known-hosts`. The
+`known_hosts` file of `smith` and of the runner account `agent` holds only the
+pinned GitHub RSA key; their convergence removes every other line. A replaced
 machine publishes its new key in the map. A host that publishes no key, or a
 name that does not select exactly one peer, stops the connection. The Tailscale
 control plane remains the source of these keys: Tailnet Lock is not enabled.

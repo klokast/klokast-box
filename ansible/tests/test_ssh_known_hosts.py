@@ -1,0 +1,50 @@
+"""Tailnet host keys come only from platform-known-hosts: doc/architecture.md#overlay-management-plane."""
+from pathlib import Path
+import re
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ROLES = {'ops-controller': 'instance.yml', 'air-user-bootstrap': 'main.yml', 'ops-airunner': 'main.yml'}
+
+
+def task(role, file, name):
+    tasks = yaml.safe_load((ROOT / 'ansible/roles' / role / 'tasks' / file).read_text())
+    return next(t for t in tasks if t['name'] == name)
+
+
+class KnownHostsTest(unittest.TestCase):
+    def test_each_account_keeps_only_the_github_rsa_pin(self):
+        lines = ['github.com ssh-rsa AAAA', 'github.com ssh-ed25519 AAAA', 'github.com ecdsa-sha2-nistp256 AAAA',
+                 'k002-dom0 ssh-ed25519 AAAA', 'k001-ops.tail6c4921.ts.net ssh-ed25519 AAAA',
+                 '|1|Q4FS|lmCX ssh-ed25519 AAAA', 'k002-dom0 ssh-rsa AAAA']
+        for role, file in ROLES.items():
+            with self.subTest(role=role):
+                rule = task(role, file, 'Keep only the pinned GitHub RSA host key')['ansible.builtin.lineinfile']
+                self.assertEqual(rule['state'], 'absent')
+                self.assertEqual([line for line in lines if not re.search(rule['regexp'], line)],
+                                 ['github.com ssh-rsa AAAA'])
+
+    def test_controller_ssh_reads_tailnet_keys_from_the_network_map(self):
+        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        tasks = yaml.safe_load(tools)
+        names = [t['name'] for t in tasks]
+        self.assertLess(names.index('Require the MagicDNS domain of the Tailnet'),
+                        names.index('Install the Tailnet SSH host key rule'))
+        rule = tasks[names.index('Install the Tailnet SSH host key rule')]['ansible.builtin.copy']
+        self.assertEqual(rule['dest'], '/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf')
+        content = rule['content'].splitlines()
+        for line in ('CanonicalizeHostname yes', 'CanonicalDomains {{ platform_magicdns_suffix }}',
+                     'CanonicalizeMaxDots 0', 'CanonicalizeFallbackLocal yes',
+                     'Match final host "*.{{ platform_magicdns_suffix }}"', '    StrictHostKeyChecking yes',
+                     '    UpdateHostKeys no', '    UserKnownHostsFile none', '    GlobalKnownHostsFile none',
+                     '    KnownHostsCommand /usr/local/bin/platform-known-hosts %H'):
+            self.assertIn(line, content)
+        # The rule uses the installed key source.
+        self.assertLess(names.index('Install the Tailnet SSH host key source'),
+                        names.index('Install the Tailnet SSH host key rule'))
+
+
+if __name__ == '__main__':
+    unittest.main()

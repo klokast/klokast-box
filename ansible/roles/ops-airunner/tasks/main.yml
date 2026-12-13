@@ -220,12 +220,14 @@
     state: present
   loop: "{{ ops_github_known_hosts }}"
 
-# doc/cryptography.md: SSH clients accept only the RSA host key. Remove the
-# GitHub keys of other types that earlier versions added.
-- name: Remove GitHub host keys of types that the SSH policy does not accept
+# doc/cryptography.md: SSH clients accept only the RSA host key, and Tailnet
+# host keys come from platform-known-hosts, never from a file. Keep only the
+# pinned GitHub RSA key; remove GitHub keys of other types and the Tailnet keys
+# that first-use connections of earlier versions added.
+- name: Keep only the pinned GitHub RSA host key
   ansible.builtin.lineinfile:
     path: "{{ ops_airunner_home }}/.ssh/known_hosts"
-    regexp: '^github\.com (?!ssh-rsa )'
+    regexp: '^(?!github\.com ssh-rsa )'
     state: absent
 
 - name: Set strict permissions on the airunner GitHub known-hosts file
