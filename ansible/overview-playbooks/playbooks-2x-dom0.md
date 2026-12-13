@@ -78,6 +78,7 @@ After Xen reboot, configure the bridges of `dom0`: detect the live WAN uplink, r
   - "Check whether bridge-utils is installed"
   - "Collect bridge module boot-load entries"
   - "Assert the dom0 bridge configuration matches the detected uplink"
+- `dom0-wan-uplink` with `dom0_wan_uplink_start: false`: install and persist the watcher and the `udhcpc` hook that get new WAN leases after a change of the upstream LAN; see [WAN uplink change](../../doc/architecture.md#wan-uplink-change). The watcher starts with the bridges at the reboot of `27-dom0-reboot-into-bridges.yml`.
   - "Show verified dom0 bridge configuration summary"
 - `(flush_handlers)`
 

@@ -1,0 +1,41 @@
+---
+# Install the WAN uplink watcher on existing dom0 hosts. Provisioning installs it in
+# 26-dom0-network-bridges.yml. This playbook restarts no machine.
+- name: Install the dom0 WAN uplink watcher
+  hosts: dom0
+  gather_facts: false
+  serial: 1
+  pre_tasks:
+    - name: Require the owner of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ node_name }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Read the pending dom0 update
+      ansible.builtin.stat:
+        path: /mnt/dom0_data/klokast-dom0-updates/pending.json
+      register: dom0_wan_uplink_pending
+
+    # The persistence step saves every pending change, so nothing else may be pending. A
+    # retry can find the files of an interrupted installation.
+    - name: Read the unsaved dom0 changes
+      ansible.builtin.command: /usr/sbin/lbu status
+      changed_when: false
+      register: dom0_wan_uplink_lbu
+
+    - name: Require a dom0 without an unfinished change
+      ansible.builtin.assert:
+        that:
+          - not dom0_wan_uplink_pending.stat.exists
+          - dom0_wan_uplink_lbu.stderr | trim == ''
+          - >-
+            dom0_wan_uplink_lbu.stdout_lines
+            | reject('search', ' (usr/local/sbin|etc/init\.d|etc/runlevels/default)/klokast-wan-uplink$')
+            | reject('search', ' etc/udhcpc/post-bound(/klokast-wan-network)?$')
+            | reject('search', ' etc/apk/protected_paths\.d/lbu\.list$') | list | length == 0
+        fail_msg: >-
+          dom0 has a pending update or unsaved changes, so the installation stopped before any change:
+          {{ dom0_wan_uplink_lbu.stdout_lines }} {{ dom0_wan_uplink_lbu.stderr }}
+  roles:
+    - dom0-wan-uplink

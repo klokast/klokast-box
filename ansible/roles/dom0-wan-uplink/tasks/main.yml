@@ -1,0 +1,114 @@
+#
+# Summary:
+# - Installs the watcher that requests a new WAN lease when the physical uplink comes back.
+# - Installs the udhcpc hook that restarts the router when the new lease is on another network.
+# - Persists both in the diskless overlay and verifies the saved overlay.
+# - Starts the watcher, unless dom0_wan_uplink_start is false because the bridges start at the next boot.
+# See doc/architecture.md#wan-uplink-change.
+#
+---
+- name: Install the WAN uplink helper
+  ansible.builtin.copy:
+    src: klokast-wan-uplink
+    dest: /usr/local/sbin/klokast-wan-uplink
+    owner: root
+    group: root
+    mode: '0755'
+  register: dom0_wan_uplink_helper
+
+- name: Install the WAN uplink service
+  ansible.builtin.template:
+    src: klokast-wan-uplink.openrc.j2
+    dest: /etc/init.d/klokast-wan-uplink
+    owner: root
+    group: root
+    mode: '0755'
+  register: dom0_wan_uplink_service
+
+- name: Create the udhcpc hook directory for new leases
+  ansible.builtin.file:
+    path: /etc/udhcpc/post-bound
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the udhcpc hook for new WAN leases
+  ansible.builtin.template:
+    src: klokast-wan-network.j2
+    dest: /etc/udhcpc/post-bound/klokast-wan-network
+    owner: root
+    group: root
+    mode: '0755'
+  register: dom0_wan_uplink_hook
+
+- name: Enable the WAN uplink service
+  ansible.builtin.command: /sbin/rc-update add klokast-wan-uplink default
+  args:
+    creates: /etc/runlevels/default/klokast-wan-uplink
+  register: dom0_wan_uplink_link
+
+- name: Include the WAN uplink files in diskless persistence
+  ansible.builtin.lineinfile:
+    path: /etc/apk/protected_paths.d/lbu.list
+    line: "+{{ item }}"
+    create: true
+    mode: '0644'
+  loop:
+    - usr/local/sbin/klokast-wan-uplink
+    - etc/init.d/klokast-wan-uplink
+    - etc/udhcpc/post-bound/klokast-wan-network
+  register: dom0_wan_uplink_include
+
+- name: Persist the WAN uplink files
+  ansible.builtin.include_tasks: ../../../playbooks/tasks/dom0-persist.yml
+  when: >-
+    dom0_wan_uplink_helper is changed or dom0_wan_uplink_service is changed or
+    dom0_wan_uplink_hook is changed or dom0_wan_uplink_link is changed or
+    dom0_wan_uplink_include is changed
+
+- name: Verify that the saved overlay contains the WAN uplink files
+  ansible.builtin.shell: |
+    set -eu
+    archives=$(find /media -maxdepth 2 -type f -name '*.apkovl.tar.gz' -print)
+    count=$(printf '%s\n' "$archives" | awk 'NF {n++} END {print n+0}')
+    if [ "$count" -ne 1 ]; then
+      echo "Expected one persisted dom0 apkovl archive, found: $archives" >&2
+      exit 1
+    fi
+    tar -tzf "$archives" | awk '
+      {sub(/^\.\//, "", $0)}
+      $0 == "usr/local/sbin/klokast-wan-uplink" {helper=1}
+      $0 == "etc/init.d/klokast-wan-uplink" {service=1}
+      $0 == "etc/runlevels/default/klokast-wan-uplink" {link=1}
+      $0 == "etc/udhcpc/post-bound/klokast-wan-network" {hook=1}
+      END {
+        if (!helper) print "usr/local/sbin/klokast-wan-uplink"
+        if (!service) print "etc/init.d/klokast-wan-uplink"
+        if (!link) print "etc/runlevels/default/klokast-wan-uplink"
+        if (!hook) print "etc/udhcpc/post-bound/klokast-wan-network"
+        exit !(helper && service && link && hook)}' >&2 || {
+      echo "The saved dom0 overlay $archives lacks the WAN uplink files above" >&2
+      exit 1
+    }
+  args:
+    executable: /bin/sh
+  changed_when: false
+
+# A new helper or service file takes effect only after a restart.
+- name: Restart the WAN uplink service with the new files
+  ansible.builtin.command: /sbin/rc-service klokast-wan-uplink restart
+  when:
+    - dom0_wan_uplink_start | default(true) | bool
+    - dom0_wan_uplink_helper is changed or dom0_wan_uplink_service is changed
+
+- name: Start the WAN uplink service
+  ansible.builtin.command: /sbin/rc-service --ifnotstarted klokast-wan-uplink start
+  register: dom0_wan_uplink_started
+  changed_when: dom0_wan_uplink_started.stdout | length > 0
+  when: dom0_wan_uplink_start | default(true) | bool
+
+- name: Verify that the WAN uplink service runs
+  ansible.builtin.command: /sbin/rc-service klokast-wan-uplink status
+  changed_when: false
+  when: dom0_wan_uplink_start | default(true) | bool

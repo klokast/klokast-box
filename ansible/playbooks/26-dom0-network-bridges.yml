@@ -13,3 +13,10 @@
 
     - name: Flush bridge persistence handlers
       ansible.builtin.meta: flush_handlers
+
+    # The bridges start at the reboot of 27-dom0-reboot-into-bridges.yml; the watcher starts with them.
+    - name: Get new WAN leases after a change of the upstream LAN
+      ansible.builtin.import_role:
+        name: dom0-wan-uplink
+      vars:
+        dom0_wan_uplink_start: false

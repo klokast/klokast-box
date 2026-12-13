@@ -614,6 +614,14 @@
     )
     failures.extend(clock_failures)
     warnings.extend(clock_warnings)
+    # New WAN leases after a change of the upstream LAN: doc/architecture.md#wan-uplink-change.
+    for path in ("/usr/local/sbin/klokast-wan-uplink", "/etc/init.d/klokast-wan-uplink",
+                 "/etc/udhcpc/post-bound/klokast-wan-network"):
+        expect(os.access(path, os.X_OK), f"{path} is missing or not executable; run 74-dom0-wan-uplink.yml")
+    expect(Path("/etc/runlevels/default/klokast-wan-uplink").exists(),
+           "klokast-wan-uplink is not in the default runlevel; run 74-dom0-wan-uplink.yml")
+    expect(capture(["rc-service", "klokast-wan-uplink", "status"])["rc"] == 0,
+           "klokast-wan-uplink is not running; read the syslog lines with tag klokast-wan-uplink")
     expect(dom0_admin_user_name in wheel_members, f"{dom0_admin_user_name} is not listed in group wheel")
     expect(
         re.search(r"(?m)^permit nopass :wheel$", doas_conf) is not None,

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Managed by the dom0-wan-uplink role. udhcpc runs this after it binds a new
+# lease. See doc/architecture.md#wan-uplink-change.
+[ "$interface" = "{{ dom0_wan_bridge_name }}" ] || exit 0
+/usr/local/sbin/klokast-wan-uplink bound "$interface" 2>&1 | logger -t klokast-wan-uplink -p daemon.notice

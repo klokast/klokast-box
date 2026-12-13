@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Managed by the dom0-wan-uplink role. See doc/architecture.md#wan-uplink-change.
+description="Request a new WAN DHCP lease when the physical uplink comes back"
+
+command=/usr/local/sbin/klokast-wan-uplink
+command_args="watch {{ dom0_wan_bridge_name }}"
+command_background=yes
+pidfile=/run/klokast-wan-uplink.pid
+output_logger="logger -t klokast-wan-uplink -p daemon.info"
+error_logger="logger -t klokast-wan-uplink -p daemon.err"
+
+# The service does not restart after a failure: the dom0 health check reports it.
+depend() {
+    need net
+}

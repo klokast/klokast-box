@@ -153,6 +153,13 @@ update or other unsaved changes. `76-boot-history.yml` adds the boots that the
 controller observed; `ansible/bin/boot-history check` starts it. See
 [boot history](../../doc/platform-updates.md#boot-history).
 
+## WAN uplink change
+
+`74-dom0-wan-uplink.yml` installs the `dom0-wan-uplink` role on existing dom0
+hosts, one at a time, from the owner of the box. It stops before any change
+when a dom0 has a pending update or other unsaved changes. See
+[WAN uplink change](../../doc/architecture.md#wan-uplink-change).
+
 ## k002 CPU frequency
 
 `74-k002-xen-cpufreq.yml` makes k002-dom0 load `xen-acpi-processor` at each

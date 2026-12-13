@@ -53,6 +53,31 @@ Networking and administration:
 - NanoKVM and local console access provide an independent recovery path;
 - the root password is locked.
 
+<a id="wan-uplink-change"></a>
+WAN uplink change:
+
+Dom0 and the router each get a WAN address from the upstream DHCP server.
+Neither DHCP client sees a cable change: `br-wan` stays up through the router
+port, and the router port is a Xen network device that keeps its carrier when
+dom0 sets it down. Without help, both keep the lease of the previous LAN until
+it expires. The `dom0-wan-uplink` role closes this gap without a timer:
+
+- the `klokast-wan-uplink` service follows the carrier of the physical port of
+  `br-wan`. When the carrier comes back, it makes `udhcpc` release its lease
+  and discover the servers of the current network;
+- the `udhcpc` hook `/etc/udhcpc/post-bound/klokast-wan-network` compares
+  each new lease with the previous lease of this boot: gateway, DHCP server
+  and subnet mask. When they differ, it restarts the router with
+  `xl reboot router`, and the router gets a lease at boot. The restart needs
+  the accepted, complete and running router assignment without drift that
+  `vm-update-transaction assignment-status --role router` reports. Otherwise
+  the hook only logs the reason. The same network gives no restart;
+- both log with the syslog tag `klokast-wan-uplink`. The service does not
+  restart after a failure; the dom0 health check reports a stopped service.
+
+A new LAN that has the same gateway address, DHCP server address and subnet
+mask as the previous LAN is not detected; the router then keeps its old lease.
+
 Package policy:
 
 - `/etc/apk/world` defines the steady-state dom0 package set;
@@ -106,6 +131,7 @@ Responsibilities:
 - enforcement of network resources compiled by the Platform.
 
 It runs Alpine Linux with `nftables`, native routing, `dnsmasq`, and `dhcpcd`.
+Its WAN `dhcpcd` sends the name `<box>-router` to the upstream DHCP server.
 
 It is the normal choke point between workload zones, local networks, and WAN.
 
