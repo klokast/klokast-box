@@ -8,7 +8,9 @@ first not-via-DERP reply, because a new path starts via-DERP.
 
 Throughput comes from bytes sent to and read from the machine through
 Tailscale SSH. The time of an empty session is subtracted, so the session
-setup does not count.
+setup does not count. One TCP transfer over a long path with some loss is
+sometimes much slower than usual, so each direction gives the median of
+several transfers.
 
 The result passes when it meets each limit; see doc/architecture.md#path-performance.
 Read-only: the remote commands read from /dev/zero and write to /dev/null.
@@ -132,13 +134,14 @@ def session(target, remote, size):
     return elapsed
 
 
-def throughput(target, size):
+def throughput(target, size, transfers=3):
     empty = min(session(target, 'true', 0) for _ in range(2))
     result = {'bytes': size, 'empty_session_s': round(empty, 2)}
     for direction, remote in (('upload', 'cat >/dev/null'), ('download', 'head -c ' + str(size) + ' /dev/zero')):
-        elapsed = session(target, remote, size)
-        transfer = max(elapsed - empty, 0.001)
-        result[direction + '_mbit_s'] = round(size * 8 / transfer / 1e6, 2)
+        samples = [round(size * 8 / max(session(target, remote, size) - empty, 0.001) / 1e6, 2)
+                   for _ in range(transfers)]
+        result[direction + '_samples_mbit_s'] = samples
+        result[direction + '_mbit_s'] = statistics.median(samples)
     return result
 
 
@@ -169,7 +172,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--to', required=True, metavar='BOX-ROLE', help='the dom0, router or ops to measure')
     parser.add_argument('--pings', type=int, default=300, help='pings in the series, about one each second (default 300)')
-    parser.add_argument('--mib', type=int, default=16, help='MiB sent each way for throughput; 0 skips it (default 16)')
+    parser.add_argument('--mib', type=int, default=16, help='MiB of each transfer; 0 skips throughput (default 16)')
+    parser.add_argument('--transfers', type=int, default=3, help='transfers each way; the median counts (default 3)')
     parser.add_argument('--json', action='store_true')
     limits = parser.add_argument_group('limits')
     limits.add_argument('--max-warm-up', type=int, default=30, help='pings before the first not-via-DERP reply (default 30)')
@@ -180,8 +184,9 @@ def main(argv=None):
     limits.add_argument('--min-throughput', type=float, default=5.0, help='Mbit/s each way (default 5)')
     args = parser.parse_args(argv)
     match = HOST.fullmatch(args.to)
-    if not match or not 10 <= args.pings <= 3600 or not 0 <= args.mib <= 1024:
-        print('platform-tailnet-perf: --to must be BOX-dom0, BOX-router or BOX-ops; --pings 10..3600; --mib 0..1024',
+    if not match or not 10 <= args.pings <= 3600 or not 0 <= args.mib <= 1024 or not 1 <= args.transfers <= 9:
+        print('platform-tailnet-perf: --to must be BOX-dom0, BOX-router or BOX-ops; --pings 10..3600; --mib 0..1024; '
+              '--transfers 1..9',
               file=sys.stderr)
         return 2
     local = socket.gethostname().split('.')[0]
@@ -191,7 +196,7 @@ def main(argv=None):
     try:
         result = {'from': local, 'to': args.to, 'path': summary(ping(args.to, args.pings))}
         if args.mib and result['path']['replies']:
-            result['throughput'] = throughput(USERS[match.group(1)] + '@' + args.to, args.mib * MIB)
+            result['throughput'] = throughput(USERS[match.group(1)] + '@' + args.to, args.mib * MIB, args.transfers)
     except PerfError as error:
         print('platform-tailnet-perf: ' + str(error), file=sys.stderr)
         return 2
@@ -208,7 +213,9 @@ def main(argv=None):
                      f"via-DERP {paths['steady_via_derp_percent']} %, {paths['path_changes']} path changes, "
                      f"latency min/p50/p95/max {latency['min']}/{latency['p50']}/{latency['p95']}/{latency['max']} ms")
         if 'throughput' in result:
-            line += f"; upload {result['throughput']['upload_mbit_s']} Mbit/s, download {result['throughput']['download_mbit_s']} Mbit/s"
+            speed = result['throughput']
+            line += (f"; median upload {speed['upload_mbit_s']} Mbit/s {speed['upload_samples_mbit_s']}, "
+                     f"download {speed['download_mbit_s']} Mbit/s {speed['download_samples_mbit_s']}")
         print(line)
         for problem in problems:
             print(f'platform-tailnet-perf: {local} -> {args.to}: {problem}', file=sys.stderr)

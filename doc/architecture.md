@@ -1356,8 +1356,9 @@ directions.
 one dom0, router or ops. The path passes when, after its first not-via-DERP
 reply within 30 pings, no reply goes via-DERP, at most 1 % of the pings are
 lost, the transport changes at most twice, the p95 latency is at most 50 ms
-above the median, and Tailscale SSH carries at least 5 Mbit/s each way. Each
-limit is an option of the command.
+above the median, and Tailscale SSH carries at least 5 Mbit/s each way, as the
+median of three transfers. One transfer on a long path is sometimes ten times
+slower than usual. Each limit is an option of the command.
 
 ## Special nodes
 

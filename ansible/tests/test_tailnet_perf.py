@@ -65,10 +65,12 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(problems[1], 'upload 3.0 Mbit/s; limit 5.0 Mbit/s')
 
     def test_throughput_subtracts_the_empty_session(self):
-        times = iter([1.0, 1.2, 3.0, 2.0])
+        # Empty sessions, then three uploads and three downloads; one slow transfer each way.
+        times = iter([1.0, 1.2, 3.0, 60.0, 3.0, 2.0, 2.0, 41.0])
         with patch.object(self.perf, 'session', side_effect=lambda target, remote, size: next(times)):
             result = self.perf.throughput('neo@boxb-dom0', 16 * self.perf.MIB)
         self.assertEqual(result['empty_session_s'], 1.0)
+        self.assertEqual(result['upload_samples_mbit_s'], [67.11, 2.27, 67.11])
         self.assertEqual((result['upload_mbit_s'], result['download_mbit_s']), (67.11, 134.22))
 
     def test_arguments_and_users(self):
@@ -84,10 +86,11 @@ class PerfTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, '\n'.join([V6] * 10), '')
         with patch.object(self.perf.socket, 'gethostname', return_value='boxa-ops'), \
                 patch.object(self.perf.subprocess, 'run', side_effect=run), \
-                patch.object(self.perf, 'throughput', return_value={'upload_mbit_s': 20.0, 'download_mbit_s': 30.0}) as speed:
+                patch.object(self.perf, 'throughput', return_value={'upload_mbit_s': 20.0, 'download_mbit_s': 30.0,
+                                                         'upload_samples_mbit_s': [20.0], 'download_samples_mbit_s': [30.0]}) as speed:
             self.assertEqual(self.perf.main(['--to', 'boxb-ops', '--pings', '10']), 0)
         self.assertEqual(calls[0][:4], ['tailscale', 'ping', '--until-direct=false', '--c'])
-        speed.assert_called_once_with('smith@boxb-ops', 16 * self.perf.MIB)
+        speed.assert_called_once_with('smith@boxb-ops', 16 * self.perf.MIB, 3)
 
     def test_pings_without_a_reply_line_count_as_lost(self):
         with patch.object(self.perf.subprocess, 'run',
