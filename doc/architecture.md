@@ -255,6 +255,44 @@ Linux IPv6 forwarding is global. The router sets
 interface stays an IPv6 host: dhcpcd keeps its address and default route, and
 the router does not announce itself as a router to the ISP gateway.
 
+<a id="controller-ipv6-choice"></a>
+Why this design (decided 2026-12-14). Problem: paths from a controller to the
+dom0, router and ops of the other box went via-DERP.
+
+Constraints and principles:
+
+- No setting on the ISP gateway: no pinhole, no port forward, no prefix
+  delegation. Klokast must work behind any ISP gateway, as Tailscale does.
+- No Internet host can address or scan a machine behind the router.
+- No new daemon, and no new open port on the router.
+- The router can later move to its own hardware, with dom0 behind it. The
+  design must thus work for a machine behind the router.
+- A path may go through Klokast machines. IPv6 is needed only where it
+  prevents a via-DERP path. IPv4 to or from China often goes via-DERP.
+
+Options considered:
+
+1. IPv4 only, as before.
+2. An IPv6 pinhole on the ISP gateway (used on k001, then removed; see
+   [ISP firewall traversal](#isp-firewall-traversal)).
+3. A fixed Tailscale port for each box, with a port forward on the ISP gateway.
+4. A public IPv6 address for ops: DHCPv6 prefix delegation to the router with
+   router advertisements on `br-ops` (the retired `overlay-ipv6` workflow), or
+   a NIC of ops on the upstream LAN.
+5. A Tailscale peer relay on each router.
+6. A Tailscale subnet router.
+7. A ULA on `br-ops` and NAT66 on the router (chosen).
+
+Option 1 is the problem. Options 2, 3 and 5 need an inbound opening on the
+ISP gateway; a peer relay listens on a fixed port that clients must reach.
+Option 4 needs prefix delegation, which not all ISP gateways give, or makes
+ops addressable from the Internet. Option 6 routes subnets and does not change
+the path of a Tailscale peer. Option 7 meets all constraints: it needs only the
+WAN IPv6 address that the router already has, opens no port, keeps ops
+unaddressable, and uses only kernel forwarding and nftables. The fixed NAT port
+also gives ops a stable IPv4 mapping. Limit: a box whose ISP gives no IPv6
+keeps the IPv4 path.
+
 The dom0 transaction applies this topology at each router or ops replacement:
 the router keeps its other NICs and their MAC addresses and has its `br-ops`
 NIC last, and the ops VM keeps only its `br-ops` NIC. The guardian replaces the
