@@ -1,5 +1,5 @@
 ---
-- name: Run one closed router IPv6 direct-path operation
+- name: Run one closed router IPv6 not-via-DERP path operation
   hosts: router
   gather_facts: false
   vars:
@@ -149,7 +149,7 @@
       when:
         - overlay_ipv6_router_operation == 'connectivity-check'
 
-    - name: Prove the active router reaches the peer directly over IPv6
+    - name: Prove the active router reaches the peer not-via-DERP over IPv6
       ansible.builtin.command:
         argv:
           - tailscale
@@ -158,10 +158,10 @@
           - --c
           - "10"
           - "{{ overlay_ipv6_peer_box }}-router.{{ platform_magicdns_suffix }}"
-      register: overlay_ipv6_router_direct_ping
+      register: overlay_ipv6_router_peer_ping
       changed_when: false
       failed_when:
-        - overlay_ipv6_router_direct_ping.rc != 0
+        - overlay_ipv6_router_peer_ping.rc != 0
         - overlay_ipv6_router_operation == 'verify-prerequisite'
       when:
         - overlay_ipv6_router_operation in ['connectivity-check', 'verify-prerequisite']
@@ -180,9 +180,9 @@
             'peer_global_ipv6': hostvars[overlay_ipv6_peer_box ~ '-router'].overlay_ipv6_peer_global.stdout,
             'udp_port': 41641,
             'ping': {
-              'rc': overlay_ipv6_router_direct_ping.rc,
-              'stdout': overlay_ipv6_router_direct_ping.stdout,
-              'stderr': overlay_ipv6_router_direct_ping.stderr,
+              'rc': overlay_ipv6_router_peer_ping.rc,
+              'stdout': overlay_ipv6_router_peer_ping.stdout,
+              'stderr': overlay_ipv6_router_peer_ping.stderr,
             },
             'netcheck': {
               overlay_ipv6_active_box ~ '-router': {
@@ -201,21 +201,21 @@
         - overlay_ipv6_router_operation == 'connectivity-check'
         - inventory_hostname == overlay_ipv6_active_box ~ '-router'
 
-    - name: Select exact direct IPv6 replies from the peer router
+    - name: Select the replies through the exact IPv6 endpoint of the peer router
       ansible.builtin.set_fact:
-        overlay_ipv6_router_direct_ipv6_pings: >-
-          {{ overlay_ipv6_router_direct_ping.stdout_lines
+        overlay_ipv6_router_ipv6_replies: >-
+          {{ overlay_ipv6_router_peer_ping.stdout_lines
              | select('search', (('via [' ~ hostvars[overlay_ipv6_peer_box ~ '-router'].overlay_ipv6_peer_global.stdout ~ ']:41641') | regex_escape) ~ ' in [0-9]+([.][0-9]+)?ms$')
              | list }}
       when:
         - overlay_ipv6_router_operation == 'verify-prerequisite'
         - inventory_hostname == overlay_ipv6_active_box ~ '-router'
 
-    - name: Require the Huawei direct-path prerequisite
+    - name: Require the Huawei pinhole prerequisite
       ansible.builtin.assert:
         that:
-          - overlay_ipv6_router_direct_ipv6_pings | length > 0
-        fail_msg: The active router does not reach the peer router directly through an IPv6 UDP 41641 endpoint.
+          - overlay_ipv6_router_ipv6_replies | length > 0
+        fail_msg: The active router does not reach the peer router not-via-DERP through its IPv6 UDP 41641 endpoint.
       when:
         - overlay_ipv6_router_operation == 'verify-prerequisite'
         - inventory_hostname == overlay_ipv6_active_box ~ '-router'
@@ -232,8 +232,8 @@
             'peer_router': overlay_ipv6_peer_box ~ '-router',
             'peer_global_ipv6': hostvars[overlay_ipv6_peer_box ~ '-router'].overlay_ipv6_peer_global.stdout,
             'udp_port': 41641,
-            'direct_ping': (
-              (overlay_ipv6_router_direct_ipv6_pings | last | default(''))
+            'ipv6_reply': (
+              (overlay_ipv6_router_ipv6_replies | last | default(''))
               if overlay_ipv6_router_operation == 'verify-prerequisite'
               else ''
             ),

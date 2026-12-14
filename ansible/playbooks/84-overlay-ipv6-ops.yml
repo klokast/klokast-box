@@ -1,5 +1,5 @@
 ---
-- name: Run one closed ops VM IPv6 direct-path operation
+- name: Run one closed ops VM IPv6 not-via-DERP path operation
   hosts: ops
   gather_facts: false
   vars:
@@ -152,7 +152,7 @@
       changed_when: false
       when: overlay_ipv6_ops_operation == 'apply'
 
-    - name: Verify native IPv6 and direct peer routing
+    - name: Verify native IPv6 and the not-via-DERP peer path
       ansible.builtin.shell: |
         set -eu
         ip -4 route show default | grep -F 'via {{ platform_control_zones.ops.router_ipv4_address }}'

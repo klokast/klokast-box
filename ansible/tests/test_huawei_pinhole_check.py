@@ -27,12 +27,12 @@ class HuaweiPinholeCheckTest(unittest.TestCase):
         self.module = load_helper()
         self.address = self.module.ipaddress.IPv6Address("2408:8207:6c74:3f90::1234")
 
-    def test_direct_ping_requires_the_current_ipv6_udp_endpoint(self):
+    def test_pinhole_ping_requires_the_current_ipv6_udp_endpoint(self):
         good = {
             "rc": 0,
             "stdout": "pong from peer (100.64.0.2) via [2408:8207:6c74:3f90::1234]:41641 in 10ms",
         }
-        self.assertEqual(self.module.ping_status(good, self.address), (True, "direct IPv6 UDP 41641"))
+        self.assertEqual(self.module.ping_status(good, self.address), (True, "not-via-DERP through the pinhole IPv6 UDP 41641"))
         for output in (
             "pong from peer (100.64.0.2) via DERP(hkg) in 10ms",
             "pong from peer (100.64.0.2) via 192.0.2.1:41641 in 10ms",

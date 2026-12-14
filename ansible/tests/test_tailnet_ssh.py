@@ -192,13 +192,36 @@ class PathCheckTests(unittest.TestCase):
             name: {'DNSName': name + '.tail.ts.net.', 'Online': name != 'boxa-vpn-egress'}
             for name in ('boxa-dom0', 'boxa-router', 'boxa-ops', 'boxa-air', 'boxa-vpn-egress', 'boxa-print', 'boxc-dom0')}}
 
-    def test_classify_reads_the_last_ping_line(self):
+    def test_classify_reads_the_last_reply(self):
+        derp = 'pong from x (100.1.2.3) via DERP(nue) in 224ms'
         self.assertEqual(self.paths.classify(0, 'pong from x (100.1.2.3) via [2408::1]:41641 in 236ms'),
-                         ('direct', '[2408::1]:41641 236ms'))
-        self.assertEqual(self.paths.classify(0, 'pong from x (100.1.2.3) via 192.168.1.39:41641 in 1ms')[0], 'direct')
-        self.assertEqual(self.paths.classify(1, 'direct connection not established')[0], 'relayed')
-        self.assertEqual(self.paths.classify(0, 'pong from x (100.1.2.3) via DERP(nue) in 224ms')[0], 'failed')
-        self.assertEqual(self.paths.classify(1, 'no matching peer')[0], 'failed')
+                         ('not-via-DERP', '[2408::1]:41641 236ms'))
+        self.assertEqual(self.paths.classify(0, 'pong from x (100.1.2.3) via 192.168.1.39:41641 in 1ms')[0],
+                         'not-via-DERP')
+        # A Tailscale peer relay is a Klokast machine, not a DERP server.
+        relay = 'pong from x (100.1.2.3) via peer-relay(198.51.100.7:41641:vni:3) in 240ms'
+        self.assertEqual(self.paths.classify(1, relay + '\ndirect connection not established')[0], 'not-via-DERP')
+        self.assertEqual(self.paths.classify(1, derp + '\n' + derp + '\ndirect connection not established'),
+                         ('via-DERP', 'DERP(nue) 224ms'))
+        self.assertEqual(self.paths.classify(0, derp + '\npong from x (100.1.2.3) via [2408::1]:41641 in 236ms')[0],
+                         'not-via-DERP')
+        self.assertEqual(self.paths.classify(1, 'no matching peer'), ('failed', 'no matching peer'))
+        self.assertEqual(self.paths.classify(1, ''), ('failed', 'tailscale ping exit status 1'))
+
+    def test_hop_script_sends_the_last_reply(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            stub = Path(temporary) / 'tailscale'
+            stub.write_text('#!/bin/sh\n'
+                            'case "$*" in *boxa-air*) ;; *) echo "no matching peer"; exit 1 ;; esac\n'
+                            'echo "pong from x (100.1.2.3) via DERP(nue) in 224ms"\n'
+                            'echo "pong from x (100.1.2.3) via peer-relay(198.51.100.7:41641:vni:3) in 240ms"\n'
+                            'echo "direct connection not established"; exit 1\n')
+            stub.chmod(0o755)
+            rows = subprocess.run(['sh', '-s', '--', 'boxa-air', 'boxa-gone'], input=self.paths.PING_SCRIPT,
+                                  capture_output=True, text=True, check=True,
+                                  env={'PATH': temporary + ':/usr/bin:/bin'}).stdout.splitlines()
+        self.assertEqual(rows, ['boxa-air\t1\tpong from x (100.1.2.3) via peer-relay(198.51.100.7:41641:vni:3) in 240ms',
+                                'boxa-gone\t1\tno matching peer'])
 
     def run_check(self, controller, local, remote):
         status = subprocess.CompletedProcess([], 0, json.dumps(self.status), '')
@@ -216,38 +239,38 @@ class PathCheckTests(unittest.TestCase):
             return {item['host']: item for item in self.paths.check('boxa')}
 
     def test_remote_controller_checks_guests_from_their_ops(self):
-        direct = (0, 'pong from x (100.1.2.3) via [2408::1]:41641 in 200ms')
-        results = self.run_check('boxb-ops', {'boxa-dom0': direct, 'boxa-router': direct, 'boxa-ops': direct},
-                                 {'boxa-air': (1, 'direct connection not established')})
+        reply = (0, 'pong from x (100.1.2.3) via [2408::1]:41641 in 200ms')
+        results = self.run_check('boxb-ops', {'boxa-dom0': reply, 'boxa-router': reply, 'boxa-ops': reply},
+                                 {'boxa-air': (1, 'pong from x (100.1.2.3) via DERP(nue) in 224ms')})
         self.assertEqual(self.remote_argv[:5], ['tailscale', 'ssh', 'smith@boxa-ops', 'sh', '-s'])
         self.assertEqual(self.remote_argv[-1], 'boxa-air')
-        self.assertEqual((results['boxa-air']['from'], results['boxa-air']['path']), ('boxa-ops', 'relayed'))
+        self.assertEqual((results['boxa-air']['from'], results['boxa-air']['path']), ('boxa-ops', 'via-DERP'))
         self.assertEqual(results['boxa-vpn-egress']['path'], 'offline')
-        self.assertEqual({results[h]['path'] for h in ('boxa-dom0', 'boxa-router', 'boxa-ops')}, {'direct'})
+        self.assertEqual({results[h]['path'] for h in ('boxa-dom0', 'boxa-router', 'boxa-ops')}, {'not-via-DERP'})
         self.assertNotIn('boxa-print', results)
         self.assertNotIn('boxc-dom0', results)
 
-    def test_same_box_controller_checks_guests_directly(self):
-        direct = (0, 'pong from x (100.1.2.3) via 192.168.1.39:41641 in 1ms')
+    def test_same_box_controller_checks_guests_without_a_hop(self):
+        reply = (0, 'pong from x (100.1.2.3) via 192.168.1.39:41641 in 1ms')
         self.status['Peer'].pop('boxa-ops')
-        results = self.run_check('boxa-ops', {h: direct for h in ('boxa-dom0', 'boxa-router', 'boxa-air')}, {})
+        results = self.run_check('boxa-ops', {h: reply for h in ('boxa-dom0', 'boxa-router', 'boxa-air')}, {})
         self.assertEqual(results['boxa-air']['from'], 'boxa-ops')
-        self.assertEqual(results['boxa-air']['path'], 'direct')
+        self.assertEqual(results['boxa-air']['path'], 'not-via-DERP')
         self.assertFalse(hasattr(self, 'remote_argv'))
 
     def test_an_offline_hop_fails_its_guests(self):
         self.status['Peer']['boxa-ops']['Online'] = False
-        direct = (0, 'pong from x (100.1.2.3) via [2408::1]:41641 in 200ms')
-        results = self.run_check('boxb-ops', {'boxa-dom0': direct, 'boxa-router': direct}, {})
+        reply = (0, 'pong from x (100.1.2.3) via [2408::1]:41641 in 200ms')
+        results = self.run_check('boxb-ops', {'boxa-dom0': reply, 'boxa-router': reply}, {})
         self.assertEqual(results['boxa-air']['path'], 'failed')
         self.assertIn('hop is unavailable', results['boxa-air']['detail'])
 
     def test_exit_status_reports_problems(self):
         with patch.object(self.paths, 'check', return_value=[{'host': 'boxa-air', 'from': 'boxa-ops',
-                                                               'path': 'relayed', 'detail': 'x'}]):
+                                                               'path': 'via-DERP', 'detail': 'x'}]):
             self.assertEqual(self.paths.main(['--box', 'boxa']), 1)
         with patch.object(self.paths, 'check', return_value=[{'host': 'boxa-air', 'from': 'boxa-ops',
-                                                               'path': 'direct', 'detail': 'x'}]):
+                                                               'path': 'not-via-DERP', 'detail': 'x'}]):
             self.assertEqual(self.paths.main(['--box', 'boxa']), 0)
         self.assertEqual(self.paths.main(['--box', 'Box_A']), 2)
 

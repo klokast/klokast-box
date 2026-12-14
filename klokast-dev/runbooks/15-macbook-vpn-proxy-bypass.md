@@ -86,8 +86,8 @@ the order that a browser uses them:
 2. The system proxy must list `*.<tailnet>` as an exception. macOS compares
    `100.64.0.0/10` only with an IP-literal URL, so that entry alone does not
    bypass the proxy for a name.
-3. The Tailscale path should be direct. The first packets to an idle peer
-   go through a DERP relay. A relay far away can pass SSH and a small page,
+3. The Tailscale path should be not-via-DERP. The first packets to an idle
+   peer go via-DERP. A DERP server far away can pass SSH and a small page,
    but stall a large script: the NanoKVM page then stays black.
 4. HTTPS must succeed with and without the proxy.
 

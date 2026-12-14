@@ -72,7 +72,7 @@
           - platform_box_access_controller_ping.stdout is match(platform_box_access_reply_pattern)
         fail_msg: >-
           The controller did not receive one recognized Tailnet reply from
-          the selected router. Both direct and DERP paths are permitted.
+          the selected router. Both via-DERP and not-via-DERP paths are permitted.
 
     - name: Report observed DERP transport after successful access checks
       ansible.builtin.debug:

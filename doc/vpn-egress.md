@@ -393,7 +393,7 @@ controller link. VM programs need no proxy setting, and no VM has one.
   Mihomo connects to the original destination address; it does not resolve
   the name again. A connection on another port, or without a name, uses the
   address rules.
-- Tailscale control and relay connections use the direct path.
+- Tailscale control and DERP connections do not use the VPN.
 - There is no direct fallback. While the gateway is unavailable, the public TCP
   and the DNS of the VMs fail.
 
@@ -555,8 +555,8 @@ nightly [relay check](#relay-check) is a separate step of the same run.
 The owner controller of the box replaces the gateway. Its own public TCP,
 which includes its Tailscale control and DERP connections, goes through the
 gateway (see [router redirection](#router-redirection)). Mihomo recognizes
-these connections by the sniffed `tailscale.com` names and sends them direct,
-never through a relay. Thus, while no gateway serves, the controller has no
+these connections by the sniffed `tailscale.com` names and sends them out
+without the VPN. Thus, while no gateway serves, the controller has no
 Tailnet path, also not to dom0. The replacement therefore puts no controller
 step between the stop of the old gateway and the service of the new one:
 

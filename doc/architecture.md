@@ -317,7 +317,7 @@ authority. [VPN egress](vpn-egress.md) describes its design and operations.
 - The controller of the box routes through the router like the other VMs, so
   its [public downloads](vpn-egress.md#controller-public-downloads) and its
   Tailscale control and DERP connections go to the gateway. Mihomo sends the
-  Tailscale connections direct, never through a relay. While no gateway
+  Tailscale connections out without the VPN. While no gateway
   serves, the controller has no Tailnet path. A gateway update thus needs no
   controller step from the stop of the old gateway until the new one serves,
   and dom0 returns a candidate that does not serve; see
@@ -340,9 +340,9 @@ process or provider, and a compromised public list maintainer:
   destinations, so a client cannot use it to reach DMZ services.
 - A gateway outage stops the public TCP and the DNS of the VMs of the box; it
   has no direct fallback. The router and dom0 do not depend on the gateway; see
-  [WAN uplinks](#wan-uplinks). Redirected Tailscale control and relay
-  connections use the direct path through the gateway, so an outage can also
-  stop them for a VM. Its direct peer UDP path stays available.
+  [WAN uplinks](#wan-uplinks). Redirected Tailscale control and DERP
+  connections leave through the gateway without the VPN, so an outage can
+  also stop them for a VM. Its not-via-DERP peer UDP path stays available.
 - Until [flow control inside a zone](#flow-control-inside-a-zone) is
   implemented, a same-zone guest with root can spoof an underlay address; source-IP access is
   not a new authenticated identity boundary. Do not authorize a same-zone client
@@ -1256,16 +1256,28 @@ name that does not select exactly one peer, stops the connection. The Tailscale
 control plane remains the source of these keys: Tailnet Lock is not enabled.
 Bootstrap, first-contact and NanoKVM paths keep their own rules.
 
-Paths between Platform machines must be direct, not on a DERP relay. Dom0,
-router and ops have public IPv6, so each controller has a direct path to them.
-Guests behind the router (`air`, `vpn-egress` and the app VMs) have
-only private IPv4 behind two NATs, so a path from another box stays relayed. A
-remote controller's Ansible connection to such a guest goes through SSH
-forwarding on the guest's same-box ops, with the same host key check on both
-hops. Tailscale SSH on the guest sees the ops identity, which has the same
-`tag:ops` policy. Controller code that calls `tailscale ssh` directly does not
-use this hop. `platform-check --target paths` reports a relayed path from the
-controller to a public host, or from the same-box ops to a guest.
+<a id="via-derp"></a>
+A Tailnet path is *via-DERP* when its packets go through a Tailscale DERP
+server. Every other path is *not-via-DERP*. Routers and NAT devices on the way
+do not change this. A path through other Klokast machines is also
+not-via-DERP, for example an SSH hop through an ops VM or a Tailscale peer
+relay on a Klokast machine. Do not use the word "direct" for a Tailnet path;
+`tailscale ping` uses it with another meaning.
+
+Paths between Platform machines must be not-via-DERP, because each DERP hop
+adds much latency. Each controller needs a not-via-DERP path to the dom0,
+router and ops of the box that it owns and of the box that it guards. A
+machine needs an IPv6 address only where that address prevents a via-DERP
+path. Experience shows that an IPv4 path to or from a box in China often goes
+via-DERP. Guests behind the router (`air`, `vpn-egress` and the app VMs) have
+only private IPv4 behind two NATs, so a path from another box usually goes
+via-DERP. A remote controller's Ansible connection to such a guest goes
+through SSH forwarding on the guest's same-box ops, with the same host key
+check on both hops. Tailscale SSH on the guest sees the ops identity, which
+has the same `tag:ops` policy. Controller code that runs `tailscale ssh` itself
+does not use this hop. `platform-check --target paths` reports a via-DERP path from the
+controller to the dom0, router or ops of a box, or from the same-box ops to a
+guest.
 
 ## Special nodes
 

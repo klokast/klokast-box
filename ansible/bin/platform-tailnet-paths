@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Report Tailnet paths of one box that use a DERP relay but should be direct.
+"""Report Tailnet paths of one box that go via-DERP.
 
-Hosts with public IPv6 (dom0, router, ops) need a direct path from the
-controller. Guests behind the router need a direct path from their same-box
-ops, which the remote controller uses as its SSH hop. Read-only.
+A path is via-DERP when its last `tailscale ping` reply came through a
+Tailscale DERP server. Any other reply is not-via-DERP, also through a
+Tailscale peer relay on a Klokast machine. The controller needs a
+not-via-DERP path to the dom0, router and ops of the box. Guests behind the
+router need one from their same-box ops, which the remote controller uses as
+its SSH hop. Read-only. See doc/architecture.md#overlay-management-plane.
 """
 import argparse
 import concurrent.futures
@@ -21,7 +24,9 @@ PING_SCRIPT = r'''set -u
 for host do
   out=$(tailscale ping -c ''' + PINGS + r''' --timeout 2s "$host" 2>&1)
   rc=$?
-  printf '%s\t%s\t%s\n' "$host" "$rc" "$(printf '%s\n' "$out" | tail -n 1)"
+  last=$(printf '%s\n' "$out" | grep '^pong from ' | tail -n 1)
+  [ -n "$last" ] || last=$(printf '%s\n' "$out" | tail -n 1)
+  printf '%s\t%s\t%s\n' "$host" "$rc" "$last"
 done
 '''
 
@@ -30,14 +35,23 @@ class PathError(Exception):
     pass
 
 
-def classify(rc, line):
-    """Return the path kind from the last line of `tailscale ping --until-direct`."""
-    via = re.search(r' via (\S+) in (\S+)$', line)
-    if rc == 0 and via and not via.group(1).startswith(('DERP(', 'peer-relay')):
-        return 'direct', via.group(1) + ' ' + via.group(2)
-    if 'direct connection not established' in line:
-        return 'relayed', 'no direct path after ' + PINGS + ' pings'
-    return 'failed', line.strip()[:200] or 'tailscale ping exit status ' + str(rc)
+VIA_DERP, NOT_VIA_DERP = 'via-DERP', 'not-via-DERP'
+REPLY = re.compile(r'^pong from .* via (\S+) in (\S+)$', re.M)
+
+
+def classify(rc, output):
+    """Return the path kind from the last reply in `tailscale ping` output.
+
+    The transport of the last reply decides the kind. The exit status does not:
+    `tailscale ping` sets it by its own idea of a direct path, which leaves out
+    a peer relay on a Klokast machine.
+    """
+    replies = REPLY.findall(output)
+    if replies:
+        via, delay = replies[-1]
+        return (VIA_DERP if via.startswith('DERP(') else NOT_VIA_DERP), via + ' ' + delay
+    lines = output.strip().splitlines()
+    return 'failed', (lines[-1].strip()[:200] if lines else '') or 'tailscale ping exit status ' + str(rc)
 
 
 def ping(host):
@@ -46,8 +60,7 @@ def ping(host):
                                 capture_output=True, text=True, timeout=120, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 'failed', str(error)
-    lines = (result.stdout + result.stderr).strip().splitlines()
-    return classify(result.returncode, lines[-1] if lines else '')
+    return classify(result.returncode, result.stdout + result.stderr)
 
 
 def remote_pings(hop, hosts):
@@ -130,15 +143,15 @@ def main(argv=None):
     except PathError as error:
         print('platform-tailnet-paths: ' + str(error), file=sys.stderr)
         return 2
-    problems = [item for item in results if item['path'] in ('relayed', 'failed')]
+    problems = [item for item in results if item['path'] in (VIA_DERP, 'failed')]
     if args.json:
         print(json.dumps({'box': args.box, 'paths': results, 'problems': len(problems)}, indent=2, sort_keys=True))
     else:
         for item in results:
-            print(f"{item['path']:8} {item['from']} -> {item['host']}: {item['detail']}")
+            print(f"{item['path']:12} {item['from']} -> {item['host']}: {item['detail']}")
         for item in problems:
             print(f"platform-tailnet-paths: {item['from']} -> {item['host']} is {item['path']}; "
-                  'expected a direct path; see doc/architecture.md#overlay-management-plane', file=sys.stderr)
+                  'expected not-via-DERP; see doc/architecture.md#overlay-management-plane', file=sys.stderr)
     return 1 if problems else 0
 
 

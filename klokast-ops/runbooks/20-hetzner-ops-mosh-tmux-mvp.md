@@ -112,7 +112,7 @@ The Terraform defaults are:
 
 The Hetzner Cloud firewall permits only:
 - inbound TCP 22 from `bootstrap_ssh_source_ips`
-- inbound UDP 41641 for Tailscale direct connectivity
+- inbound UDP 41641 for not-via-DERP Tailscale paths
 
 Outbound traffic remains unrestricted because no outbound firewall rules are
 defined. Terraform state is local and ignored by git; keep it in

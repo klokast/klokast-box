@@ -318,42 +318,42 @@ tailscale() {
     @unittest.skipIf(Environment is None, "Jinja2 is available on the controller")
     def test_router_prerequisite_selects_exact_ipv6_reply_within_bounded_probe(self):
         tasks = yaml.safe_load(ROUTER_PLAY)[0]["tasks"]
-        ping = next(t for t in tasks if t["name"] == "Prove the active router reaches the peer directly over IPv6")
+        ping = next(t for t in tasks if t["name"] == "Prove the active router reaches the peer not-via-DERP over IPv6")
         self.assertEqual(ping["ansible.builtin.command"]["argv"][2:5], ["--until-direct=false", "--c", "10"])
-        select = next(t for t in tasks if t["name"] == "Select exact direct IPv6 replies from the peer router")
+        select = next(t for t in tasks if t["name"] == "Select the replies through the exact IPv6 endpoint of the peer router")
         environment = Environment()
         environment.tests["search"] = lambda value, pattern: re.search(pattern, value) is not None
         environment.filters["regex_escape"] = re.escape
-        template = environment.from_string(select["ansible.builtin.set_fact"]["overlay_ipv6_router_direct_ipv6_pings"])
-        direct = "pong from peer (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
+        template = environment.from_string(select["ansible.builtin.set_fact"]["overlay_ipv6_router_ipv6_replies"])
+        ipv6_reply = "pong from peer (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
         other = ["pong from peer (100.64.0.2) via DERP(hkg) in 450ms",
                  "pong from peer (100.64.0.2) via 192.0.2.1:41641 in 230ms",
                  "pong from peer (100.64.0.2) via [2001:db8::3]:41641 in 300ms"]
         variables = {"overlay_ipv6_peer_box": "boxb", "hostvars": {"boxb-router": {
             "overlay_ipv6_peer_global": {"stdout": "2001:db8::2"}}}}
-        for lines, expected in ((other[:1] + [direct] + other[1:], [direct]), (other, [])):
+        for lines, expected in ((other[:1] + [ipv6_reply] + other[1:], [ipv6_reply]), (other, [])):
             with self.subTest(lines=lines):
-                rendered = template.render(**variables, overlay_ipv6_router_direct_ping={"stdout_lines": lines})
+                rendered = template.render(**variables, overlay_ipv6_router_peer_ping={"stdout_lines": lines})
                 self.assertEqual(yaml.safe_load(rendered), expected)
 
     @unittest.skipUnless(shutil.which("ansible-playbook"), "Ansible is available on the controller")
     def test_router_prerequisite_selects_exact_ipv6_reply_in_ansible(self):
         tasks = yaml.safe_load(ROUTER_PLAY)[0]["tasks"]
-        selection = next(t for t in tasks if t["name"] == "Select exact direct IPv6 replies from the peer router")
-        expression = selection["ansible.builtin.set_fact"]["overlay_ipv6_router_direct_ipv6_pings"].replace(
+        selection = next(t for t in tasks if t["name"] == "Select the replies through the exact IPv6 endpoint of the peer router")
+        expression = selection["ansible.builtin.set_fact"]["overlay_ipv6_router_ipv6_replies"].replace(
             "hostvars[overlay_ipv6_peer_box ~ '-router'].overlay_ipv6_peer_global.stdout", "peer_global"
         )
-        direct = "pong from peer (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
+        ipv6_reply = "pong from peer (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
         other = "pong from peer (100.64.0.2) via 192.0.2.1:41641 in 230ms"
         play = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
-                 "vars": {"peer_global": "2001:db8::2", "overlay_ipv6_router_direct_ping": {
-                     "stdout_lines": [other, direct, other]}},
+                 "vars": {"peer_global": "2001:db8::2", "overlay_ipv6_router_peer_ping": {
+                     "stdout_lines": [other, ipv6_reply, other]}},
                  "tasks": [
-                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_direct_ipv6_pings": expression}},
-                     {"ansible.builtin.assert": {"that": ["overlay_ipv6_router_direct_ipv6_pings == [" + repr(direct) + "]"]}},
-                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_direct_ping": {"stdout_lines": [other]}}},
-                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_direct_ipv6_pings": expression}},
-                     {"ansible.builtin.assert": {"that": ["overlay_ipv6_router_direct_ipv6_pings | length == 0"]}},
+                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_ipv6_replies": expression}},
+                     {"ansible.builtin.assert": {"that": ["overlay_ipv6_router_ipv6_replies == [" + repr(ipv6_reply) + "]"]}},
+                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_peer_ping": {"stdout_lines": [other]}}},
+                     {"ansible.builtin.set_fact": {"overlay_ipv6_router_ipv6_replies": expression}},
+                     {"ansible.builtin.assert": {"that": ["overlay_ipv6_router_ipv6_replies | length == 0"]}},
                  ]}]
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "probe.yml"
@@ -380,7 +380,7 @@ tailscale() {
         self.assertNotIn("router_backend_interface }} inet6", ROUTER_PLAY)
         self.assertIn("Check the stable WAN next hop is not in use", ROUTER_PLAY)
 
-    def test_ops_direct_ipv4_is_suppressed_before_established_forwarding(self):
+    def test_ops_ipv4_tailscale_udp_is_suppressed_before_established_forwarding(self):
         tasks = yaml.safe_load(ROUTER_PLAY)[0]["tasks"]
         task = next(t for t in tasks if t["name"] == "Install the narrow ops-only IPv6 forwarding rules")
         rule = task["ansible.builtin.copy"]
@@ -393,7 +393,7 @@ tailscale() {
                         ROUTER_NFT.index('ct state { established, related } accept',
                                          ROUTER_NFT.index('chain forward {')))
 
-    def test_ops_slaac_preserves_ipv4_and_requires_direct_ipv6(self):
+    def test_ops_slaac_preserves_ipv4_and_requires_ipv6(self):
         self.assertIn("Persist ops SLAAC kernel settings", OPS_PLAY)
         self.assertNotIn("blockinfile", OPS_PLAY)
         self.assertNotIn("service:\n        name: networking", OPS_PLAY)
@@ -402,20 +402,20 @@ tailscale() {
         self.assertIn("via \\[[0-9A-Fa-f:]+\\]:41641", OPS_PLAY)
         self.assertIn("ops-native-ipv6-tailscale-input", OPS_PLAY)
 
-    def test_ops_verification_requires_direct_ipv6_pong_within_bounded_probe(self):
+    def test_ops_verification_requires_not_via_derp_ipv6_pong_within_bounded_probe(self):
         tasks = yaml.safe_load(OPS_PLAY)[0]["tasks"]
-        task = next(t for t in tasks if t["name"] == "Verify native IPv6 and direct peer routing")
+        task = next(t for t in tasks if t["name"] == "Verify native IPv6 and the not-via-DERP peer path")
         script = task["ansible.builtin.shell"]
         start = script.index('result=')
         end = script.index('nft list ruleset')
         probe = script[start:end].replace("{{ overlay_ipv6_peer_box }}", "boxb").replace("{{ platform_magicdns_suffix }}", "example.ts.net")
         prefix = 'set -eu\ntailscale() { printf "%s\\n" "$PING_OUTPUT"; return "$PING_RC"; }\n'
-        direct = "pong from boxb-router (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
-        relay = "pong from boxb-router (100.64.0.2) via DERP(hkg) in 450ms"
-        cases = [(direct, 0, True), (relay + "\n" + direct, 0, True), (relay, 0, False),
-                 (direct + "\n" + relay, 0, True), (direct.replace("41641", "41642"), 0, False),
-                 (direct.replace("[2001:db8::2]", "192.0.2.1"), 0, False),
-                 (direct, 1, False), (direct + "\nextra output", 0, True)]
+        ipv6_reply = "pong from boxb-router (100.64.0.2) via [2001:db8::2]:41641 in 291ms"
+        derp = "pong from boxb-router (100.64.0.2) via DERP(hkg) in 450ms"
+        cases = [(ipv6_reply, 0, True), (derp + "\n" + ipv6_reply, 0, True), (derp, 0, False),
+                 (ipv6_reply + "\n" + derp, 0, True), (ipv6_reply.replace("41641", "41642"), 0, False),
+                 (ipv6_reply.replace("[2001:db8::2]", "192.0.2.1"), 0, False),
+                 (ipv6_reply, 1, False), (ipv6_reply + "\nextra output", 0, True)]
         for output, code, success in cases:
             with self.subTest(output=output, code=code):
                 result = subprocess.run(["/bin/sh", "-s"], input=prefix + probe, text=True, capture_output=True,

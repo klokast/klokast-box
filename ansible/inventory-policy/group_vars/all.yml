@@ -7,9 +7,9 @@ platform_tailnet_host_key_args: >-
   -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null
   -o 'KnownHostsCommand=/usr/local/bin/platform-known-hosts %H'
 # Guests behind the router have only private IPv4 behind two NATs, so a path
-# from another box stays on a DERP relay. Their groups set this value. A remote
-# controller then reaches them through the same-box ops, which has direct paths
-# to both ends. Tailscale SSH on the guest sees the ops identity.
+# from another box usually goes via-DERP. Their groups set this value. A remote
+# controller then reaches them through the same-box ops, with a not-via-DERP
+# path on each hop. Tailscale SSH on the guest sees the ops identity.
 platform_same_box_hop: false
 ansible_ssh_common_args: >-
   {{ platform_tailnet_host_key_args }}

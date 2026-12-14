@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the peer Huawei pinhole, direct Tailscale path, and DERP access."""
+"""Check the peer Huawei pinhole, the not-via-DERP Tailscale path through it, and DERP access."""
 
 import argparse
 import getpass
@@ -120,11 +120,11 @@ def ping_status(result, current_address):
         except ipaddress.AddressValueError:
             continue
         if endpoint == current_address and int(raw_port) == 41641:
-            return True, "direct IPv6 UDP 41641"
+            return True, "not-via-DERP through the pinhole IPv6 UDP 41641"
     if "via DERP(" in output:
-        return False, "DERP relay only"
+        return False, "via-DERP"
     if "pong from " in output:
-        return False, "direct path does not use the expected IPv6 UDP 41641 endpoint"
+        return False, "not-via-DERP, but not through the pinhole IPv6 UDP 41641 endpoint"
     return False, "unreachable"
 
 
@@ -213,7 +213,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--record",
         action="store_true",
-        help="record the current /128 only after its direct UDP 41641 path works",
+        help="record the current /128 only after its not-via-DERP UDP 41641 path works",
     )
     return parser.parse_args(argv)
 
@@ -225,15 +225,15 @@ def main(argv=None):
         evidence = collect(active, peer, suffix)
         current = validate_evidence(evidence, active, peer)
         current_prefix = ipaddress.IPv6Network((current, 64), strict=False)
-        direct_ok, path = ping_status(evidence["ping"], current)
+        pinhole_ok, path = ping_status(evidence["ping"], current)
         active_name = f"{active}-router"
         peer_name = f"{peer}-router"
         active_derp, active_derp_detail = derp_status(evidence["netcheck"].get(active_name))
         peer_derp, peer_derp_detail = derp_status(evidence["netcheck"].get(peer_name))
 
         if args.record:
-            if not direct_ok:
-                raise CheckError("refusing to record a baseline because the exact direct pinhole path does not work")
+            if not pinhole_ok:
+                raise CheckError("refusing to record a baseline because no reply came not-via-DERP through the exact pinhole")
             recorded_prefix = record_baseline(peer, current)
             print(f"Recorded pinhole: {current}/128")
             print(f"Recorded prefix: {recorded_prefix}")
@@ -255,7 +255,7 @@ def main(argv=None):
         print(f"DERP from {active_name}: {'reachable' if active_derp else 'FAILED'} ({active_derp_detail})")
         print(f"DERP from {peer_name}: {'reachable' if peer_derp else 'FAILED'} ({peer_derp_detail})")
 
-        healthy = baseline is not None and address_same and prefix_same and direct_ok and active_derp and peer_derp
+        healthy = baseline is not None and address_same and prefix_same and pinhole_ok and active_derp and peer_derp
         print(f"Status: {'OK' if healthy else 'ACTION REQUIRED'}")
         if baseline is None:
             print("Run again with --record while the Huawei /128 rule is known to work.", file=sys.stderr)
