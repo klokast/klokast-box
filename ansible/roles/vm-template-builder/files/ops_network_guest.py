@@ -30,6 +30,16 @@ def write(path, content, mode):
     os.replace(temporary, path)
 
 
+def default_route6():
+    """Keep only the IPv6 default route that ifup adds at boot (metric 1, onlink)."""
+    for route in json.loads(run(['/sbin/ip', '-j', '-6', 'route', 'show', 'default'])):
+        if (route.get('dev'), route.get('gateway'), route.get('metric')) != ('eth0', ops_network.ROUTER6, 1):
+            via = ['via', route['gateway']] if route.get('gateway') else []
+            run(['/sbin/ip', '-6', 'route', 'del', 'default'] + via +
+                ['dev', route['dev'], 'metric', str(route.get('metric', 0))])
+    run(['/sbin/ip', '-6', 'route', 'replace', 'default', 'via', ops_network.ROUTER6, 'dev', 'eth0', 'metric', '1', 'onlink'])
+
+
 def converge(value):
     for name, (content, mode) in ops_network.files(value).items():
         write(Path('/') / name, content, mode)
@@ -39,7 +49,7 @@ def converge(value):
     # ifup applies the same state at boot; the firewall comes first.
     run(['/sbin/sysctl', '-q', '-p', '/' + ops_network.SYSCTL])
     run(['/sbin/ip', '-6', 'address', 'replace', ops_network.ADDRESS6, 'dev', 'eth0'])
-    run(['/sbin/ip', '-6', 'route', 'replace', 'default', 'via', ops_network.ROUTER6, 'dev', 'eth0'])
+    default_route6()
     run(['/usr/sbin/resolvconf', '-a', ops_network.RESOLVER], input='nameserver ' + ops_network.ROUTER + '\n')
     return verify(value)
 
