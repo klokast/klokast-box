@@ -37,5 +37,14 @@ class DefaultRoute6Tests(unittest.TestCase):
         self.assertEqual(self.converge([])[0][4:], ['default', 'via', GATEWAY, 'dev', 'eth0', 'metric', '1', 'onlink'])
 
 
+class GlobalAddresses6Tests(unittest.TestCase):
+    def test_the_entries_that_the_scope_filter_excludes_are_skipped(self):
+        # Output of `ip -j -6 address show dev eth0 scope global` on k002-ops, 2026-12-14.
+        output = ('[{"ifindex":2,"ifname":"eth0","addr_info":[{"family":"inet6","local":"fd09:bc4e:6b1a:125::10",'
+                  '"prefixlen":64,"scope":"global"},{}]}]')
+        self.assertEqual(guest.global_addresses6(output), ['fd09:bc4e:6b1a:125::10/64'])
+        self.assertEqual(guest.global_addresses6('[{"ifname":"eth0","addr_info":[{}]}]'), [])
+
+
 if __name__ == '__main__':
     unittest.main()

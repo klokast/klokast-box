@@ -30,6 +30,12 @@ def write(path, content, mode):
     os.replace(temporary, path)
 
 
+def global_addresses6(output):
+    """Return ADDRESS/PREFIX of `ip -j` output; it lists each address that the scope filter excludes as {}."""
+    return [a['local'] + '/' + str(a['prefixlen']) for link in json.loads(output)
+            for a in link.get('addr_info', []) if a]
+
+
 def default_route6():
     """Keep only the IPv6 default route that ifup adds at boot (metric 1, onlink)."""
     for route in json.loads(run(['/sbin/ip', '-j', '-6', 'route', 'show', 'default'])):
@@ -70,9 +76,7 @@ def verify(value):
     if [(r.get('dev'), r.get('gateway')) for r in routes6] != [('eth0', ops_network.ROUTER6)]:
         raise RuntimeError('the controller IPv6 default route must go through the router ' + ops_network.ROUTER6 +
                            '; found ' + json.dumps(routes6))
-    local6 = [a.get('local') + '/' + str(a.get('prefixlen')) for link in
-              json.loads(run(['/sbin/ip', '-j', '-6', 'address', 'show', 'dev', 'eth0', 'scope', 'global']))
-              for a in link.get('addr_info', [])]
+    local6 = global_addresses6(run(['/sbin/ip', '-j', '-6', 'address', 'show', 'dev', 'eth0', 'scope', 'global']))
     if local6 != [ops_network.ADDRESS6]:
         raise RuntimeError('the controller IPv6 address must be only ' + ops_network.ADDRESS6 + '; found ' + json.dumps(local6))
     for name in ('/proc/sys/net/ipv4/ip_forward', '/proc/sys/net/ipv6/conf/all/forwarding'):
