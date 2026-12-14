@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Measure the Tailnet path from this controller to one dom0, router or ops.
+
+Latency and stability come from one series of `tailscale ping` replies. Each
+reply gives its transport, via-DERP or not-via-DERP (doc/architecture.md#via-derp),
+and its delay; a reply that does not come is a loss. The warm-up ends at the
+first not-via-DERP reply, because a new path starts via-DERP.
+
+Throughput comes from bytes sent to and read from the machine through
+Tailscale SSH. The time of an empty session is subtracted, so the session
+setup does not count.
+
+The result passes when it meets each limit; see doc/architecture.md#path-performance.
+Read-only: the remote commands read from /dev/zero and write to /dev/null.
+"""
+import argparse
+import json
+import re
+import socket
+import statistics
+import subprocess
+import sys
+import time
+
+USERS = {'dom0': 'neo', 'router': 'neo', 'ops': 'smith'}
+REPLY = re.compile(r'^pong from \S+ \(\S+\) via (\S+) in ([0-9.]+)(ms|s|µs)$')
+LOSS = re.compile(r'^ping "\S+" timed out$')
+HOST = re.compile(r'[a-z0-9][a-z0-9-]{0,30}-(dom0|router|ops)')
+MIB = 1024 * 1024
+
+
+class PerfError(Exception):
+    pass
+
+
+def milliseconds(value, unit):
+    return float(value) * {'ms': 1.0, 's': 1000.0, 'µs': 0.001}[unit]
+
+
+def percentile(values, fraction):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(round(fraction * (len(ordered) - 1))))]
+
+
+def series(output):
+    """Return the replies and losses of `tailscale ping` output in their order."""
+    events = []
+    for line in output.splitlines():
+        line = line.strip()
+        reply = REPLY.match(line)
+        if reply:
+            events.append({'via': reply.group(1), 'ms': milliseconds(reply.group(2), reply.group(3))})
+        elif LOSS.match(line):
+            events.append(None)
+    return events
+
+
+def summary(events):
+    replies = [event for event in events if event]
+    if not replies:
+        return {'pings': len(events), 'replies': 0, 'loss_percent': 100.0}
+    warm = next((index for index, event in enumerate(events)
+                 if event and not event['via'].startswith('DERP(')), None)
+    steady = events[warm:] if warm is not None else []
+    steady_replies = [event for event in steady if event]
+    delays = [event['ms'] for event in steady_replies]
+    changes = sum(1 for before, after in zip(steady_replies, steady_replies[1:]) if before['via'] != after['via'])
+    result = {
+        'pings': len(events), 'replies': len(replies),
+        'loss_percent': round(100.0 * (len(events) - len(replies)) / len(events), 2),
+        'warm_up_pings': warm if warm is not None else len(events),
+        'not_via_derp': warm is not None,
+        'last_via': replies[-1]['via'],
+    }
+    if steady:
+        result.update({
+            'steady_pings': len(steady),
+            'steady_loss_percent': round(100.0 * (len(steady) - len(steady_replies)) / len(steady), 2),
+            'steady_via_derp_percent': round(100.0 * sum(1 for event in steady_replies
+                                                          if event['via'].startswith('DERP(')) / len(steady_replies), 2),
+            'path_changes': changes,
+            'latency_ms': {'min': round(min(delays), 1), 'p50': round(statistics.median(delays), 1),
+                           'p95': round(percentile(delays, 0.95), 1), 'max': round(max(delays), 1)},
+        })
+    return result
+
+
+def ping(host, count):
+    try:
+        result = subprocess.run(['tailscale', 'ping', '--until-direct=false', '--c', str(count), '--timeout', '2s', host],
+                                capture_output=True, text=True, timeout=30 + 4 * count, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise PerfError('tailscale ping ' + host + ' failed: ' + str(error)) from error
+    events = series(result.stdout)
+    if any(events):
+        # A ping without a reply line is lost, whatever text Tailscale printed for it.
+        events += [None] * max(0, count - len(events))
+    if not events:
+        raise PerfError('tailscale ping ' + host + ' gave no reply and no loss line (exit ' + str(result.returncode) +
+                        '): ' + (result.stderr.strip() or result.stdout.strip())[:300])
+    return events
+
+
+def session(target, remote, size):
+    """Run one Tailscale SSH session; send `size` bytes when remote reads them. Return seconds."""
+    command = ['tailscale', 'ssh', target, remote]
+    start = time.monotonic()
+    try:
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            if remote.startswith('cat'):
+                block = bytes(MIB)
+                sent = 0
+                while sent < size:
+                    process.stdin.write(block[:min(MIB, size - sent)])
+                    sent += min(MIB, size - sent)
+            process.stdin.close()
+            received = 0
+            while True:
+                chunk = process.stdout.read(MIB)
+                if not chunk:
+                    break
+                received += len(chunk)
+            error = process.stderr.read().decode(errors='replace').strip()
+            rc = process.wait(timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as failure:
+        raise PerfError('tailscale ssh ' + target + ' ' + remote + ' failed: ' + str(failure)) from failure
+    elapsed = time.monotonic() - start
+    if rc != 0:
+        raise PerfError('tailscale ssh ' + target + ' ' + remote + ' exited ' + str(rc) + ': ' + error[:300])
+    if remote.startswith('head') and received != size:
+        raise PerfError('tailscale ssh ' + target + ' returned ' + str(received) + ' of ' + str(size) + ' bytes')
+    return elapsed
+
+
+def throughput(target, size):
+    empty = min(session(target, 'true', 0) for _ in range(2))
+    result = {'bytes': size, 'empty_session_s': round(empty, 2)}
+    for direction, remote in (('upload', 'cat >/dev/null'), ('download', 'head -c ' + str(size) + ' /dev/zero')):
+        elapsed = session(target, remote, size)
+        transfer = max(elapsed - empty, 0.001)
+        result[direction + '_mbit_s'] = round(size * 8 / transfer / 1e6, 2)
+    return result
+
+
+def failures(result, limits):
+    problems = []
+    paths = result['path']
+    if not paths.get('not_via_derp'):
+        return ['no reply came not-via-DERP in ' + str(paths['pings']) + ' pings']
+    if paths['warm_up_pings'] > limits.max_warm_up:
+        problems.append(f"warm-up took {paths['warm_up_pings']} pings; limit {limits.max_warm_up}")
+    if paths['steady_loss_percent'] > limits.max_loss:
+        problems.append(f"loss {paths['steady_loss_percent']} %; limit {limits.max_loss} %")
+    if paths['steady_via_derp_percent'] > limits.max_via_derp:
+        problems.append(f"{paths['steady_via_derp_percent']} % of replies via-DERP after warm-up; limit {limits.max_via_derp} %")
+    if paths['path_changes'] > limits.max_path_changes:
+        problems.append(f"{paths['path_changes']} path changes; limit {limits.max_path_changes}")
+    latency = paths['latency_ms']
+    if latency['p95'] - latency['p50'] > limits.max_jitter:
+        problems.append(f"jitter (p95 - p50) {round(latency['p95'] - latency['p50'], 1)} ms; limit {limits.max_jitter} ms")
+    for direction in ('upload', 'download'):
+        value = result.get('throughput', {}).get(direction + '_mbit_s')
+        if value is not None and value < limits.min_throughput:
+            problems.append(f"{direction} {value} Mbit/s; limit {limits.min_throughput} Mbit/s")
+    return problems
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--to', required=True, metavar='BOX-ROLE', help='the dom0, router or ops to measure')
+    parser.add_argument('--pings', type=int, default=300, help='pings in the series, about one each second (default 300)')
+    parser.add_argument('--mib', type=int, default=16, help='MiB sent each way for throughput; 0 skips it (default 16)')
+    parser.add_argument('--json', action='store_true')
+    limits = parser.add_argument_group('limits')
+    limits.add_argument('--max-warm-up', type=int, default=30, help='pings before the first not-via-DERP reply (default 30)')
+    limits.add_argument('--max-loss', type=float, default=1.0, help='percent lost after warm-up (default 1)')
+    limits.add_argument('--max-via-derp', type=float, default=0.0, help='percent via-DERP after warm-up (default 0)')
+    limits.add_argument('--max-path-changes', type=int, default=2, help='transport changes after warm-up (default 2)')
+    limits.add_argument('--max-jitter', type=float, default=50.0, help='p95 minus p50 latency in ms (default 50)')
+    limits.add_argument('--min-throughput', type=float, default=5.0, help='Mbit/s each way (default 5)')
+    args = parser.parse_args(argv)
+    match = HOST.fullmatch(args.to)
+    if not match or not 10 <= args.pings <= 3600 or not 0 <= args.mib <= 1024:
+        print('platform-tailnet-perf: --to must be BOX-dom0, BOX-router or BOX-ops; --pings 10..3600; --mib 0..1024',
+              file=sys.stderr)
+        return 2
+    local = socket.gethostname().split('.')[0]
+    if not local.endswith('-ops'):
+        print('platform-tailnet-perf: run this check on a controller; this host is ' + local, file=sys.stderr)
+        return 2
+    try:
+        result = {'from': local, 'to': args.to, 'path': summary(ping(args.to, args.pings))}
+        if args.mib and result['path'].get('not_via_derp'):
+            result['throughput'] = throughput(USERS[match.group(1)] + '@' + args.to, args.mib * MIB)
+    except PerfError as error:
+        print('platform-tailnet-perf: ' + str(error), file=sys.stderr)
+        return 2
+    problems = failures(result, args)
+    result['problems'] = problems
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        paths = result['path']
+        line = f"{local} -> {args.to}: {paths['replies']}/{paths['pings']} replies, last {paths['last_via']}"
+        if 'latency_ms' in paths:
+            latency = paths['latency_ms']
+            line += (f"; warm-up {paths['warm_up_pings']} pings; after it: loss {paths['steady_loss_percent']} %, "
+                     f"via-DERP {paths['steady_via_derp_percent']} %, {paths['path_changes']} path changes, "
+                     f"latency min/p50/p95/max {latency['min']}/{latency['p50']}/{latency['p95']}/{latency['max']} ms")
+        if 'throughput' in result:
+            line += f"; upload {result['throughput']['upload_mbit_s']} Mbit/s, download {result['throughput']['download_mbit_s']} Mbit/s"
+        print(line)
+        for problem in problems:
+            print(f'platform-tailnet-perf: {local} -> {args.to}: {problem}', file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

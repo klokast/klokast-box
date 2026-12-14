@@ -1290,6 +1290,14 @@ machine, and it stops matching when the ISP changes the prefix. Evidence
 `k001-router` and `k002-router` went not-via-DERP over IPv6 UDP 41641 in both
 directions.
 
+<a id="path-performance"></a>
+`platform-tailnet-perf --to BOX-ROLE` measures the path from the controller to
+one dom0, router or ops. The path passes when, after its first not-via-DERP
+reply within 30 pings, no reply goes via-DERP, at most 1 % of the pings are
+lost, the transport changes at most twice, the p95 latency is at most 50 ms
+above the median, and Tailscale SSH carries at least 5 Mbit/s each way. Each
+limit is an option of the command.
+
 ## Special nodes
 
 ### 1. `og`
