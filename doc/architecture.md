@@ -1279,6 +1279,17 @@ does not use this hop. `platform-check --target paths` reports a via-DERP path f
 controller to the dom0, router or ops of a box, or from the same-box ops to a
 guest.
 
+<a id="isp-firewall-traversal"></a>
+Tailscale does the firewall traversal. An ISP gateway needs no IPv6 firewall
+pinhole for it. The two ends exchange their endpoints through DERP, and then
+each end sends to the other. The stateful IPv6 firewall of each ISP gateway
+then admits the replies. Thus the first packets of a new path go via-DERP for a
+short time. Do not add a pinhole: it lets any Internet host send to the
+machine, and it stops matching when the ISP changes the prefix. Evidence
+(2026-12-14): with no rule on the Huawei gateway of k001, a new path between
+`k001-router` and `k002-router` went not-via-DERP over IPv6 UDP 41641 in both
+directions.
+
 ## Special nodes
 
 ### 1. `og`

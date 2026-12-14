@@ -134,8 +134,6 @@ Source: `klokast-dev/bin/`.
 | `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |
 | `prepare-private-instance-worktree` | laptop | Clones a private Instance repository with ordinary Git and the operator's credentials. |
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
-| `show-huawei-tailscale-pinhole` | controller | Reads the peer router's current global IPv6 address and prints the exact manual Huawei UDP `41641` pinhole change. It does not change the Huawei gateway. |
-| `check-huawei-tailscale-pinhole` | controller | Compares the peer router's current `/64` and exact `/128` with a private recorded Huawei-rule baseline, checks that the Tailscale path goes not-via-DERP through that `/128`, and checks DERP reachability from both routers. |
 | `install-freebox-application` | controller of a box in France | Starts one physical Freebox application authorization and stores its root-only app token. It does not print the token. |
 | `freebox-ipv6-broker` | controller root boundary | Inspects, configures, verifies, or restores only the selected ops IPv6 delegation. It rejects generic API requests and keeps exact delegation preimages root-only. |
 | `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the broker of the selected controller. |

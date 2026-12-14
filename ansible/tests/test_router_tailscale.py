@@ -87,8 +87,8 @@ class TailscaleSourceTests(unittest.TestCase):
             source.select(b'{"Version":"1.102.4","Version":"1.102.5"}')
 
     def test_each_tailscaled_listens_on_the_port_that_the_firewalls_open(self):
-        # The router WAN rule and the Huawei IPv6 pinhole open only UDP 41641. A random
-        # port leaves every path to the router on a DERP relay.
+        # The router WAN rule opens only UDP 41641. With a random port, every path
+        # to the router went via-DERP (PATHS-1, 70d159e6).
         repo = Path(source.__file__).resolve().parents[2]
         self.assertIn('udp dport 41641 accept', (repo / 'ansible/roles/router/templates/nftables.nft.j2').read_text())
         for service in (source.OPENRC, source.COMMON_OPENRC):

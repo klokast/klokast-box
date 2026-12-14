@@ -420,6 +420,26 @@
   tags:
     - ops-controller-apply
 
+# doc/architecture.md#isp-firewall-traversal: the ISP gateways need no pinhole.
+- name: Find the retired Huawei pinhole check logs
+  ansible.builtin.find:
+    paths: /var/lib/klokast/network/overlay-ipv6-router
+    patterns: ['connectivity-check-*.log']
+  register: ops_controller_retired_pinhole_logs
+  tags:
+    - ops-controller-apply
+
+- name: Remove the retired Huawei pinhole baseline, evidence directory and check logs
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ ['/home/smith/private/klokast/huawei-tailscale-pinhole.json',
+        '/var/lib/klokast/network/overlay-ipv6-router/manual'] +
+       (ops_controller_retired_pinhole_logs.files | map(attribute='path') | list) }}
+  tags:
+    - ops-controller-apply
+
 - name: Install development controller tools
   ansible.builtin.import_tasks: development-tools.yml
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
