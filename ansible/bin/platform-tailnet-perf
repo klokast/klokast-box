@@ -190,7 +190,7 @@ def main(argv=None):
         return 2
     try:
         result = {'from': local, 'to': args.to, 'path': summary(ping(args.to, args.pings))}
-        if args.mib and result['path'].get('not_via_derp'):
+        if args.mib and result['path']['replies']:
             result['throughput'] = throughput(USERS[match.group(1)] + '@' + args.to, args.mib * MIB)
     except PerfError as error:
         print('platform-tailnet-perf: ' + str(error), file=sys.stderr)
