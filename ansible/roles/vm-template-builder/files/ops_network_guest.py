@@ -36,6 +36,10 @@ def converge(value):
     for name in RETIRED:
         (Path('/') / name).unlink(missing_ok=True)
     run(['/usr/sbin/nft', '-f', '/etc/nftables.nft'])
+    # ifup applies the same state at boot; the firewall comes first.
+    run(['/sbin/sysctl', '-q', '-p', '/' + ops_network.SYSCTL])
+    run(['/sbin/ip', '-6', 'address', 'replace', ops_network.ADDRESS6, 'dev', 'eth0'])
+    run(['/sbin/ip', '-6', 'route', 'replace', 'default', 'via', ops_network.ROUTER6, 'dev', 'eth0'])
     run(['/usr/sbin/resolvconf', '-a', ops_network.RESOLVER], input='nameserver ' + ops_network.ROUTER + '\n')
     return verify(value)
 
@@ -52,6 +56,15 @@ def verify(value):
     if [(r.get('dev'), r.get('gateway')) for r in routes] != [('eth0', ops_network.ROUTER)]:
         raise RuntimeError('the controller default route must go through the router ' + ops_network.ROUTER +
                            '; found ' + json.dumps(routes))
+    routes6 = json.loads(run(['/sbin/ip', '-j', '-6', 'route', 'show', 'default']))
+    if [(r.get('dev'), r.get('gateway')) for r in routes6] != [('eth0', ops_network.ROUTER6)]:
+        raise RuntimeError('the controller IPv6 default route must go through the router ' + ops_network.ROUTER6 +
+                           '; found ' + json.dumps(routes6))
+    local6 = [a.get('local') + '/' + str(a.get('prefixlen')) for link in
+              json.loads(run(['/sbin/ip', '-j', '-6', 'address', 'show', 'dev', 'eth0', 'scope', 'global']))
+              for a in link.get('addr_info', [])]
+    if local6 != [ops_network.ADDRESS6]:
+        raise RuntimeError('the controller IPv6 address must be only ' + ops_network.ADDRESS6 + '; found ' + json.dumps(local6))
     for name in ('/proc/sys/net/ipv4/ip_forward', '/proc/sys/net/ipv6/conf/all/forwarding'):
         if Path(name).read_text().strip() != '0': raise RuntimeError('controller forwarding must remain disabled')
     rules = json.loads(run(['/usr/sbin/nft', '-j', 'list', 'table', 'inet', 'klokast_vm_filter']))
@@ -73,7 +86,7 @@ def verify(value):
                            json.dumps(servers))
     run(['nslookup', 'controlplane.tailscale.com', ops_network.ROUTER], timeout=20)
     run(['curl', '-sS', '--max-time', '20', '-o', '/dev/null', 'https://controlplane.tailscale.com/'], timeout=30)
-    return {'stage': 'verified', 'default_route': ops_network.ROUTER}
+    return {'stage': 'verified', 'default_route': ops_network.ROUTER, 'default_route6': ops_network.ROUTER6}
 
 
 def main():

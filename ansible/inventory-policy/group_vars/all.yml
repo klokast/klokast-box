@@ -96,6 +96,14 @@ platform_control_zones:
     vm_ipv4_address: 192.168.125.10
     cidr: 192.168.125.0/24
     dom0_ipv4_address: 192.168.125.1
+    # Private (ULA) IPv6 that carries only the Tailscale UDP of ops; the router
+    # translates it to its own WAN address; see doc/architecture.md#controller-ipv6.
+    # Keep equal to ADDRESS6 and ROUTER6 in vm-template-builder/files/ops_network.py.
+    router_ipv6_address: fd09:bc4e:6b1a:125::254
+    vm_ipv6_address: fd09:bc4e:6b1a:125::10
+    ipv6_prefix_length: 64
+    # The router WAN port of the Tailscale UDP of ops: one fixed mapping for all peers.
+    tailscale_nat_port: 41642
 
 platform_network_realms:
   wan:

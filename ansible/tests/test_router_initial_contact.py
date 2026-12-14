@@ -20,7 +20,8 @@ class RouterInitialContactTests(unittest.TestCase):
         environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
         environment.filters['bool'] = bool
         source = Path(__file__).resolve().parents[1] / 'roles/router/templates/interfaces.j2'
-        variables = {'router_wan_interface':'eth0'}
+        variables = {'router_wan_interface':'eth0', 'router_ops_ipv6_address':'fd00:0:0:6::254',
+                     'router_ops_ipv6_prefix_length':64}
         for number, zone in enumerate(('dmz', 'backend', 'iot', 'usr', 'ops'), start=2):
             variables.update({f'router_{zone}_interface':f'eth{number}',
                               f'router_{zone}_ipv4_address':f'192.0.{number}.2',

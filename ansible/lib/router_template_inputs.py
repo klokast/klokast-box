@@ -29,10 +29,14 @@ def personalization_fixture(repo, manifest):
         variables.update({f'router_{zone}_interface': 'eth' + str(i),
                           f'router_{zone}_ipv4_address': f'198.18.{i}.1',
                           f'router_{zone}_ipv4_netmask': '255.255.255.0'})
+    variables.update({'router_ops_ipv6_address': 'fd00:0:0:5::1', 'router_ops_ipv6_prefix_length': 64,
+                      'router_ops_vm_ipv4_address': '198.18.5.10', 'router_ops_vm_ipv6_address': 'fd00:0:0:5::10',
+                      'router_ops_tailscale_nat_port': 41642})
     files = {'etc/hostname': 'boxa-router\n',
              'etc/hosts': '127.0.0.1 localhost\n::1 localhost\n',
              'etc/resolv.conf': 'nameserver 192.0.2.53\n',
-             'etc/sysctl.conf': 'net.ipv4.ip_forward=1\nnet.ipv6.conf.all.forwarding=0\n',
+             'etc/sysctl.conf': ('net.ipv4.ip_forward=1\nnet.ipv6.conf.all.forwarding=1\n'
+                                 'net.ipv6.conf.eth0.forwarding=0\n'),
              'etc/klokast/overlay-ipv6.nft': '# Ops IPv6 downstream is disabled.\n',
              'etc/klokast/app-resources/router-forward.nft': '# No synthetic application rules.\n',
              'etc/klokast/app-resources/router-forward.d/000-empty.nft': '# Empty placeholder so nft include globs always match.\n'}

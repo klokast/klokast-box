@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 import yaml
 
 
@@ -19,6 +24,16 @@ ROUTER_PLAYBOOK = (
     REPO_ROOT / "ansible" / "playbooks" / "31-vm-router.yml"
 ).read_text(encoding="utf-8")
 ANSIBLE_CONFIG = (REPO_ROOT / "ansible" / "ansible.cfg").read_text(encoding="utf-8")
+
+
+def rendered_router_files():
+    """The router files that image qualification renders from the same templates."""
+    sys.path.insert(0, str(REPO_ROOT / "ansible" / "lib"))
+    import router_template_inputs
+    files = {}
+    with patch("router_personalize.validate", side_effect=lambda value: files.update(value["files"])):
+        router_template_inputs.personalization_fixture(REPO_ROOT, {"inputs_sha512": "x", "packages": []})
+    return files
 
 
 class RouterRoleTest(unittest.TestCase):
@@ -94,6 +109,67 @@ class RouterRoleTest(unittest.TestCase):
         self.assertNotIn("fact_caching_connection = /tmp/", ANSIBLE_CONFIG)
         self.assertNotIn("local_tmp = /tmp/", ANSIBLE_CONFIG)
         self.assertNotIn('ansible_remote_tmp: /tmp/', ROUTER_PLAYBOOK)
+
+
+class OpsIpv6Test(unittest.TestCase):
+    """Ops has a private IPv6 for Tailscale UDP only; see doc/architecture.md#controller-ipv6."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.files = rendered_router_files()
+        cls.nft = cls.files["etc/nftables.nft"]
+
+    def test_the_ops_link_has_a_private_ipv6_and_no_gateway(self):
+        ops = self.files["etc/network/interfaces"].split("iface eth5 inet6 static\n", 1)[1]
+        self.assertEqual(ops, "    address fd00:0:0:5::1/64\n")
+        zones = yaml.safe_load((REPO_ROOT / "ansible/inventory-policy/group_vars/all.yml").read_text())
+        address = zones["platform_control_zones"]["ops"]["vm_ipv6_address"]
+        self.assertTrue(address.startswith("fd") and not address.startswith("fd7a:115c:a1e0:"))
+
+    def test_only_ops_tailscale_udp_is_forwarded_over_ipv6(self):
+        forward = self.nft.split("chain forward {", 1)[1].split("chain output {", 1)[0]
+        egress = forward.index('udp sport 41641 accept comment "ops-tailscale-ipv6-egress"')
+        stun = forward.index('udp dport 3478 accept comment "ops-tailscale-ipv6-stun-egress"')
+        reject = forward.index('iifname "eth5" meta nfproto ipv6 reject with icmpx admin-prohibited')
+        self.assertLess(forward.index("ct state { established, related } accept"), egress)
+        self.assertLess(max(egress, stun), reject)
+        self.assertIn('ip6 saddr fd00:0:0:5::10 oifname "eth0" udp sport 41641 accept', forward)
+
+    def test_ops_tailscale_udp_leaves_from_one_fixed_router_port(self):
+        nat4 = self.nft.split("table ip nat {", 1)[1].split("\n}\n", 1)[0]
+        fixed = nat4.index('oifname "eth0" ip saddr 198.18.5.10 udp sport 41641 masquerade to :41642')
+        self.assertLess(fixed, nat4.index('oifname "eth0" masquerade\n'))
+        nat6 = self.nft.split("table ip6 nat {", 1)[1]
+        self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:5::10 udp sport 41641 masquerade to :41642', nat6)
+        self.assertNotIn("41641 masquerade to :41641", self.nft)
+        self.assertIn("destroy table ip6 nat", self.nft)
+
+    def test_ipv6_forwarding_keeps_the_wan_a_host(self):
+        sysctl = (ROLE / "tasks" / "candidate-render.yml").read_text(encoding="utf-8")
+        lines = [line.strip() for line in sysctl.split("etc/sysctl.conf: |", 1)[1].splitlines()[1:4]]
+        self.assertEqual(lines, ["net.ipv4.ip_forward=1", "net.ipv6.conf.all.forwarding=1",
+                                 "net.ipv6.conf.{{ router_wan_interface }}.forwarding=0"])
+        self.assertEqual(self.files["etc/sysctl.conf"].splitlines()[1:], ["net.ipv6.conf.all.forwarding=1",
+                                                                         "net.ipv6.conf.eth0.forwarding=0"])
+        render = yaml.safe_load((ROLE / "tasks" / "render.yml").read_text(encoding="utf-8"))
+        task = next(t for t in render if t.get("name", "").startswith("Ensure IPv6 forwarding is enabled"))
+        self.assertEqual([item["value"] for item in task["loop"]], ["1", "0"])
+        self.assertIn("verify_router_ip6_forwarding.stdout_lines == ['1', '0']", ROUTER_VERIFY)
+
+    @unittest.skipUnless(shutil.which("nft") and shutil.which("unshare"), "needs nft and unshare")
+    def test_the_rendered_ruleset_is_valid_nftables(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, content in self.files.items():
+                if name.endswith(".nft"):
+                    target = Path(temporary) / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content.replace('"/etc/', '"' + temporary + '/etc/'))
+            probe = subprocess.run(["unshare", "-rn", "true"], capture_output=True)
+            if probe.returncode:
+                self.skipTest("no unprivileged network namespace: " + probe.stderr.decode().strip())
+            result = subprocess.run(["unshare", "-rn", "nft", "-c", "-f", temporary + "/etc/nftables.nft"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

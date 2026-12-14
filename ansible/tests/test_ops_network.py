@@ -3,6 +3,8 @@ from pathlib import Path
 import sys
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'ansible/roles/vm-template-builder/files'),
                 str(ROOT / 'ansible/roles/vm-update-recovery/files')]
@@ -37,6 +39,36 @@ class RecipeTests(unittest.TestCase):
         self.assertIn('ip daddr 192.168.125.254 meta l4proto { tcp, udp } th dport 53 accept', firewall)
         self.assertIn('ip daddr 192.168.125.1 tcp dport 22 accept', firewall)
         self.assertNotIn('5353', firewall)
+
+    def test_ipv6_carries_only_tailscale_udp_through_the_router(self):
+        # See doc/architecture.md#controller-ipv6.
+        files = ops_network.files(value())
+        interfaces = files['etc/network/interfaces'][0]
+        self.assertTrue(interfaces.endswith('    pre-up /sbin/sysctl -q -p /etc/sysctl.d/92-klokast-ops-network.conf\n'
+                                            'iface eth0 inet6 static\n    address fd09:bc4e:6b1a:125::10/64\n'
+                                            '    gateway fd09:bc4e:6b1a:125::254\n'))
+        self.assertNotIn('disable_ipv6=1', interfaces)
+        sysctl = files['etc/sysctl.d/92-klokast-ops-network.conf'][0].splitlines()
+        # No router advertisement may configure eth0 before IPv6 starts.
+        self.assertEqual(sysctl[2:], ['net.ipv6.conf.eth0.accept_ra=0', 'net.ipv6.conf.eth0.autoconf=0',
+                                      'net.ipv6.conf.eth0.disable_ipv6=0'])
+        self.assertIn('net.ipv6.conf.all.forwarding=0', sysctl)
+        output = files['etc/nftables.nft'][0].split('chain output {', 1)[1]
+        reject = output.index('oifname "eth0" meta nfproto ipv6 reject')
+        self.assertLess(output.index('meta l4proto ipv6-icmp accept'), reject)
+        self.assertLess(output.index('meta nfproto ipv6 udp sport 41641 accept'), reject)
+        self.assertLess(output.index('meta nfproto ipv6 udp dport 3478 accept'), reject)
+        # Every other eth0 rule after the reject sees only IPv4.
+        self.assertLess(reject, output.index('tcp dport { 80, 443, 5000 }'))
+        self.assertIn('meta l4proto ipv6-icmp accept', files['etc/nftables.nft'][0].split('chain forward', 1)[0])
+
+    def test_the_recipe_matches_the_platform_allocation(self):
+        ops = yaml.safe_load((ROOT / 'ansible/inventory-policy/group_vars/all.yml').read_text())['platform_control_zones']['ops']
+        self.assertEqual(ops_network.ADDRESS, ops['vm_ipv4_address'] + '/24')
+        self.assertEqual(ops_network.ROUTER, ops['router_ipv4_address'])
+        self.assertEqual(ops_network.DOM0, ops['dom0_ipv4_address'])
+        self.assertEqual(ops_network.ADDRESS6, ops['vm_ipv6_address'] + '/' + str(ops['ipv6_prefix_length']))
+        self.assertEqual(ops_network.ROUTER6, ops['router_ipv6_address'])
 
     def test_the_recipe_refuses_another_link_or_gateway(self):
         for key, bad in (('bridge', 'br-wan'), ('address', '192.168.125.11/24'), ('gateway', '192.168.125.1'),

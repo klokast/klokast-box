@@ -74,3 +74,6 @@ auto {{ router_ops_interface }}
 iface {{ router_ops_interface }} inet static
     address {{ router_ops_ipv4_address }}
     netmask {{ router_ops_ipv4_netmask }}
+{# A private address only; the router sends no router advertisement. See doc/architecture.md#controller-ipv6. #}
+iface {{ router_ops_interface }} inet6 static
+    address {{ router_ops_ipv6_address }}/{{ router_ops_ipv6_prefix_length }}

@@ -317,7 +317,6 @@ tailscale() {
 
     def test_default_remains_ipv4_only(self):
         self.assertIn("router_enable_ipv6_downstream: false", ROUTER_VARS)
-        self.assertIn("router_enable_ops_ipv6_downstream: false", ROUTER_VARS)
         self.assertIn('include "/etc/klokast/overlay-ipv6.nft"', ROUTER_NFT)
         self.assertNotIn("enable-ra", ROUTER_NFT)
 

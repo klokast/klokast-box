@@ -128,11 +128,6 @@
     - tailscale
     - ntpd
 
-- name: Reapply the signed ops IPv6 downstream sysctl mode when present
-  ansible.builtin.command: sysctl -p /etc/sysctl.d/91-klokast-ops-ipv6.conf
-  changed_when: false
-  when: router_ops_ipv6_downstream_marker.stat.exists | default(false)
-
 - name: Apply the managed nftables ruleset to the live kernel state
   ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.nft
   changed_when: false

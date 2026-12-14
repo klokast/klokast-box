@@ -85,6 +85,14 @@
   register: verify_router_ip6_route
   changed_when: false
 
+# The router forwards IPv6 for ops, and its WAN interface stays an IPv6 host;
+# see doc/architecture.md#controller-ipv6.
+- name: Collect router IPv6 forwarding state
+  ansible.builtin.command:
+    argv: [cat, /proc/sys/net/ipv6/conf/all/forwarding, "/proc/sys/net/ipv6/conf/{{ router_wan_interface }}/forwarding"]
+  register: verify_router_ip6_forwarding
+  changed_when: false
+
 - name: Collect router dhcpcd configuration
   ansible.builtin.command: cat /etc/dhcpcd.conf
   register: verify_router_dhcpcd_conf
@@ -258,6 +266,11 @@
         (router_tailscale_expected_tag | default('') | length == 0)
         or (router_tailscale_expected_tag in (verify_router_tailscale_parsed.Self.Tags | default([])))
       - "'ia_pd' not in verify_router_dhcpcd_conf.stdout"
+      - verify_router_ip6_forwarding.stdout_lines == ['1', '0']
+      - verify_router_ip6_route.stdout is search((router_ops_ipv6_address | regex_replace('::[0-9a-f]+$', '::')) ~ '/' ~ router_ops_ipv6_prefix_length ~ ' dev ' ~ router_ops_interface)
+      - '"ops-tailscale-fixed-port" in verify_router_nft_ruleset.stdout'
+      - '"ops-tailscale-ipv6-egress" in verify_router_nft_ruleset.stdout'
+      - '"ops-other-ipv6" in verify_router_nft_ruleset.stdout'
       - "'noipv4ll' in verify_router_dhcpcd_conf.stdout"
       - "'enable-ra' not in verify_router_dnsmasq_conf.stdout"
       - >-

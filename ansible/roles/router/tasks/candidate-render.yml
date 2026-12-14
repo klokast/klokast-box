@@ -35,9 +35,12 @@
         {% for address in router_dns_upstreams %}
         nameserver {{ address }}
         {% endfor %}
+      # IPv6 forwarding carries only the ops Tailscale UDP that nftables allows. The WAN
+      # interface stays an IPv6 host; see doc/architecture.md#controller-ipv6.
       etc/sysctl.conf: |
         net.ipv4.ip_forward=1
-        net.ipv6.conf.all.forwarding=0
+        net.ipv6.conf.all.forwarding=1
+        net.ipv6.conf.{{ router_wan_interface }}.forwarding=0
       etc/klokast/overlay-ipv6.nft: "# Ops IPv6 downstream is disabled.\n"
   no_log: true
 

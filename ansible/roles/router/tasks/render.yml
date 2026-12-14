@@ -101,19 +101,17 @@
     state: present
     reload: "{{ router_configuration_phase == 'converge' }}"
 
-- name: Inspect the signed ops IPv6 downstream marker
-  ansible.builtin.stat:
-    path: /etc/sysctl.d/91-klokast-ops-ipv6.conf
-  register: router_ops_ipv6_downstream_marker
-
-- name: Ensure IPv6 forwarding is disabled when the ops-only mode is absent
+# IPv6 forwarding carries only the ops Tailscale UDP that nftables allows, and the
+# WAN interface stays an IPv6 host; see doc/architecture.md#controller-ipv6.
+# The order matters: writing all.forwarding also sets each interface.
+- name: Ensure IPv6 forwarding is enabled, and disabled for the WAN interface
   ansible.posix.sysctl:
-    name: net.ipv6.conf.all.forwarding
-    value: "0"
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
     sysctl_file: /etc/sysctl.conf
     state: present
     reload: "{{ router_configuration_phase == 'converge' }}"
-  when:
-    - not router_enable_ipv6_downstream
-    - not (router_ops_ipv6_downstream_marker.stat.exists | default(false))
+  loop:
+    - {name: net.ipv6.conf.all.forwarding, value: "1"}
+    - {name: "net.ipv6.conf.{{ router_wan_interface }}.forwarding", value: "0"}
 

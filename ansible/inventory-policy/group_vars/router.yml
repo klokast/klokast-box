@@ -66,6 +66,11 @@ router_usr_ipv4_netmask: "{{ platform_zones.usr.router_ipv4_netmask }}"
 router_ops_ipv4_address: "{{ platform_control_zones.ops.router_ipv4_address }}"
 router_ops_ipv4_prefix: "{{ platform_control_zones.ops.router_ipv4_prefix }}"
 router_ops_ipv4_netmask: "{{ platform_control_zones.ops.router_ipv4_netmask }}"
+router_ops_ipv6_address: "{{ platform_control_zones.ops.router_ipv6_address }}"
+router_ops_ipv6_prefix_length: "{{ platform_control_zones.ops.ipv6_prefix_length }}"
+router_ops_vm_ipv4_address: "{{ platform_control_zones.ops.vm_ipv4_address }}"
+router_ops_vm_ipv6_address: "{{ platform_control_zones.ops.vm_ipv6_address }}"
+router_ops_tailscale_nat_port: "{{ platform_control_zones.ops.tailscale_nat_port }}"
 
 router_box_access: "{{ (platform_resources_box_access | default({})).get(node_name, {}) }}"
 router_box_enabled_capabilities: "{{ router_box_access.enabled_capabilities | default([]) }}"
@@ -265,13 +270,9 @@ router_tailscale_udp_egress_rules:
     source_ports: [41641]
     destination_ports: [3478]
 
-# Start with IPv4-only downstream networks. The old jump-era DHCPv6-PD / RA
-# setup added latency and return-path complexity without helping the current
-# direct Tailscale model.
+# The VM zones stay IPv4-only: no router advertisement and no prefix delegation.
+# Only the ops link has IPv6, for Tailscale UDP; see doc/architecture.md#controller-ipv6.
 router_enable_ipv6_downstream: false
-# The signed overlay repair is the only workflow that can enable this mode.
-# It applies one delegated /64 to the ops network of the selected box only.
-router_enable_ops_ipv6_downstream: false
 router_enable_dnsmasq: true
 
 router_base_internal_interfaces:

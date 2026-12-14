@@ -228,9 +228,32 @@ The ops host firewall denies unsolicited input and all forwarding. It permits
 ICMP, Tailscale, DNS to the router, SSH to dom0, and declared controller egress.
 It accepts no SSH connection; the controller has no OpenSSH server. The named
 attacker is a compromised workload that tries to reach controller services.
-The router forwards only the declared controller egress and the same-box
-Tailscale transport; the host firewall and Tailnet policy enforce the rest.
+The router forwards only the declared controller egress and the Tailscale
+transport of ops; the host firewall and Tailnet policy enforce the rest.
 Router and dom0 compromise remain accepted Integrity-TCB risks.
+
+<a id="controller-ipv6"></a>
+Ops has a private IPv6 address for Tailscale UDP only, because its IPv4 path
+goes through two NATs and often goes [via-DERP](#via-derp). Ops has
+`fd09:bc4e:6b1a:125::10/64` on `eth0`, and the router has
+`fd09:bc4e:6b1a:125::254` on its `br-ops` NIC. These are unique local
+addresses (ULA) from one random prefix, outside the Tailscale range
+`fd7a:115c:a1e0::/48`. The router sends no router advertisement. The router
+translates the ops address to its own WAN IPv6 address (NAT66). Thus the ISP
+gateway needs no prefix delegation and no setting, and no Internet host can
+address ops. A host can send to ops only on a flow that ops started.
+
+The router forwards IPv6 from ops only from source port 41641 (Tailscale) or
+to destination port 3478 (STUN), and rejects all other IPv6 from ops. The ops
+firewall has the same rule, so other programs fail at once and use IPv4. The
+router translates the ops port 41641 to the router port 41642, over IPv4 and
+IPv6, for all peers. Tailscale needs this same mapping for each peer to find a
+not-via-DERP path. The Tailscale of the router itself uses port 41641.
+
+Linux IPv6 forwarding is global. The router sets
+`net.ipv6.conf.all.forwarding=1`, and `0` for its WAN interface. Thus the WAN
+interface stays an IPv6 host: dhcpcd keeps its address and default route, and
+the router does not announce itself as a router to the ISP gateway.
 
 The dom0 transaction applies this topology at each router or ops replacement:
 the router keeps its other NICs and their MAC addresses and has its `br-ops`
