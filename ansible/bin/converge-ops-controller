@@ -16,7 +16,7 @@ PRUNE_PACKAGE_DRIFT=0
 TOOLS_ONLY=0
 GROW_ROOT=0
 PLAYBOOK=67-ops-controller-converge.yml
-CONNECTION_USER=auto
+CONNECTION_USER=smith
 EXTRA_ARGS=()
 
 usage() {
@@ -36,7 +36,7 @@ Options:
   --tools-only             Install local development tools without controller activation
   --grow-root              Grow the existing controller root to 100 GiB without a reboot
   --prune-package-drift    Remove reviewed entries outside the authorized APK world
-  --connection-user USER   SSH user for the ops VM. Default: auto
+  --connection-user USER   SSH user for the ops VM. Default: smith
   -h, --help               Show this help
 EOF
 }
@@ -189,14 +189,6 @@ command -v python3 >/dev/null 2>&1 || die "python3 not found in PATH"
 if [ "$LOCAL_HOSTNAME" = "$BOX-ops" ]; then
   EXTRA_VARS_JSON="$(python3 -c 'import json, sys; print(json.dumps({"ops_controller_prune_package_drift": sys.argv[1] == "1"}))' "$PRUNE_PACKAGE_DRIFT")"
 else
-  if [ "$CONNECTION_USER" = auto ]; then
-    CONNECTION_USER=smith
-    if command -v tailscale >/dev/null 2>&1; then
-      if ! tailscale ssh "smith@$BOX-ops" true >/dev/null 2>&1; then
-        CONNECTION_USER=klokast-infra
-      fi
-    fi
-  fi
   EXTRA_VARS_JSON="$(python3 -c 'import json, sys; print(json.dumps({"ansible_ssh_common_args": sys.argv[1], "ops_connection_user": sys.argv[2], "ansible_ssh_transfer_method": "piped", "ops_controller_prune_package_drift": sys.argv[3] == "1"}))' "$SSH_COMMON_ARGS" "$CONNECTION_USER" "$PRUNE_PACKAGE_DRIFT")"
 fi
 

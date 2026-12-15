@@ -115,40 +115,7 @@
     mode: '0755'
 
 # ansible/lib/tailscale_distsign.py verifies Tailscale archives; nothing is compiled for it.
-- name: Remove the retired compiled Tailscale signature verifier and its build state
-  ansible.builtin.file:
-    path: '{{ item }}'
-    state: absent
-  loop:
-    - /usr/local/bin/tailscale-distsign
-    - /usr/local/share/klokast/toolchains/tailscale-distsign.json
-    - /var/cache/klokast/tailscale-distsign-build
-    - /var/cache/klokast/tailscale-distsign-source.tar
-
-- name: Remove the retired verifier build account
-  ansible.builtin.user:
-    name: tailscale-build
-    state: absent
-
-- name: Remove the retired verifier build group
-  ansible.builtin.group:
-    name: tailscale-build
-    state: absent
-
 # Instance declarations select controller authority; see doc/architecture.md#controller.
-- name: Remove the retired active/standby marker, switch tools and switch records
-  ansible.builtin.file:
-    path: '{{ item }}'
-    state: absent
-  loop:
-    - /etc/klokast/controller-ha.json
-    - /usr/local/sbin/ops-controller-ha
-    - /usr/local/sbin/promote-status
-    - /usr/local/lib/klokast/promote_status.py
-    - /usr/local/lib/klokast/controller_switch.py
-    - /home/smith/private/klokast/controller-ha.yml
-    - /home/smith/private/klokast/controller-switch
-
 - name: Set the development deployment property once
   ansible.builtin.copy:
     dest: /etc/klokast/deployment.json
@@ -228,11 +195,6 @@
           GlobalKnownHostsFile none
           KnownHostsCommand /usr/local/bin/platform-known-hosts %H
 
-- name: Remove the retired shared application Ansible invocation command
-  ansible.builtin.file:
-    path: /usr/local/bin/platform-ansible
-    state: absent
-
 - name: Install development controller entry points
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/../bin/{{ item }}'
@@ -261,22 +223,6 @@
     mode: '0755'
 
 # The Platform has no Go code to compile: klokast and the Tailscale verifier are Python.
-- name: Find the retired controller Go toolchains and archives
-  ansible.builtin.find:
-    paths: [/usr/local/share/klokast/toolchains, /var/cache/klokast]
-    patterns: ['go[0-9]*']
-    file_type: any
-  register: ops_controller_retired_go
-
-- name: Remove the retired controller Go toolchain, its build caches and the compiled Instance command
-  ansible.builtin.file:
-    path: '{{ item }}'
-    state: absent
-  loop: >-
-    {{ ops_controller_retired_go.files | map(attribute='path') | list +
-       ['/usr/local/bin/go', '/usr/local/share/klokast/toolchains/go.json', '/home/smith/.cache/go-build',
-        '/home/smith/go', '/home/smith/private/klokast/klokast-development'] }}
-
 - name: Install the current VM enrollment validator
   ansible.builtin.copy:
     src: '{{ playbook_dir }}/../../klokast-ops/tailscale/bin/ts-authkey-mint'

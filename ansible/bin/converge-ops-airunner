@@ -12,7 +12,7 @@ INVENTORY="$ANSIBLE_DIR/execution-inventory/hosts"
 TARGET_DISK_DEVICE="/dev/nvme0n1"
 MAGICDNS_SUFFIX=""
 DRY_RUN=0
-CONNECTION_USER=auto
+CONNECTION_USER=smith
 INSTANCE=canonical
 REQUIRE_CANDIDATE_READY=0
 EXTRA_ARGS=()
@@ -30,7 +30,7 @@ Options:
   --inventory PATH         Base Ansible inventory. Default: ansible/execution-inventory/hosts
   --target-disk-device DEV Inventory render compatibility. Default: /dev/nvme0n1
   --magicdns-suffix SUFFIX Tailscale MagicDNS suffix. Default: auto-discovered
-  --connection-user USER   SSH user for the ops VM. Default: auto
+  --connection-user USER   SSH user for the ops VM. Default: smith
   --instance NAME          Airunner instance: canonical or candidate. Default: canonical
   --require-candidate-ready
                            Before canonical replacement, verify the candidate and
@@ -170,14 +170,6 @@ command -v python3 >/dev/null 2>&1 || die "python3 not found in PATH"
 if [ "$LOCAL_HOSTNAME" = "$BOX-ops" ]; then
   EXTRA_VARS_JSON="$(python3 -c 'import json, sys; print(json.dumps({"ansible_connection": "local", "ansible_host": "localhost", "ansible_python_interpreter": "/usr/bin/python3", "ops_airunner_instance": sys.argv[1], "ops_airunner_require_candidate_ready": sys.argv[2] == "1"}))' "$INSTANCE" "$REQUIRE_CANDIDATE_READY")"
 else
-  if [ "$CONNECTION_USER" = auto ]; then
-    CONNECTION_USER=smith
-    if command -v tailscale >/dev/null 2>&1; then
-      if ! tailscale ssh "smith@$BOX-ops" true >/dev/null 2>&1; then
-        CONNECTION_USER=klokast-infra
-      fi
-    fi
-  fi
   EXTRA_VARS_JSON="$(python3 -c 'import json, sys; print(json.dumps({"ansible_ssh_common_args": sys.argv[1], "ops_connection_user": sys.argv[2], "ansible_ssh_transfer_method": "piped", "ops_airunner_instance": sys.argv[3], "ops_airunner_require_candidate_ready": sys.argv[4] == "1"}))' "$SSH_COMMON_ARGS" "$CONNECTION_USER" "$INSTANCE" "$REQUIRE_CANDIDATE_READY")"
 fi
 

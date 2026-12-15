@@ -14,7 +14,6 @@
       - ops_infra_user != ops_app_user
       - ops_infra_private_root | default('') is match('^/')
       - ops_approved_state_root | default('') is match('^/')
-      - ops_controller_legacy_git_ssh_key_path | default('') is match('^/home/')
       - ops_controller_legacy_repo_url | default('') == 'git@github.com:klokast/klokast-box.git'
       - ops_controller_archive_repo_url | default('') == 'git@github.com:klokast/klokast-box-private-archive.git'
       - ops_controller_rehome_source | default('') | length > 0
@@ -34,8 +33,6 @@
       - ops_secret_authority_root | default('') is match('^/')
       - ops_secret_authority_state_root | default('') is match('^/')
       - ops_secret_authority_audit_log | default('') is match('^/')
-      - ops_account_migration_enabled | default(true) | type_debug == 'bool'
-      - ops_account_cleanup_enabled | default(false) | type_debug == 'bool'
       - ops_controller_packages | default([]) | type_debug == 'list'
       - ops_controller_packages | default([]) | length > 0
       - (ops_controller_packages | unique | list | length) == (ops_controller_packages | length)
@@ -209,118 +206,6 @@
       group: root
       mode: "0750"
 
-- name: Check instance state before legacy account migration
-  ansible.builtin.stat:
-    path: "{{ ops_infra_private_root }}/instance/klokast-instance.json"
-  register: ops_controller_instance_marker
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_infra_user != ops_infra_user
-
-- name: Check legacy infra private state before account rename
-  ansible.builtin.stat:
-    path: "/home/{{ ops_legacy_infra_user }}/private/klokast"
-  register: ops_controller_legacy_private_root
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - not (ops_controller_instance_marker.stat.exists | default(false))
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_infra_user != ops_infra_user
-
-- name: Check renamed infra private state marker
-  ansible.builtin.stat:
-    path: "{{ ops_infra_private_root }}/platform-resources.yml"
-  register: ops_controller_renamed_private_marker
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - not (ops_controller_instance_marker.stat.exists | default(false))
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_infra_user != ops_infra_user
-
-- name: Copy legacy infra private state into the renamed account
-  ansible.builtin.command:
-    argv:
-      - /bin/sh
-      - -c
-      - cp -a "$1/." "$2/"
-      - sh
-      - "/home/{{ ops_legacy_infra_user }}/private/klokast"
-      - "{{ ops_infra_private_root }}"
-  no_log: true
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - not (ops_controller_instance_marker.stat.exists | default(false))
-    - ops_controller_legacy_private_root.stat.isdir | default(false)
-    - not (ops_controller_renamed_private_marker.stat.exists | default(false))
-
-- name: Check legacy infra SSH deploy key before account rename
-  ansible.builtin.stat:
-    path: "/home/{{ ops_legacy_infra_user }}/.ssh/github-klokast-box"
-  register: ops_controller_legacy_git_key
-  no_log: true
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_infra_user != ops_infra_user
-
-- name: Check renamed infra SSH deploy key
-  ansible.builtin.stat:
-    path: "{{ ops_controller_legacy_git_ssh_key_path }}"
-  register: ops_controller_renamed_git_key
-  no_log: true
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_infra_user != ops_infra_user
-
-- name: Copy legacy infra SSH material into the renamed account
-  ansible.builtin.command:
-    argv:
-      - /bin/sh
-      - -c
-      - cp -a "$1/." "$2/"
-      - sh
-      - "/home/{{ ops_legacy_infra_user }}/.ssh"
-      - "/home/{{ ops_infra_user }}/.ssh"
-  no_log: true
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_controller_legacy_git_key.stat.exists | default(false)
-    - not (ops_controller_renamed_git_key.stat.exists | default(false))
-
-- name: Check legacy app workspace before account rename
-  ansible.builtin.stat:
-    path: "/home/{{ ops_legacy_app_user }}/src"
-  register: ops_controller_legacy_app_workspace
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_legacy_app_user | default('') | length > 0
-    - ops_legacy_app_user != ops_app_user
-
-- name: Check renamed app workspace marker
-  ansible.builtin.stat:
-    path: "{{ ops_app_workspace_root }}/klokast-box"
-  register: ops_controller_renamed_app_workspace
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_legacy_app_user | default('') | length > 0
-    - ops_legacy_app_user != ops_app_user
-
-- name: Copy legacy app workspace into the renamed account
-  ansible.builtin.command:
-    argv:
-      - /bin/sh
-      - -c
-      - cp -a "$1/." "$2/"
-      - sh
-      - "/home/{{ ops_legacy_app_user }}/src"
-      - "{{ ops_app_workspace_root }}"
-  when:
-    - ops_account_migration_enabled | default(true) | bool
-    - ops_controller_legacy_app_workspace.stat.isdir | default(false)
-    - not (ops_controller_renamed_app_workspace.stat.exists | default(false))
-
 - name: Keep renamed infra account ownership aligned
   ansible.builtin.file:
     path: "{{ item }}"
@@ -411,35 +296,10 @@
   tags:
     - ops-controller-apply
 
-- name: Remove the retired direct Tailnet policy mutation wrapper
-  ansible.builtin.file:
-    path: /usr/local/sbin/ts-policy-apply
-    state: absent
-  tags:
-    - ops-controller-apply
-
 # doc/architecture.md#controller-ipv6: ops IPv6 needs no ISP gateway setting,
 # so the delegation helpers, the Freebox broker, its credential and its records go.
 # /var/lib/klokast/freebox-ipv6 is a retained bind mount until the next ops
 # replacement, which no longer retains it; its records were removed on 2026-12-15.
-- name: Remove the retired ops IPv6 delegation tools, Freebox credential and records
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /usr/local/sbin/overlay-ipv6-router
-    - /usr/local/sbin/overlay-ipv6-ops
-    - /usr/local/sbin/freebox-ipv6-broker
-    - /usr/local/sbin/ksa-freebox-credential
-    - /var/lib/klokast/network/overlay-ipv6-router
-    - /var/lib/klokast/network/overlay-ipv6-ops
-    - /etc/klokast/freebox-ipv6.json
-    - /etc/klokast/freebox-ipv6.pending.json
-    - /var/log/klokast/freebox-ipv6.jsonl
-    - /home/smith/private/klokast/huawei-tailscale-pinhole.json
-  tags:
-    - ops-controller-apply
-
 - name: Install development controller tools
   ansible.builtin.import_tasks: development-tools.yml
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
@@ -448,20 +308,6 @@
   ansible.builtin.import_tasks: development-activation.yml
   when: (development_controller_role.stdout | from_json).configured | bool
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
-
-- name: Remove retired Cloudflare guardian controller wrapper
-  ansible.builtin.file:
-    path: /usr/local/sbin/ksa-cloudflare
-    state: absent
-
-- name: Remove obsolete controller GitHub deploy-key material
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - "{{ ops_controller_legacy_git_ssh_key_path }}"
-    - "{{ ops_controller_legacy_git_ssh_key_path }}.pub"
-    - "/home/{{ ops_infra_user }}/.ssh/config"
 
 - name: Generate the infra VM admin SSH key on the ops controller when missing
   ansible.builtin.command:
@@ -511,11 +357,6 @@
     - name: pull.ff
       value: only
   changed_when: false
-
-- name: Remove legacy root Git defaults from early ops controller runs
-  ansible.builtin.file:
-    path: /root/.gitconfig
-    state: absent
 
 - name: Inspect existing infra repository checkouts
   ansible.builtin.stat:
@@ -644,33 +485,6 @@
       Do not store private SSH keys, Tailscale OAuth material, reusable auth keys,
       or mutable infrastructure state here.
 
-- name: Remove legacy controller sudoers after account cleanup is enabled
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - "/etc/sudoers.d/10-{{ ops_legacy_infra_user }}-tailscale"
-    - "/etc/sudoers.d/10-{{ ops_legacy_infra_user }}-secret-authority"
-    - "/etc/sudoers.d/20-{{ ops_legacy_app_user }}-immich"
-    - "/etc/sudoers.d/20-{{ ops_legacy_app_user }}-nextcloud"
-  when:
-    - ops_account_cleanup_enabled | default(false) | bool
-    - ops_legacy_infra_user | default('') | length > 0
-    - ops_legacy_app_user | default('') | length > 0
-
-- name: Remove legacy controller accounts after account cleanup is enabled
-  ansible.builtin.user:
-    name: "{{ item }}"
-    state: absent
-    remove: false
-  loop:
-    - "{{ ops_legacy_app_user }}"
-    - "{{ ops_legacy_infra_user }}"
-  when:
-    - ops_account_cleanup_enabled | default(false) | bool
-    - item | default('') | length > 0
-    - item not in [ops_infra_user, ops_app_user]
-
 - name: Verify the infra repository checkout is available locally
   ansible.builtin.stat:
     path: "{{ ops_infra_repo_dest }}/ansible/playbooks/65-vm-ops.yml"
@@ -686,11 +500,6 @@
   ansible.builtin.import_tasks: instance.yml
   tags: ops-controller-instance
   when: not ansible_check_mode
-
-- name: Remove the retired controller secret-transfer executable
-  ansible.builtin.file:
-    path: /usr/local/sbin/refresh-ops-secrets
-    state: absent
 
 - name: Maintain the nightly standby update schedule
   ansible.builtin.import_tasks: nightly.yml

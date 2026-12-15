@@ -352,9 +352,9 @@ class ApplicationInvocationTest(InvocationFixture):
 class InvocationDeliveryTest(unittest.TestCase):
     def test_installation_and_offline_verification_cover_new_interface(self):
         tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        # The library stays for its application callers; the command has none.
-        self.assertIn({'path': '/usr/local/bin/platform-ansible', 'state': 'absent'},
-                      [t.get('ansible.builtin.file') for t in tasks])
+        # The library stays for its application callers; the command has none,
+        # and no controller has it any more (checked 2026-12-15).
+        self.assertNotIn('platform-ansible', (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
         self.assertTrue(any(t.get('ansible.builtin.import_tasks') == 'development-modules.yml' for t in tasks))
         modules = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-modules.yml').read_text())
         self.assertIn("for relative in ('', 'app_support'):", modules[0]['ansible.builtin.command']['argv'][3])

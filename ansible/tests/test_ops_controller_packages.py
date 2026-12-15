@@ -187,13 +187,10 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "tools/tailscale-distsign").exists())
         for path in (CONTROLLER_TASKS, REPO_ROOT / "ansible/playbooks/67-ops-controller-tools.yml", VERIFY_TASKS):
             self.assertNotIn("tailscale-distsign", path.read_text(encoding="utf-8"))
-        tools = yaml.safe_load(DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8"))
-        retired = next(t for t in tools if t.get("name") == "Remove the retired compiled Tailscale signature verifier and its build state")
-        self.assertEqual(retired["ansible.builtin.file"]["state"], "absent")
-        self.assertIn("/usr/local/bin/tailscale-distsign", retired["loop"])
-        self.assertIn("/var/cache/klokast/tailscale-distsign-build", retired["loop"])
-        account = [t for t in tools if t.get("ansible.builtin.user", t.get("ansible.builtin.group", {})).get("name") == "tailscale-build"]
-        self.assertEqual([t.get("ansible.builtin.user", t.get("ansible.builtin.group"))["state"] for t in account], ["absent", "absent"])
+        # No controller has the compiled verifier or its build account (checked 2026-12-15).
+        tools = DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8")
+        self.assertNotIn("tailscale-distsign", tools)
+        self.assertNotIn("tailscale-build", tools)
         checks = yaml.safe_load(VERIFY_TASKS.read_text(encoding="utf-8"))
         module = next(t for t in checks if t.get("name") == "Verify the installed Tailscale signature verifier module without connecting")
         self.assertIn("import tailscale_distsign", module["ansible.builtin.command"]["argv"][-1])
