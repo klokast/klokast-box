@@ -41,30 +41,6 @@ def branch_number(value):
     return tuple(int(v) for v in found.groups())
 
 
-def validate_release(release, engine, profile, artifact_hashes):
-    """Reject incomplete or mismatched immutable artifact evidence."""
-    expected = {"kind", "engine_commit", "profile", "branch", "architecture", "packages", "artifacts",
-                "kernel_release", "modules_release", "inputs_sha512", "tests", "release_sha512"}
-    if not isinstance(release, dict) or set(release) != expected or release.get("kind") != "klokast.vm-release.v1":
-        raise UpdateError("release has an unknown or incomplete contract")
-    if release["engine_commit"] != engine or release["profile"] != profile or release["architecture"] != "x86_64":
-        raise UpdateError("release is not bound to this approved engine and profile")
-    branch_number(release["branch"])
-    if not release["kernel_release"] or release["kernel_release"] != release["modules_release"]:
-        raise UpdateError("kernel and root filesystem modules differ")
-    if set(release["artifacts"]) != {"root", "kernel", "initramfs"} or release["artifacts"] != artifact_hashes:
-        raise UpdateError("release artifact checksums differ")
-    if any(not isinstance(v, str) or not DIGEST.fullmatch(v) for v in artifact_hashes.values()):
-        raise UpdateError("release artifact checksum is invalid")
-    if not isinstance(release["inputs_sha512"], str) or not DIGEST.fullmatch(release["inputs_sha512"]):
-        raise UpdateError("release has no build input identity")
-    if not isinstance(release["packages"], dict) or not {"linux-virt", "podman"} <= set(release["packages"]):
-        raise UpdateError("release lacks its complete package manifest")
-    tests = {"boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity"}
-    if not isinstance(release["tests"], dict) or set(release["tests"]) != tests or any(v is not True for v in release["tests"].values()):
-        raise UpdateError("release compatibility tests are incomplete or failed")
-
-
 BASE_BUILD_TESTS = frozenset(("package_closure", "no_machine_identity"))
 BASE_BOOT_TESTS = frozenset((
     "boot", "kernel_modules",
@@ -224,7 +200,6 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
         "application_tests": {"status": "not-run", "executed": False},
         "component_sha512": component_digests(candidate, normal, personalized, maintenance),
     }
-    value["release_sha512"] = digest(value)
     validate_no_application_release(value, inputs, candidate, normal, personalized, maintenance)
     return value
 
@@ -245,8 +220,10 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
     fields = {"kind", "engine_commit", "profile", "qualification_profile", "branch",
               "architecture", "inputs_sha512", "package_manifest", "packages",
               "artifacts", "kernel_release", "modules_release", "tests",
-              "application_tests", "component_sha512", "release_sha512"}
-    if (not isinstance(release, dict) or set(release) != fields or
+              "application_tests", "component_sha512"}
+    # A record from before 2026-12-15 has its self-seal release_sha512; readers
+    # ignore it (doc/cryptography.md#digest-removal).
+    if (not isinstance(release, dict) or set(release) - {"release_sha512"} != fields or
             release.get("kind") != (RELEASE_KIND if maintenance is None else LEGACY_RELEASE_KIND) or
             release.get("profile") not in {'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
             release.get("qualification_profile") != release['profile'].replace('-v1', '-no-application-v1') or

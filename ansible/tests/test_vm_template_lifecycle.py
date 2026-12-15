@@ -162,7 +162,6 @@ class TemplateReuseTests(unittest.TestCase):
                                           boot['personalized_test'])
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
             'inputs_sha512': self.inputs['inputs_sha512'], 'artifacts': self.candidate['artifacts'],
-            'release_evidence_sha512': release['release_sha512'],
             'cleanup': {'status': 'deferred', 'complete': False, 'error': 'protected records'}}
         records = {'selection.json': {'observed_at': '2026-10-07T10:00:00Z'},
             'inputs.json': self.inputs, 'candidate.json': self.candidate,
@@ -242,8 +241,7 @@ class TemplateReuseTests(unittest.TestCase):
                                          boot['personalized_test'])
         for name, value in {'inputs.json': self.inputs, 'candidate.json': self.candidate,
                             'release-evidence.json': release,
-                            'build-result.json': {**self.outcome, 'inputs_sha512': self.inputs['inputs_sha512'],
-                                                 'release_evidence_sha512': release['release_sha512']},
+                            'build-result.json': {**self.outcome, 'inputs_sha512': self.inputs['inputs_sha512']},
                             'request.json': {**self.cli.load(self.directory / 'request.json'),
                                              'inputs_sha512': self.inputs['inputs_sha512']}}.items():
             self.cli.write(self.directory / name, value)
@@ -262,7 +260,7 @@ class TemplateReuseTests(unittest.TestCase):
         for name, change in (
                 ('request.json', {'box': 'boxb'}),
                 ('inputs.json', {'profile': 'router-alpine-v2'}), ('inputs.json', {'architecture': 'aarch64'}),
-                ('release-evidence.json', {'release_sha512': '0' * 128}),
+                ('release-evidence.json', {'kernel_release': 'other'}),
                 ('test-lifecycle.json', {'stage': 'allocated'}), ('candidate.json', {'success': False})):
             path = self.directory / name; original = self.cli.load(path)
             self.cli.write(path, {**original, **change})
@@ -300,8 +298,7 @@ class TemplateReuseTests(unittest.TestCase):
         release = no_application_release(self.inputs, candidate, boot['openrc_test'],
                                           boot['personalized_test'])
         self.cli.write(older / 'release-evidence.json', release)
-        self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name,
-                                                   'release_evidence_sha512': release['release_sha512']})
+        self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name})
         self.cli.write(older / 'selection.json', {'observed_at': '2026-10-06T10:00:00Z'})
         result, _command = self.reuse()
         self.assertEqual(result['operation_id'], self.old)
@@ -346,9 +343,10 @@ class TemplateReuseTests(unittest.TestCase):
                                          boot['personalized_test'], legacy=True)
         self.assertEqual(release['kind'], 'klokast.vm-release.v2')
         self.cli.write(self.directory / 'candidate.json', candidate)
-        self.cli.write(self.directory / 'release-evidence.json', release)
+        # A record from before 2026-12-15 has the self-seal; readers ignore it.
+        self.cli.write(self.directory / 'release-evidence.json', dict(release, release_sha512='0' * 128))
         self.cli.write(self.directory / 'build-result.json',
-                       {**self.outcome, 'release_evidence_sha512': release['release_sha512']})
+                       {**self.outcome, 'release_evidence_sha512': '0' * 128})
         lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
         self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle, 'restore_domain': 'vm-restore-' + self.old})
         self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))

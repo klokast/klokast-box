@@ -85,7 +85,6 @@ def prepare_boot(run, operation, inputs_sha512, source_sha512):
         request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': operation, 'box': 'boxa', 'role': 'ops',
                    'image_profile': marker['profile'],
                    'engine_commit': marker['engine_commit'], 'inputs_sha512': inputs_sha512,
-                   'release_sha512': p.data.digest({'synthetic_release': operation, 'inputs_sha512': inputs_sha512}),
                    'root_uuid': p.data.filesystem_uuid('/dev/xvdd'), 'retained_uuid': retained_uuid,
                    'retained_receipt_sha512': final['receipt_sha512'], 'runtime': runtime,
                    'packages': p.package_set(), 'admin_password_hash': '!',
@@ -174,7 +173,7 @@ def verify_boot(run, operation, inputs_sha512):
 def fixture(root, retained):
     runtime = {'uid': 2000, 'gid': 2000, 'subuid': [[200000, 65536]], 'subgid': [[300000, 65536]]}
     request = {'kind': 'klokast.vm-personalize.v2', 'operation_id': 'a' * 24, 'box': 'boxa', 'role': 'ops',
-               'image_profile': 'ops-alpine-v1', 'engine_commit': 'b' * 40, 'release_sha512': 'c' * 128, 'inputs_sha512': 'd' * 128,
+               'image_profile': 'ops-alpine-v1', 'engine_commit': 'b' * 40, 'inputs_sha512': 'd' * 128,
                'root_uuid': '11111111-1111-4111-8111-111111111111',
                'retained_uuid': '22222222-2222-4222-8222-222222222222',
                'runtime': runtime, 'files': {k: '# synthetic approved configuration\n' for k in p.FILES},

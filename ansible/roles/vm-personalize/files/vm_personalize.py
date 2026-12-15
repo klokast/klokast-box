@@ -50,7 +50,7 @@ class PersonalizeError(RuntimeError):
 
 
 def validate(request):
-    fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'release_sha512',
+    fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit',
               'inputs_sha512', 'root_uuid', 'retained_uuid', 'runtime', 'files',
               'packages', 'admin_password_hash', 'retained_receipt_sha512', 'image_profile'}
     if (not isinstance(request, dict) or set(request) != fields or
@@ -59,7 +59,7 @@ def validate(request):
     if request['image_profile'] not in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
         raise PersonalizeError('unsupported personalization image profile')
     patterns = {'operation_id': r'[0-9a-f]{24}', 'box': r'[a-z0-9][a-z0-9-]{0,30}',
-                'engine_commit': r'[0-9a-f]{40}', 'release_sha512': r'[0-9a-f]{128}',
+                'engine_commit': r'[0-9a-f]{40}',
                 'inputs_sha512': r'[0-9a-f]{128}',
                 'retained_receipt_sha512': r'[0-9a-f]{128}',
                 'root_uuid': r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',
@@ -301,7 +301,7 @@ def personalize(request, deadline):
         raise PersonalizeError('personalization changed packages or numeric identity')
     mounted(request)
     receipt = {'kind': 'klokast.vm-personalization-result.v2', 'operation_id': request['operation_id'],
-               'request_sha512': data.digest(request), 'release_sha512': request['release_sha512'],
+               'request_sha512': data.digest(request),
                'inputs_sha512': request['inputs_sha512'], 'engine_commit': request['engine_commit'],
                'profile': request['image_profile'], 'hostname': request['box'] + '-' + request['role'],
                'root_uuid': request['root_uuid'], 'retained_uuid': request['retained_uuid'],

@@ -97,18 +97,6 @@ class MirrorBranchTests(unittest.TestCase):
 
 
 class SafetyRulesTests(unittest.TestCase):
-    def test_release_requires_matching_boot_artifacts(self):
-        artifacts = {v:"a"*128 for v in ("root", "kernel", "initramfs")}
-        release = {"kind":"klokast.vm-release.v1", "engine_commit":"a"*40, "profile":"ops-alpine-v1", "branch":"v3.23", "architecture":"x86_64",
-                   "packages":{v:"1" for v in ("linux-virt", "tailscale", "podman")}, "artifacts":artifacts, "kernel_release":"6.12-virt", "modules_release":"6.12-virt", "inputs_sha512":"b"*128,
-                   "tests":{v:True for v in ("boot", "kernel_modules", "tailscale", "rootless_podman", "firewall", "application_compatibility", "no_machine_identity")}}
-        release["release_sha512"] = u.digest(release)
-        u.validate_release(release, "a"*40, "ops-alpine-v1", artifacts)
-        for change in ({"modules_release":"old"}, {"branch":"latest-stable"}, {"engine_commit":"b"*40}, {"packages":{}}, {"tests":{}}):
-            bad = {**release, **change}
-            with self.subTest(change=change), self.assertRaises(u.UpdateError): u.validate_release(bad, "a"*40, "ops-alpine-v1", artifacts)
-        with self.assertRaises(u.UpdateError): u.validate_release(release, "a"*40, "ops-alpine-v1", {**artifacts, "kernel":"c"*128})
-
     def test_no_application_release_binds_full_manifest_and_records_omitted_app_tests(self):
         manifest = [{'name': name, 'version': '1-r0', 'origin': name,
                      'architecture': 'x86_64', 'file': 'packages/' + name + '-1-r0.apk',
@@ -344,7 +332,8 @@ class ControllerTests(unittest.TestCase):
                         self.assertEqual(result['branch'], 'v3.23')
                         self.assertEqual(bootstrap.call_args.kwargs['tools'], cli.vm_template_inputs.BUILDER)
                         release = json.loads((root / 'builds' / operation / 'release-evidence.json').read_text())
-                        self.assertEqual(result['release_evidence_sha512'], release['release_sha512'])
+                        self.assertNotIn('release_sha512', release)
+                        self.assertNotIn('release_evidence_sha512', result)
                         self.assertEqual(release['application_tests'], {'status': 'not-run', 'executed': False})
                         cleanup.assert_called_once_with('boxa', operation, root / 'builds' / operation)
                         if mode == 'cleanup-failed': cache_cleanup.assert_not_called()
@@ -357,7 +346,6 @@ class ControllerTests(unittest.TestCase):
                             reused = cli.prepare('boxa', 'ops-alpine-v1')
                             self.assertEqual(reused['state'], 'candidate-reused')
                             self.assertEqual(reused['operation_id'], operation)
-                            self.assertEqual(reused['release_evidence_sha512'], result['release_evidence_sha512'])
                             capsule.assert_called_once(); bootstrap.assert_called_once()
                             cleanup.assert_called_once()
                     else:

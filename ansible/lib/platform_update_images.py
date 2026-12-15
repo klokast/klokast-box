@@ -127,13 +127,13 @@ def saved_image(directory, box, profile, architecture):
             candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or
             request.get('inputs_sha512') != frozen['inputs_sha512'] or
-            release != no_application_release(frozen, candidate, boot.get('openrc_test', {}),
+            # A record from before 2026-12-15 has the self-seal release_sha512; ignore it.
+            {k: v for k, v in release.items() if k != 'release_sha512'} != no_application_release(frozen, candidate, boot.get('openrc_test', {}),
                                                boot.get('personalized_test', {}),
                                                legacy=release.get('kind') == LEGACY_RELEASE_KIND) or
             outcome.get('operation_id') != operation or outcome.get('accepted') is not False or
             outcome.get('inputs_sha512') != frozen['inputs_sha512'] or
-            outcome.get('artifacts') != candidate['artifacts'] or
-            outcome.get('release_evidence_sha512') != release['release_sha512']):
+            outcome.get('artifacts') != candidate['artifacts']):
         raise UpdateError('saved image differs from its qualification evidence')
     for name, expected in (
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
@@ -420,8 +420,7 @@ def prepare(box, profile_name, inputs_only=False):
                 'package_manifest': str(result / 'inputs.json'),
                 'artifact_directory': '/mnt/dom0_data/klokast-vm-templates/candidates/' + operation,
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
-                'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {}),
-                "release_evidence_sha512": release_evidence['release_sha512']}
+                'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {})}
         print('platform-update: qualified build ' + operation + '; retire unused older templates', file=sys.stderr)
         outcome['cleanup'] = cleanup_template(box, operation, result)
         if outcome['cleanup'].get('complete') is True:

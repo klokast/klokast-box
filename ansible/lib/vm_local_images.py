@@ -57,11 +57,11 @@ def validate(box, operation, files):
             request.get('box') != box or request.get('operation_id') != operation or
             request.get('inputs_sha512') != inputs['inputs_sha512'] or
             candidate.get('box') != box or candidate.get('operation_id') != operation or
-            candidate.get('validation') != 'base-boot-tested' or release != expected or
+            candidate.get('validation') != 'base-boot-tested' or
+            {k: v for k, v in release.items() if k != 'release_sha512'} != expected or
             outcome.get('operation_id') != operation or outcome.get('state') != 'candidate-built' or
             outcome.get('accepted') is not False or outcome.get('inputs_sha512') != inputs['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts'] or
-            outcome.get('release_evidence_sha512') != release['release_sha512'] or
             selection.get('profile') != inputs['profile'] or selection.get('branch') != inputs['branch'] or
             selection.get('architecture') != inputs['architecture']):
         raise UpdateError('image receipt differs from its box, request, or qualification')

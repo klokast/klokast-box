@@ -246,7 +246,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
                    'engine_commit': state['requested_configuration']['engine_commit'], 'policy_sha512': state['inputs_sha512'],
                    'old_uuid': state['old_uuid'], 'new_uuid': state['new_uuid'], 'autostart': True,
                    'old_disks': state['old_disks'], 'new_disks': state['new_disks'],
-                   'release_sha512': receipt['files']['release-evidence.json']['release_sha512'],
+                   'image': state['image'],
                    'image_profile': receipt['files']['inputs.json']['profile'],
                    # The box has no Tailnet path while its gateway is down: dom0 returns an
                    # unaccepted gateway candidate at this deadline; see doc/vpn-egress.md.

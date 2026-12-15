@@ -385,13 +385,13 @@ evidence, and `reconcile-assignment` takes no digest. Open: the provenance
 comment of each Xen assignment keeps `request_sha512`, because a change of
 the comment changes the file content of each live assignment.
 
-Release identity, phase 1: the VM update engine also accepts `image`, the
-24-character build operation of the image, as the release identity of a
-request and of a previous assignment. It renders and reports the key that
-the record holds, so the provenance comment of a live assignment does not
-change. The controller readers compare the key that the record holds. Phase
-2: the controller writes `image` and no `release_sha512`, and the release
-record has no self-seal.
+Done on 2026-12-15: the release identity. A VM update request names its
+release by `image`, the 24-character build operation of the image. The VM
+update engine reads `image` or the older `release_sha512` in a request and in
+a previous assignment, and renders and reports the key that the record
+holds, so the provenance comment of a live assignment does not change. The
+release record has no self-seal `release_sha512`, and the build result has
+no `release_evidence_sha512`; readers ignore both fields in older records.
 
 ### Encryption between kernels
 
