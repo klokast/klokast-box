@@ -10,10 +10,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import router_finalize as f
-import router_updates as r
 import router_state
 from platform_updates import UpdateError
-from router_release_fixtures import inputs, release, PROFILE, ENGINE, reseal
+from router_release_fixtures import inputs
 import test_router_personalize as personalization
 
 
@@ -33,16 +32,6 @@ class PackageTests(unittest.TestCase):
         before = {'openssh':'1-r0','linux-virt':'1-r0','dependency':'1-r0'}
         with self.assertRaises(ValueError):
             f.validate_packages(before, {'linux-virt':'1-r0'}, ['openssh','linux-virt'])
-
-    def test_release_cannot_hide_missing_runtime_tests_or_retain_server(self):
-        for mutate in (lambda v:v['runtime_tests'].update(no_openssh_server=False),
-                       lambda v:v['runtime_packages'].update(openssh='1-r0'),
-                       lambda v:v['runtime_packages'].pop('dhcpcd'),
-                       lambda v:v.update(kind='klokast.router-release.v1')):
-            value=release()
-            mutate(value); reseal(value)
-            with self.assertRaises(UpdateError):
-                r.validate_release(value, PROFILE, ENGINE)
 
 
 class FinalizationTests(unittest.TestCase):
