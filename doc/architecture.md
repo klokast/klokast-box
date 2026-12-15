@@ -1360,6 +1360,25 @@ above the median, and Tailscale SSH carries at least 5 Mbit/s each way, as the
 median of three transfers. One transfer on a long path is sometimes ten times
 slower than usual. Each limit is an option of the command.
 
+<a id="cross-box-capacity"></a>
+Normal capacity between Europe and China. Use these figures to place
+applications and to read health reports. Measured 2026-12-14 between k002
+(France) and k001 (China), not-via-DERP, one TCP flow through Tailscale SSH,
+at 16:20Z and 23:20Z:
+
+| Direction | Throughput | Round trip |
+|---|---|---|
+| Europe to China | 20-31 Mbit/s (about 3 MB/s) | 215-295 ms |
+| China to Europe | 20-31 Mbit/s (about 3 MB/s) | 215-295 ms |
+
+The two directions are about equal. One transfer in about four at 16:20Z
+carried only 1-3 Mbit/s; this is normal. A via-DERP path carried 0.5-1.4
+Mbit/s in one direction, so a median below 5 Mbit/s or any via-DERP path is a
+fault; see [via-DERP](#via-derp). For an application, each request that
+crosses between the boxes costs about 250 ms, and 1 GB takes about 5 minutes.
+Put an interactive service in the box of its users. To measure again, run
+`platform-tailnet-perf` from both controllers and update this table.
+
 ## Special nodes
 
 ### 1. `og`

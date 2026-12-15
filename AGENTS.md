@@ -78,6 +78,9 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you edit shell wrappers, shell templates, OpenRC helpers, or scripts under `ansible/bin` or `apps/*/bin`: read `doc/shell.md`.
 
+- Before you place an application in a box, or judge a slow path between boxes in a
+  health report: read the [normal Europe-China capacity](doc/architecture.md#cross-box-capacity).
+
 - Before you install or update an application onto the Platform:
   1. Read `apps/README.md`.
   2. Search for that application in `klokast-box/apps/` directory, and read the specific `README.md` in the directory of that application.
