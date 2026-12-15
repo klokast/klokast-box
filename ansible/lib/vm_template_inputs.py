@@ -14,7 +14,9 @@ from pathlib import Path
 import re
 import shutil
 import shlex
+import socket
 import subprocess
+import sys
 import tarfile
 import gzip
 import tempfile
@@ -53,11 +55,16 @@ def sha512(path):
     return value.hexdigest()
 
 
+class MirrorError(UpdateError):
+    """A download from the selected Alpine mirror failed."""
+
+
 APK_APPLETS = frozenset({'add', 'del', 'fetch', 'index', 'info', 'mkpkg', 'update', 'verify', 'version'})
 
 
 def invoke(argv, *, cwd=None, timeout=900):
     downloading = str(argv[0]) == '/sbin/apk' and any(v in argv for v in ('update', 'fetch')) and '--no-network' not in argv
+    failure = MirrorError if downloading else UpdateError
     try:
         environment = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
         if downloading and 'fetch' in argv:
@@ -66,13 +73,13 @@ def invoke(argv, *, cwd=None, timeout=900):
             result = subprocess.run([str(v) for v in argv], cwd=cwd, timeout=timeout,
                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise UpdateError("template input command " + command_name(argv) + " failed: " +
-                          command_failure.detail(error)) from error
+        raise failure("template input command " + command_name(argv) + " failed: " +
+                      command_failure.detail(error)) from error
     if result.returncode:
         # The native text names the cause. detail() replaces control characters,
         # so untrusted package text cannot change the terminal of the reader.
-        raise UpdateError("template input command " + command_name(argv) + " failed: " +
-                          command_failure.detail(result))
+        raise failure("template input command " + command_name(argv) + " failed: " +
+                      command_failure.detail(result))
     return result.stdout
 
 
@@ -466,19 +473,39 @@ def freeze_local(directory, profile, branch, engine_commit, **options):
     """Resolve on the selected mirror of this box.
 
     Nothing is published until the complete signed input set is frozen. A
-    resumed build consumes those local bytes without further downloads. A
-    failed download fails the build with its native error; no other mirror
-    hides it.
+    resumed build consumes those local bytes without further downloads. When a
+    download from the selected mirror fails, the mirrors of the box are measured
+    again. A new primary resolves the inputs again, and the log names the failed
+    mirror and its native error. If the measurement keeps the same primary or
+    fails, the build fails with both causes. See doc/platform-updates.md#alpine-mirror-selection.
     """
     directory = Path(directory)
     if directory.exists() or directory.is_symlink():
         raise UpdateError('refusing to overwrite frozen template inputs')
+
+    def resolve(mirror):
+        with tempfile.TemporaryDirectory(prefix='alpine-inputs-', dir=directory.parent) as temporary:
+            attempt = Path(temporary) / 'inputs'
+            value = freeze(attempt, profile, branch, engine_commit, mirror=mirror, **options)
+            attempt.rename(directory)
+        return value
+
     mirror = alpine_mirrors.read()['primary']
-    with tempfile.TemporaryDirectory(prefix='alpine-inputs-', dir=directory.parent) as temporary:
-        attempt = Path(temporary) / 'inputs'
-        value = freeze(attempt, profile, branch, engine_commit, mirror=mirror, **options)
-        attempt.rename(directory)
-    return value
+    try:
+        return resolve(mirror)
+    except MirrorError as failure:
+        box = socket.gethostname().split('.')[0].removesuffix('-ops')
+        try:
+            selected = alpine_mirrors.select(box, refresh=True)['primary']
+        except (OSError, RuntimeError) as error:
+            raise UpdateError(str(failure) + '. The new measurement of the Alpine mirrors of ' + box + ' failed: ' +
+                              command_failure.detail(error)) from failure
+        if selected == mirror:
+            raise UpdateError(str(failure) + '. The new measurement of the Alpine mirrors of ' + box +
+                              ' selected ' + mirror + ' again') from failure
+        print('alpine-mirrors: ' + box + ' primary ' + mirror + ' failed: ' + str(failure)[-500:] +
+              '; the inputs are resolved again from the new primary ' + selected, file=sys.stderr, flush=True)
+        return resolve(selected)
 
 
 def personalization_fixture(repo, output, *, containers=True):

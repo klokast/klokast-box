@@ -67,9 +67,12 @@ repositories; it uses the Instance country. After migration, use the mirror
 command and the [common lifecycle](#controller-and-runner-lifecycle-migration).
 
 Image input resolution reads the newest stable branch and all packages from
-the primary mirror of the box. A failed or stalled download fails the build
-with the native error of the download; the build does not try another mirror.
-To change the mirror, refresh the selection with the command above. Image
+the primary mirror of the box. A failed or stalled download measures the
+mirrors again, as the refresh command above does. If the measurement selects a
+new primary, the build resolves the inputs again from it, and its log names the
+failed mirror with the native error of the download. If the measurement fails
+or keeps the same primary, the build fails with both causes. Apply a new
+primary to the other hosts of the box with `ansible/playbooks/66-alpine-mirrors.yml`. Image
 input resolution publishes inputs only after APK verification succeeds. A
 resumed image build uses its frozen bytes. Other host and container recipes use
 the primary at provisioning or explicit convergence; they do not run probes or

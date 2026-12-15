@@ -1507,21 +1507,29 @@ change, or on explicit refresh. It reads the official list
 the form `https://HOST/alpine`, which the repository rewrites support. One
 small request to each mirror orders them by first-byte time. Bounded index
 downloads from the eight nearest select a primary and a fallback by transfer
-speed; ping alone does not measure transfer performance. A missing country
-does not prevent selection. Normal downloads reuse the saved choice without
-periodic probes.
+speed; ping alone does not measure transfer performance. If fewer than two of
+them pass, the next eight are sampled, and so on through the answering list,
+so a box in China can select a mirror outside mainland China or the CDN when
+the mainland mirrors are stale (2026-12-15). A missing country does not prevent
+selection. Normal downloads reuse the saved choice without periodic probes. A
+failed image input download measures again; see
+[Alpine mirror selection](platform-updates.md#alpine-mirror-selection).
 
 APK signatures reject changed packages from any mirror. The attacker in scope
 for selection is a stale or malicious mirror that serves an old signed index
 and so holds back security updates without an error. A sampled mirror is
 selected only if the first 4 KiB of both indexes, which hold the Alpine
 signature, equal those on `dl-cdn.alpinelinux.org`. Two small range requests
-read that reference, so a slow CDN path does not prevent the check. On a box
+read that reference, so a slow CDN path does not prevent the check. A mirror
+can publish a new index before it has copied the packages: a sampled mirror
+must also serve the three most recently built packages of each index (small
+range requests). On a box
 with a maintained domain list, the gateway sends the catalog and reference
 requests through the VPN, because the official sites are not reliably
 reachable from every country; see `PLATFORM_DOWNLOAD_HOSTS` in
 [the gateway document](vpn-egress.md). If fewer
-than two current mirrors pass, the previous choice stays.
+than two current mirrors pass, the previous choice stays, and the error names
+the result of each sampled mirror.
 
 The saved choice records the country that it was measured for. When Instance
 `country` differs, the choice is stale: controller convergence measures again,

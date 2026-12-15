@@ -1,5 +1,6 @@
 import contextlib
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -56,6 +57,59 @@ class MirrorTests(unittest.TestCase):
                          {f'https://m{i}.example/alpine' for i in range(11, 19)})
         self.assertEqual(value['primary'], 'https://m18.example/alpine')
 
+    def test_stale_near_mirrors_extend_the_samples_until_two_are_current(self):
+        # 2026-12-15 on k001: every mainland mirror was stale; HK, ES and the CDN were current.
+        speeds = {f'https://m{i}.example/alpine': 100 + i for i in range(20)}
+        # The helper ranks a faster mirror nearer: m19..m12 form the first batch, m11..m4 the second.
+        stale = {f'https://m{i}.example/alpine' for i in range(20) if i not in (6, 7)}
+        stack, probes = self.measuring(speeds, stale=stale)
+        with stack:
+            value = m.measure('boxa', 'CN')
+        sampled = [call.args[0] for call in probes.call_args_list]
+        self.assertEqual(len(sampled), 16)
+        self.assertEqual((value['primary'], value['fallback']), ('https://m7.example/alpine', 'https://m6.example/alpine'))
+
+    @staticmethod
+    def index(path, packages):
+        """Write an APK index: a signature segment and an index segment in one gzip stream."""
+        import gzip, io, tarfile
+        def segment(files, end):
+            buffer = io.BytesIO()
+            archive = tarfile.open(fileobj=buffer, mode='w')
+            for name, data in files.items():
+                item = tarfile.TarInfo(name); item.size = len(data); archive.addfile(item, io.BytesIO(data))
+            archive.close()
+            data = buffer.getvalue()
+            return data if end else data[:-1024]
+        text = '\n\n'.join('C:Q1x=\nP:%s\nV:%s\nt:%d\n' % row for row in packages) + '\n\n'
+        path.write_bytes(gzip.compress(segment({'.SIGN.RSA.key.pub': b'signature'}, False)) +
+                         gzip.compress(segment({'DESCRIPTION': b'v3.25', 'APKINDEX': text.encode()}, True)))
+
+    def test_newest_packages_come_from_the_build_times_of_the_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'APKINDEX.tar.gz'
+            self.index(path, [('musl', '1.2.5-r10', 100), ('linux-lts', '7.3.9-r0', 300),
+                              ('linux-virt', '7.3.9-r0', 299), ('zlib', '1.3.1-r2', 50)])
+            self.assertEqual(m.newest_packages(path), ['linux-lts-7.3.9-r0.apk', 'linux-virt-7.3.9-r0.apk',
+                                                       'musl-1.2.5-r10.apk'])
+
+    def test_a_mirror_that_lacks_the_newest_packages_of_its_index_is_unavailable(self):
+        def indexes(mirror, branch, directory, *limits, head=False):
+            for number in range(2):
+                self.index(Path(directory) / str(number), [('linux-lts', '7.3.9-r0', 300), ('musl', '1.2.5-r10', 1)])
+            return 1000, list(CURRENT)
+        requested = []
+        def download(url, output, *limits, head=False):
+            requested.append(url)
+            if url.endswith('/main/x86_64/linux-lts-7.3.9-r0.apk'):
+                raise RuntimeError(url + ' was not downloaded within limits: curl: (22) 404')
+        with patch.object(m, 'indexes', side_effect=indexes), patch.object(m, 'download', side_effect=download):
+            with self.assertRaisesRegex(RuntimeError, 'lists linux-lts-7.3.9-r0.apk, but it does not serve that file.*404'):
+                m.probe(TUNA, 'v3.25')
+            requested.clear()
+            with patch.object(m, 'download'):
+                self.assertEqual(m.probe(USTC, 'v3.25')['indexes'], CURRENT)
+
     def test_an_index_published_during_the_samples_is_current(self):
         stack, probes = self.measuring({m.ORIGIN: 500, TUNA: 900, USTC: 300})
         with stack, patch.object(m, 'reference', side_effect=[list(OLD), list(CURRENT)]):
@@ -63,7 +117,7 @@ class MirrorTests(unittest.TestCase):
 
     def test_one_current_mirror_is_not_enough(self):
         stack, probes = self.measuring({m.ORIGIN: 500, TUNA: 900, USTC: None}, stale={TUNA})
-        with stack, self.assertRaisesRegex(RuntimeError, 'fewer than two of the 3 nearest'):
+        with stack, self.assertRaisesRegex(RuntimeError, 'fewer than two of the 3 answering.*ustc.edu.cn/alpine timeout'):
             m.measure('boxa')
 
     def test_catalog_keeps_https_mirrors_in_the_rewritable_form(self):
@@ -163,21 +217,68 @@ class MirrorTests(unittest.TestCase):
         self.assertFalse(m.valid_repositories('https://mirror.example/alpine/v3.24/main', 'v3.24'))
         self.assertFalse(m.valid_repositories([], 'v3.24'))
 
-    def test_freeze_uses_only_the_selected_mirror_and_keeps_the_native_error(self):
+    def freezing(self, failures, selected):
+        """Run freeze_local; each mirror in failures fails its download with a native error."""
+        calls, stack = [], contextlib.ExitStack()
+        def freeze(path, *args, **kwargs):
+            calls.append(kwargs['mirror'])
+            error = failures.get(kwargs['mirror'])
+            if error: raise error
+            path.mkdir(); return {'mirror': kwargs['mirror']}
+        stack.enter_context(patch.object(m, 'read', return_value=self.choice()))
+        stack.enter_context(patch.object(inputs, 'freeze', side_effect=freeze))
+        select = stack.enter_context(patch.object(m, 'select', side_effect=selected))
+        stack.enter_context(patch.object(inputs.socket, 'gethostname', return_value='boxa-ops'))
+        return stack, calls, select
+
+    def test_a_failed_download_measures_again_and_resolves_from_the_new_primary(self):
+        missing = inputs.MirrorError('template input command /sbin/apk fetch failed: exit status 2: '
+                                     'ERROR: linux-lts-7.3.9-r0: HTTP 404: Not Found')
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'inputs'
-            calls = []
-            def freeze(path, *args, **kwargs):
-                calls.append(kwargs['mirror'])
-                raise inputs.UpdateError('template input command /sbin/apk update failed: exit status 1: '
-                                         'ERROR: https://mirror.example/alpine/v3.24/main: temporary error (try again later)')
-            with patch.object(m, 'read', return_value=self.choice()), patch.object(inputs, 'freeze', side_effect=freeze), \
-                    patch.object(m, 'publish') as publish:
-                with self.assertRaisesRegex(inputs.UpdateError, 'temporary error'):
-                    inputs.freeze_local(output, {}, 'v3.24', 'a'*40)
-                publish.assert_not_called()
-            self.assertEqual(calls, [self.choice()['primary']])
-            self.assertFalse(output.exists())
+            stack, calls, select = self.freezing({TUNA: missing}, lambda box, refresh: dict(self.choice(), primary=m.ORIGIN))
+            with stack, patch('sys.stderr', new_callable=io.StringIO) as log:
+                self.assertEqual(inputs.freeze_local(output, {}, 'v3.25', 'a' * 40), {'mirror': m.ORIGIN})
+            select.assert_called_once_with('boxa', refresh=True)
+            self.assertEqual(calls, [TUNA, m.ORIGIN])
+            self.assertTrue(output.is_dir())
+            self.assertIn('boxa primary ' + TUNA + ' failed: ', log.getvalue())
+            self.assertIn('HTTP 404: Not Found; the inputs are resolved again from the new primary ' + m.ORIGIN,
+                          log.getvalue())
+
+    def test_a_measurement_without_a_new_primary_fails_with_both_causes(self):
+        missing = inputs.MirrorError('template input command /sbin/apk fetch failed: exit status 2: HTTP 404')
+        for selected, cause in ((lambda box, refresh: self.choice(), 'measurement of the Alpine mirrors of boxa selected ' + TUNA + ' again'),
+                                (RuntimeError('fewer than two of the 51 answering official Alpine mirrors passed'),
+                                 'measurement of the Alpine mirrors of boxa failed: fewer than two')):
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as temp:
+                stack, calls, select = self.freezing({TUNA: missing}, selected)
+                with stack, self.assertRaisesRegex(inputs.UpdateError, 'HTTP 404. The new ' + cause):
+                    inputs.freeze_local(Path(temp) / 'inputs', {}, 'v3.25', 'a' * 40)
+                self.assertEqual(calls, [TUNA])
+                self.assertFalse((Path(temp) / 'inputs').exists())
+
+    def test_a_failure_that_is_not_a_download_keeps_the_selection(self):
+        refused = inputs.UpdateError('frozen APK signing key changed')
+        with tempfile.TemporaryDirectory() as temp:
+            stack, calls, select = self.freezing({TUNA: refused}, None)
+            with stack, self.assertRaisesRegex(inputs.UpdateError, 'signing key changed'):
+                inputs.freeze_local(Path(temp) / 'inputs', {}, 'v3.25', 'a' * 40)
+            select.assert_not_called()
+            self.assertEqual(calls, [TUNA])
+
+    def test_only_a_network_apk_command_raises_a_mirror_error(self):
+        failed = subprocess.CompletedProcess([], 2, '', 'ERROR: HTTP 404')
+        with patch.object(m, 'fetch_packages', return_value=failed), \
+                patch.object(inputs.subprocess, 'run', return_value=failed):
+            with self.assertRaises(inputs.MirrorError):
+                inputs.invoke(['/sbin/apk', 'fetch', 'musl'])
+            with self.assertRaises(inputs.MirrorError):
+                inputs.invoke(['/sbin/apk', 'update'])
+            for argv in (['/sbin/apk', 'update', '--no-network'], ['/sbin/apk', 'verify', 'x.apk']):
+                with self.assertRaises(inputs.UpdateError) as caught:
+                    inputs.invoke(argv)
+                self.assertNotIsInstance(caught.exception, inputs.MirrorError)
 
     def test_a_stopped_download_keeps_the_native_output_and_names_the_reason(self):
         script = 'import sys,time; print("fetch https://mirror.example/alpine/v3.24/main", file=sys.stderr, flush=True); time.sleep(60)'

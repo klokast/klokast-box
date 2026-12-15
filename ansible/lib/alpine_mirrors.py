@@ -2,13 +2,16 @@
 import concurrent.futures
 import datetime as dt
 import fcntl
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 
@@ -16,7 +19,15 @@ ORIGIN = 'https://dl-cdn.alpinelinux.org/alpine'
 CATALOG = 'https://mirrors.alpinelinux.org/mirrors.json'
 # Official mirrors in the form that host and container repository rewrites use.
 MIRROR = re.compile(r'https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+/alpine')
+# Mirrors are sampled in batches of SAMPLES, nearest first, until two current
+# mirrors pass or no answering mirror remains.
 SAMPLES = 8
+# A mirror can publish a new index before it has copied the packages. The most
+# recently built packages of its index show this: a mirror that does not serve
+# them is not selected (2026-12-15: tuna listed linux-lts-7.3.9-r0, served 404).
+NEWEST = 3
+# Upper bound for an uncompressed index; v3.25 community is about 9 MiB.
+INDEX_TEXT = 64 * 1024 * 1024
 # The first gzip member of an index holds its Alpine signature (under 1 KiB),
 # so the leading bytes identify the signed index version.
 HEAD = 4096
@@ -178,6 +189,28 @@ def indexes(mirror, branch, directory, seconds, minimum, head=False):
     return total, digests
 
 
+def newest_packages(path, count=NEWEST):
+    """Return the file names of the most recently built packages of one APK index."""
+    with gzip.open(path) as stream:
+        raw = stream.read(INDEX_TEXT + 1)
+    if len(raw) > INDEX_TEXT:
+        raise RuntimeError('APK index is larger than %d bytes uncompressed' % INDEX_TEXT)
+    # The signature and the index are separate tar segments in one gzip stream.
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:', ignore_zeros=True) as archive:
+        member = archive.extractfile('APKINDEX')
+        if member is None:
+            raise RuntimeError('APK index archive has no APKINDEX file')
+        text = member.read().decode('utf-8', 'replace')
+    packages = []
+    for block in text.split('\n\n'):
+        fields = dict(line.split(':', 1) for line in block.splitlines() if line[1:2] == ':')
+        if {'P', 'V', 't'} <= set(fields) and fields['t'].isdigit():
+            packages.append((int(fields['t']), fields['P'] + '-' + fields['V'] + '.apk'))
+    if not packages:
+        raise RuntimeError('APK index lists no packages')
+    return [name for _, name in sorted(packages, reverse=True)[:count]]
+
+
 def reference(branch):
     """Identify the current indexes on the Alpine CDN with two small range requests.
 
@@ -208,7 +241,14 @@ def probe(mirror, branch):
         # Fetch indexes in full, with strict time/size bounds. A sample
         # cannot authorize a build: native APK verifies indexes again.
         total, digests = indexes(mirror, branch, directory, 12, 32768)
-    elapsed = time.monotonic() - started
+        elapsed = time.monotonic() - started
+        for index, repository in enumerate(repositories(mirror, branch)):
+            for name in newest_packages(Path(directory) / str(index)):
+                try:
+                    download(repository + '/x86_64/' + name, Path(directory) / 'package', 12, 1, 2 * HEAD, head=True)
+                except RuntimeError as error:
+                    raise RuntimeError('its index lists ' + name + ', but it does not serve that file: ' +
+                                       str(error)) from error
     return {'mirror': mirror, 'bytes': total, 'seconds': round(elapsed, 4),
             'bytes_per_second': round(total / elapsed), 'indexes': digests}
 
@@ -227,24 +267,33 @@ def measure(box, country='', branch='v3.23'):
     # No timer or background process survives this explicit invocation.
     with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
         latency = dict(zip(mirrors, pool.map(lambda mirror: first_byte(mirror, branch), mirrors)))
-    ordered = sorted((mirror for mirror in mirrors if latency[mirror] is not None), key=latency.get)[:SAMPLES]
+    ordered = sorted((mirror for mirror in mirrors if latency[mirror] is not None), key=latency.get)
     current = [reference(branch)]
     results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        attempts = [(mirror, pool.submit(probe, mirror, branch)) for mirror in ordered]
-        for mirror, attempt in attempts:
-            try: results.append(attempt.result())
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                results.append({'mirror': mirror, 'unavailable': True})
-            results[-1]['first_byte_seconds'] = round(latency[mirror], 4)
-    # The CDN can publish a new index during the samples: accept both versions.
-    current.append(reference(branch))
-    for row in results:
-        if not row.get('unavailable'): row['current'] = row.pop('indexes') in current
+    # Nearest first, in batches, until two current mirrors pass.
+    for start in range(0, len(ordered), SAMPLES):
+        batch = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            attempts = [(mirror, pool.submit(probe, mirror, branch)) for mirror in ordered[start:start + SAMPLES]]
+            for mirror, attempt in attempts:
+                try: batch.append(attempt.result())
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                    batch.append({'mirror': mirror, 'unavailable': True, 'error': str(error)[-300:]})
+                batch[-1]['first_byte_seconds'] = round(latency[mirror], 4)
+        # The CDN can publish a new index during the samples: accept both versions.
+        current.append(reference(branch))
+        for row in batch:
+            if not row.get('unavailable'): row['current'] = row.pop('indexes') in current
+        results += batch
+        if sum(1 for row in results if row.get('current')) >= 2:
+            break
     ranked = sorted((row for row in results if row.get('current')), key=lambda row: -row['bytes_per_second'])
     if len(ranked) < 2:
-        raise RuntimeError(f'fewer than two of the {len(ordered)} nearest official Alpine mirrors passed with current '
-                           'indexes; the current selection stays. Refresh again later or inspect connectivity')
+        raise RuntimeError(f'fewer than two of the {len(results)} answering official Alpine mirrors passed with '
+                           'current indexes that serve their newest packages; the current selection stays. '
+                           'Inspect the measurements: ' + '; '.join(
+                               row['mirror'] + ' ' + (row.get('error') or ('current' if row.get('current') else 'stale'))
+                               for row in results)[-2000:])
     return validate({'kind': KIND, 'policy': POLICY, 'box': box, 'country': country,
         'selected_at': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'primary': ranked[0]['mirror'], 'fallback': ranked[1]['mirror'], 'measurements': results})

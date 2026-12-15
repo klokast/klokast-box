@@ -166,7 +166,8 @@ catalog) and `dl-cdn.alpinelinux.org` (mirror freshness reference) also use
 the VPN: no mirror in China carries this data, and their direct path from
 China fails at times (2026-12-05: a k001 image build could not read
 `releases.json`). Alpine packages and indexes come from the selected mirror of
-the box, not from these hosts.
+the box. When the measurement selects `dl-cdn.alpinelinux.org` as that mirror,
+they also use the VPN.
 `PLATFORM_DOWNLOAD_HOSTS` in `ansible/lib/platform_vpn_egress.py` is the
 list. Add a host only with evidence that its direct path fails.
 
