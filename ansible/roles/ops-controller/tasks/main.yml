@@ -420,6 +420,8 @@
 
 # doc/architecture.md#controller-ipv6: ops IPv6 needs no ISP gateway setting,
 # so the delegation helpers, the Freebox broker, its credential and its records go.
+# /var/lib/klokast/freebox-ipv6 is a retained bind mount until the next ops
+# replacement, which no longer retains it; its records were removed on 2026-12-15.
 - name: Remove the retired ops IPv6 delegation tools, Freebox credential and records
   ansible.builtin.file:
     path: "{{ item }}"
@@ -431,7 +433,6 @@
     - /usr/local/sbin/ksa-freebox-credential
     - /var/lib/klokast/network/overlay-ipv6-router
     - /var/lib/klokast/network/overlay-ipv6-ops
-    - /var/lib/klokast/freebox-ipv6
     - /etc/klokast/freebox-ipv6.json
     - /etc/klokast/freebox-ipv6.pending.json
     - /var/log/klokast/freebox-ipv6.jsonl
