@@ -252,11 +252,10 @@ class Transactions(unittest.TestCase):
         self.assertEqual(value['boot_configuration']['kernel'], '/mnt/dom0_data/old-kernel')
         self.assertFalse(value['configuration_drift'])
 
-    def reconcile(self, state, request_sha512=None):
+    def reconcile(self, state):
         with patch.object(t.socket, 'gethostname', return_value='boxa-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):
-            return t.reconcile_assignment('vpn-egress', request_sha512 or t.digest(self.request), state,
-                                          'e' * 128, self.backend)
+            return t.reconcile_assignment('vpn-egress', state, self.backend)
 
     def test_runtime_reconcile_preserves_release_and_survives_boot_recovery(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
@@ -285,14 +284,19 @@ class Transactions(unittest.TestCase):
         self.assertTrue(self.assignment_status()['configuration_drift'])
         self.assertTrue(self.reconcile('running')['changed'])
 
-    def test_runtime_reconcile_refuses_pending_assignment_and_ignores_its_digest(self):
+    def test_runtime_reconcile_refuses_pending_assignment(self):
         tx = self.boot()
         with self.assertRaisesRegex(t.Refused, 'completed operation'): self.reconcile('stopped')
         self.checks(); tx.step('tested'); tx.step('accept')
         with self.assertRaisesRegex(t.Refused, 'completed operation'): self.reconcile('stopped')
         tx.step('complete')
-        # The box lock covers the controller read; the engine ignores request_sha512.
-        self.assertEqual(self.reconcile('stopped', '0' * 128)['runtime'], 'stopped')
+        self.assertEqual(self.reconcile('stopped')['runtime'], 'stopped')
+        # doc/cryptography.md#digest-removal: phase 2 writes no operation digest.
+        self.assertEqual(t.read(self.work / 'runtime.json'),
+                         {'kind': 'klokast.vm-runtime-intent.v1', 'runtime_state': 'stopped'})
+        self.assertNotIn('request_sha512', t.read(self.work / 'journal.json'))
+        self.assertNotIn('checks_sha512', t.read(self.work / 'journal.json'))
+        self.assertEqual(set(t.read(self.base / 'active/vpn-egress.json')), {'operation_id'})
 
     def test_runtime_intent_rejects_corrupt_or_foreign_state(self):
         tx = self.boot(); tx.recover()
@@ -1015,7 +1019,7 @@ class FencedRunnerTransactions(unittest.TestCase):
         with patch.object(t, 'current_assignment') as current:
             current.return_value.__enter__.return_value = tx
             with self.assertRaisesRegex(t.Refused, 'completed operation'):
-                t.reconcile_assignment('air', t.digest(self.request), 'running', 'e' * 128, self.backend)
+                t.reconcile_assignment('air', 'running', self.backend)
 
     def test_corrupt_fence_state_is_refused(self):
         tx = self.fenced()

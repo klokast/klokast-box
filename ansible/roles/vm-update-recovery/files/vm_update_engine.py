@@ -259,7 +259,8 @@ class Transaction:
 
     def record(self, stage, **fields):
         value = dict(self.journal or {})
-        value.update(fields, stage=stage, request_sha512=digest(self.request), updated_at=self.clock())
+        value.update(fields, stage=stage, updated_at=self.clock())
+        value.pop('request_sha512', None)
         store(self.work / 'journal.json', value)
         self.journal = value
 
@@ -442,7 +443,7 @@ class Transaction:
         observed = self.clock()
         self.record('armed', deadline=observed + self.replacement_seconds, recovery_seconds=self.recovery_seconds,
                     previous_assignment=previous_assignment, **({'old_fenced': True} if fenced else {}))
-        store(pointer, {'operation_id': self.request['operation_id'], 'request_sha512': digest(self.request)})
+        store(pointer, {'operation_id': self.request['operation_id']})
         watcher = self.native.watch(self.request['operation_id'], self.work)
         self.record('armed', watcher=watcher)
 
@@ -475,7 +476,7 @@ class Transaction:
                     raise Refused('old generation differs from the protected previous assignment')
                 if self.request['role'] == 'router' and holder.request['router_state'] != self.request['router_state'] and side == 'new':
                     raise Refused('router replacement cannot change its retained disk identity or accounts')
-                previous_assignment = dict(previous, **holder.release_identity(side))
+                previous_assignment = dict({'operation_id': pointer_operation(previous)}, **holder.release_identity(side))
         return previous_assignment, fenced
 
 
@@ -566,7 +567,8 @@ class Transaction:
         return evidence
 
     def _record_tests(self):
-        self.record('tested', checks_sha512=digest(self._passed_checks()))
+        self._passed_checks()
+        self.record('tested')
 
     def _accept(self):
         self._passed_checks()
@@ -779,7 +781,7 @@ def assignment_report(tx):
     holder, side = tx.published() or (tx, None)
     release = holder.release_identity(side) if side else {'release_sha512': None, 'profile': None}
     result = {'kind': 'klokast.vm-boot-assignment.v1', 'role': role, 'managed': True,
-              'operation_id': tx.work.name, 'request_sha512': digest(tx.request),
+              'operation_id': tx.work.name,
               'stage': stage, 'selection': holder.selection(side) if side else 'pending',
               'release_sha512': release['release_sha512'],
               'engine_commit': tx.request['engine_commit'],
@@ -851,7 +853,7 @@ def router_owner(native=None):
                 'stage': stage, 'selection': side, 'boot_ready': ready}
 
 
-def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, native=None):
+def reconcile_assignment(role, runtime_state, native=None):
     """Root-only primitive for the existing approved runtime Apply workflow.
 
     The caller must validate current desired state and general Apply authority.
@@ -860,8 +862,8 @@ def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, nat
     """
     if Path('/mnt/dom0_data/klokast-dom0-updates/pending.json').exists():
         raise Refused('a diskless dom0 update is pending; complete or recover that host transaction first')
-    # The box lock covers the controller read and this change, so the engine
-    # ignores request_sha512 and intent_sha512 (doc/cryptography.md#digest-removal).
+    # The box lock covers the controller read and this change
+    # (doc/cryptography.md#digest-removal).
     if runtime_state not in {'running', 'stopped'}:
         raise Refused('runtime reconciliation requires a running or stopped state')
     with current_assignment(role, native) as tx:
@@ -870,8 +872,7 @@ def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, nat
         if tx.journal['stage'] not in {'complete', 'recovered'}:
             raise Refused('runtime reconciliation requires a completed operation')
         before = assignment_report(tx)
-        value = {'kind': 'klokast.vm-runtime-intent.v1', 'request_sha512': request_sha512,
-                 'intent_sha512': intent_sha512, 'runtime_state': runtime_state}
+        value = {'kind': 'klokast.vm-runtime-intent.v1', 'runtime_state': runtime_state}
         previous = tx.runtime_intent()
         changed = (previous['runtime_state'] != runtime_state or before['configuration_drift'] or
                    before['autostart_drift'] or before['runtime'] != runtime_state)
@@ -890,7 +891,7 @@ def reconcile_assignment(role, request_sha512, runtime_state, intent_sha512, nat
         result = assignment_report(tx)
         if result['runtime'] != runtime_state or result['configuration_drift'] or result['autostart_drift']:
             raise Refused('accepted VM did not reach its approved runtime state')
-        return dict(result, changed=changed, intent_sha512=intent_sha512)
+        return dict(result, changed=changed)
 
 
 def invoke(operation, action):

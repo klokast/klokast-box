@@ -393,6 +393,14 @@ The controller copies this code to dom0 for each run, thus it has no
 second phase. A retirement proof from before keeps its digest, and the
 readers check that digest.
 
+Done on 2026-12-15: phase 2 of the operation identity. The VM update engine
+writes no `request_sha512` in its journal, active pointer and previous
+assignment, no `checks_sha512`, and no `request_sha512` or `intent_sha512` in
+the runtime intent. The service step writes no `request_sha512` in its
+evidence, and `reconcile-assignment` takes no digest. Open: the provenance
+comment of each Xen assignment keeps `request_sha512`, because a change of
+the comment changes the file content of each live assignment.
+
 ### Encryption between kernels
 
 Known flows without encryption (an inventory is part of this item). These

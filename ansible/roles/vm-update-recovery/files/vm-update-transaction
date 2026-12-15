@@ -24,13 +24,11 @@ def main(argv=None):
     parser.add_argument('--operation-id')
     parser.add_argument('--role')
     parser.add_argument('--configuration')
-    parser.add_argument('--request-sha512')
-    parser.add_argument('--intent-sha512')
     parser.add_argument('--runtime-state', choices=('running', 'stopped'))
     args = parser.parse_args(argv)
     if args.role and args.action not in {'assignment-status', 'reconcile-assignment', 'converged'}:
         raise engine.Refused('a role selector is only valid for assignment commands')
-    if args.action != 'reconcile-assignment' and any((args.request_sha512, args.intent_sha512, args.runtime_state)):
+    if args.action != 'reconcile-assignment' and args.runtime_state:
         raise engine.Refused('runtime intent is only valid for assignment reconciliation')
     if args.configuration and args.action != 'converged':
         raise engine.Refused('configuration is only valid for convergence publication')
@@ -54,7 +52,7 @@ def main(argv=None):
     if args.action == 'reconcile-assignment':
         if args.operation_id or not args.role:
             raise engine.Refused('runtime reconciliation requires the current role assignment')
-        print(engine.canonical(engine.reconcile_assignment(args.role, args.request_sha512, args.runtime_state, args.intent_sha512)))
+        print(engine.canonical(engine.reconcile_assignment(args.role, args.runtime_state)))
         return 0
     if args.action == 'assignment-status':
         if args.operation_id or not args.role:
