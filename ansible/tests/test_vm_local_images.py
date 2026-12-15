@@ -14,7 +14,7 @@ from unittest.mock import patch
 from test_platform_updates import load_cli
 import test_vm_template_lifecycle as fixtures
 import vm_local_images as images
-from platform_updates import UpdateError, digest
+from platform_updates import UpdateError
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -250,7 +250,6 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(UpdateError): images.import_receipt(self.destination, 'boxb', self.receipt)
         changed = copy.deepcopy(self.receipt)
         changed['files']['build-result.json']['cleanup'] = {'status': 'complete'}
-        changed['receipt_sha512'] = digest({k: v for k, v in changed.items() if k != 'receipt_sha512'})
         with self.assertRaisesRegex(UpdateError, 'conflict'): images.import_receipt(self.destination, 'boxa', changed)
         self.assertEqual(images.export_receipt(self.destination, 'boxa', operation), self.receipt)
 
@@ -261,15 +260,15 @@ class ReceiptTests(unittest.TestCase):
             if change == 'extra': bad['files']['secret.json'] = {}
             if change == 'candidate': bad['files']['candidate.json']['box'] = 'boxb'
             if change == 'operation': bad['operation_id'] = '../escape'
-            bad['receipt_sha512'] = digest({k: v for k, v in bad.items() if k != 'receipt_sha512'})
             with self.subTest(change=change), self.assertRaises((UpdateError, ValueError)):
                 images.import_receipt(self.destination, 'boxa', bad)
         self.assertEqual(list(self.destination.iterdir()), [])
 
     def test_receipt_seal_is_ignored(self):
-        # A reader ignores receipt_sha512 (doc/cryptography.md#digest-removal).
-        unsealed = {k: v for k, v in self.receipt.items() if k != 'receipt_sha512'}
-        for receipt in (unsealed, {**self.receipt, 'receipt_sha512': '0' * 128}):
+        # A writer no longer seals the receipt; a reader ignores the seal of an
+        # older writer (doc/cryptography.md#digest-removal).
+        self.assertNotIn('receipt_sha512', self.receipt)
+        for receipt in (self.receipt, {**self.receipt, 'receipt_sha512': '0' * 128}):
             with self.subTest(sealed='receipt_sha512' in receipt):
                 self.assertEqual(images.import_receipt(self.destination, 'boxa', receipt), self.fixture.old)
 

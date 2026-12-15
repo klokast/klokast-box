@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 
-from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, digest, no_application_release, unique_object
+from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, no_application_release, unique_object
 
 FILES = ('selection.json', 'request.json', 'inputs.json', 'candidate.json',
          'lifecycle.json', 'test-lifecycle.json', 'release-evidence.json', 'build-result.json')
@@ -93,13 +93,11 @@ def export_receipt(builds, box, operation):
         raise UpdateError('image receipt directory is absent or unsafe')
     files = {name: read_file(directory / name) for name in FILES}
     validate(box, operation, files)
-    result = {'kind': 'klokast.vm-image-receipt.v1', 'box': box, 'operation_id': operation, 'files': files}
-    result['receipt_sha512'] = digest(result)
-    return result
+    return {'kind': 'klokast.vm-image-receipt.v1', 'box': box, 'operation_id': operation, 'files': files}
 
 
 def unsealed(receipt):
-    """The receipt without receipt_sha512, which a reader ignores (doc/cryptography.md#digest-removal)."""
+    """The receipt without the receipt_sha512 of an older writer; a reader ignores it (doc/cryptography.md#digest-removal)."""
     return {k: v for k, v in receipt.items() if k != 'receipt_sha512'}
 
 
