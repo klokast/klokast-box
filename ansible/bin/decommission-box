@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ANSIBLE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ANSIBLE_CONFIG_PATH="$ANSIBLE_DIR/ansible.cfg"
+CONTROLLER_GUARD=/usr/local/sbin/klokast-controller-guard
 
 BOX=""
 INVENTORY="$ANSIBLE_DIR/execution-inventory/hosts"
@@ -325,6 +326,11 @@ print_plan
 if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
+
+# Phase 94 wipes the SSD. Only the guardian of BOX removes it; see
+# doc/architecture.md#controller.
+"$CONTROLLER_GUARD" --require-guardian "$BOX" >/dev/null ||
+  die "this controller is not the guardian of ${BOX}; see the guard error above"
 
 write_state "started_from_phase" "$FROM_PHASE"
 

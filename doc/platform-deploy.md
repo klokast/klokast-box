@@ -53,8 +53,12 @@ retain their existing Tailscale identity and never run first enrollment.
 
 ## Dom0 provisioning entrypoints
 
-Run `ansible/bin/provision-box --box BOX` on the owner of the box. It owns
-phase selection, inventory generation, operator gates, Ansible execution,
+Run `ansible/bin/provision-box --box BOX` on the guardian of the box. For a
+box that is not in Instance `controllers`, the guardian is the platform owner
+([controller authority](architecture.md#controller)). Before the first phase,
+`klokast-controller-guard --require-guardian BOX` refuses any other controller,
+because phase 11 wipes the SSD. `--dry-run-plan` needs no authority. The runner
+owns phase selection, inventory generation, operator gates, Ansible execution,
 logs, and temporary-file cleanup.
 
 `provision-box` does not install a router. The first router and the first

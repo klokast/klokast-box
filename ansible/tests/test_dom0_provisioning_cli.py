@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,13 @@ if kind == "ansible-playbook":
     }
 with open(os.environ["KLOKAST_TEST_RECORDS"], "a") as out:
     out.write(json.dumps(record) + "\n")
+if kind == "klokast-controller-guard":
+    refusal = os.environ.get("KLOKAST_TEST_GUARD_REFUSAL")
+    if refusal:
+        print(refusal, file=sys.stderr)
+        sys.exit(78)
+    print("{}")
+    sys.exit(0)
 if kind == "tailscale":
     if args == ["ssh", "smith@fixture-ops", "sh", "-s", "--", "fixture"]:
         assert '--require-local-image-box' in sys.stdin.read()
@@ -86,10 +94,16 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         self.records = self.root / "commands.jsonl"
         commands = self.root / "commands"
         commands.mkdir()
-        for name in ("ansible-playbook", "ansible-inventory", "tailscale"):
+        for name in ("ansible-playbook", "ansible-inventory", "tailscale", "klokast-controller-guard"):
             command = commands / name
             command.write_text(f"#!{sys.executable}\n" + COMMAND)
             command.chmod(0o755)
+        # The copied runner calls this fixture guard instead of the installed one.
+        runner = self.bin / "provision-box"
+        source = runner.read_text()
+        assert source.count("CONTROLLER_GUARD=/usr/local/sbin/klokast-controller-guard\n") == 1
+        runner.write_text(source.replace("CONTROLLER_GUARD=/usr/local/sbin/klokast-controller-guard\n",
+                                         "CONTROLLER_GUARD=" + shlex.quote(str(commands / "klokast-controller-guard")) + "\n"))
         self.env = {
             key: value for key, value in os.environ.items()
             if not key.startswith(("KLOKAST_", "ANSIBLE_"))
@@ -350,6 +364,27 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
             result = self.run_cli(name, ["--to", "22", "--dry-run-plan"])
             self.assert_ok(result)
             self.assertEqual(self.plays(), [])
+
+
+    def test_only_the_guardian_runs_phases_but_any_controller_plans(self):
+        for name in ("bootstrap-dom0", "provision-box"):
+            result = self.run_cli(name, ["--from", "10", "--to", "11"], input="wipe\n")
+            self.assert_ok(result)
+            guards = [call["argv"] for call in self.calls if call["kind"] == "klokast-controller-guard"]
+            self.assertEqual(guards, [["--require-guardian", "fixture"]])
+            self.assertEqual([call["phase"] for call in self.plays()], [10, 11])
+        refusal = "klokast-controller-guard: boxb-ops is not the guardian of fixture; the guardian is boxc-ops"
+        env = dict(self.env, KLOKAST_TEST_GUARD_REFUSAL=refusal)
+        for name in ("bootstrap-dom0", "provision-box"):
+            result = self.run_cli(name, ["--from", "10", "--to", "11"], input="wipe\n", env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(refusal, result.stderr)
+            self.assertIn("not the guardian of fixture", result.stderr)
+            self.assertEqual(self.plays(), [])
+            self.assertNotIn("Destructive gate", result.stdout)
+            result = self.run_cli(name, ["--to", "22", "--dry-run-plan"], env=env)
+            self.assert_ok(result)
+            self.assertFalse(any(call["kind"] == "klokast-controller-guard" for call in self.calls))
 
 
 if __name__ == "__main__":

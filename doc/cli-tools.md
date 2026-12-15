@@ -61,7 +61,7 @@ Source: `ansible/bin/`.
 | `converge-ops-airunner` | controller | Converges the canonical or blue-green candidate AI runner on an existing `<box>-ops`. |
 | `airunner` | owner of the box | Provisions, verifies, migrates and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
 | `converge-ops-controller` | controller | Reapplies the baseline to an existing `<box>-ops`. Unauthorized APK world entries fail closed unless reviewed pruning is explicit. |
-| `decommission-box` | controller | Stops guests, deletes stale Tailnet identities, wipes dom0 SSD state, and powers off or reboots one box. |
+| `decommission-box` | guardian of the box | Stops guests, deletes stale Tailnet identities, wipes dom0 SSD state, and powers off or reboots one box. It refuses on any other controller. |
 | `nanokvm-virtual-media` | controller/deployment server | Operates NanoKVM media, HID paste, token/password recovery, reboot, service restart, and USB reset over root SSH/API. |
 | `controller-credentials` | controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
 | `boot-history` | controller | `show [MACHINE...]` prints the recorded and current boots as JSON and changes no state. `check` records the current boot of each running machine on the dom0 of its box, as the nightly run does. The MacBook [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls `show`. See [boot history](platform-updates.md#boot-history). |
@@ -78,7 +78,7 @@ Source: `ansible/bin/`.
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `platform-tailscale-ssh` | controller as `smith` | Adapts Ansible SSH arguments to Tailscale SSH; see the [shared helper interface](../ansible/lib/app_support/README.md#tailscale-ssh-transport). |
-| `provision-box` | controller | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
+| `provision-box` | guardian of the box | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
 | `provision-ops-vm` | guardian of the box | Creates an in-Platform `<box>-ops` controller VM, and resumes historical controller replacements. |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |

@@ -210,7 +210,7 @@ remote-terminal path to the controller; they do not perform Platform operations 
    Alpine seed through `ansible/bin/bootstrap-live-iso`.
 3. The operator boots the ISO and supplies the box name and a short-lived,
    single-use bootstrap enrollment key through the onboarding portal.
-4. The controller runs `ansible/bin/provision-box --box BOX`. Its phase runner
+4. The guardian of the box runs `ansible/bin/provision-box --box BOX`. Its phase runner
    owns inventory, operator gates, logs, and cleanup.
 5. Bootstrap phases prepare Alpine diskless boot. Dom0 phases establish its
    identity, local console recovery access, Xen, storage, and the shared VM

@@ -59,7 +59,7 @@ SSH path to the controller as `smith`. In-Platform AI runner VMs and legacy cont
 - `ts-device-delete-stale` re-fetches and verifies ID, hostname, tag, and offline
   state before deletion. Unknown state and online machines are preserved.
 - For whole-box removal, use `ansible/bin/decommission-box --box BOX` from the
-  controller instead of individual wrapper calls.
+  guardian of the box instead of individual wrapper calls.
 
 See [device lifecycle](../runbooks/41-tailscale-wrapper-devices.md) for the
 supported operation path.

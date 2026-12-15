@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ANSIBLE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 ANSIBLE_CONFIG_PATH="$ANSIBLE_DIR/ansible.cfg"
 RENDER_NODE_INVENTORY="$SCRIPT_DIR/render-node-inventory"
+CONTROLLER_GUARD=/usr/local/sbin/klokast-controller-guard
 
 BOX=""
 INVENTORY="$ANSIBLE_DIR/execution-inventory/hosts"
@@ -553,6 +554,12 @@ fi
 
 . "$ANSIBLE_DIR/lib/platform-installation-lock.sh"
 platform_installation_lock || die "cannot acquire the Platform installation lock"
+
+# Phase 11 wipes the SSD. Only the guardian of BOX installs its dom0; for a box
+# outside Instance controllers that is the platform owner.
+# See doc/architecture.md#controller.
+"$CONTROLLER_GUARD" --require-guardian "$BOX" >/dev/null ||
+  die "this controller is not the guardian of ${BOX}; see the guard error above"
 
 for ((i = FROM_INDEX; i <= TO_INDEX; i++)); do
   case "${PHASES[$i]}" in
