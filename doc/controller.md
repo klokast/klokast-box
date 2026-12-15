@@ -156,12 +156,13 @@ artifacts can be removed to make space for a new attempt.
 
 Retirement records an exact plan before deletion and verifies disk UUIDs,
 ownership, boot files, and absence of guest, mount, and loop references.
-An untagged legacy controller root requires its protected adoption record and
-unchanged LV UUID. New ownership tags stop its retirement. Unknown resources
-stay in place. Keep immutable common audit records and checked retirement
-receipts; accepted replay must not restore retired references. Completed legacy
-controller records are compacted after checked retirement. Failed qualification
-cleanup has its own evidence and does not imply success.
+An untagged original root stays unchanged. Unknown resources stay in place.
+Keep immutable common audit records and checked retirement receipts; accepted
+replay must not restore retired references. The dom0 record of the original
+generation, from before the first common update
+(`/mnt/dom0_data/klokast-infrastructure/ROLE`), is deleted after its root is
+retired: no code reads it after that. Failed qualification cleanup has its own
+evidence and does not imply success.
 
 ## Nightly coordinator
 

@@ -72,8 +72,6 @@ def configuration(work, role, state, bootstrap=False, loops=None):
         extra += (' init=/usr/local/libexec/klokast-infrastructure-finalize klokast_operation=' + state['operation_id'] +
                   ' klokast_inputs=' + state['config_sha512'])
         vifs = []
-        if state.get('previous'):
-            disks.append('phy:' + state['previous']['root_lv'] + ',xvdd,r')
     if role == 'ops' and state.get('data_volume'):
         disks.append('phy:' + state['data_volume']['path'] + (',xvde,w' if bootstrap else ',xvdb,w'))
     reboot = 'destroy' if bootstrap else 'restart'

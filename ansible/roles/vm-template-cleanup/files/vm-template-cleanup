@@ -260,22 +260,12 @@ def recovery_references():
 
 
 def controller_image_references(record):
-    """Retain images bound to current, pending, and previous controller roots."""
-    result = []
-    for _ in range(64):
-        normalized = dict(record,kind='klokast.infrastructure-assignment.v1',stage='ready') if record.get('kind')=='klokast.ops-replacement.v1' and record.get('stage')=='accepted' else record
-        retired = bool(record.get('work')) and service_retired(Path(record['work']), normalized)
-        image = record.get('image')
-        if image is not None:
-            if not OP.fullmatch(image): raise Refused('controller image reference is invalid')
-            if not retired: result.append(str(BASE / 'candidates' / image))
-        elif record.get('origin') != 'legacy-adoption':
-            raise Refused('controller generation has no image or legacy adoption record')
-        previous = record.get('previous')
-        if previous is None: return result
-        if not isinstance(previous, dict): raise Refused('previous controller generation is invalid')
-        record = previous
-    raise Refused('controller history exceeds the inspection bound; preserve all images')
+    """Retain the image of a controller root before its first common update."""
+    retired = bool(record.get('work')) and service_retired(Path(record['work']), record)
+    image = record.get('image')
+    if not isinstance(image, str) or not OP.fullmatch(image):
+        raise Refused('controller image reference is invalid')
+    return [] if retired else [str(BASE / 'candidates' / image)]
 
 
 def references():
@@ -305,7 +295,7 @@ def references():
             # without treating a completed erasure as an unfinished installation.
             texts.append(str(BASE / 'candidates' / record['operation_id']))
             continue
-        if record.get('role') == 'ops' and (record.get('origin') == 'legacy-adoption' or record.get('image')):
+        if record.get('role') == 'ops' and record.get('image'):
             if record.get('kind') != 'klokast.infrastructure-assignment.v1' or record.get('stage') != 'ready':
                 raise Refused('controller assignment is incomplete; preserve all images')
             texts.extend(controller_image_references(record))
@@ -323,16 +313,6 @@ def references():
                 raise Refused('retired infrastructure still has resources; preserve its image')
         elif record['stage'] != 'ready' or (record.get('role') in ('vpn-egress','air') and not service_retired(path.parent,record)):
             texts.append(str(BASE / 'candidates' / record['operation_id']))
-    for path in (BASE.parent / 'klokast-infrastructure').glob('*/replacement.json'):
-        record = read(path)
-        if record.get('kind') != 'klokast.ops-replacement.v1' or not OP.fullmatch(record.get('operation_id', '')):
-            raise Refused('controller replacement record is invalid; preserve all images')
-        if (UPDATES/'active/ops.json').exists() and record.get('stage')=='accepted':
-            assignment=read(path.parent/'assignment.json')
-            if record.get('uuid')!=assignment.get('uuid') or record.get('root_lv')!=assignment.get('root_lv'):
-                raise Refused('legacy controller records conflict after common migration')
-            continue  # The canonical legacy assignment above owns these historical image references.
-        texts.extend(controller_image_references(record))
     for path in Path('/etc/xen').glob('*.cfg'):
         safe(path, maximum=1024 * 1024)
         texts.append(path.read_text())

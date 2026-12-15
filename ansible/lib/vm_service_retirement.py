@@ -1,7 +1,13 @@
-"""Checked service root retirement; records remain audit evidence."""
+"""Checked service root retirement.
+
+The records of the common VM updates remain audit evidence. The record of an
+original generation, from before its first common update, is deleted after
+its root is retired: no code reads it after that.
+"""
 import json
 import os
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 
 import ops_retirement
@@ -245,19 +251,12 @@ def plan(m, box, role='vpn-egress'):
             # saved boot file, which must match that record's exact content.
             source=m.t.secure(chain[-1][0]/'old.cfg').read_text()
             boot=record.get('boot_config',source) if role=='ops' else source
-            generations=0
-            while record:
-                work=Path(record.get('work',str(original)))
-                if len(chain)>=kept or generations>0:
-                    try:
-                        item=resource(m,work,record,boot_config=boot)
-                        if item:items.append(item)
-                    except (RuntimeError,OSError,KeyError) as error:
-                        unknown.append({'resource':str(work),'reason':str(error)})
-                record=record.get('previous') if role=='ops' else None
-                generations+=1
-                if generations>64:raise RuntimeError('controller history exceeds the retirement bound')
-                boot=record.get('boot_config') if record else None
+            work=Path(record.get('work',str(original)))
+            try:
+                item=resource(m,work,record,boot_config=boot)
+                if item:items.append(item)
+            except (RuntimeError,OSError,KeyError) as error:
+                unknown.append({'resource':str(work),'reason':str(error)})
         else:unknown.append({'resource':str(original),'reason':'original assignment is not the recorded predecessor'})
     known=set(accepted_disks)
     known.update(path for item in items for path in (item['root_lv'],item.get('data_lv')) if path)
@@ -307,6 +306,29 @@ def apply(m, proposal):
             'unknown_unchanged':proposal['unknown_unchanged']}
 
 
+def remove_retired_original(m, role):
+    """Delete klokast-infrastructure/ROLE when the common update owns the VM and its original root is retired."""
+    original = m.t.BASE.parent/'klokast-infrastructure'/role
+    path = original/'assignment.json'
+    if role == 'router' or not path.exists() or not (m.t.BASE/'active'/(role+'.json')).exists():
+        return None
+    record = m.read(path)
+    work = Path(record.get('work', str(original)))
+    if work != original and original not in work.parents:
+        raise RuntimeError('original '+role+' assignment names a work directory outside '+str(original))
+    proof = work/'retired.json'
+    if not proof.exists():
+        return None
+    root = record.get('root_lv', '/dev/vg0/lv_'+role)
+    if m.read(proof).get('root_lv') != root:
+        raise RuntimeError('retirement proof '+str(proof)+' names another root than '+root)
+    if Path(root).exists() or Path(root).is_symlink():
+        raise RuntimeError('retired original root '+root+' is present again')
+    shutil.rmtree(original)
+    m.t.syncdir(original.parent)
+    return str(original)
+
+
 def retire(m, box, dry_run=False, *, role='vpn-egress'):
     directory=m.t.BASE/('retirement-'+role if role in RETAINED else 'retirement');directory.mkdir(mode=0o700,exist_ok=True);m.t.secure(directory,True)
     pending=[p for p in directory.glob('*/plan.json') if not (p.parent/'complete.json').exists()]
@@ -317,7 +339,9 @@ def retire(m, box, dry_run=False, *, role='vpn-egress'):
         raise RuntimeError('saved service deletion plan belongs to another box or role')
     if dry_run:return dict(proposal,state='planned')
     work=directory/proposal['plan_sha512'];work.mkdir(mode=0o700,exist_ok=True)
-    if (work/'complete.json').exists():return m.read(work/'complete.json')
-    if not (work/'plan.json').exists():m.t.store(work/'plan.json',proposal)
-    result=apply(m,proposal);m.t.store(work/'complete.json',result)
-    return result
+    if (work/'complete.json').exists():result=m.read(work/'complete.json')
+    else:
+        if not (work/'plan.json').exists():m.t.store(work/'plan.json',proposal)
+        result=apply(m,proposal);m.t.store(work/'complete.json',result)
+    removed=remove_retired_original(m,role)
+    return dict(result,removed_records=[removed]) if removed else result

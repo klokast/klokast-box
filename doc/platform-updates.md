@@ -672,8 +672,9 @@ The operation snapshot binds implementation modules, Instance, rendered
 configuration and required artifacts. Resume uses these frozen inputs while
 checking current authority independently. Historical operations retain their
 verified implementation and recovery rules; missing inputs are never inferred.
-The transaction assignment owns VPN boot and runtime intent; the original
-infrastructure assignment remains historical.
+The transaction assignment owns VPN boot and runtime intent. The original
+infrastructure assignment is deleted after its root is retired
+([controller root retirement](controller.md#root-retirement)).
 
 ### Root retirement and recovery
 
@@ -697,8 +698,7 @@ rules add the controller-specific cases.
 
 Use the [common state and authority contract](architecture.md#routine-service-vm-replacement).
 Run these commands on the owner of the box as `smith`, or on its guardian for
-`ops`. Finish legacy controller replacement and its reboot check first. Keep
-credential installation separate. A target must already have its protected
+`ops`. Keep credential installation separate. A target must already have its protected
 infrastructure assignment; absence does not authorize disk adoption.
 
 ```sh

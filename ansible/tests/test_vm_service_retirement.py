@@ -424,6 +424,27 @@ class Retirement(unittest.TestCase):
             retirement.retire(self.m,'boxa',role='ops')
         self.assertIn(next(p for p in record['new_disks'] if p!=data),self.volumes)
 
+    def test_retired_original_records_are_deleted_after_the_common_update_owns_the_vm(self):
+        root,_,_,_,original=self.original_infrastructure()
+        (self.base/'active').mkdir(exist_ok=True);self.t.store(self.base/'active'/'ops.json',{'operation_id':'0'*24})
+        result=retirement.retire(self.m,'boxa',role='ops')
+        self.assertEqual(result['removed_disks'],[root])
+        self.assertEqual(result['removed_records'],[str(original)])
+        self.assertFalse(original.exists())
+        # A later run finds no original records and changes nothing more.
+        self.assertNotIn('removed_records',retirement.retire(self.m,'boxa',role='ops'))
+
+    def test_original_records_stay_until_their_root_is_retired(self):
+        root,_,_,_,original=self.original_infrastructure(untagged=True)
+        (self.base/'active').mkdir(exist_ok=True);self.t.store(self.base/'active'/'ops.json',{'operation_id':'0'*24})
+        self.assertNotIn('removed_records',retirement.retire(self.m,'boxa',role='ops'))
+        self.assertIn(root,self.volumes)
+        self.assertTrue((original/'assignment.json').exists())
+        # A proof of another root never deletes the records.
+        self.t.store(original/'retired.json',{'root_lv':'/dev/vg0/lv_other'})
+        with self.assertRaisesRegex(RuntimeError,'names another root'):
+            retirement.remove_retired_original(self.m,'ops')
+
     def test_an_untagged_original_root_is_left_unchanged(self):
         root,_,_,_,_=self.original_infrastructure(untagged=True)
         proposal=retirement.retire(self.m,'boxa',True,role='ops')

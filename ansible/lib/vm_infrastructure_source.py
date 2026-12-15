@@ -37,11 +37,6 @@ def source(engine, box, role):
     assignment = engine.read(base / 'assignment.json')
     if assignment.get('box') != box or assignment.get('role') != role or assignment.get('stage') != 'ready':
         raise RuntimeError('infrastructure source requires its completed protected assignment')
-    if role == 'ops' and (base / 'replacement.json').exists():
-        pending = engine.read(base / 'replacement.json')
-        if (pending.get('stage') != 'accepted' or pending.get('uuid') != assignment.get('uuid') or
-                pending.get('reboot_verification', {}).get('status') != 'complete'):
-            raise RuntimeError('finish the legacy controller replacement and reboot verification before migration')
     root = assignment.get('root_lv', '/dev/vg0/lv_' + role)
     work = Path(assignment.get('work', str(base)))
     config = work / (role + '.cfg')

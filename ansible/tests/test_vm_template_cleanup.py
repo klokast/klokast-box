@@ -264,13 +264,11 @@ class Cleanup(unittest.TestCase):
                 'request_sha512': None, 'plan_sha512': 'a'*128, 'root_lv': '/dev/vg0/lv_vpn-egress'})
             self.assertNotIn(self.ids[0], c.references())
 
-    def test_controller_pending_and_previous_images_are_retained(self):
-        legacy = {'origin': 'legacy-adoption'}
-        current = {'image': self.ids[0], 'previous': legacy}
-        pending = {'image': self.ids[1], 'previous': current}
-        self.assertEqual(c.controller_image_references(pending),
-                         [str(self.base / 'candidates' / image) for image in (self.ids[1], self.ids[0])])
-        for invalid in ({'image': '../elsewhere'}, {'previous': current}, {'image': self.ids[0], 'previous': []}):
+    def test_controller_image_before_common_update_is_retained(self):
+        self.assertEqual(c.controller_image_references({'image': self.ids[0]}),
+                         [str(self.base / 'candidates' / self.ids[0])])
+        # The removed controller replacement wrote legacy adoption and previous generations.
+        for invalid in ({'image': '../elsewhere'}, {'origin': 'legacy-adoption'}, {'previous': {'image': self.ids[0]}}):
             with self.subTest(invalid=invalid), self.assertRaises(c.Refused): c.controller_image_references(invalid)
 
     def test_keep_exact_qualified_build_and_preserve_references_not_mtime(self):
