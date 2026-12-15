@@ -36,14 +36,23 @@ def load_finalizer():
     return module
 
 
+def fixture_guard(name):
+    """Run only in the networkless Xen test guest, with the fixture disk xvdd unmounted."""
+    if (os.geteuid() != 0 or Path('/sys/hypervisor/type').read_text().strip() != 'xen' or
+            Path('/sys/hypervisor/uuid').read_text().strip() == '00000000-0000-0000-0000-000000000000' or
+            {p.name for p in Path('/sys/class/net').iterdir()} != {'lo'}):
+        raise RuntimeError(name + ' requires a networkless Xen test guest, never dom0')
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        fields = line.split()
+        if fields[fields.index('-') + 2].startswith('/dev/xvdd'):
+            raise RuntimeError(name + ' disk is already mounted')
+
+
 def prepare(run):
     """Run the production finalizer against an owned, read-only synthetic disk."""
-    import retained_data as data
-    data.environment()
+    fixture_guard('service fixture')
     if int(Path('/sys/class/block/xvdd/size').read_text()) * 512 != 256 * 1024**2:
         raise RuntimeError('service fixture requires its disposable 256 MiB source disk')
-    if any(row['source'].startswith('/dev/xvdd') for row in data.mount_records()):
-        raise RuntimeError('service fixture source is already mounted')
     source = Path('/mnt/service-fixture')
     source.mkdir(mode=0o700)
     with open('/dev/xvdd', 'r+b', buffering=0) as disk:

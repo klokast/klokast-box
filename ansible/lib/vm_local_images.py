@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 
-from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, no_application_release, unique_object
+from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, no_application_release, retired_tests, unique_object
 
 FILES = ('selection.json', 'request.json', 'inputs.json', 'candidate.json',
          'lifecycle.json', 'test-lifecycle.json', 'release-evidence.json', 'build-result.json')
@@ -68,13 +68,19 @@ def validate(box, operation, files):
     observed = dt.datetime.fromisoformat(selection['observed_at'].replace('Z', '+00:00'))
     if observed.utcoffset() != dt.timedelta(0):
         raise UpdateError('image receipt observation must use UTC')
+    # The router qualification names its migrate and attach guests with these
+    # prefixes. Another image has them only if it was qualified before 2026-12-15.
+    personal = retired_tests(candidate) or inputs.get('profile') == 'router-alpine-v3'
+    domains = (('openrc', 'vm-openrc-'),) + ((('personalize', 'vm-personalize-'), ('profile', 'vm-profile-'))
+                                             if personal else ())
     for filename, expected in (
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
-            ('test-lifecycle.json', {'stage': 'cleaned', **{key + '_domain': prefix + operation for key, prefix in (
-                ('openrc', 'vm-openrc-'), ('personalize', 'vm-personalize-'),
-                ('profile', 'vm-profile-'))}, 'domain': 'vm-test-' + operation})):
+            ('test-lifecycle.json', {'stage': 'cleaned', **{key + '_domain': prefix + operation for key, prefix in domains},
+                                     'domain': 'vm-test-' + operation})):
         if any(files[filename].get(key) != value for key, value in expected.items()):
             raise UpdateError('image receipt has incomplete disposable guest cleanup')
+    if not personal and {'personalize_domain', 'profile_domain'} & set(files['test-lifecycle.json']):
+        raise UpdateError('image receipt names personalization test domains that its qualification lacks')
 
 
 def read_file(path):

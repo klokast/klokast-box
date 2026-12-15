@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import shlex
 import socket
 import subprocess
 import sys
@@ -508,40 +507,6 @@ def freeze_local(directory, profile, branch, engine_commit, **options):
         return resolve(selected)
 
 
-def personalization_fixture(repo, output, *, containers=True):
-    """Render synthetic configuration from public Ansible recipes on the controller.
-
-    Jinja is supplied by the existing Ansible toolchain. No private inputs,
-    application images, or enrollment credentials enter this fixture. An image
-    without Podman receives no container configuration.
-    """
-    from jinja2 import Environment, StrictUndefined
-    environment = Environment(undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True)
-    environment.filters.update(to_json=json.dumps, quote=shlex.quote)
-    variables = {'podman_host_runner_user': 'neo', 'podman_host_registries': [],
-                 'podman_vm_firewall_input_tcp_rules': [], 'podman_vm_firewall_input_udp_rules': [],
-                 'podman_vm_firewall_forward_egress_interfaces': []}
-    files = {
-        'etc/hostname': 'boxa-ops\n',
-        'etc/hosts': '127.0.0.1 localhost\n::1 localhost\n',
-        'etc/network/interfaces': 'auto lo\niface lo inet loopback\n',
-        'etc/resolv.conf': '# Synthetic networkless test.\nnameserver 192.0.2.53\n',
-        'etc/klokast/overlay-ipv6-input.nft': '# Native IPv6 input is disabled.\n',
-        'etc/klokast/app-resources/vm-input.nft': '# No applications in this synthetic test.\n',
-    }
-    templates = {'etc/nftables.nft': 'podman-vm-firewall/templates/nftables.nft.j2'}
-    if containers:
-        files['etc/containers/containers.conf.d/10-klokast-network.conf'] = '[network]\nfirewall_driver = "nftables"\n'
-        templates.update({
-            'etc/containers/registries.conf': 'vm-personalize/templates/registries.conf.j2',
-            'etc/init.d/klokast-podman-runroot-cleanup': 'vm-personalize/templates/klokast-podman-runroot-cleanup.init.j2',
-        })
-    for target, source in templates.items():
-        files[target] = environment.from_string((Path(repo) / 'ansible/roles' / source).read_text()).render(variables)
-    with Path(output).open('x') as stream:
-        stream.write(canonical(files) + '\n')
-
-
 def air_firewall(repo):
     """Use the same public firewall recipe as normal Ansible convergence."""
     import yaml
@@ -575,8 +540,7 @@ def air_root_files(repo):
             for target, (source, mode) in sorted(AIR_ROOT_FILES.items())}
 
 
-def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test_job,
-            personalize_job, personalize_test_job, personalize_config, *, expected_profile):
+def capsule(directory, output, guest_job, smoke_job, *, expected_profile):
     """Produce a flat, bounded input tar disk; dom0 never mounts this disk."""
     directory, output = Path(directory), Path(output)
     manifest = json.loads((directory / "inputs.json").read_text(), object_pairs_hook=unique_object)
@@ -637,11 +601,6 @@ def capsule(directory, output, guest_job, smoke_job, retained_job, retained_test
             archive.add(Path(guest_job).parents[2] / 'vpn-egress-runtime/templates/mihomo.openrc.j2',
                         arcname='vpn-fixture.openrc', recursive=False)
         archive.add(smoke_job, arcname="smoke.py", recursive=False)
-        archive.add(retained_job, arcname="retained_data.py", recursive=False)
-        archive.add(retained_test_job, arcname="retained_data_test.py", recursive=False)
-        archive.add(personalize_job, arcname="vm_personalize.py", recursive=False)
-        archive.add(personalize_test_job, arcname="vm_personalize_test.py", recursive=False)
-        archive.add(personalize_config, arcname="personalization-config.json", recursive=False)
     return {"sha512": sha512(output), "bytes": output.stat().st_size}
 
 

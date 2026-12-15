@@ -49,12 +49,8 @@ EXCEPTIONS = {
     # Vendor protocols: the NanoKVM password transport.
     'CBC mode': {'ansible/bin/nanokvm-virtual-media', 'klokast-ops/runbooks/60-nanokvm-recovery-skill.md'},
     'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
-    # Tailscale SSH host key files: identity code checks and keeps each type
-    # that tailscaled publishes. No client accepts these types.
     # Planned connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
-    'ECDSA SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py',
-                      'doc/connectors.md', 'doc/klokast-instance-specification.md'},
-    'Ed25519 SSH key': {'ansible/roles/vm-personalize/files/vm_personalize.py'},
+    'ECDSA SSH key': {'doc/connectors.md', 'doc/klokast-instance-specification.md'},
     # doc/cryptography.md#enforcement: the live probes send these offers, which
     # the server must refuse.
     'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},

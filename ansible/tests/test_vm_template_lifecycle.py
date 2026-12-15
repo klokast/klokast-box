@@ -17,7 +17,7 @@ def load_cli():
 from router_release_fixtures import branch
 import platform_update_metadata as metadata
 from platform_updates import (UpdateError, digest, no_application_release, BASE_BUILD_TESTS,
-                              BASE_BOOT_TESTS, OPENRC_TESTS, PERSONALIZED_TESTS)
+                              BASE_BOOT_TESTS, OPENRC_TESTS, PERSONALIZED_TESTS, RETIRED_BOOT_TESTS)
 
 NOW = dt.datetime(2026, 10, 7, 12, tzinfo=dt.timezone.utc)
 
@@ -85,7 +85,6 @@ class LatestTemplateTests(unittest.TestCase):
                     patch.object(cli.vm_template_inputs, 'freeze_local', side_effect=freeze) as frozen, \
                     patch.object(cli.vm_template_inputs, 'capsule', return_value={}), \
                     patch.object(cli.vm_template_inputs, 'bootstrap', return_value={}), \
-                    patch.object(cli.vm_template_inputs, 'personalization_fixture'), \
                     patch.object(cli, 'reusable_template') as reuse, \
                     patch.object(cli, 'cleanup_template') as cleanup:
                 first = cli.prepare('boxa', 'ops-alpine-v1', inputs_only=True)
@@ -155,11 +154,9 @@ class TemplateReuseTests(unittest.TestCase):
             'tests': dict.fromkeys(BASE_BUILD_TESTS, True),
             'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
             'boot_test': {**component, 'tests': dict.fromkeys(BASE_BOOT_TESTS, True),
-                'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)},
-                'personalized_test': {**component, 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)}}}
+                'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)}}}
         boot = self.candidate['boot_test']
-        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'],
-                                          boot['personalized_test'])
+        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'], {})
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
             'inputs_sha512': self.inputs['inputs_sha512'], 'artifacts': self.candidate['artifacts'],
             'cleanup': {'status': 'deferred', 'complete': False, 'error': 'protected records'}}
@@ -170,8 +167,7 @@ class TemplateReuseTests(unittest.TestCase):
                             'operation_id': self.old, 'inputs_sha512': self.inputs['inputs_sha512']},
             'lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-build-' + self.old},
             'test-lifecycle.json': {'stage': 'cleaned', 'domain': 'vm-test-' + self.old,
-                'openrc_domain': 'vm-openrc-' + self.old, 'personalize_domain': 'vm-personalize-' + self.old,
-                'profile_domain': 'vm-profile-' + self.old}}
+                'openrc_domain': 'vm-openrc-' + self.old}}
         for name, value in records.items(): self.cli.write(self.directory / name, value)
         self.verification = {'box': 'boxa', 'current': self.old, 'verified': True,
             'candidate_sha512': digest(self.candidate), 'artifacts': self.candidate['artifacts']}
@@ -237,8 +233,7 @@ class TemplateReuseTests(unittest.TestCase):
         self.candidate['boot_test']['native_tools'] = {
             'codex_version': '1.2.3', 'codex_sha256': 'f' * 64, 'sandbox': True, 'native_tools': True}
         boot = self.candidate['boot_test']
-        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'],
-                                         boot['personalized_test'])
+        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'], {})
         for name, value in {'inputs.json': self.inputs, 'candidate.json': self.candidate,
                             'release-evidence.json': release,
                             'build-result.json': {**self.outcome, 'inputs_sha512': self.inputs['inputs_sha512']},
@@ -295,8 +290,7 @@ class TemplateReuseTests(unittest.TestCase):
             text = path.read_text().replace(self.old, older.name)
             (older / path.name).write_text(text)
         candidate = self.cli.load(older / 'candidate.json'); boot = candidate['boot_test']
-        release = no_application_release(self.inputs, candidate, boot['openrc_test'],
-                                          boot['personalized_test'])
+        release = no_application_release(self.inputs, candidate, boot['openrc_test'], {})
         self.cli.write(older / 'release-evidence.json', release)
         self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name})
         self.cli.write(older / 'selection.json', {'observed_at': '2026-10-06T10:00:00Z'})
@@ -334,9 +328,40 @@ class TemplateReuseTests(unittest.TestCase):
         for gone in (failed, interrupted, self.result):
             self.assertFalse(gone.exists(), gone.name)
 
+    def retired_generation(self):
+        """Return the candidate as an image qualified before 2026-12-15, with personalization evidence."""
+        candidate = copy.deepcopy(self.candidate); boot = candidate['boot_test']
+        boot['tests'].update(dict.fromkeys(RETIRED_BOOT_TESTS, True))
+        boot['personalized_test'] = {**boot['openrc_test'], 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)}
+        lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
+        self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle,
+            'personalize_domain': 'vm-personalize-' + self.old, 'profile_domain': 'vm-profile-' + self.old})
+        return candidate
+
+    def test_image_qualified_before_the_primitive_removal_stays_reusable(self):
+        # Rollback and --rebuild --image reuse an image with the removed personalization tests.
+        candidate = self.retired_generation(); boot = candidate['boot_test']
+        release = no_application_release(self.inputs, candidate, boot['openrc_test'], boot['personalized_test'])
+        self.assertTrue(RETIRED_BOOT_TESTS | PERSONALIZED_TESTS <= set(release['tests']))
+        self.cli.write(self.directory / 'candidate.json', candidate)
+        self.cli.write(self.directory / 'release-evidence.json', release)
+        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))
+        # Without its personalized evidence, the old generation is incomplete.
+        with self.assertRaisesRegex(UpdateError, 'component evidence'):
+            no_application_release(self.inputs, candidate, boot['openrc_test'], {})
+        # A new image must not carry personalized evidence or its test domains.
+        with self.assertRaisesRegex(UpdateError, 'component evidence'):
+            no_application_release(self.inputs, self.candidate, self.candidate['boot_test']['openrc_test'],
+                                   boot['personalized_test'])
+        self.cli.write(self.directory / 'candidate.json', self.candidate)
+        self.cli.write(self.directory / 'release-evidence.json', no_application_release(
+            self.inputs, self.candidate, self.candidate['boot_test']['openrc_test'], {}))
+        with self.assertRaisesRegex(UpdateError, 'cleanup'):
+            self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64')
+
     def test_saved_v2_image_stays_qualified_only_with_its_restore_evidence(self):
         # Running VMs need the evidence of images qualified before v3.
-        candidate = copy.deepcopy(self.candidate); boot = candidate['boot_test']
+        candidate = self.retired_generation(); boot = candidate['boot_test']
         boot['tests']['backup_restore'] = True
         boot['maintenance_restore'] = {'operation_id': self.old, 'success': True}
         release = no_application_release(self.inputs, candidate, boot['openrc_test'],
@@ -370,12 +395,11 @@ class TemplateReuseTests(unittest.TestCase):
                 patch.object(self.cli.vm_template_inputs, 'freeze_local', return_value=self.inputs) as freeze, \
                 patch.object(self.cli.vm_template_inputs, 'capsule') as capsule, \
                 patch.object(self.cli.vm_template_inputs, 'bootstrap') as bootstrap, \
-                patch.object(self.cli.vm_template_inputs, 'personalization_fixture') as fixture, \
                 patch.object(self.cli, 'cleanup_template') as cleanup:
             result = self.cli.prepare('boxa', 'ops-alpine-v1')
         self.assertEqual(result['state'], 'candidate-reused')
         fetch.assert_called_once(); freeze.assert_called_once()
-        capsule.assert_not_called(); bootstrap.assert_not_called(); fixture.assert_not_called(); cleanup.assert_not_called()
+        capsule.assert_not_called(); bootstrap.assert_not_called(); cleanup.assert_not_called()
         self.assertEqual(sum(call.args[0][0] == 'ansible-playbook' for call in command.call_args_list), 1)
         self.assertFalse((cache / ('build-' + self.new)).exists())
         self.assertTrue(unrelated.exists()); self.assertTrue(self.directory.exists())

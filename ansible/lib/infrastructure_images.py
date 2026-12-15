@@ -28,10 +28,6 @@ def qualify_profile(profile, *, repo):
         'vm-template-builder/files/vm_ops_data.py',
         'vm-template-builder/files/vm_controller_state.py',
         'vm-template-builder/files/ops_network.py',
-        'vm-retained-data/files/retained_data.py',
-        'vm-retained-data/files/retained_data_test.py',
-        'vm-personalize/files/vm_personalize.py',
-        'vm-personalize/files/vm_personalize_test.py',
     )
     if profile['profile'] in ('vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
         recipe_files += ('vm-template-builder/files/vm-service-finalize',

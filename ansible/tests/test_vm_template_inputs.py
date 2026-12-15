@@ -166,10 +166,10 @@ class InputsTests(unittest.TestCase):
             manifest = self.fixture(root)
             v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
-            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), Path(__file__), expected_profile='ops-alpine-v1')
+            result = v.capsule(root, capsule, Path(__file__).resolve().parents[1] / 'roles/vm-template-builder/files/vm-template-build-guest', Path(__file__), expected_profile='ops-alpine-v1')
             self.assertEqual(result["sha512"], v.sha512(capsule))
             with tarfile.open(capsule) as archive:
-                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_infrastructure_storage.py", "vm_control_personalize.py", "vm_control_storage_test.py", "smoke.py", "retained_data.py", "retained_data_test.py", "vm_personalize.py", "vm_personalize_test.py", "personalization-config.json"])
+                self.assertEqual(archive.getnames(), ["inputs.json", "keys/example.pub", "packages/example-1-r0.apk", "guest_enrollment.py", "guest-enrollment.openrc", "build.py", "infrastructure-finalize.py", "vm_infrastructure_personalize.py", "ops_network.py", "vm_ops_data.py", "vm_controller_state.py", "service-finalize.py", "vm_guest_identity.py", "vm_infrastructure_storage.py", "vm_control_personalize.py", "vm_control_storage_test.py", "smoke.py"])
 
     def test_forged_or_changed_inputs_fail_before_native_commands(self):
         changes = [lambda m: m.update(engine_commit="main"), lambda m: m.update(world=[["example"]]),
@@ -347,11 +347,6 @@ class InputsTests(unittest.TestCase):
                 (inputs/name).write_text("# isolated finalizer module\n")
             (inputs / "service-finalize.py").write_text("# isolated service finalizer\n")
             (inputs / "smoke.py").write_text("# fixed test job\n")
-            (inputs / "retained_data.py").write_text("# copy primitive\n")
-            (inputs / "retained_data_test.py").write_text("# synthetic test\n")
-            (inputs / "vm_personalize.py").write_text("# personalization primitive\n")
-            (inputs / "vm_personalize_test.py").write_text("# synthetic personalization test\n")
-            (inputs / "personalization-config.json").write_text("{}\n")
             manifest = {"repositories": [], "packages": [{"name": "example", "version": "1"}], "world": ["example"],
                         "engine_commit": "a" * 40, "profile": "ops-alpine-v1", "inputs_sha512": "b" * 128}
             with patch.object(guest, "ROOT", root), patch.object(guest, "INPUT", inputs), \
@@ -418,7 +413,7 @@ class InputsTests(unittest.TestCase):
             v.verify_inputs(root, manifest, expected_profile='ops-alpine-v1')
             capsule = root / "capsule.tar"
             v.capsule(root, capsule, REPO / 'ansible/roles/vm-template-builder/files/vm-template-build-guest',
-                      *[Path(__file__)] * 6, expected_profile='ops-alpine-v1')
+                      Path(__file__), expected_profile='ops-alpine-v1')
             with tarfile.open(capsule) as archive:
                 self.assertEqual(archive.getnames()[3:5], ['components/tailscale_1.102.4_amd64.tgz', 'components/tailscale-openrc'])
             (root / 'components/tailscale-openrc').write_text('changed\n')

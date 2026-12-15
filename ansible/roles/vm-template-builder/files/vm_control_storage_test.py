@@ -14,13 +14,22 @@ CHECKS = dict.fromkeys(('copy_verified','numeric_ownership','sqlite','symlinks',
                        'resume','no_reseed','wrong_volume_refused'),True)
 
 
+def fixture_guard(name):
+    """Run only in the networkless Xen test guest, with the fixture disk xvdd unmounted."""
+    if (os.geteuid() != 0 or Path('/sys/hypervisor/type').read_text().strip() != 'xen' or
+            Path('/sys/hypervisor/uuid').read_text().strip() == '00000000-0000-0000-0000-000000000000' or
+            {p.name for p in Path('/sys/class/net').iterdir()} != {'lo'}):
+        raise RuntimeError(name + ' requires a networkless Xen test guest, never dom0')
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        fields = line.split()
+        if fields[fields.index('-') + 2].startswith('/dev/xvdd'):
+            raise RuntimeError(name + ' disk is already mounted')
+
+
 def test(run, operation, role):
-    import retained_data
-    retained_data.environment()
+    fixture_guard('infrastructure fixture')
     if role not in ('ops','air') or int(Path('/sys/class/block/xvdd/size').read_text())*512 != 256*1024**2:
         raise RuntimeError('infrastructure fixture requires its disposable 256 MiB disk')
-    if any(row['source'].startswith('/dev/xvdd') for row in retained_data.mount_records()):
-        raise RuntimeError('infrastructure fixture disk is already mounted')
     directory=Path('/mnt/control-storage-fixture');directory.mkdir(mode=0o700)
     source=directory/'old';source.mkdir()
     data=directory/'data'

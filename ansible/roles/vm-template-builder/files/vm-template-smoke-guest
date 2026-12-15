@@ -33,7 +33,7 @@ def environment(openrc=False):
     interfaces = {p.name for p in Path('/sys/class/net').iterdir()}
     # Finalized test boots can create a local TUN device. Xen still grants
     # no VIF; the only permitted extra interface must be that virtual device.
-    if (openrc and (args.get('klokast_personalized') == '1' or Path('/etc/klokast-service-test.json').is_file()) and
+    if (openrc and Path('/etc/klokast-service-test.json').is_file() and
             Path('/sys/class/net/tailscale0/tun_flags').is_file()):
         interfaces.discard('tailscale0')
     if (Path("/sys/hypervisor/type").read_text().strip() != "xen" or
@@ -128,16 +128,15 @@ def native_runner_test():
 CONTAINERS = Path('/usr/bin/podman').exists()
 
 
-def podman_test(defaults=False, personalized=False):
+def podman_test(defaults=False):
     # The account and runtime state exist only on the disposable copy. No
     # application image is fetched, built, or substituted by this test.
-    user, uid = ('neo', 2000) if personalized else (('openrc-test', 2001) if defaults else ('template-test', 2000))
+    user, uid = ('openrc-test', 2001) if defaults else ('template-test', 2000)
     home = '/home/' + user
-    if not personalized:
-        run(["adduser", "-D", "-u", str(uid), "-h", home, user])
-        for name in ("subuid", "subgid"):
-            with Path('/etc/' + name).open('a') as stream:
-                stream.write(user + ':' + str(300000 if defaults else 200000) + ':65536\n')
+    run(["adduser", "-D", "-u", str(uid), "-h", home, user])
+    for name in ("subuid", "subgid"):
+        with Path('/etc/' + name).open('a') as stream:
+            stream.write(user + ':' + str(300000 if defaults else 200000) + ':65536\n')
     account = pwd.getpwnam(user)
     if account.pw_uid != uid:
         raise RuntimeError('Podman test runtime has an unexpected numeric identity')
@@ -237,31 +236,6 @@ def openrc_test():
     finish(result)
 
 
-def personalized_test():
-    args = environment(openrc=True)
-    if args.get('klokast_personalized') != '1':
-        raise RuntimeError('personalized boot requires its explicit test assignment')
-    result = {'kind': 'klokast.vm-template-personalized-test.v1', 'operation_id': args['klokast_test'],
-              'inputs_sha512': args['klokast_inputs'], 'success': False, 'tests': {}}
-    try:
-        import vm_personalize_test
-        result.update(vm_personalize_test.verify_boot(run, args['klokast_test'], args['klokast_inputs']))
-        kernel = os.uname().release
-        if not (Path('/lib/modules') / kernel).is_dir():
-            raise RuntimeError('personalized kernel and modules differ')
-        result['kernel_release'] = kernel
-        device_test()
-        result['tests'] = dict.fromkeys(('personalized_boot', 'configuration', 'retained_mount',
-            'runtime_identity', 'tailscale_retained_state', 'firewall', 'packages_unchanged'), True)
-        if CONTAINERS:
-            podman_test(defaults=True, personalized=True); result['tests']['default_rootless_podman'] = True
-        result['success'] = True
-    except Exception as error:
-        result['error'] = type(error).__name__ + ': ' + str(error)[:1000]
-        print(result['error'], flush=True)
-    finish(result)
-
-
 def main():
     args = environment()  # No result writes outside the dedicated test guest.
     result = {"kind": "klokast.vm-template-test-result.v1", "operation_id": args["klokast_test"],
@@ -273,16 +247,6 @@ def main():
             run(["mount", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run"])
         if not os.path.ismount("/sys/fs/cgroup"):
             run(["mount", "-t", "cgroup2", "cgroup2", "/sys/fs/cgroup"])
-        if args.get('klokast_personalize_stage') == '1':
-            result['kind'] = 'klokast.vm-template-personalize-stage.v1'
-            if not re.fullmatch('[0-9a-f]{128}', args.get('klokast_root_sha512', '')):
-                raise RuntimeError('personalization stage requires the sealed root checksum')
-            device_test(initialize=True)
-            import vm_personalize_test
-            result.update(vm_personalize_test.prepare_boot(run, args['klokast_test'], args['klokast_inputs'],
-                                                           args['klokast_root_sha512']))
-            result['success'] = True
-            finish(result)
         marker = json.loads(Path("/etc/klokast-template.json").read_text())
         kernel = os.uname().release
         if marker["inputs_sha512"] != args["klokast_inputs"] or not (Path("/lib/modules") / kernel).is_dir():
@@ -315,18 +279,6 @@ def main():
         if marker['profile'] in ('ops-alpine-v1','air-alpine-v1'):
             import vm_control_storage_test
             result['infrastructure_storage'] = vm_control_storage_test.test(run, args['klokast_test'], marker['profile'].split('-')[0])
-        import retained_data_test
-        result['retained_data_test'] = retained_data_test.test(run, args['klokast_test'])
-        result['tests']['retained_data_copy'] = True
-        result['retained_data_stage_test'] = retained_data_test.stage_test(run, args['klokast_test'])
-        result['tests']['retained_data_stage'] = True
-        result['retained_identity_test'] = retained_data_test.identity_test(run, args['klokast_test'])
-        result['tests']['retained_identity'] = True
-        import vm_personalize_test
-        result['personalization_test'] = vm_personalize_test.test(run, args['klokast_test'])
-        result['tests']['personalization'] = True
-        result['retained_partition_test'] = retained_data_test.partition_test(run, args['klokast_test'])
-        result['tests']['retained_partition'] = True
         if marker['profile'] == 'vpn-egress-alpine-v1':
             import vm_service_test
             result['service_replacement'] = vm_service_test.prepare(run)
@@ -339,7 +291,4 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ['--personalized']:
-        personalized_test()
-    else:
-        openrc_test() if sys.argv[1:] == ['--openrc'] else main()
+    openrc_test() if sys.argv[1:] == ['--openrc'] else main()

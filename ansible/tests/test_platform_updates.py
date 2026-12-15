@@ -187,7 +187,7 @@ class SafetyRulesTests(unittest.TestCase):
                                        'native_tools': {'codex_version': '1.2.3', 'codex_sha256': 'f' * 64,
                                                         'sandbox': True, 'native_tools': True}}}
             return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)})
+                    {})
         release = u.no_application_release(*evidence('air-alpine-v1', False))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
         for profile, container_tests in (('air-alpine-v1', True), ('ops-alpine-v1', False)):
@@ -210,7 +210,7 @@ class SafetyRulesTests(unittest.TestCase):
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS)}}
             return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {'success': True, 'tests': tests(u.PERSONALIZED_TESTS)})
+                    {})
         # The VPN gateway runs no containers.
         release = u.no_application_release(*evidence('vpn-egress-alpine-v1'))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
@@ -229,11 +229,9 @@ class ControllerTests(unittest.TestCase):
                   'profile': 'ops-alpine-v1', 'branch': 'v3.23', 'architecture': 'x86_64',
                   'packages': packages}
         inputs['inputs_sha512'] = u.digest(inputs)
-        for mode in ('valid', 'cleanup-failed', 'missing-stage', 'failed-stage', 'missing-identity', 'failed-identity',
-                     'missing-partition', 'failed-partition', 'missing-openrc', 'failed-openrc',
-                     'changed-openrc-input', 'missing-openrc-cleanup', 'missing-personalization', 'failed-personalization',
-                     'missing-profile', 'failed-profile', 'changed-profile-receipt', 'missing-profile-cleanup',
-                     'old-backup-restore'):
+        for mode in ('valid', 'cleanup-failed', 'missing-openrc', 'failed-openrc',
+                     'changed-openrc-input', 'missing-openrc-cleanup', 'retired-test', 'personalized-evidence',
+                     'personalize-domain', 'old-backup-restore'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 def command(argv, **kwargs):
@@ -248,23 +246,10 @@ class ControllerTests(unittest.TestCase):
                                        'candidate_sha512': u.digest(candidate), 'artifacts': candidate['artifacts']})
                             return '{}'
                         tests = dict.fromkeys(('boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
-                                               'nftables_kernel', 'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition', 'personalization'), True)
-                        if mode == 'missing-stage':
-                            del tests['retained_data_stage']
-                        if mode == 'failed-stage':
-                            tests['retained_data_stage'] = False
-                        if mode == 'missing-identity':
-                            del tests['retained_identity']
-                        if mode == 'failed-identity':
-                            tests['retained_identity'] = False
-                        if mode == 'missing-partition':
-                            del tests['retained_partition']
-                        if mode == 'failed-partition':
-                            tests['retained_partition'] = False
-                        if mode == 'missing-personalization':
-                            del tests['personalization']
-                        if mode == 'failed-personalization':
-                            tests['personalization'] = False
+                                               'nftables_kernel'), True)
+                        if mode == 'retired-test':
+                            # A new build must not carry a test of the removed primitives.
+                            tests['retained_data_stage'] = True
                         if mode == 'old-backup-restore':
                             # The removed restore test must not qualify a new image.
                             tests['backup_restore'] = True
@@ -288,26 +273,17 @@ class ControllerTests(unittest.TestCase):
                                       'kernel_modules', 'tailscale_offline', 'default_rootless_podman'), True)}
                         if mode == 'changed-openrc-input': normal['inputs_sha512'] = '0' * 128
                         if mode != 'missing-openrc': candidate['boot_test']['openrc_test'] = normal
-                        prepared = {'kind': 'klokast.vm-template-personalize-stage.v1', 'success': True,
-                                    'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
-                                    'production_data_used': False, 'source_root_sha512': 'c' * 128,
-                                    'request_sha512': '1' * 128, 'receipt_sha512': '2' * 128}
-                        profile = {**prepared, 'kind': 'klokast.vm-template-personalized-test.v1',
-                                   'kernel_release': 'test-kernel', 'success': mode != 'failed-profile',
-                                   'tests': dict.fromkeys(('personalized_boot', 'configuration', 'retained_mount',
-                                       'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'), True)}
-                        if mode == 'changed-profile-receipt': profile['receipt_sha512'] = '0' * 128
-                        candidate['boot_test']['personalization_stage'] = prepared
-                        if mode != 'missing-profile': candidate['boot_test']['personalized_test'] = profile
+                        if mode == 'personalized-evidence':
+                            candidate['boot_test']['personalized_test'] = {
+                                'kind': 'klokast.vm-template-personalized-test.v1', 'success': True}
                         directory = root / 'builds' / operation
                         (directory / 'candidate.json').write_text(json.dumps(candidate))
                         for filename, domain in (('lifecycle.json', 'vm-build-'), ('test-lifecycle.json', 'vm-test-')):
                             record = {'stage': 'cleaned', 'domain': domain + operation}
                             if filename == 'test-lifecycle.json' and mode != 'missing-openrc-cleanup':
                                 record['openrc_domain'] = 'vm-openrc-' + operation
-                            if filename == 'test-lifecycle.json' and mode != 'missing-profile-cleanup':
+                            if filename == 'test-lifecycle.json' and mode == 'personalize-domain':
                                 record['personalize_domain'] = 'vm-personalize-' + operation
-                                record['profile_domain'] = 'vm-profile-' + operation
                             (directory / filename).write_text(json.dumps(record))
                     return '{}'
                 with patch.object(cli, 'STATE', root), patch.object(cli, 'CACHE', root), \
@@ -319,14 +295,13 @@ class ControllerTests(unittest.TestCase):
                         patch.object(cli.secrets, 'token_hex', return_value=operation) as tokens, \
                         patch.object(cli.vm_template_inputs, 'freeze_local', return_value=inputs), \
                         patch.object(cli.vm_template_inputs, 'capsule', return_value={}) as capsule, \
-                        patch.object(cli.vm_template_inputs, 'personalization_fixture'), \
                         patch.object(cli.vm_template_inputs, 'bootstrap', return_value={}) as bootstrap:
                     if mode in ('valid', 'cleanup-failed'):
                         result = cli.prepare('boxa', 'ops-alpine-v1')
                         self.assertEqual(result['state'], 'candidate-built')
                         self.assertFalse(result['accepted'])
-                        self.assertTrue(result['base_tests']['retained_data_stage'])
-                        self.assertTrue(result['base_tests']['retained_identity'])
+                        self.assertFalse(u.RETIRED_BOOT_TESTS & set(result['base_tests']))
+                        self.assertNotIn('personalized_tests', result)
                         self.assertTrue(result['openrc_tests']['default_rootless_podman'])
                         select.assert_called_once_with('x86_64')
                         self.assertEqual(result['branch'], 'v3.23')

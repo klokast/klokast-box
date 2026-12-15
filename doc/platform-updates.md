@@ -201,14 +201,17 @@ Unsafe paths, unavailable storage, and uncertain verification fail the request.
 The package profile contains package names. The built image's `/etc/apk/world`
 also contains names without exact version constraints. Its input manifest
 records the exact installed versions and checksums. The build verifies that
-the root image, kernel, and modules match, then tests normal OpenRC boot,
-personalization, and synthetic data recovery. It tests rootless Podman and
-installs the container configuration only when the frozen package set contains
-`podman`; the runner profile does not.
+the root image, kernel, and modules match, then tests normal OpenRC boot. The
+ops and runner images also test the retained-state migration of the production
+storage code (`vm_control_storage_test.py`), and the gateway image tests its
+service finalization. It tests rootless Podman and installs the container
+configuration only when the frozen package set contains `podman`; the runner
+profile does not.
 
-Synthetic backup and personalization requests bind the exact image profile
-under test in their `image_profile` field. The selected profile does not
-authorize deployment or data adoption.
+Images qualified before 2026-12-15 also carry the tests of the removed
+qualification-only primitives `retained_data.py` and `vm_personalize.py`, and
+the personalized boot evidence. Readers accept these records for rollback and
+rebuild until no such image remains; a new build must not have them.
 
 After a new build passes controller validation, the command keeps that exact
 successful local image and removes checked, unused older images of the same

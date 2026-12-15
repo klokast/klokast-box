@@ -10,7 +10,7 @@ import shutil
 import socket
 import sys
 import tempfile
-from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
+from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, retired_tests, timestamp, unique_object
 from platform_update_metadata import mirror_stable_branch
 import vm_template_inputs
 import platform_source
@@ -135,13 +135,18 @@ def saved_image(directory, box, profile, architecture):
             outcome.get('inputs_sha512') != frozen['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts']):
         raise UpdateError('saved image differs from its qualification evidence')
+    # The router qualification names its migrate and attach guests with these
+    # prefixes. Another image has them only if it was qualified before 2026-12-15.
+    personalize = ({'personalize_domain': 'vm-personalize-' + operation, 'profile_domain': 'vm-profile-' + operation}
+                   if retired_tests(candidate) or frozen.get('profile') == 'router-alpine-v3' else {})
     for name, expected in (
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
             ('test-lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-test-' + operation,
-                'openrc_domain': 'vm-openrc-' + operation, 'personalize_domain': 'vm-personalize-' + operation,
-                'profile_domain': 'vm-profile-' + operation})):
+                'openrc_domain': 'vm-openrc-' + operation, **personalize})):
         lifecycle = load(directory / name)
-        if any(lifecycle.get(key) != value for key, value in expected.items()):
+        if (any(lifecycle.get(key) != value for key, value in expected.items()) or
+                name == 'test-lifecycle.json' and not personalize and
+                ('personalize_domain' in lifecycle or 'profile_domain' in lifecycle)):
             raise UpdateError('saved image has incomplete disposable guest cleanup')
     observed = load(directory / 'selection.json')['observed_at']
     observed = dt.datetime.fromisoformat(observed.replace('Z', '+00:00'))
@@ -329,14 +334,8 @@ def prepare(box, profile_name, inputs_only=False):
                 print('platform-update: reuse qualified image ' + reused['operation_id'], file=sys.stderr)
                 return reused
         job = REPO / "ansible/roles/vm-template-builder/files/vm-template-build-guest"
-        retained = REPO / "ansible/roles/vm-retained-data/files"
-        vm_template_inputs.personalization_fixture(REPO, work / 'personalization-config.json',
-                                                   containers='podman' in {v['name'] for v in inputs['packages']})
         capsule = vm_template_inputs.capsule(work / "inputs", work / "capsule.tar", job, job.with_name("vm-template-smoke-guest"),
-                                            retained / "retained_data.py", retained / "retained_data_test.py",
-                                            REPO / 'ansible/roles/vm-personalize/files/vm_personalize.py',
-                                            REPO / 'ansible/roles/vm-personalize/files/vm_personalize_test.py',
-                                            work / 'personalization-config.json', expected_profile=profile_name)
+                                            expected_profile=profile_name)
         print("platform-update: assemble the scriptless builder boot environment", file=sys.stderr)
         # The image packages are installed from the capsule, not from this boot root.
         boot = vm_template_inputs.bootstrap(work / "inputs", work / "boot", job, expected_profile=profile_name,
@@ -366,19 +365,15 @@ def prepare(box, profile_name, inputs_only=False):
         lifecycle = load(result / "lifecycle.json")
         test_lifecycle = load(result / "test-lifecycle.json")
         packages = {v['name'] for v in inputs['packages']}
-        base_tests = dict.fromkeys(image_tests(("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel", "retained_data_copy", "retained_data_stage", "retained_identity", "retained_partition", "personalization"), packages), True)
+        base_tests = dict.fromkeys(image_tests(("boot", "kernel_modules", "tailscale_offline", "rootless_podman", "nftables_kernel"), packages), True)
         if (candidate.get('box') != box or candidate.get('operation_id') != operation or
                 candidate.get('inputs_sha512') != inputs['inputs_sha512'] or
                 lifecycle.get('stage') != 'cleaned' or test_lifecycle.get('stage') != 'cleaned'):
             raise UpdateError('candidate target or native cleanup evidence differs')
         boot_test = candidate.get("boot_test", {})
         normal = boot_test.get('openrc_test', {})
-        personalized = boot_test.get('personalized_test', {})
-        personalization = boot_test.get('personalization_stage', {})
         normal_tests = dict.fromkeys(image_tests(('openrc_boot', 'cgroup_v2', 'kernel_modules',
                                       'tailscale_offline', 'default_rootless_podman'), packages), True)
-        personalized_tests = dict.fromkeys(image_tests(('personalized_boot', 'configuration', 'retained_mount',
-            'runtime_identity', 'tailscale_retained_state', 'firewall', 'default_rootless_podman', 'packages_unchanged'), packages), True)
         if profile_name != 'router-alpine-v3' and (candidate.get("kind") != "klokast.vm-template-candidate.v1" or candidate.get("accepted") is not False or
                 candidate.get("success") is not True or candidate.get("box") != box or
                 candidate.get("validation") != "base-boot-tested" or candidate.get("operation_id") != operation or
@@ -391,27 +386,17 @@ def prepare(box, profile_name, inputs_only=False):
                 normal.get('kind') != 'klokast.vm-template-openrc-test.v1' or normal.get('success') is not True or
                 normal.get('operation_id') != operation or normal.get('inputs_sha512') != inputs['inputs_sha512'] or
                 normal.get('kernel_release') != candidate.get('kernel_release') or normal.get('tests') != normal_tests or
-                personalized.get('kind') != 'klokast.vm-template-personalized-test.v1' or personalized.get('success') is not True or
-                personalized.get('operation_id') != operation or personalized.get('inputs_sha512') != inputs['inputs_sha512'] or
-                personalized.get('kernel_release') != candidate.get('kernel_release') or personalized.get('tests') != personalized_tests or
-                personalized.get('production_data_used') is not False or
-                personalization.get('kind') != 'klokast.vm-template-personalize-stage.v1' or personalization.get('success') is not True or
-                personalization.get('operation_id') != operation or personalization.get('inputs_sha512') != inputs['inputs_sha512'] or
-                personalization.get('source_root_sha512') != candidate.get('artifacts', {}).get('root', {}).get('sha512') or
-                personalization.get('production_data_used') is not False or
-                any(not isinstance(personalized.get(k), str) or not re.fullmatch('[0-9a-f]{128}', personalized[k]) or
-                    personalized[k] != personalization.get(k) for k in ('request_sha512', 'receipt_sha512')) or
+                'personalized_test' in boot_test or 'personalization_stage' in boot_test or
                 lifecycle.get("stage") != "cleaned" or lifecycle.get("domain") != "vm-build-" + operation or
                 test_lifecycle.get('openrc_domain') != 'vm-openrc-' + operation or
-                test_lifecycle.get('personalize_domain') != 'vm-personalize-' + operation or
-                test_lifecycle.get('profile_domain') != 'vm-profile-' + operation or
+                'personalize_domain' in test_lifecycle or 'profile_domain' in test_lifecycle or
                 test_lifecycle.get("stage") != "cleaned" or test_lifecycle.get("domain") != "vm-test-" + operation):
             raise UpdateError("candidate or cleanup evidence differs from the frozen build request")
         if 'application_test' in boot_test:
             raise UpdateError('unexpected application evidence without an approved test selection')
         if profile_name == 'vpn-egress-alpine-v1' and boot_test.get('service_replacement', {}).get('clean_root') is not True:
             raise UpdateError('VPN image lacks clean reconstruction qualification')
-        release_evidence = no_application_release(inputs, candidate, normal, personalized,
+        release_evidence = no_application_release(inputs, candidate, normal, {},
                                                   require_vpn_service=True, require_infrastructure_storage=True)
         write(result / 'release-evidence.json', release_evidence)
         outcome = {"operation_id": operation, "inputs_sha512": inputs["inputs_sha512"], "state": "candidate-built",
@@ -420,7 +405,7 @@ def prepare(box, profile_name, inputs_only=False):
                 'package_manifest': str(result / 'inputs.json'),
                 'artifact_directory': '/mnt/dom0_data/klokast-vm-templates/candidates/' + operation,
                 "validation": candidate["validation"], "base_tests": boot_test["tests"],
-                'openrc_tests': normal.get('tests', {}), 'personalized_tests': personalized.get('tests', {})}
+                'openrc_tests': normal.get('tests', {})}
         print('platform-update: qualified build ' + operation + '; retire unused older templates', file=sys.stderr)
         outcome['cleanup'] = cleanup_template(box, operation, result)
         if outcome['cleanup'].get('complete') is True:

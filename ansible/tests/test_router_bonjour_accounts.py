@@ -43,9 +43,7 @@ class BonjourAccounts(unittest.TestCase):
         inputs.mkdir()
         (self.root/'etc/shadow').write_text('root::0:0:99999:7:::\n')
         for name in ('vm_router_state.py','router_personalize.py','router_service_probe.py','vm_router_image_test.py',
-                     'router-fixture.json','service-finalize.py','smoke.py','retained_data.py','retained_data_test.py',
-                     'vm_personalize.py','vm_personalize_test.py',
-                     'personalization-config.json'):
+                     'router-fixture.json','service-finalize.py','smoke.py'):
             (inputs/name).write_text('# synthetic input\n')
         manifest = {'profile':'router-alpine-v3','packages':[{'name':'avahi','version':'1'}],
                     'world':['avahi'],'repositories':[],'engine_commit':'a'*40,'inputs_sha512':'b'*128}
