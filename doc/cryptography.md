@@ -324,38 +324,22 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    servers (router first contact, VM bootstrap, out-of-band upload) change to
    `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
    violation.
-3. **SHA-512 digests: rollout.** The code uses SHA-512 for each digest that
-   the Platform chooses. The human decided on 2026-12-08 that no host is
-   compromised, and that the update history is not kept. On that date, the
-   update history and the shared guests `bak`, `dmz` and `iot` were removed
-   from both boxes. A one-time step wrote each kept record again: with the
-   SHA-512 of its preimage when the preimage existed, else with a legacy
-   seal, `SHA-512("klokast-sha256-legacy\0" + old SHA-256 value)`. A seal
-   binds the record to its old SHA-256 value; it is as strong as SHA-256.
-   The router retained-state markers and the private Mihomo pin got the
-   SHA-512 of their files. No code reads SHA-256 records. On 2026-12-08 each
-   guest except `k002-air`, and the k001 dom0, were replaced from SHA-512
-   code; the nightly runs passed. On 2026-12-09 `k002-air` and the k002 dom0
-   were replaced from SHA-512 code. Open: delete
-   `/mnt/dom0_data/klokast-sha256-records.tar` on k002-dom0, the one-time
-   steps in `~/private/klokast/sha512-conversion/` on both controllers, and
-   this item.
-4. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
+3. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
    and cannot apply the client policy. Retire it.
-5. **MacBook.** `kk` gives the policy options on each SSH command that it
+4. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
    Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are
    ECDSA P-256 only.
-6. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
+5. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
    Python), find out whether it obeys the system OpenSSL configuration. Then
    test each external destination with the policy values. Install one system
    configuration where the tools obey it. Add each destination that refuses
    to the exceptions, or remove it.
-7. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
+6. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
    mobile apps of the household with `X25519MLKEM768`, AES-256-GCM and a
    P-384 certificate. A client that does not support them cannot connect
    (rule 2). Issue the certificate with a P-384 key on a P-384 chain.
-8. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
+7. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
    uses the policy algorithms.
 
 ### Digest removal

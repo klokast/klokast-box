@@ -4,7 +4,7 @@
 
 Purpose:
 
-- create one optional `<box>-ops` Alpine VIRT VM on the selected master box;
+- create one optional `<box>-ops` Alpine VIRT VM on its box;
 - enroll it into Tailscale as `tag:ops`;
 - converge the local controller split between `smith` and
   `minion`;
@@ -27,11 +27,9 @@ Run through:
 ansible/bin/provision-ops-vm --box boxa
 ```
 
-The wrapper runs `31-vm-router.yml` first to verify that the accepted router
-already has the approved `ops` control-network VIF, interface config, and
-egress policy. If the accepted release lacks them, verification stops before
-`65-vm-ops.yml`. Apply the topology through a qualified router release before
-provisioning the ops VM.
+Run it on the guardian of the box. The accepted router must already have the
+`ops` control-network VIF, interface configuration and egress policy; see
+[controller IPv6](../../doc/architecture.md#controller-ipv6).
 
 Prerequisites:
 
