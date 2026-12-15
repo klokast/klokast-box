@@ -494,43 +494,20 @@ class Dom0Updates(unittest.TestCase):
                 self.assertTrue(self.native.trial_pending(mount))
                 start.assert_called_once()
 
-    def test_reboot_refuses_an_unfinished_vm_operation_before_guests_stop(self):
-        # The trial boot must write no VM journal record that the accepted engine reads after a return.
+    def test_preparation_names_each_unfinished_vm_update(self):
+        # A trial boot must write no VM journal record that the accepted engine reads after a return.
+        loader = SourceFileLoader('vm_native_test', str(ROOT / 'ansible/roles/vm-update-recovery/files/vm_update_native.py'))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        vm_native = importlib.util.module_from_spec(spec); loader.exec_module(vm_native)
+        self.assertLessEqual(set(self.native.VM_FINISHED), vm_native.TERMINAL)
         with tempfile.TemporaryDirectory() as directory:
-            mount = Path(directory) / 'esp'; (mount / 'boot/grub').mkdir(parents=True)
-            before, record, config = self.trial(mount)
-            recovery = Path(directory) / 'base/operations' / record['operation']; recovery.mkdir(parents=True)
-            (recovery / 'before-grub.cfg').write_text(before)
-            (mount / 'boot/grub/grub.cfg').write_text(config)
-            vm = Path(directory) / 'vm'
-            for role, operation, stage in (('router', 'b' * 24, 'complete'), ('vpn-egress', 'c' * 24, 'booted'),
-                                           ('ops', 'd' * 24, None)):
-                self.native.save(vm / 'active' / (role + '.json'), {'operation_id': operation})
-                if stage:
-                    self.native.save(vm / 'operations' / operation / 'journal.json', {'stage': stage})
-            with patch.object(self.native, 'BASE', Path(directory) / 'base'), \
-                    patch.object(self.native, 'VM_UPDATES', vm), \
-                    patch.object(self.native, 'VM_NATIVE', ROOT / 'ansible/roles/vm-update-recovery/files/vm_update_native.py'), \
-                    patch.object(self.native, 'media', return_value=mount), \
-                    patch.object(self.native, 'boot_id', return_value='old'), \
-                    patch.object(self.native, 'run') as run, \
-                    patch.object(self.native.subprocess, 'Popen') as start:
-                with self.assertRaises(RuntimeError) as refused:
-                    self.native.reboot(dict(record, state='selected'))
-                message = str(refused.exception)
-                self.assertIn('vpn-egress operation ' + 'c' * 24 + ' stage booted', message)
-                self.assertIn('ops operation ' + 'd' * 24 + ' stage not armed', message)
-                self.assertNotIn('router', message)
-                self.assertIn('boxa-dom0', message)
-                run.assert_not_called(); start.assert_not_called()
-                self.assertFalse(self.native.trial_pending(mount))
-                for operation in ('c' * 24, 'd' * 24):
-                    self.native.save(vm / 'operations' / operation / 'journal.json', {'stage': 'complete'})
-                with patch.object(self.native, 'clean'), patch.object(self.native, 'domains', side_effect=[{}, {}]), \
-                        patch.object(self.native, 'save'):
-                    self.native.reboot(dict(record, state='selected', domains={}))
-                self.assertTrue(self.native.trial_pending(mount))
-                start.assert_called_once()
+            vm = Path(directory)
+            for operation, stage in (('b' * 24, 'complete'), ('c' * 24, 'booted'), ('d' * 24, 'recovery-failed')):
+                self.native.save(vm / 'operations' / operation / 'journal.json', {'stage': stage})
+            with patch.object(self.native, 'VM_UPDATES', vm):
+                self.assertEqual(self.native.unfinished_vm_updates(),
+                                 ['operation ' + 'c' * 24 + ' stage booted',
+                                  'operation ' + 'd' * 24 + ' stage recovery-failed'])
 
     def test_fallback_boot_rolls_back_without_reapplying_the_candidate(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -181,14 +181,14 @@ the boot. Preparation refuses a bundle without the group record.
 Its default entry stays the accepted generation with the overlay saved on EFI.
 The `Trial:` entry starts the candidate with its explicit offline repositories.
 
-Before a trial reboot stops the guests, the job refuses while a VM update of the
-box is not finished: its journal is not in a terminal stage of the selected VM
-engine. The candidate runs the VM boot recovery before its acceptance. For a
-finished VM update, the boot recovery writes only to the RAM root and to the
-candidate overlay. For an unfinished one, it writes journal records to
-`/mnt/dom0_data`, and the older engine of the accepted generation reads them
-after a return. The error names each role, operation and stage. Finish or recover
-those VM updates, then resume the dom0 update.
+Preparation refuses while a VM update of the box is not finished: its journal
+is not `accepted`, `complete`, `recovered` or `failed`. The error names each
+operation and stage. The candidate runs the VM boot recovery before its
+acceptance. For a finished VM update, the boot recovery writes only to the RAM
+root and to the candidate overlay. For an unfinished one, it writes journal
+records to `/mnt/dom0_data`, and the older engine of the accepted generation
+reads them after a return. From preparation to acceptance, the pending host
+transaction blocks every VM update action except the boot recovery.
 
 The detached reboot worker requests clean guest shutdown and stops if any guest
 remains after five minutes. It never force-destroys a guest. Just before the
