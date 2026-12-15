@@ -66,7 +66,8 @@ class Finalization(unittest.TestCase):
             result['router_state']=contract()
             engine.finalization.finalizer_result(self.root,record,'b'*128)
         proof=json.loads((self.root/'router-state-ready.json').read_text())
-        self.assertEqual(proof,dict(request_sha512=engine.t.digest(request),contract=contract(),operation_id=self.operation,ready=True))
+        # The proof holds no request digest (doc/cryptography.md#digest-removal).
+        self.assertEqual(proof,dict(contract=contract(),operation_id=self.operation,ready=True))
         self.assertEqual(record['stage'],'finalized')
 
     def test_first_prepare_allocates_small_data_but_later_prepare_reuses_it(self):

@@ -58,7 +58,7 @@ def finalizer_result(work, state, digest):
         if result.get('router_state') != request['router_state']:
             raise RuntimeError('router finalizer did not verify its retained-state contract')
         t.store(work / 'router-state-ready.json', {
-            'operation_id': state['operation_id'], 'request_sha512': t.digest(request),
+            'operation_id': state['operation_id'],
             'contract': request['router_state'], 'ready': True})
     if state['role'] in ('ops','air'):
         expected = {'kind':'klokast.infrastructure-storage.v1','box':state['box'],

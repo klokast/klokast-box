@@ -126,7 +126,7 @@ def main():
             elif args.action == 'checks':
                 if state['reboot_verification']['status'] != 'complete': raise RuntimeError('service reboot verification is incomplete')
                 checks = engine.read(Path(args.config))
-                engine.write(work / 'checks.json', {'request_sha512': t.digest(t.read(work / 'request.json')), 'checks': checks})
+                engine.write(work / 'checks.json', {'checks': checks})
                 t.invoke(args.operation, 'tested')
             else:
                 tx = t.Transaction(work)

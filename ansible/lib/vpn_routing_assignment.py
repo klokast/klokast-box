@@ -50,9 +50,6 @@ def selection(box):
     if not re.fullmatch('[0-9a-f]{24}', op): raise RuntimeError('invalid VPN operation pointer')
     work = TRANSACTIONS / 'operations' / op
     request = read(work / 'request.json')
-    import hashlib
-    if hashlib.sha512(json.dumps(request, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest() != pointer_value.get('request_sha512'):
-        raise RuntimeError('VPN operation pointer differs from its protected request')
     if request.get('box') != box or request.get('role') != 'vpn-egress':
         raise RuntimeError('VPN operation belongs to another VM')
     journal = read(work / 'journal.json')
