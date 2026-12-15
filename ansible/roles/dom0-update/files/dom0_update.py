@@ -30,6 +30,10 @@ RECOVERY_SERVICES = ('klokast-vm-update-recovery',)
 VM_RECOVERY_FILES = {'transaction': 'vm-update-transaction', 'engine': 'vm_update_engine.py',
                      'native': 'vm_update_native.py'}
 OPENRC = Path('/run/openrc')
+# The VM update journals that the boot recovery reads, and the native module of
+# the selected VM engine that defines their terminal stages.
+VM_UPDATES = Path('/mnt/dom0_data/klokast-vm-updates')
+VM_NATIVE = Path('/usr/local/sbin/vm_update_native.py')
 TAILSCALE_FILES = {'usr/bin/tailscale': 0o755, 'usr/sbin/tailscaled': 0o755,
                   'etc/init.d/tailscale': 0o755,
                   'usr/lib/modules-load.d/tailscale.conf': 0o644}
@@ -847,6 +851,36 @@ def test_reboot(args):
     return current
 
 
+def unfinished_vm_operations():
+    """Name each active VM operation whose journal is not in a terminal stage.
+
+    The trial boot runs the boot recovery of the selected VM engine before the
+    acceptance. For an operation in a terminal stage it records nothing. For
+    another stage it writes journal records that stay after a return, and the
+    older engine of the accepted generation then reads them.
+    See doc/dom0-updates.md#boot-selection.
+    """
+    active = VM_UPDATES / 'active'
+    pointers = sorted(active.iterdir()) if active.is_dir() else []
+    if not pointers:
+        return []
+    spec = importlib.util.spec_from_file_location('vm_update_native_selected', VM_NATIVE)
+    native = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(native)
+    found = []
+    for pointer in pointers:
+        value = read(pointer)
+        operation = value.get('operation_id') if isinstance(value, dict) else None
+        if not isinstance(operation, str) or not ID.fullmatch(operation):
+            found.append(pointer.name + ' (invalid pointer)')
+            continue
+        journal = VM_UPDATES / 'operations' / operation / 'journal.json'
+        stage = read(journal).get('stage') if journal.exists() else 'not armed'
+        if stage not in native.TERMINAL:
+            found.append(pointer.name[:-len('.json')] + ' operation ' + operation + ' stage ' + str(stage))
+    return found
+
+
 def reboot(current):
     if boot_id() != current['boot_before']:
         return verify(current)
@@ -854,6 +888,11 @@ def reboot(current):
         raise RuntimeError('select and persist the candidate before a reboot')
     if current.get('trial'):
         # Check before the guests stop: a refusal must leave them running.
+        unfinished = unfinished_vm_operations()
+        if unfinished:
+            raise RuntimeError('host reboot stopped: the trial boot would change the records of unfinished VM '
+                               'operations: ' + '; '.join(unfinished) + '. Finish or recover them on ' +
+                               current['box'] + '-dom0, then resume this dom0 update')
         mount = media(writable=True)
         before = (BASE / 'operations' / current['operation'] / 'before-grub.cfg').read_text()
         if (mount / 'boot/grub/grub.cfg').read_text() != trial_grub(Path(current['generation']), mount, before,

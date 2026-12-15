@@ -181,6 +181,15 @@ the boot. Preparation refuses a bundle without the group record.
 Its default entry stays the accepted generation with the overlay saved on EFI.
 The `Trial:` entry starts the candidate with its explicit offline repositories.
 
+Before a trial reboot stops the guests, the job refuses while a VM update of the
+box is not finished: its journal is not in a terminal stage of the selected VM
+engine. The candidate runs the VM boot recovery before its acceptance. For a
+finished VM update, the boot recovery writes only to the RAM root and to the
+candidate overlay. For an unfinished one, it writes journal records to
+`/mnt/dom0_data`, and the older engine of the accepted generation reads them
+after a return. The error names each role, operation and stage. Finish or recover
+those VM updates, then resume the dom0 update.
+
 The detached reboot worker requests clean guest shutdown and stops if any guest
 remains after five minutes. It never force-destroys a guest. Just before the
 reboot, it sets `next_entry=trial` in `boot/grub/grubenv`. GRUB clears this
