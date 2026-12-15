@@ -193,8 +193,62 @@ transaction blocks every VM update action except the boot recovery.
 The detached reboot worker requests clean guest shutdown and stops if any guest
 remains after five minutes. It never force-destroys a guest. Just before the
 reboot, it sets `next_entry=trial` in `boot/grub/grubenv`. GRUB clears this
-value before it starts the candidate, so the candidate boots one time only. If
-the candidate does not come back, a power cycle starts the accepted generation.
+value before it starts the candidate, so the candidate boots one time only. Any
+later boot starts the accepted generation. The [trial guard](#trial-guard)
+causes that boot when the candidate is not accepted.
+
+### Trial guard
+
+The `Trial:` entry adds `klokast.trial=OPERATION_ID` to the Linux arguments.
+The accepted entry never has it. The selection installs the OpenRC service
+`klokast-dom0-trial-guard` of the controller revision in the sysinit runlevel.
+At each boot with that word, after `modloop`, the service loads the Xen
+watchdog driver with `modprobe xen_wdt timeout=3600 nowayout=0`, checks that the
+device has this timeout, and opens and closes the device without the stop
+character `V`. The watchdog then runs without a process that keeps it alive,
+and the kernel logs `watchdog did not stop!`. Xen counts the 60 minutes. The
+service writes `armed DEVICE 3600` or `failed: CAUSE` to
+`/run/klokast-dom0-trial-guard`. Verification records that state and the
+restart time.
+
+Acceptance first makes the candidate the GRUB default, and then writes `V` to
+the device and checks that its sysfs state is `inactive`. If the watchdog
+expires between these two steps, the host starts the new default. If the guard
+was not armed, acceptance continues, and the job result warns that this trial
+could not return by itself.
+
+Without the acceptance, the watchdog expires. Xen restarts the host, because
+the Xen command line has no `noreboot`, and GRUB starts the accepted generation
+with its saved overlay. One mechanism covers a candidate that hangs after the
+guard starts and a candidate that boots but is not accepted. Xen also restarts
+the host after a dom0 kernel panic. A candidate that stops in the initramfs,
+before the guard starts, needs a power cycle. The 60 minutes are above the
+controller waits (20 minutes for the boot, 15 for the guests); updates took
+3 to 8 minutes from reboot to acceptance in December 2026.
+
+### Return
+
+A trial ends in a return when the candidate does not come back, when it
+refuses its verification, or when a base VM or the host health check fails.
+The job then waits until the guard restart time plus 10 minutes (70 minutes
+for a candidate that does not answer). When dom0 runs the accepted entry of
+the trial, the job rolls back: dom0 restores the saved overlay and GRUB file,
+commits only the known boot outputs, records `rolled-back`, and deletes the
+candidate generation from EFI and every build bundle except those of the
+accepted image and the image that it replaced. The job then starts the
+declared guests, checks the host health, and fails with the cause of the
+return. If the job ended before the return, the next dom0 job of the box
+records it first.
+
+The candidate writes to `/mnt/dom0_data` only records that the accepted
+generation reads: `pending.json` of the controller helper and the append-only
+[boot history](platform-updates.md#boot-history). Its `lbu` commits go to
+its own overlay, which the return replaces.
+
+Preparation refuses a bundle with the same packages, kernel, Tailscale and
+Linux arguments as a rolled-back candidate of the same Platform commit. The
+job result is `skipped` and names the operation that returned. Only new inputs
+or new code make a new candidate.
 
 ### Guest restart and acceptance
 
@@ -202,7 +256,8 @@ The peer waits for the new boot, exact package set and kernel, and unchanged
 Tailscale identity. It tries again only while the boot can still be in
 progress: no SSH answer, the old boot, or dom0 Tailscale not started. Each
 other refusal of the host, for example an unknown `lbu` change, stops the
-job at once with the cause. Correct the cause, then resume the job.
+verification at once with the cause. For a trial, the job then waits for the
+[return](#return). For a reboot test, correct the cause, then resume the job.
 
 The guests that ran before the reboot are not the reference. When the
 recovery services and the Xen autostart (`xendomains`) have finished, the
@@ -226,9 +281,8 @@ names it in the result. It never force-destroys a VM: a VM that does not stop
 within four minutes fails the job. Then the peer runs host health checks.
 Acceptance then makes the candidate the GRUB default, and the runner is
 released. A runner that is not online stays closed to new sessions; the next
-`kk update BOX-dom0` or `kk reboot BOX-dom0` opens it again. If the peer finds the accepted generation running, it rolls back:
-dom0 restores the saved overlay and GRUB file, commits only the known boot
-outputs, and the update fails with this cause.
+`kk update BOX-dom0` or `kk reboot BOX-dom0` opens it again. If the peer finds
+the accepted generation running, it [returns](#return).
 
 ### Reboot test
 
@@ -255,8 +309,9 @@ installer boot files as its recovery. Provisioning phase 23 does not apply to
 an image-managed dom0. Recovery can expose older identity state; inspect it
 before restoring normal startup. The original GRUB file and overlay are also
 retained under `/mnt/dom0_data/klokast-dom0-updates/operations/OPERATION_ID`.
-EFI holds a recovery overlay under `klokast-dom0-recovery/OPERATION_ID`. Do not
-restore it blindly after a candidate has run.
+EFI holds a recovery overlay under `klokast-dom0-recovery/OPERATION_ID`. The
+[return](#return) restores it only when the accepted entry of a trial runs. In
+other cases, do not restore it blindly after a candidate has run.
 
 ### Records and logs
 

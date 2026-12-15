@@ -37,6 +37,68 @@ VM_UPDATES = Path('/mnt/dom0_data/klokast-vm-updates')
 # writes stays after a return to the accepted generation, whose older engine
 # then reads it. See doc/dom0-updates.md#boot-selection.
 VM_FINISHED = ('accepted', 'complete', 'recovered', 'failed')
+# The trial guard. The Trial: entry adds TRIAL_WORD and the operation ID to the
+# Linux arguments; the accepted entry never has it. At that boot the guard arms
+# the Xen watchdog for TRIAL_SECONDS. The acceptance stops it. Without the
+# acceptance, Xen restarts the host, and GRUB starts the accepted generation.
+# See doc/dom0-updates.md#trial-guard.
+TRIAL_WORD = 'klokast.trial='
+TRIAL_SECONDS = 3600
+TRIAL_GUARD = 'etc/init.d/klokast-dom0-trial-guard'
+TRIAL_GUARD_RUNLEVEL = Path('/etc/runlevels/sysinit/klokast-dom0-trial-guard')
+TRIAL_GUARD_STATE = Path('/run/klokast-dom0-trial-guard')
+WATCHDOGS = Path('/sys/class/watchdog')
+TRIAL_GUARD_TEXT = r'''#!/sbin/openrc-run
+# Managed by the dom0 update helper. See doc/dom0-updates.md#trial-guard.
+description="Arm the Xen watchdog for a dom0 trial boot"
+depend() {
+    need modloop
+}
+fail() {
+    printf 'failed: %s\n' "$1" > /run/klokast-dom0-trial-guard
+    eend 1 "$1"
+}
+start() {
+    trial=
+    for word in $(cat /proc/cmdline); do
+        case "$word" in klokast.trial=*) trial="${word#klokast.trial=}" ;; esac
+    done
+    [ -n "$trial" ] || return 0
+    ebegin "Arming the Xen watchdog for the trial boot of operation $trial"
+    if ! output=$(modprobe xen_wdt timeout=TRIAL_SECONDS nowayout=0 2>&1); then
+        fail "modprobe xen_wdt: $output"; return 1
+    fi
+    # mdev creates the device node after the module registers the watchdog.
+    deadline=$(( $(date +%s) + 10 ))
+    while :; do
+        device=
+        for entry in /sys/class/watchdog/watchdog*; do
+            [ "$(cat "$entry/identity" 2>/dev/null)" = xen_wdt ] && device="/dev/${entry##*/}"
+        done
+        [ -n "$device" ] && [ -c "$device" ] && break
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            fail "no xen_wdt device node within 10 seconds after modprobe"; return 1
+        fi
+        sleep 1
+    done
+    name=${device#/dev/}
+    timeout=$(cat "/sys/class/watchdog/$name/timeout")
+    if [ "$timeout" != TRIAL_SECONDS ]; then
+        fail "xen_wdt $device has timeout $timeout, not TRIAL_SECONDS; it is not armed"; return 1
+    fi
+    # Opening starts the watchdog. A close without the character V leaves it
+    # running, and the kernel logs "watchdog did not stop!".
+    if ! output=$( { : > "$device"; } 2>&1 ); then
+        fail "open $device: $output"; return 1
+    fi
+    state=$(cat "/sys/class/watchdog/$name/state")
+    if [ "$state" != active ]; then
+        fail "xen_wdt $device is $state after the open"; return 1
+    fi
+    printf 'armed %s %s\n' "$device" "$timeout" > /run/klokast-dom0-trial-guard
+    eend 0
+}
+'''.replace('TRIAL_SECONDS', str(TRIAL_SECONDS))
 TAILSCALE_FILES = {'usr/bin/tailscale': 0o755, 'usr/sbin/tailscaled': 0o755,
                   'etc/init.d/tailscale': 0o755,
                   'usr/lib/modules-load.d/tailscale.conf': 0o644}
@@ -284,7 +346,8 @@ TRIAL_HEADER = ('set timeout=5\nset default=0\ninsmod loadenv\n'
 
 def trial_grub(generation, mount, before, operation, args):
     """The selection for a trial: the accepted entry stays the default."""
-    candidate = first_entry(grub(generation, mount, '', args)).replace('menuentry "', 'menuentry "Trial: ', 1)
+    candidate = first_entry(grub(generation, mount, '', args + ' ' + TRIAL_WORD + operation)).replace(
+        'menuentry "', 'menuentry "Trial: ', 1)
     return (TRIAL_HEADER + overlay_entry(before, operation, mount) + candidate +
             recovery_entry(before, operation, mount))
 
@@ -371,6 +434,18 @@ def reclaim(mount, accepted, operation):
     os.sync()
 
 
+def returned_before(bundle, commit):
+    """The operation whose candidate with this content and this code returned, or None.
+
+    After a return, only new inputs or new code make a new candidate."""
+    for path in sorted((BASE / 'operations').glob('*/record.json')):
+        record = read(path)
+        if (record.get('state') == 'rolled-back' and record.get('commit') == commit and
+                same_image(record['bundle'], bundle)):
+            return path.parent.name
+    return None
+
+
 def unfinished_vm_updates():
     """Name each VM update whose journal is not in a VM_FINISHED stage."""
     found = []
@@ -406,6 +481,9 @@ def prepare(args):
                 if sha(Path(accepted['generation']) / name) != record['sha512']:
                     raise RuntimeError('accepted dom0 bundle bytes changed; explicit recovery is required')
             return {'state': 'unchanged', 'box': args.box}
+    returned = returned_before(bundle, args.commit)
+    if returned:
+        return {'state': 'returned-before', 'box': args.box, 'returned_operation': returned}
     if set(Path('/etc/apk/world').read_text().splitlines()) != set(bundle['world']):
         raise RuntimeError('dom0 runtime package world differs from the image policy')
     unfinished = unfinished_vm_updates()
@@ -454,6 +532,8 @@ def prepare(args):
     # copy2 keeps the mode: vm-update-transaction must stay executable after an abort.
     for prefix, name in VM_RECOVERY_FILES.items():
         shutil.copy2('/usr/local/sbin/' + name, recovery / ('before-vm-' + prefix + '.py'))
+    if (Path('/') / TRIAL_GUARD).exists():
+        shutil.copy2(Path('/') / TRIAL_GUARD, recovery / 'trial-guard-before')
     if POLICY.exists():
         shutil.copyfile(POLICY, recovery / 'before-policy.json')
     current = {'operation': args.operation, 'image': args.image, 'box': args.box, 'state': 'prepared',
@@ -491,6 +571,7 @@ def select(current):
     for prefix, name in VM_RECOVERY_FILES.items():
         shutil.copyfile(BASE / (prefix + '-' + current['operation'] + '.py'), '/usr/local/sbin/' + name)
     install_tailscale(generation, current['bundle'])
+    install_trial_guard()
     Path('/etc/apk/world').write_text('\n'.join(current['bundle']['world']) + '\n')
     add_groups(current['bundle'])
     run(['lbu', 'commit', '-d'])
@@ -516,6 +597,14 @@ def verify(current):
             raise RuntimeError('dom0 started neither the trial nor the accepted entry; keep recovery evidence')
         # A host whose GRUB cannot clear the entry would start the trial again.
         current['one_time_cleared'] = not trial_pending(media())
+        device, text = trial_guard()
+        current['trial_guard'] = text
+        # The kernel shows timeleft only for a driver that reports it. Without it,
+        # the controller waits for its own bound (TRIAL_RETURN_SECONDS).
+        timeleft = WATCHDOGS / device.name / 'timeleft' if device is not None else None
+        if text.startswith('armed') and timeleft.exists():
+            left = int(timeleft.read_text())
+            current['trial_guard_deadline'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + left))
     if socket.gethostname().split('.')[0] != current['box'] + '-dom0' or identity() != current['tailscale_id']:
         raise RuntimeError('dom0 machine identity changed after reboot')
     if run(['uname', '-r']) != current['bundle']['kernel_release']:
@@ -587,6 +676,62 @@ def install_tailscale(generation, bundle, root=Path('/')):
     run(['lbu', 'include', str(service)])
     if not TAILSCALE_RUNLEVEL.is_symlink():
         run(['rc-update', 'add', service.name, 'default'])
+
+
+def install_trial_guard(root=Path('/')):
+    """Install the trial guard of this revision in the overlay of the candidate."""
+    service = root / TRIAL_GUARD
+    temporary = service.with_name(service.name + '.dom0-update')
+    temporary.write_text(TRIAL_GUARD_TEXT)
+    temporary.chmod(0o755)
+    os.replace(temporary, service)
+    # lbu saves only symlinks below /etc/init.d unless a file is included.
+    run(['lbu', 'include', str(service)])
+    if not (root / TRIAL_GUARD_RUNLEVEL.relative_to('/')).is_symlink():
+        run(['rc-update', 'add', service.name, 'sysinit'])
+
+
+def restore_trial_guard(recovery, root=Path('/')):
+    """Make the trial guard and its runlevel link what they were before the preparation."""
+    guard, source = root / TRIAL_GUARD, recovery / 'trial-guard-before'
+    if source.exists():
+        restore(source, guard)
+    else:
+        guard.unlink(missing_ok=True)
+    if guard.exists() != (root / TRIAL_GUARD_RUNLEVEL.relative_to('/')).is_symlink():
+        run(['rc-update', 'add' if guard.exists() else 'del', guard.name, 'sysinit'])
+
+
+def trial_guard():
+    """Return the Xen watchdog device that the trial guard armed, and its state text."""
+    text = TRIAL_GUARD_STATE.read_text().strip() if TRIAL_GUARD_STATE.exists() else 'absent: the guard did not run'
+    words = text.split()
+    if not words or words[0] not in ('armed', 'disarmed'):
+        return None, text
+    if len(words) < 2 or not re.fullmatch(r'/dev/watchdog[0-9]+', words[1]):
+        raise RuntimeError('invalid trial guard state in ' + str(TRIAL_GUARD_STATE) + ': ' + text)
+    identity = (WATCHDOGS / words[1][len('/dev/'):] / 'identity').read_text().strip()
+    if identity != 'xen_wdt':
+        raise RuntimeError('trial guard device ' + words[1] + ' is ' + identity + ', not xen_wdt')
+    return Path(words[1]), text
+
+
+def disarm_trial_guard():
+    """Stop the Xen watchdog of the trial boot. Return a warning when the guard was not armed."""
+    device, text = trial_guard()
+    if device is None:
+        return 'the trial guard was not armed (' + text + '), so this trial boot could not return by itself'
+    status = WATCHDOGS / device.name / 'state'
+    if status.read_text().strip() == 'active':
+        # The character V before the close stops the watchdog (nowayout=0).
+        with open(device, 'wb', buffering=0) as stream:
+            stream.write(b'V')
+    state = status.read_text().strip()
+    if state != 'inactive':
+        raise RuntimeError('the Xen watchdog ' + str(device) + ' is ' + state + ' after the acceptance; '
+                           'the host restarts at its timeout')
+    TRIAL_GUARD_STATE.write_text('disarmed ' + str(device) + '\n')
+    return None
 
 
 def verify_tailscale(bundle):
@@ -756,6 +901,9 @@ def accept(current):
                                                         recovery_entry(before, current['operation'], mount),
                                                         linux_args(current['bundle'])))
         grubenv(mount)
+        guard_warning = disarm_trial_guard()
+        if guard_warning:
+            current['guard_warning'] = guard_warning
     warning = None if current.get('reboot_test') else record_history(current)
     current['state'] = 'accepted'
     save(BASE / 'accepted.json', current)
@@ -795,6 +943,27 @@ def roll_back(current):
     current['state'] = 'rolled-back'
     save(recovery / 'record.json', current)
     (BASE / 'pending.json').unlink(); os.sync()
+    # Only the accepted image and the image that it replaced stay. The record
+    # keeps the bundle description for the refusal of the same candidate.
+    accepted = read(BASE / 'accepted.json')
+    generation = Path(current['generation'])
+    loops = {Path(p.read_text().strip()) for p in Path('/sys/block').glob('loop*/loop/backing_file')}
+    problems = []
+    if (generation.parent != mount / 'klokast-dom0' or not ID.fullmatch(generation.name) or
+            generation.name in (accepted['image'], accepted.get('previous_image'))):
+        problems.append('the candidate generation ' + str(generation) + ' is not a removable generation')
+    elif any(loop.is_relative_to(generation) for loop in loops):
+        problems.append('the candidate generation ' + str(generation) + ' is still in use')
+    elif generation.is_dir():
+        shutil.rmtree(generation); os.sync()
+    try:
+        cleanup = remove_unused_builds({accepted['image'], accepted.get('previous_image')} - {None})
+        problems += cleanup['unknown']
+    except (OSError, ValueError, RuntimeError) as error:
+        cleanup = None; problems.append(str(error))
+    current = dict(current, bundle_cleanup=cleanup)
+    if problems:
+        current['bundle_warning'] = ('candidate files on ' + current['box'] + '-dom0 kept: ' + '; '.join(problems))
     return current
 
 
@@ -827,6 +996,7 @@ def abort(current):
         service = Path('/') / TAILSCALE_SERVICE
         if service.exists() != TAILSCALE_RUNLEVEL.is_symlink():
             run(['rc-update', 'add' if service.exists() else 'del', service.name, 'default'])
+        restore_trial_guard(recovery)
 
     for prefix, name in VM_RECOVERY_FILES.items():
         restore(recovery / ('before-vm-' + prefix + '.py'), Path('/usr/local/sbin') / name)
@@ -934,6 +1104,9 @@ def main():
         if args.action == 'status':
             result = {k: read(BASE / (k + '.json')) if (BASE / (k + '.json')).exists() else None
                       for k in ('accepted', 'pending')}
+            pending = result['pending']
+            result['fallback'] = bool(pending and pending.get('trial') and boot_id() != pending['boot_before'] and
+                                      fallback(pending, Path('/proc/cmdline').read_text()))
         elif args.action == 'test-reboot':
             result = test_reboot(args)
         elif args.action in ('start-guests', 'stop-guests'):

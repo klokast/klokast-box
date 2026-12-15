@@ -97,8 +97,12 @@ Host activation records progress on retained dom0 storage and preserves the
 previous boot selection and configuration overlay for console recovery.
 Pending host work prevents supported VM mutations and image builds. Boot
 assignment recovery remains permitted so accepted guests can start after
-reboot. Automatic restoration of an old overlay is forbidden after a new boot
-starts. See [diskless dom0 activation](dom0-updates.md#activation).
+reboot. A trial boot of a candidate writes no record that the accepted
+generation cannot read. If the candidate is not accepted, its
+[trial guard](dom0-updates.md#trial-guard) starts the accepted generation, and
+the job restores the saved overlay. Other automatic restoration of an old
+overlay after a new boot starts is forbidden. See
+[diskless dom0 activation](dom0-updates.md#activation).
 
 ## Layer 2: Virtual Machines
 

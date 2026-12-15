@@ -494,6 +494,96 @@ class Dom0Updates(unittest.TestCase):
                 self.assertTrue(self.native.trial_pending(mount))
                 start.assert_called_once()
 
+    def test_only_the_trial_entry_carries_the_trial_word(self):
+        before, record, config = self.trial(Path('/media/disk'))
+        word = self.native.TRIAL_WORD + record['operation']
+        self.assertIn(word, self.cmdline(config, 'Trial').split())
+        for title in ('Alpine', 'Recovery'):
+            self.assertNotIn(self.native.TRIAL_WORD, self.cmdline(config, title))
+        accepted = self.native.grub(Path(record['generation']), Path('/media/disk'), '', DECLARED_ARGS)
+        self.assertNotIn(self.native.TRIAL_WORD, accepted)
+
+    def test_trial_guard_arms_only_a_trial_boot_with_the_declared_timeout(self):
+        text = self.native.TRIAL_GUARD_TEXT
+        self.assertIn('klokast.trial=*)', text)
+        self.assertIn('[ -n "$trial" ] || return 0', text)
+        self.assertIn('modprobe xen_wdt timeout=%d nowayout=0' % self.native.TRIAL_SECONDS, text)
+        self.assertIn('[ "$timeout" != %d ]' % self.native.TRIAL_SECONDS, text)
+        self.assertNotIn('[[', text)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); (root / 'etc/init.d').mkdir(parents=True)
+            with patch.object(self.native, 'run') as run:
+                self.native.install_trial_guard(root)
+            service = root / self.native.TRIAL_GUARD
+            self.assertEqual(service.read_text(), text)
+            self.assertEqual(service.stat().st_mode & 0o777, 0o755)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [['lbu', 'include', str(service)], ['rc-update', 'add', service.name, 'sysinit']])
+
+    def test_an_abort_before_the_reboot_restores_the_earlier_trial_guard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'root'; (root / 'etc/init.d').mkdir(parents=True)
+            recovery = Path(directory) / 'recovery'; recovery.mkdir()
+            guard = root / self.native.TRIAL_GUARD
+            guard.write_text('new guard')
+            with patch.object(self.native, 'run') as run:
+                self.native.restore_trial_guard(recovery, root)
+            self.assertFalse(guard.exists())
+            run.assert_not_called()
+            (recovery / 'trial-guard-before').write_text('earlier guard')
+            with patch.object(self.native, 'run') as run:
+                self.native.restore_trial_guard(recovery, root)
+            self.assertEqual(guard.read_text(), 'earlier guard')
+            run.assert_called_once_with(['rc-update', 'add', guard.name, 'sysinit'])
+
+    def test_acceptance_stops_the_xen_watchdog_of_the_trial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            watchdogs = Path(directory) / 'class'; device = watchdogs / 'watchdog1'; device.mkdir(parents=True)
+            (device / 'identity').write_text('xen_wdt\n'); (device / 'state').write_text('active\n')
+            state = Path(directory) / 'guard'; state.write_text('armed /dev/watchdog1 3600\n')
+            written = []
+
+            class Device(io.BytesIO):
+                def close(self):
+                    written.append(self.getvalue())
+                    if self.getvalue().endswith(b'V'):
+                        (device / 'state').write_text('inactive\n')
+                    super().close()
+
+            with patch.object(self.native, 'WATCHDOGS', watchdogs), \
+                    patch.object(self.native, 'TRIAL_GUARD_STATE', state), \
+                    patch.object(self.native, 'open', create=True, side_effect=lambda *a, **k: Device()) as opened:
+                self.assertIsNone(self.native.disarm_trial_guard())
+                opened.assert_called_once_with(Path('/dev/watchdog1'), 'wb', buffering=0)
+                self.assertEqual(written, [b'V'])
+                self.assertEqual(state.read_text(), 'disarmed /dev/watchdog1\n')
+                # A resumed acceptance finds the watchdog stopped and writes nothing.
+                self.assertIsNone(self.native.disarm_trial_guard())
+                opened.assert_called_once()
+                state.write_text('failed: modprobe xen_wdt: not found\n')
+                self.assertIn('modprobe xen_wdt: not found', self.native.disarm_trial_guard())
+                state.write_text('armed /dev/watchdog1 3600\n'); (device / 'state').write_text('active\n')
+                (device / 'identity').write_text('iTCO_wdt\n')
+                with self.assertRaisesRegex(RuntimeError, 'iTCO_wdt, not xen_wdt'):
+                    self.native.disarm_trial_guard()
+                state.write_text('armed /tmp/x 3600\n')
+                with self.assertRaisesRegex(RuntimeError, 'invalid trial guard state'):
+                    self.native.disarm_trial_guard()
+
+    def test_a_returned_candidate_is_not_tried_again_with_the_same_code(self):
+        bundle = {'packages': {'xen': '4.22.1-r0'}, 'kernel_release': '7.3.8-0-lts', 'tailscale': {'version': '1'},
+                  'linux_args': DECLARED_ARGS}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.native.save(base / 'operations' / ('c' * 24) / 'record.json',
+                             {'state': 'rolled-back', 'commit': 'f' * 40, 'bundle': bundle})
+            self.native.save(base / 'operations' / ('d' * 24) / 'record.json',
+                             {'state': 'accepted', 'commit': '1' * 40, 'bundle': bundle})
+            with patch.object(self.native, 'BASE', base):
+                self.assertEqual(self.native.returned_before(bundle, 'f' * 40), 'c' * 24)
+                self.assertIsNone(self.native.returned_before(bundle, '1' * 40))
+                self.assertIsNone(self.native.returned_before(dict(bundle, kernel_release='7.3.9-0-lts'), 'f' * 40))
+
     def test_preparation_names_each_unfinished_vm_update(self):
         # A trial boot must write no VM journal record that the accepted engine reads after a return.
         loader = SourceFileLoader('vm_native_test', str(ROOT / 'ansible/roles/vm-update-recovery/files/vm_update_native.py'))
@@ -520,12 +610,18 @@ class Dom0Updates(unittest.TestCase):
             (mount / 'boot/grub/grub.cfg').write_text(config)
             (mount / 'boxa-dom0.apkovl.tar.gz').write_bytes(b'candidate overlay')
             self.native.save(base / 'pending.json', record)
+            self.native.save(base / 'accepted.json', {'image': 'a' * 24, 'previous_image': 'e' * 24})
+            candidate = Path(record['generation']); (candidate / 'boot').mkdir(parents=True)
+            builds = Path(directory) / 'builds'
+            for image in ('a' * 24, 'b' * 24, 'e' * 24):
+                (builds / image).mkdir(parents=True); (builds / image / 'bundle.tar').write_bytes(b'bundle')
             policy = Path(directory) / 'policy.json'
             self.native.save(policy, {'generation': str(mount / 'klokast-dom0' / ('a' * 24))})
             proc = Path(directory) / 'cmdline'; proc.write_text(self.cmdline(config, 'Alpine'))
             real = Path.read_text
             text = lambda path, *a, **k: real(proc) if str(path) == '/proc/cmdline' else real(path, *a, **k)
             with patch.object(self.native, 'BASE', base), patch.object(self.native, 'POLICY', policy), \
+                    patch.object(self.native, 'BUILDS', builds), \
                     patch.object(self.native, 'media', return_value=mount), \
                     patch.object(self.native, 'boot_id', return_value='new'), \
                     patch.object(self.native, 'identity', return_value='node'), \
@@ -534,8 +630,14 @@ class Dom0Updates(unittest.TestCase):
                 self.assertEqual(self.native.verify(dict(record, state='rebooting'))['state'], 'fallback')
                 with self.assertRaisesRegex(RuntimeError, 'trial boot did not complete'):
                     self.native.accept(dict(record, state='rebooting'))
-                self.assertEqual(self.native.abort(dict(record, state='rebooting'))['state'], 'rolled-back')
+                result = self.native.abort(dict(record, state='rebooting'))
+                self.assertEqual(result['state'], 'rolled-back')
+                self.assertNotIn('bundle_warning', result)
                 commit.assert_called_once()
+            # Only the accepted image and the image that it replaced stay (R-KEEP-LAST).
+            self.assertFalse(candidate.exists())
+            self.assertEqual(sorted(p.name for p in builds.iterdir() if (p / 'bundle.tar').exists()),
+                             ['a' * 24, 'e' * 24])
             self.assertEqual((mount / 'boot/grub/grub.cfg').read_text(), before)
             self.assertEqual((mount / 'boxa-dom0.apkovl.tar.gz').read_bytes(), b'accepted overlay')
             self.assertFalse((base / 'pending.json').exists())
@@ -670,6 +772,73 @@ class Dom0Updates(unittest.TestCase):
         # A rollback also starts the declared guests before the health check.
         self.assertEqual(actions, ['status', 'select', 'reboot', 'verify', 'abort', 'start-guests'])
         health.assert_called_once()
+
+    def test_the_controller_waits_longer_than_the_trial_guard(self):
+        self.assertGreater(dom0_updates.TRIAL_RETURN_SECONDS, self.native.TRIAL_SECONDS)
+        self.assertGreaterEqual(dom0_updates.TRIAL_RETURN_SECONDS, dom0_updates.VERIFY_SECONDS)
+
+    def test_a_later_run_records_the_return_of_an_earlier_trial(self):
+        pending = {'operation': 'c' * 24, 'image': 'b' * 24, 'state': 'boot-verified', 'trial': True}
+        results = {'status': {'pending': pending, 'fallback': True}, 'abort': {'state': 'rolled-back'}}
+        actions = []
+        def step(box, op, action, directory, *a):
+            actions.append((action, op)); return results[action]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(dom0_updates, 'STATE', Path(directory)), \
+                patch.object(dom0_updates, 'authority', return_value={'instance': {'airunners': []}}), \
+                patch.object(dom0_updates, 'step', side_effect=step), \
+                patch.object(dom0_updates, 'reconcile_guests', return_value=([], set())), \
+                patch.object(dom0_updates, 'health') as health:
+            with self.assertRaisesRegex(RuntimeError, 'image ' + 'b' * 24 + ' and runs its accepted generation again'):
+                dom0_updates.execute('boxa', operation='d' * 24, lock_held=True)
+        self.assertEqual(actions, [('status', 'd' * 24), ('abort', 'c' * 24)])
+        health.assert_called_once()
+
+    def test_a_trial_that_fails_after_its_boot_waits_for_its_guard_and_rolls_back(self):
+        operation = 'c' * 24
+        pending = {'operation': operation, 'image': 'b' * 24, 'state': 'rebooting', 'trial': True}
+        statuses = iter([RuntimeError('UNREACHABLE'), {'pending': pending, 'fallback': False},
+                         {'pending': pending, 'fallback': True}])
+        def step(box, op, action, directory, *a, **k):
+            actions.append(action)
+            if action == 'status' and len(actions) > 1:
+                value = next(statuses)
+                if isinstance(value, Exception): raise value
+                return value
+            return {'status': {'pending': pending}, 'select': pending, 'reboot': {'state': 'started'},
+                    'verify': {'state': 'boot-verified', 'image': 'b' * 24,
+                               'trial_guard_deadline': '2026-12-15T10:00:00Z'},
+                    'abort': {'state': 'rolled-back'}}[action]
+        actions = []
+        health = [RuntimeError('dom0 health failed: router absent'), None]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(dom0_updates, 'STATE', Path(directory)), \
+                patch.object(dom0_updates, 'authority', return_value={'instance': {'airunners': []}}), \
+                patch.object(dom0_updates, 'step', side_effect=step), \
+                patch.object(dom0_updates, 'reconcile_guests', return_value=([], set())), \
+                patch.object(dom0_updates, 'health', side_effect=health), \
+                patch.object(dom0_updates.time, 'sleep'), \
+                patch.object(dom0_updates.time, 'time', return_value=1797310000.0):
+            with self.assertRaisesRegex(RuntimeError, 'cause: dom0 health failed: router absent.*rolled back'):
+                dom0_updates.execute('boxa', resume=operation, lock_held=True)
+        self.assertEqual(actions, ['status', 'select', 'reboot', 'verify', 'status', 'status', 'status', 'abort'])
+
+    def test_a_returned_candidate_is_skipped_with_its_operation(self):
+        view = {'instance': {'airunners': []}, 'controllers': {'active': 'boxa', 'local': 'boxa'}}
+        results = {'status': {'pending': None, 'accepted': {'operation': 'a' * 24}},
+                   'prepare': {'state': 'returned-before', 'box': 'boxa', 'returned_operation': 'c' * 24}}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(dom0_updates, 'STATE', Path(directory)), \
+                patch.object(dom0_updates, 'authority', return_value=view), \
+                patch.object(dom0_updates, 'step', side_effect=lambda box, op, action, *a, **k: results[action]), \
+                patch.object(dom0_updates, 'selected_image', return_value={'operation_id': 'b' * 24,
+                                                                           'bundle': {'sha512': 'f' * 128}}), \
+                patch.object(dom0_updates.ops_replacement_inputs, 'run', return_value='e' * 40), \
+                patch.object(dom0_updates, 'health'):
+            result = dom0_updates.execute('boxa', image='b' * 24, lock_held=True)
+        self.assertEqual(result['state'], 'skipped')
+        self.assertIn('operation ' + 'c' * 24, result['reason'])
+        self.assertIn('new inputs or new code', result['reason'])
 
     def test_a_runner_that_is_not_online_after_the_rollback_stays_closed(self):
         # The next dom0 run reopens it; a release would fail on an absent runner.

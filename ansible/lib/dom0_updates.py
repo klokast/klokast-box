@@ -1,4 +1,5 @@
 """Active-peer coordination of diskless updates, with explicit recovery."""
+import calendar
 import contextlib
 import json
 import os
@@ -29,6 +30,12 @@ GUEST_SECONDS = 900
 # The base VMs that the dom0 acceptance needs; see doc/dom0-updates.md#guest-restart-and-acceptance.
 # Each other VM is reported by name and does not stop the update.
 BASE_GUESTS = ('router', 'ops', 'vpn-egress')
+# The trial guard of a candidate restarts the host with its accepted generation
+# TRIAL_SECONDS after the guard starts, unless the acceptance stops it
+# (TRIAL_SECONDS in roles/dom0-update/files/dom0_update.py). The job waits that
+# long, and for the boot of the accepted generation, before it gives up.
+# See doc/dom0-updates.md#trial-guard.
+TRIAL_RETURN_SECONDS = 3600 + 600
 
 
 def busy(value):
@@ -260,6 +267,57 @@ def reconcile_guests(box, operation, directory, view, reboot):
     return warnings, absent
 
 
+def finish_return(box, pending, image, view, reboot, has_air, cause=None):
+    """Record the return of a trial that the host left for its accepted generation, then fail.
+
+    dom0 restores the saved overlay and boot selection, and deletes the candidate
+    generation and its bundle. The same candidate is not tried again."""
+    operation, host = pending['operation'], box + '-dom0'
+    directory = STATE / operation
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    progress('recording the rollback: ' + host + ' started its accepted generation again')
+    result = step(box, operation, 'abort', directory)
+    _warnings, absent = reconcile_guests(box, operation, directory, view, reboot)
+    progress('checking the health of ' + host + ' after the rollback')
+    health(box, directory, 'after')
+    if has_air and box + '-air' not in absent:
+        progress('restoring the ' + box + '-air workspace')
+        air_maintenance.release(box, operation)
+    raise RuntimeError(host + ' did not accept the trial boot of image %s%s and runs its accepted generation '
+                       'again. The update is rolled back%s. The same image is not tried again with the same Platform '
+                       'commit. Full log on the controller: %s' % (
+                           image, '' if cause is None else ' (cause: ' + str(cause)[-600:] + ')',
+                           '' if not result.get('bundle_warning') else '; ' + result['bundle_warning'],
+                           directory / 'verify.log'))
+
+
+def await_return(box, pending, view, reboot, has_air, cause, deadline):
+    """Wait until the trial guard starts the accepted generation, then record the return."""
+    operation, host = pending['operation'], box + '-dom0'
+    directory = STATE / operation
+    progress('%s is not accepted (cause: %s). Waiting until %s for its trial guard to start the accepted '
+             'generation' % (host, str(cause)[-300:], time.strftime('%H:%MZ', time.gmtime(deadline))))
+    error = None
+    while time.time() < deadline:
+        try:
+            if step(box, operation, 'status', directory).get('fallback'):
+                finish_return(box, pending, pending['image'], view, reboot, has_air, cause)
+            error = None
+        except (UpdateError, OSError, subprocess.SubprocessError) as failure:
+            error = failure
+        except RuntimeError as failure:
+            if not booting(failure):
+                raise
+            error = failure
+        time.sleep(30)
+    raise RuntimeError('%s is not accepted (cause: %s), and it did not start its accepted generation by %s%s. '
+                       'A power cycle of the box starts the accepted generation; a later dom0 run then records the '
+                       'rollback. Full log on the controller: %s' % (
+                           host, str(cause)[-600:], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline)),
+                           '' if error is None else ' (last cause: ' + unreachable(error) + ')',
+                           directory / 'status.log'))
+
+
 def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abort=False, status=False, lock_held=False,
             verify_reboot=False, manual=False, before_change=None):
     # operation names a new or a pending transaction; resume requires a pending one.
@@ -282,6 +340,10 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         if status:
             return state
         pending = state.get('pending')
+        if pending and state.get('fallback'):
+            # The trial guard or a power cycle started the accepted generation after the job ended.
+            finish_return(box, pending, pending['image'], view, bool(pending.get('reboot_test')),
+                          box + '-air' in view['instance'].get('airunners', []))
         if pending and pending['operation'] != operation:
             raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' + box +
                                ' --role dom0 --resume ' + pending['operation'])
@@ -344,6 +406,12 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                 if pending['state'] == 'unchanged':
                     if closed: air_maintenance.release(box, operation)
                     return dict(pending, role='dom0', replaced=False)
+                if pending['state'] == 'returned-before':
+                    if closed: air_maintenance.release(box, operation)
+                    return {'state': 'skipped', 'role': 'dom0', 'box': box, 'replaced': False,
+                            'reason': 'image %s has the same content as the candidate of operation %s, which returned '
+                                      'with the same Platform commit; a new candidate needs new inputs or new code' % (
+                                          image, pending['returned_operation'])}
         except BaseException:
             # The host has no pending change yet, so the runner opens again.
             if closed and not pending: air_maintenance.release(box, operation)
@@ -369,13 +437,16 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         started = time.monotonic()
         error = None
         shown = None
-        while time.monotonic() - started < VERIFY_SECONDS:
+        trial = bool(pending.get('trial'))
+        # A candidate that never answers returns through its trial guard within this wait.
+        limit = TRIAL_RETURN_SECONDS if trial else VERIFY_SECONDS
+        while time.monotonic() - started < limit:
             minutes = int(time.monotonic() - started) // 60
             if minutes != shown:
                 # One stage line each minute shows that the wait continues and
                 # why the last verification failed.
                 progress('waiting for %s to pass the verification after the reboot: %d of %d minutes%s' % (
-                    host, minutes, VERIFY_SECONDS // 60, '' if error is None else '; last cause: ' + unreachable(error)))
+                    host, minutes, limit // 60, '' if error is None else '; last cause: ' + unreachable(error)))
                 shown = minutes
             try:
                 accepted = step(box, operation, 'verify', directory)
@@ -385,6 +456,9 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                 if not booting(failure):
                     # The host answered and refused its new boot. A retry gets
                     # the same refusal, so the wait stops here.
+                    if trial:
+                        await_return(box, pending, view, verify_reboot, has_air, unreachable(failure),
+                                     time.time() + limit - (time.monotonic() - started))
                     raise RuntimeError(
                         '%s answered after the reboot but refused its new boot: %s. The job does not start the '
                         'VMs of %s. Correct the cause on %s, then resume operation %s with: kk %s %s. '
@@ -395,33 +469,33 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                 time.sleep(10)
         else:
             # A trial selection is one-time: the next boot starts the accepted generation.
-            recover = ('A power cycle of the box starts the accepted generation again'
-                       if pending.get('trial') else 'Check the dom0 console')
+            recover = ('Its trial guard did not start the accepted generation either. A power cycle of the box '
+                       'starts it; a later dom0 run then records the rollback' if trial else
+                       'Check the dom0 console. Resume operation ' + operation + ' when the host answers')
             raise RuntimeError(host + ' did not pass the verification within %d minutes after the reboot (last cause: %s). '
-                               'The host and its guests can run without Tailscale. %s. Resume operation '
-                               '%s when the host answers. Full log on the controller: %s' % (
-                                   VERIFY_SECONDS // 60, unreachable(error), recover, operation, directory / 'verify.log'))
+                               'The host and its guests can run without Tailscale. %s. Full log on the controller: %s' % (
+                                   limit // 60, unreachable(error), recover, directory / 'verify.log'))
         if accepted['state'] == 'fallback':
-            progress('recording the rollback: ' + host + ' started its current image again')
-            step(box, operation, 'abort', directory)
-            _warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
-            progress('checking the health of ' + host + ' after the rollback')
+            finish_return(box, pending, accepted['image'], view, verify_reboot, has_air)
+        try:
+            warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
+            progress('checking the health of ' + host + ' after the reboot')
             health(box, directory, 'after')
-            if has_air and box + '-air' not in absent:
-                progress('restoring the ' + box + '-air workspace')
-                air_maintenance.release(box, operation)
-            raise RuntimeError(host + ' did not complete the trial boot of image %s and runs its accepted generation '
-                               'again. The update is rolled back. Full log on the controller: %s' % (
-                                   accepted['image'], directory / 'verify.log'))
-        warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
-        progress('checking the health of ' + host + ' after the reboot')
-        health(box, directory, 'after')
-        progress('recording the verified reboot of ' + host if pending.get('reboot_test') else
-                 'making image ' + pending['image'] + ' the default boot image of ' + host)
-        accepted = step(box, operation, 'accept', directory)
+            progress('recording the verified reboot of ' + host if pending.get('reboot_test') else
+                     'making image ' + pending['image'] + ' the default boot image of ' + host)
+            accepted = step(box, operation, 'accept', directory)
+        except (UpdateError, RuntimeError, OSError, subprocess.SubprocessError) as failure:
+            if not trial:
+                raise
+            # The candidate reported when its guard restarts it; the boot of the accepted generation follows.
+            deadline = (calendar.timegm(time.strptime(accepted['trial_guard_deadline'], '%Y-%m-%dT%H:%M:%SZ')) + 600
+                        if accepted.get('trial_guard_deadline') else
+                        time.time() + limit - (time.monotonic() - started))
+            await_return(box, pending, view, verify_reboot, has_air, failure, deadline)
         # The history is evidence; a failed write does not undo the accepted update.
         if accepted.get('history_warning'): warnings.append(accepted['history_warning'])
         if accepted.get('bundle_warning'): warnings.append(accepted['bundle_warning'])
+        if accepted.get('guard_warning'): warnings.append(host + ': ' + accepted['guard_warning'])
         if has_air and box + '-air' in absent:
             # The next dom0 run reopens the closure (air_maintenance.reopen).
             warnings.append(box + '-air is not online, so its workspace stays closed until the next run of '
