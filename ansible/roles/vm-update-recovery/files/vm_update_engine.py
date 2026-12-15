@@ -98,6 +98,12 @@ def pointer_operation(value):
 
 # The request still carries these from older controllers; no reader checks them.
 CONFIG_DIGESTS = frozenset({'policy_sha512', 'old_config_sha512', 'new_config_sha512'})
+RELEASE = {'image': OP, 'release_sha512': HEX}
+
+
+def release_key(record):
+    """Name the release identity field: image, or release_sha512 in a record of an older controller."""
+    return 'release_sha512' if 'release_sha512' in record else 'image'
 
 
 def required_checks(request):
@@ -126,7 +132,10 @@ class Transaction:
         work, r = self.work, self.request
         fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha512',
                   'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart',
-                  'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts', 'release_sha512'}
+                  'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts'}
+        # The release identity is the image build operation (image), or, from
+        # an older controller, the release digest (doc/cryptography.md#digest-removal).
+        fields.add(release_key(r) if isinstance(r, dict) else 'image')
         if isinstance(r, dict) and r.get('kind') in SERVICE_KINDS:
             fields.update({'replacement_seconds', 'recovery_seconds', 'image_profile'})
             if any(type(r.get(key)) is not int or not 60 <= r[key] <= 86400 or r[key] % 60
@@ -161,7 +170,8 @@ class Transaction:
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
-        if not isinstance(r['release_sha512'], str) or not HEX.fullmatch(r['release_sha512']):
+        key = release_key(r)
+        if not isinstance(r[key], str) or not RELEASE[key].fullmatch(r[key]):
             raise Refused('transaction has an invalid release identity')
         for key in ('old_uuid', 'new_uuid'):
             if not isinstance(r[key], str) or str(uuid.UUID(r[key])) != r[key]:
@@ -241,13 +251,14 @@ class Transaction:
             raise Refused('transaction fence state is invalid')
         previous = self.journal.get('previous_assignment') if self.journal else None
         if previous is not None:
+            key = release_key(previous) if isinstance(previous, dict) else 'image'
             if (not isinstance(previous, dict) or
-                    set(previous) - {'request_sha512'} != {'operation_id', 'release_sha512', 'profile'} or
+                    set(previous) - {'request_sha512'} != {'operation_id', key, 'profile'} or
                     not isinstance(previous['operation_id'], str) or not OP.fullmatch(previous['operation_id']) or
                     previous['operation_id'] == work.name or
-                    ((previous['release_sha512'] is None) != (previous['profile'] is None)) or
-                    (previous['release_sha512'] is not None and
-                     (not isinstance(previous['release_sha512'], str) or not HEX.fullmatch(previous['release_sha512']) or
+                    ((previous[key] is None) != (previous['profile'] is None)) or
+                    (previous[key] is not None and
+                     (not isinstance(previous[key], str) or not RELEASE[key].fullmatch(previous[key]) or
                       previous['profile'] not in ('vpn-egress-alpine-v1', ROUTER_PROFILE,
                                                   'ops-alpine-v1', 'air-alpine-v1')))):
                 raise Refused('previous accepted assignment identity is invalid')
@@ -329,7 +340,7 @@ class Transaction:
                       'engine_commit': self.request['engine_commit'],
                       'profile': release['profile'],
                       'selection': self.selection(side),
-                      'release_sha512': release['release_sha512'],
+                      **release,
                       'source_config_sha512': self.request.get(side + '_config_sha512')}
         # Alpine xendomains extracts double-quoted names with sed. Render
         # name explicitly so autostart recognizes an already recovered guest.
@@ -377,10 +388,13 @@ class Transaction:
         return 'accepted' if side == 'new' else 'recorded-previous'
 
     def release_identity(self, side):
+        """Return the release identity and profile, with the key that the record holds."""
         if side == 'new':
-            return {'release_sha512': self.request['release_sha512'], 'profile': self.request['image_profile']}
+            key = release_key(self.request)
+            return {key: self.request[key], 'profile': self.request['image_profile']}
         previous = (self.journal or {}).get('previous_assignment') or {}
-        return {key: previous.get(key) for key in ('release_sha512', 'profile')}
+        key = release_key(previous)
+        return {key: previous.get(key), 'profile': previous.get('profile')}
 
     def assignment(self, side):
         # Persist the selected config before adding its normal autostart link.
@@ -779,13 +793,11 @@ def assignment_report(tx):
     stage = tx.journal['stage']
     role = tx.request['role']
     holder, side = tx.published() or (tx, None)
-    release = holder.release_identity(side) if side else {'release_sha512': None, 'profile': None}
+    release = holder.release_identity(side) if side else {'image': None, 'profile': None}
     result = {'kind': 'klokast.vm-boot-assignment.v1', 'role': role, 'managed': True,
               'operation_id': tx.work.name,
               'stage': stage, 'selection': holder.selection(side) if side else 'pending',
-              'release_sha512': release['release_sha512'],
-              'engine_commit': tx.request['engine_commit'],
-              'profile': release['profile']}
+              'engine_commit': tx.request['engine_commit'], **release}
     if side:
         holder.artifacts(side)
         guest = holder.guest((side,))

@@ -248,11 +248,13 @@ def recovery_references():
                 request=failed_source(value['operation_id'])
                 journal=read(UPDATES/'operations'/request['operation_id']/'journal.json')
             previous=journal.get('previous_assignment') or {}
+            # The release identity is the image build operation, or the release digest of an older engine.
+            key='release_sha512' if 'release_sha512' in previous else 'image'
             matches=[source for source in accepted_sources
                      if source.get('role') == request['role'] and source.get('box') == request.get('box') and
                      source.get('new_uuid') == request.get('old_uuid') and request.get('old_uuid') and
                      all(source.get('new_'+field) == request.get('old_'+field) for field in ('disks','artifacts')) and
-                     source.get('release_sha512') == previous.get('release_sha512') and
+                     source.get(key) == previous.get(key) and
                      source.get('image_profile') == previous.get('profile') == request['role']+'-alpine-v1']
             if len(matches) != 1:
                 raise Refused('retired recovered candidate lacks one accepted source; preserve images')

@@ -215,7 +215,7 @@ class Transactions(unittest.TestCase):
         tx = self.boot()
         pending = self.assignment_status()
         self.assertEqual(pending['selection'], 'pending')
-        self.assertIsNone(pending['release_sha512'])
+        self.assertIsNone(pending['image'])
         self.assertNotIn('boot_configuration', pending)
         self.checks(); tx.step('tested'); tx.step('accept')
         before = list(self.backend.calls)
@@ -248,7 +248,7 @@ class Transactions(unittest.TestCase):
         tx = self.boot(); tx.recover()
         value = self.assignment_status()
         self.assertEqual(value['selection'], 'recorded-previous')
-        self.assertIsNone(value['release_sha512']); self.assertIsNone(value['profile'])
+        self.assertIsNone(value['image']); self.assertIsNone(value['profile'])
         self.assertEqual(value['boot_configuration']['kernel'], '/mnt/dom0_data/old-kernel')
         self.assertFalse(value['configuration_drift'])
 
@@ -344,6 +344,29 @@ class Transactions(unittest.TestCase):
         self.assertEqual(result['vm_uuid'], request['old_uuid'])
         provenance = json.loads((self.xen / 'vpn-egress.cfg').read_text().splitlines()[0].split(': ', 1)[1])
         self.assertEqual(provenance['release_sha512'], self.request['release_sha512'])
+
+    def test_image_identity_follows_a_release_digest_generation(self):
+        # A newer controller names the release by its image build operation
+        # (doc/cryptography.md#digest-removal); the older generation keeps its key.
+        work, request, backend = self.next_generation()
+        request.pop('release_sha512'); request['image'] = 'e' * 24
+        t.store(work / 'request.json', request)
+        tx = t.Transaction(work, backend, lambda: self.now)
+        tx.arm(); tx.step('stop'); tx.step('start'); tx.recover()
+        self.assertEqual(tx.journal['previous_assignment']['release_sha512'], self.request['release_sha512'])
+        self.assertNotIn('image', tx.journal['previous_assignment'])
+        tx = t.Transaction(work, backend, lambda: self.now)
+        self.assertEqual(tx.release_identity('new'), {'image': 'e' * 24, 'profile': 'vpn-egress-alpine-v1'})
+        provenance = json.loads(tx.assignment_content('new').decode().splitlines()[0].split(': ', 1)[1])
+        self.assertEqual(provenance['image'], 'e' * 24)
+        self.assertNotIn('release_sha512', provenance)
+        for invalid in ('E' * 24, 'e' * 23, 'e' * 128):
+            t.store(work / 'request.json', dict(request, image=invalid))
+            with self.subTest(image=invalid), self.assertRaisesRegex(t.Refused, 'release identity'):
+                t.Transaction(work, backend, lambda: self.now)
+        t.store(work / 'request.json', dict(request, release_sha512='f' * 128))
+        with self.assertRaisesRegex(t.Refused, 'invalid or unsupported'):
+            t.Transaction(work, backend, lambda: self.now)
 
     def test_next_generation_refuses_drift_as_previous_accepted_configuration(self):
         work, request, backend = self.next_generation()
