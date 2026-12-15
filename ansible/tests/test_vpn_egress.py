@@ -430,11 +430,37 @@ class VPNEgressTests(ResourceTestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(provisioning, 'private_config', return_value=(private, Path(directory) / 'mihomo')), \
                 patch.object(provisioning, 'subscription_seed', return_value=Path(directory)), \
-                patch.object(provisioning, 'domain_list', return_value=None):
+                patch.object(provisioning, 'domain_list', return_value=None), \
+                patch.object(provisioning, 'mirror_hosts', return_value=('mirror.example.org',)) as mirrors:
             config = provisioning.prepare_configuration('boxa', dict(self.config(), routing_profile=PROFILE),
                                                         topology, PROFILE)['vpn_egress_config']
+        mirrors.assert_called_once_with(PROFILE, offline=False)
+        self.assertIn('DOMAIN,mirror.example.org,VPN', config['rules'])
         self.assertEqual(config['lan-allowed-ips'], ['192.168.200.1/32'])
         self.assertEqual(config['listeners'], [vpn.redirect_listener('192.168.200.41')])
+
+    def test_official_alpine_mirrors_use_the_vpn_where_a_list_selects_it(self):
+        import vpn_egress_provisioning as provisioning
+        hosts = ('dl-cdn.alpinelinux.org', 'mirror.example.org')
+        rules = [r for r in vpn.routing_rules(PROFILE, hosts) if r.endswith(',VPN')]
+        # dl-cdn is already a Platform download host: no duplicate rule.
+        self.assertEqual(rules[:-1], ['DOMAIN,' + h + ',VPN' for h in vpn.PLATFORM_DOWNLOAD_HOSTS + ('mirror.example.org',)])
+        self.assertIn('mirror.example.org', vpn.dns_servers(PROFILE, hosts)['nameserver-policy'])
+        self.assertEqual(provisioning.mirror_hosts(dict(PROFILE, **{'domain-list-url': None})), ())
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(provisioning, 'CACHE', Path(directory)), \
+                patch.object(provisioning, 'MIRROR_HOSTS', Path(directory) / 'alpine-mirror-hosts.json'):
+            with self.assertRaisesRegex(RuntimeError, 'no validated copy.*configure'):
+                provisioning.mirror_hosts(PROFILE, offline=True)
+            with patch('alpine_mirrors.catalog', return_value=[
+                    'https://dl-cdn.alpinelinux.org/alpine', 'https://mirror.example.org/alpine',
+                    'https://mirror.example.org/alpine']):
+                self.assertEqual(provisioning.mirror_hosts(PROFILE), hosts)
+            self.assertEqual(provisioning.mirror_hosts(PROFILE, offline=True), hosts)
+            for invalid in ('[]', '["b.example", "a.example"]', '["a.example", "Bad Host"]', '{'):
+                provisioning.MIRROR_HOSTS.write_text(invalid)
+                with self.subTest(copy=invalid), self.assertRaisesRegex(RuntimeError, 'invalid'):
+                    provisioning.mirror_hosts(PROFILE, offline=True)
 
     def test_gateway_creation_has_no_bootstrap_ssh_flow_or_key(self):
         import vpn_egress_provisioning as provisioning
@@ -550,6 +576,7 @@ class VPNEgressTests(ResourceTestCase):
                 (cli.vpn_routing_runtime, 'select', (PROFILE, {'state': 'ready'})),
                 (cli.vpn_routing_runtime, 'installed_profiles', {}),
                 (cli.vpn_routing_runtime, 'installed_air_bootstrap', {}),
+                (cli.provisioning, 'mirror_hosts', ()),
                 (updates, 'step', {'pending': []})):
                 stack.enter_context(patch.object(target, attribute, return_value=value))
             stack.enter_context(patch.object(cli.runtime, 'vm_update_installation_lock', return_value=contextlib.nullcontext()))
@@ -577,6 +604,7 @@ class VPNEgressTests(ResourceTestCase):
                 (cli.vpn_routing_runtime, 'select', (PROFILE, {'state': 'ready'})),
                 (cli.vpn_routing_runtime, 'installed_profiles', {}),
                 (cli.vpn_routing_runtime, 'installed_air_bootstrap', {}),
+                (cli.provisioning, 'mirror_hosts', ()),
                 (updates, 'step', {'pending': []})):
                 stack.enter_context(patch.object(target, attribute, return_value=value))
             lock = stack.enter_context(patch.object(cli.runtime, 'vm_update_installation_lock', return_value=contextlib.nullcontext()))

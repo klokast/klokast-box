@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import shutil
 from datetime import datetime, timezone
@@ -220,10 +221,10 @@ def subscription_seed(private, binary, *, offline=False):
     return path
 
 
-def variables(box, config, topology, profile=None):
+def variables(box, config, topology, profile=None, mirrors=()):
     profile = routing_profile.validate(profile or config["routing_profile"])
     allocation = topology['vpn_egress']
-    servers = vpn.dns_servers(profile)
+    servers = vpn.dns_servers(profile, mirrors)
     return {'infrastructure_box': box,
             'vpn_egress_bootstrap_dns': profile['bootstrap-dns'],
             # Mihomo reads nameserver-policy in order. The frozen operation inputs
@@ -236,7 +237,7 @@ def variables(box, config, topology, profile=None):
             'vpn_egress_private4': vpn.PRIVATE4,
             'vpn_egress_redirect_port': vpn.REDIRECT_PORT,
             'vpn_egress_expected_redirect': {'listeners': [vpn.redirect_listener(allocation['ipv4_address'])], 'sniffer': vpn.sniffer()},
-            'vpn_egress_expected_rules': vpn.routing_rules(profile),
+            'vpn_egress_expected_rules': vpn.routing_rules(profile, mirrors),
             'vpn_egress_expected_rule_providers': vpn.rule_providers(profile),
             'vpn_egress_expected_relay_payload': vpn.relay_provider('https://fixture.invalid/subscription')['payload'],
             'vpn_egress_expected_relay_excluded_types': vpn.RELAY_EXCLUDED_TYPES,
@@ -285,6 +286,41 @@ def domain_list(profile, *, offline=False):
     return path
 
 
+MIRROR_HOSTS = CACHE / 'alpine-mirror-hosts.json'
+HOST = re.compile(r'[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+')
+
+
+def mirror_hosts(profile, *, offline=False):
+    """Return the official Alpine mirror hosts that the gateway sends through the VPN.
+
+    Only a domain list selects the VPN, so without one the result is empty.
+    Online, the hosts come from the official mirror list; a replacement and
+    the read-only actions use the last validated copy.
+    """
+    if routing_profile.validate(profile)['domain-list-url'] is None:
+        return ()
+    if offline:
+        if MIRROR_HOSTS.is_symlink() or not MIRROR_HOSTS.is_file():
+            raise RuntimeError('no validated copy of the Alpine mirror hosts in ' + str(MIRROR_HOSTS) + '; ' + OFFLINE_HINT)
+        try:
+            return validate_mirror_hosts(json.loads(MIRROR_HOSTS.read_text()))
+        except ValueError as error:
+            raise RuntimeError('the Alpine mirror host copy ' + str(MIRROR_HOSTS) + ' is invalid (' + str(error) +
+                               '); ' + OFFLINE_HINT) from None
+    import alpine_mirrors
+    hosts = validate_mirror_hosts(sorted({urlsplit(url).hostname for url in alpine_mirrors.catalog()}))
+    CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_artifact(MIRROR_HOSTS, (json.dumps(list(hosts)) + '\n').encode())
+    return hosts
+
+
+def validate_mirror_hosts(value):
+    if (not isinstance(value, list) or not 2 <= len(value) <= 512 or value != sorted(set(value)) or
+            any(not isinstance(host, str) or len(host) > 253 or not HOST.fullmatch(host) for host in value)):
+        raise ValueError('it must be a sorted list of 2 to 512 distinct host names')
+    return tuple(value)
+
+
 def validate_domain_list(data):
     import re
     if len(data) > 4 * 1024 * 1024:
@@ -298,15 +334,17 @@ def validate_domain_list(data):
     return value
 
 
-def prepare_configuration(box, config, topology, profile, *, offline=False):
+def prepare_configuration(box, config, topology, profile, *, offline=False, mirrors=None):
     try:
         private, binary = private_config(config['vpn_egress'].get('subscription_ref', 'openclaw-vpn'), offline=offline)
     except yaml.YAMLError as error:
         raise RuntimeError('private VPN inputs are invalid: ' + yaml_problem(error)) from None
-    values = variables(box, config, topology, profile)
+    if mirrors is None:
+        mirrors = mirror_hosts(profile, offline=offline)
+    values = variables(box, config, topology, profile, mirrors)
     values.update(vpn_egress_binary=str(binary), vpn_egress_config=vpn.render_config(
         private['subscription_url'], topology['vpn_egress']['ipv4_address'],
-        [values['vpn_egress_router_address']], private['controller']['secret'], profile=profile))
+        [values['vpn_egress_router_address']], private['controller']['secret'], profile=profile, mirrors=mirrors))
     values['vpn_egress_record'] = vpn.record_bytes(private['subscription_url'], private['controller']['secret']).decode()
     seed = subscription_seed(private, binary, offline=offline)
     values.update(vpn_egress_subscription_seed=str(seed),

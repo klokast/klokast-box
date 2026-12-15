@@ -146,7 +146,17 @@ PLATFORM_DOWNLOAD_HOSTS = (
 )
 
 
-def routing_rules(profile):
+def vpn_hosts(mirrors=()):
+    """PLATFORM_DOWNLOAD_HOSTS, then the official Alpine mirror hosts.
+
+    On a box with a gateway, a domain list sends each official Alpine mirror
+    through the VPN, as dl-cdn: the mirror selection measures each mirror on
+    the path that the gateway selects (doc/vpn-egress.md#platform-download-hosts).
+    """
+    return PLATFORM_DOWNLOAD_HOSTS + tuple(host for host in mirrors if host not in PLATFORM_DOWNLOAD_HOSTS)
+
+
+def routing_rules(profile, mirrors=()):
     rules = ['DOMAIN-SUFFIX,' + domain + ',REJECT' for domain in ('localhost', 'local', 'lan', 'ts.net')]
     # Omit no-resolve: domain destinations must also be checked after resolution.
     rules += ['IP-CIDR,' + network + ',REJECT' for network in PRIVATE4]
@@ -155,7 +165,7 @@ def routing_rules(profile):
     # Tailscale control and relay traffic never uses the gateway. Where a list
     # selects the VPN, the public download hosts of Platform tools use it too.
     if listed:
-        rules += ['DOMAIN,' + host + ',VPN' for host in PLATFORM_DOWNLOAD_HOSTS]
+        rules += ['DOMAIN,' + host + ',VPN' for host in vpn_hosts(mirrors)]
     # Redirected VMs cannot choose a path: their Tailscale control and relay
     # connections arrive here and keep the direct path. The sniffed name selects it.
     rules += ['AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT']
@@ -237,7 +247,7 @@ def sniffer():
             'sniff': {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}}}
 
 
-def dns_servers(profile):
+def dns_servers(profile, mirrors=()):
     """Return the gateway name servers that follow the traffic split.
 
     With a list, listed names and PLATFORM_DOWNLOAD_HOSTS use HTTPS DNS
@@ -251,18 +261,18 @@ def dns_servers(profile):
     if not providers:
         return {'nameserver': vpn_dns, 'nameserver-policy': {}}
     return {'nameserver': profile['bootstrap-dns'],
-            'nameserver-policy': {**{host: vpn_dns for host in PLATFORM_DOWNLOAD_HOSTS},
+            'nameserver-policy': {**{host: vpn_dns for host in vpn_hosts(mirrors)},
                                   **{'rule-set:' + name: vpn_dns for name in providers}}}
 
 
-def render_config(subscription_url, address, allowed_addresses, secret, *, profile):
+def render_config(subscription_url, address, allowed_addresses, secret, *, profile, mirrors=()):
     """allowed_addresses are the LAN sources Mihomo accepts: the router address of the gateway zone."""
     provider = relay_provider(subscription_url)
     if not isinstance(secret, str) or len(secret) < 24:
         raise ValueError('controller secret is too short')
     profile = routing_profile.validate(profile)
     resolvers = profile['bootstrap-dns']
-    servers = dns_servers(profile)
+    servers = dns_servers(profile, mirrors)
     return {'allow-lan': True, 'bind-address': address,
             'lan-allowed-ips': [value + '/32' for value in allowed_addresses] or ['192.0.2.1/32'],
             'mode': 'rule', 'ipv6': False, 'log-level': 'warning', 'find-process-mode': 'off',
@@ -280,7 +290,7 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
             **({'listeners': [redirect_listener(address)], 'sniffer': sniffer()} if allowed_addresses else {}),
             'proxy-providers': {'relays': provider},
             'proxy-groups': [relay_group()],
-            'rule-providers': rule_providers(profile), 'rules': routing_rules(profile)}
+            'rule-providers': rule_providers(profile), 'rules': routing_rules(profile, mirrors)}
 
 
 def record_bytes(subscription_url, secret):

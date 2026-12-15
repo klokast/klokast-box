@@ -90,7 +90,9 @@ def main(argv=None):
             adopt=args.action in ('configure', 'deploy'), readonly=args.action in ('status', 'health', 'verify', 'check', 'refresh', 'list', 'select'), create=args.action == 'deploy') if enabled else (config['routing_profile'], {'state': 'absent'})
         view['installed_routing_profiles'] = vpn_routing_runtime.installed_profiles(view['registry'])
         view['installed_air_bootstrap'] = vpn_routing_runtime.installed_air_bootstrap(view['registry'])
-        variables_ = provisioning.variables(args.box, config, topology, selected)
+        # configure and deploy read the official mirror list again; the other actions use the validated copy.
+        mirrors = provisioning.mirror_hosts(selected, offline=args.action not in ('configure', 'deploy')) if enabled else ()
+        variables_ = provisioning.variables(args.box, config, topology, selected, mirrors)
         status = {'box': args.box, 'declared': enabled,
                   'installed_routing_profile': selected if assignment['state'] != 'absent' else None,
                   'desired_routing_profile': config['routing_profile'],
@@ -150,13 +152,13 @@ def main(argv=None):
                     raise RuntimeError('historical pending VPN creation needs its verified original implementation and inputs')
                 if args.action=='deploy' and assignment['state']=='absent':
                     operation=infrastructure_images.prepare_image(args.box,'vpn-egress-alpine-v1',repo=REPO)
-                    values=provisioning.prepare_configuration(args.box,config,topology,selected)
+                    values=provisioning.prepare_configuration(args.box,config,topology,selected,mirrors=mirrors)
                     work,creation=provisioning.freeze_creation(args.box,operation,values,view,
                         provisioning.creation_config(args.box,topology,selected),repo=REPO)
                     print(json.dumps(provisioning.create_frozen(args.box,work,creation)))
                     return 0
                 try:
-                    variables_.update(provisioning.prepare_configuration(args.box, config, topology, selected))
+                    variables_.update(provisioning.prepare_configuration(args.box, config, topology, selected, mirrors=mirrors))
                 except yaml.YAMLError as error:
                     raise RuntimeError('private subscription YAML is invalid: ' + provisioning.yaml_problem(error)) from None
                 if assignment['state'] == 'absent' and args.action != 'deploy':

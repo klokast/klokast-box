@@ -166,8 +166,12 @@ catalog) and `dl-cdn.alpinelinux.org` (mirror freshness reference) also use
 the VPN: no mirror in China carries this data, and their direct path from
 China fails at times (2026-12-05: a k001 image build could not read
 `releases.json`). Alpine packages and indexes come from the selected mirror of
-the box. When the measurement selects `dl-cdn.alpinelinux.org` as that mirror,
-they also use the VPN.
+the box. Each host of the official mirror list
+(`https://mirrors.alpinelinux.org/mirrors.json`) also uses the VPN and VPN
+DNS, so the mirror selection measures each mirror on that path. The operator
+selected this on 2026-12-15 (any current mirror, also via the gateway).
+`deploy` and `configure` read the official list again; the other actions and a
+replacement use the last validated copy.
 `PLATFORM_DOWNLOAD_HOSTS` in `ansible/lib/platform_vpn_egress.py` is the
 list. Add a host only with evidence that its direct path fails.
 
@@ -608,7 +612,9 @@ without a download. A gateway replacement never downloads:
 - It needs the last subscription copy and the last copy of the selected domain
   list that `deploy` or `configure` validated:
   `~/private/klokast/vpn-egress/subscription-validated.yaml` and
-  `~/private/klokast/vpn-egress/domain-list-<SHA-256 of the URL>.yaml`. Only
+  `~/private/klokast/vpn-egress/domain-list-<SHA-256 of the URL>.yaml`, and,
+  with a domain list, the official Alpine mirror hosts
+  `~/private/klokast/vpn-egress/alpine-mirror-hosts.json`. Only
   `deploy` and `configure` download them. The new root uses the caches on the
   data LV; the gateway refreshes its own subscription and list while it runs.
 - If a copy is absent or invalid, the replacement stops before shutdown and
