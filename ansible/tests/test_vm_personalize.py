@@ -33,6 +33,13 @@ class Personalization(unittest.TestCase):
         owner = patch.object(p.os, 'chown'); self.owner = owner.start(); self.addCleanup(owner.stop)
         commands = patch.object(p.data, 'run'); self.commands = commands.start(); self.addCleanup(commands.stop)
 
+    def test_request_without_the_retired_ipv6_include_is_accepted(self):
+        # A newer controller stops writing the comment-only include (phase 2 of PATHS-7).
+        request = copy.deepcopy(self.request); request['files'].pop(p.RETIRED_INCLUDE)
+        p.validate(request)
+        request['files']['etc/klokast/unknown.nft'] = '# x\n'
+        with self.assertRaisesRegex(p.PersonalizeError, 'exact supported file set'): p.validate(request)
+
     def run_personalize(self):
         return p.personalize(self.request, time.monotonic() + 60)
 

@@ -54,6 +54,11 @@ class PersonalizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'generic input'):
             self.apply()
 
+    def test_request_without_the_retired_ipv6_include_is_accepted(self):
+        # A newer controller stops writing the comment-only include (phase 2 of PATHS-7).
+        self.request['files'].pop('etc/klokast/overlay-ipv6.nft')
+        p.validate(self.request)
+
     def test_wrong_role_box_unknown_file_and_unsupported_state_refuse(self):
         original = copy.deepcopy(self.request)
         for mutate in (

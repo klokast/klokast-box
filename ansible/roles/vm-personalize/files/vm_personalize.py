@@ -30,6 +30,7 @@ FILES = {
     'etc/containers/containers.conf.d/10-klokast-network.conf': 0o644,
     'etc/init.d/klokast-podman-runroot-cleanup': 0o755,
 }
+RETIRED_INCLUDE = 'etc/klokast/overlay-ipv6-input.nft'
 # An image without Podman has no container configuration or runroot service.
 CONTAINER_FILES = ('etc/containers/registries.conf', 'etc/containers/containers.conf.d/10-klokast-network.conf',
                    'etc/init.d/klokast-podman-runroot-cleanup')
@@ -83,7 +84,9 @@ def validate(request):
                 for k, v in packages.items())):
         raise PersonalizeError('personalization requires the complete frozen package set')
     files = request['files']
-    if (not isinstance(files, dict) or set(files) != set(approved_files(packages)) or
+    # The comment-only IPv6 include goes away in two phases (R-OLD-STATE-WARN):
+    # this validator accepts a request with or without it.
+    if (not isinstance(files, dict) or set(files) - {RETIRED_INCLUDE} != set(approved_files(packages)) - {RETIRED_INCLUDE} or
             any(not isinstance(v, str) or not v or '\0' in v or len(v.encode()) > 65536 for v in files.values()) or
             files['etc/hostname'] != request['box'] + '-' + request['role'] + '\n'):
         raise PersonalizeError('approved configuration must contain the exact supported file set and hostname')
