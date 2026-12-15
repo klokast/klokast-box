@@ -26,6 +26,9 @@ VERIFY_SECONDS = 1200
 # The bound for the declared guests to start and connect to Tailscale after
 # the host answers.
 GUEST_SECONDS = 900
+# The base VMs that the dom0 acceptance needs; see doc/dom0-updates.md#guest-restart-and-acceptance.
+# Each other VM is reported by name and does not stop the update.
+BASE_GUESTS = ('router', 'ops', 'vpn-egress')
 
 
 def busy(value):
@@ -159,10 +162,12 @@ def connected():
 
 
 def reconcile_guests(box, operation, directory, view, reboot):
-    """Make the guests of the host equal to the declaration. Return the warnings for the job result.
+    """Make the guests of the host equal to the declaration.
 
     It starts the declared guests that Xen did not start at boot, waits until each one is online,
-    and then shuts down the guests that run but that the Platform does not declare.
+    and then shuts down the guests that run but that the Platform does not declare. Only a base VM
+    (BASE_GUESTS) that does not start or come online fails the job. Return the warnings for the job
+    result and the Tailscale names of the other VMs that are not online.
     """
     host = box + '-dom0'
     guests = machine_status.declared_guests(view['instance'], machine_status.resource_plan(), box)
@@ -185,12 +190,19 @@ def reconcile_guests(box, operation, directory, view, reboot):
         if text != shown:
             progress(text); shown = text
         time.sleep(10)
-    if result['failed']:
+    base_failed = {name: error for name, error in result['failed'].items() if name in BASE_GUESTS}
+    if base_failed:
         raise RuntimeError('Xen could not start ' + '; '.join(guests[name] + ' (' + error + ')' for name, error in
-                                                         sorted(result['failed'].items())) +
+                                                         sorted(base_failed.items())) +
                            ' on ' + host + '. Full log on the controller: ' + str(directory / 'start-guests.log') + '.' +
                            resume)
     warnings = ['%s stays stopped: its health check stopped it. Restart it with `kk restart %s`' % (name, name) for name in held]
+    for name, error in sorted(result['failed'].items()):
+        if name not in BASE_GUESTS:
+            warnings.append('Xen could not start %s on %s: %s. The update continues without it. Full log on the '
+                            'controller: %s' % (guests[name], host, error, directory / 'start-guests.log'))
+    base = {guests[name] for name in guests if name in BASE_GUESTS}
+    expected = set(guests.values()) - {guests[name] for name in result['failed']}
     started = [guests[name] for name in result['started']]
     if started:
         progress('started ' + ', '.join(started) + ', which Xen did not start at boot')
@@ -206,21 +218,28 @@ def reconcile_guests(box, operation, directory, view, reboot):
         # A machine that stops is disconnected from Tailscale within seconds,
         # so a connected machine runs its new boot.
         try:
-            online = connected() & set(guests.values()); error = None
+            online = connected() & expected; error = None
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as failure:
             online = set(); error = failure
-        waiting = sorted(set(guests.values()) - online)
+        waiting = sorted(expected - online)
         if not waiting:
-            progress('all %d VMs of %s are online: %s' % (len(guests), host, ', '.join(sorted(guests.values()))))
+            progress('all %d VMs of %s are online: %s' % (len(expected), host, ', '.join(sorted(expected))))
             break
         if time.monotonic() >= deadline:
-            raise RuntimeError('%s did not come online within %d minutes after the reboot of %s%s. Check that %s '
-                               'in xl list on %s, and read its console with xl console NAME.%s' % (
-                                   ', '.join(waiting), GUEST_SECONDS // 60, host,
-                                   ' (last cause: ' + str(error)[-300:] + ')' if error else '',
-                                   'it runs' if len(waiting) == 1 else 'they run', host, resume))
+            late = sorted(set(waiting) & base)
+            if late:
+                raise RuntimeError('%s did not come online within %d minutes after the reboot of %s%s. Check that %s '
+                                   'in xl list on %s, and read its console with xl console NAME.%s' % (
+                                       ', '.join(late), GUEST_SECONDS // 60, host,
+                                       ' (last cause: ' + str(error)[-300:] + ')' if error else '',
+                                       'it runs' if len(late) == 1 else 'they run', host, resume))
+            for name in waiting:
+                warnings.append('%s did not come online within %d minutes after the reboot of %s. The update '
+                                'continues without it. Check that it runs in xl list on %s, and read its console '
+                                'with xl console NAME.' % (name, GUEST_SECONDS // 60, host, host))
+            break
         text = '%d of %d VMs of %s are online; waiting for %s' % (
-            len(guests) - len(waiting), len(guests), host, ', '.join(waiting))
+            len(expected) - len(waiting), len(expected), host, ', '.join(waiting))
         if text != shown:
             progress(text); shown = text
         time.sleep(10)
@@ -237,7 +256,8 @@ def reconcile_guests(box, operation, directory, view, reboot):
         if stopped['stopped']:
             warnings.append('The job stopped the VM ' + ', '.join(stopped['stopped']) + ' on ' + host +
                             ', which the Platform does not declare.')
-    return warnings
+    absent = (set(guests.values()) - expected) | set(waiting)
+    return warnings, absent
 
 
 def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abort=False, status=False, lock_held=False,
@@ -384,16 +404,16 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         if accepted['state'] == 'fallback':
             progress('recording the rollback: ' + host + ' started its current image again')
             step(box, operation, 'abort', directory)
-            reconcile_guests(box, operation, directory, view, verify_reboot)
+            _warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
             progress('checking the health of ' + host + ' after the rollback')
             health(box, directory, 'after')
-            if has_air:
+            if has_air and box + '-air' not in absent:
                 progress('restoring the ' + box + '-air workspace')
                 air_maintenance.release(box, operation)
             raise RuntimeError(host + ' did not complete the trial boot of image %s and runs its accepted generation '
                                'again. The update is rolled back. Full log on the controller: %s' % (
                                    accepted['image'], directory / 'verify.log'))
-        warnings = reconcile_guests(box, operation, directory, view, verify_reboot)
+        warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
         progress('checking the health of ' + host + ' after the reboot')
         health(box, directory, 'after')
         progress('recording the verified reboot of ' + host if pending.get('reboot_test') else
@@ -402,7 +422,11 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         # The history is evidence; a failed write does not undo the accepted update.
         if accepted.get('history_warning'): warnings.append(accepted['history_warning'])
         if accepted.get('bundle_warning'): warnings.append(accepted['bundle_warning'])
-        if has_air:
+        if has_air and box + '-air' in absent:
+            # The next dom0 run reopens the closure (air_maintenance.reopen).
+            warnings.append(box + '-air is not online, so its workspace stays closed until the next run of '
+                            'kk update ' + host + ' or kk reboot ' + host + '.')
+        elif has_air:
             progress('restoring the ' + box + '-air workspace')
             air_maintenance.release(box, operation)
         return {'state': 'complete', 'role': 'dom0', 'box': box, 'operation': operation,

@@ -648,13 +648,31 @@ class Dom0Updates(unittest.TestCase):
                 patch.object(dom0_updates, 'STATE', Path(directory)), \
                 patch.object(dom0_updates, 'authority', return_value={'instance': {'airunners': []}}), \
                 patch.object(dom0_updates, 'step', side_effect=step), \
-                patch.object(dom0_updates, 'reconcile_guests', side_effect=lambda *a: actions.append('start-guests')), \
+                patch.object(dom0_updates, 'reconcile_guests', side_effect=lambda *a: actions.append('start-guests') or ([], set())), \
                 patch.object(dom0_updates, 'health') as health:
             with self.assertRaisesRegex(RuntimeError, 'runs its accepted generation again'):
                 dom0_updates.execute('boxa', resume=operation, lock_held=True)
         # A rollback also starts the declared guests before the health check.
         self.assertEqual(actions, ['status', 'select', 'reboot', 'verify', 'abort', 'start-guests'])
         health.assert_called_once()
+
+    def test_a_runner_that_is_not_online_after_the_rollback_stays_closed(self):
+        # The next dom0 run reopens it; a release would fail on an absent runner.
+        operation = 'c' * 24
+        pending = {'operation': operation, 'state': 'rebooting', 'trial': True}
+        results = {'status': {'pending': pending}, 'select': pending, 'reboot': {'state': 'started'},
+                   'verify': {'state': 'fallback', 'image': 'b' * 24}, 'abort': {'state': 'rolled-back'}}
+        for absent, releases in ((set(), 1), ({'boxa-air'}, 0)):
+            with self.subTest(absent=absent), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(dom0_updates, 'STATE', Path(directory)), \
+                    patch.object(dom0_updates, 'authority', return_value={'instance': {'airunners': ['boxa-air']}}), \
+                    patch.object(dom0_updates, 'step', side_effect=lambda box, op, action, *a: results[action]), \
+                    patch.object(dom0_updates, 'reconcile_guests', return_value=([], absent)), \
+                    patch.object(dom0_updates, 'health'), patch.object(dom0_updates, 'progress'), \
+                    patch.object(dom0_updates.air_maintenance, 'release') as release:
+                with self.assertRaisesRegex(RuntimeError, 'runs its accepted generation again'):
+                    dom0_updates.execute('boxa', resume=operation, lock_held=True)
+                self.assertEqual(release.call_count, releases)
 
     def test_bundle_linux_arguments_declare_the_visible_console(self):
         self.assertIn('console=tty1', DECLARED_ARGS.split())
@@ -903,8 +921,9 @@ class DeclaredGuests(unittest.TestCase):
                 patch.object(dom0_updates, 'GUEST_SECONDS', seconds or dom0_updates.GUEST_SECONDS), \
                 patch.object(dom0_updates.time, 'sleep'), \
                 patch.object(dom0_updates.time, 'monotonic', side_effect=lambda: next(clock)):
-            try:return dom0_updates.reconcile_guests('boxa', 'a' * 24, Path(directory), {'instance': {}}, True), published, actions
+            try:warnings, self.absent = dom0_updates.reconcile_guests('boxa', 'a' * 24, Path(directory), {'instance': {}}, True)
             except RuntimeError as error:return error, published, actions
+            return warnings, published, actions
 
     def done(self, **values):
         return dict({'state': 'done', 'started': [], 'failed': {}, 'running': ['air', 'ops', 'print'],
@@ -953,21 +972,42 @@ class DeclaredGuests(unittest.TestCase):
         self.assertIn('cannot stop old (did not shut down within 4 minutes) on boxa-dom0, which the Platform does '
                       'not declare. The job never force-destroys a VM', str(error))
 
-    def test_a_vm_that_does_not_come_online_fails_the_job_by_name(self):
+    def test_a_base_vm_that_does_not_come_online_fails_the_job_by_name(self):
         error, published, actions = self.run_stage([self.done(running=['air', 'old', 'ops', 'print'])],
-                                                   lambda: {'boxa-air', 'boxa-ops'}, seconds=180)
+                                                   lambda: {'boxa-air', 'boxa-print'}, seconds=180)
         self.assertIsInstance(error, RuntimeError)
-        self.assertIn('boxa-print did not come online within 3 minutes after the reboot of boxa-dom0. '
+        self.assertIn('boxa-ops did not come online within 3 minutes after the reboot of boxa-dom0. '
                       'Check that it runs in xl list on boxa-dom0', str(error))
         self.assertIn('Restart job ' + 'a' * 24 + ' when they answer: kk reboot boxa-dom0', str(error))
-        self.assertEqual(published[-1], '2 of 3 VMs of boxa-dom0 are online; waiting for boxa-print')
-        # Nothing is stopped while a declared VM is not online.
+        self.assertEqual(published[-1], '2 of 3 VMs of boxa-dom0 are online; waiting for boxa-ops')
+        # Nothing is stopped while a base VM is not online.
         self.assertEqual([a for a, _ in actions], ['start-guests'])
 
-    def test_a_vm_that_xen_cannot_start_fails_the_job_by_name(self):
-        done = self.done(started=['air'], failed={'print': 'libxl: error: no memory'})
+    def test_another_vm_that_does_not_come_online_is_a_named_warning(self):
+        # doc/dom0-updates.md#guest-restart-and-acceptance: only the base VMs gate the acceptance.
+        stopped = {'state': 'done', 'stopped': ['old'], 'failed': {}}
+        warnings, published, actions = self.run_stage([self.done(running=['air', 'old', 'ops', 'print']), stopped],
+                                                      lambda: {'boxa-air', 'boxa-ops'}, seconds=180)
+        self.assertEqual(warnings[0], 'boxa-print did not come online within 3 minutes after the reboot of '
+                         'boxa-dom0. The update continues without it. Check that it runs in xl list on boxa-dom0, '
+                         'and read its console with xl console NAME.')
+        self.assertEqual(self.absent, {'boxa-print'})
+        self.assertEqual(published[-2], '2 of 3 VMs of boxa-dom0 are online; waiting for boxa-print')
+        self.assertEqual(actions[-1], ('stop-guests', ['old']))
+
+    def test_a_base_vm_that_xen_cannot_start_fails_the_job_by_name(self):
+        done = self.done(started=['air'], failed={'ops': 'libxl: error: no memory', 'print': 'libxl: error: no memory'})
         error, _published, _actions = self.run_stage([done], lambda: set())
-        self.assertIn('Xen could not start boxa-print (libxl: error: no memory) on boxa-dom0', str(error))
+        self.assertIn('Xen could not start boxa-ops (libxl: error: no memory) on boxa-dom0', str(error))
+        self.assertNotIn('boxa-print', str(error))
+
+    def test_another_vm_that_xen_cannot_start_is_a_named_warning(self):
+        done = self.done(started=['air'], failed={'print': 'libxl: error: no memory'}, running=['air', 'ops'])
+        warnings, published, _actions = self.run_stage([done], lambda: {'boxa-air', 'boxa-ops'})
+        self.assertTrue(warnings[0].startswith('Xen could not start boxa-print on boxa-dom0: libxl: error: no memory. '
+                                               'The update continues without it.'), warnings)
+        self.assertEqual(self.absent, {'boxa-print'})
+        self.assertEqual(published[-1], 'all 2 VMs of boxa-dom0 are online: boxa-air, boxa-ops')
 
     def test_a_reboot_that_never_ends_the_autostart_names_the_cause(self):
         waiting = {'state': 'waiting', 'reason': 'klokast-vm-update-recovery has not started'}
