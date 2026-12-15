@@ -135,8 +135,6 @@ Source: `klokast-dev/bin/`.
 | `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |
 | `prepare-private-instance-worktree` | laptop | Clones a private Instance repository with ordinary Git and the operator's credentials. |
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
-| `install-freebox-application` | controller of a box in France | Starts one physical Freebox application authorization and stores its root-only app token. It does not print the token. |
-| `freebox-ipv6-broker` | controller root boundary | Inspects, configures, verifies, or restores only the selected ops IPv6 delegation. It rejects generic API requests and keeps exact delegation preimages root-only. |
 | `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the broker of the selected controller. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 

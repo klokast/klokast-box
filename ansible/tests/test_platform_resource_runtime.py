@@ -517,12 +517,6 @@ all:
         self.assertLess(tasks.index(role), tasks.index(probe))
         self.assertNotIn("ignore_errors", role)
 
-    def test_explicit_ipv6_repair_keeps_its_no_derp_requirement(self):
-        for name in ("83-overlay-ipv6-router.yml", "84-overlay-ipv6-ops.yml"):
-            source = (REPO_ROOT / "ansible/playbooks" / name).read_text()
-            self.assertIn("--until-direct", source)
-            self.assertIn("41641", source)
-
 
 if __name__ == "__main__":
     unittest.main()

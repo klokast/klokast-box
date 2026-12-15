@@ -164,8 +164,8 @@ row. Review the table when a listed event occurs.
 | Connector commit signatures (planned; see [connectors](connectors.md#trust)) | `ecdsa-sha2-nistp384` SSH signature (CNSA 1.0) | Medium: no post-quantum signature. A forged signature installs connector code in the VMs of its application. | OpenSSH, connector maintainers | OpenSSH releases an ML-DSA key type that `ssh-keygen -Y sign` uses; then the connector maintainers change their keys. |
 | Upstream digest formats | SHA-256 where the upstream format sets it: OCI image digests and Podman image, container and pod IDs; published release checksums, for example the Ansible Galaxy collection ([`public-tool-download.yml`](../ansible/roles/ops-controller/tasks/public-tool-download.yml)) and the GitHub release asset digest of Codex ([`codex_artifact.py`](../ansible/lib/codex_artifact.py)); the SSH key fingerprints that GitHub shows | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
 | Git object names | SHA-1 with collision detection | Low | Git, GitHub | GitHub hosts SHA-256 repositories. |
-| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py`. SHA-256 on each line that carries the comment `SHA-256 label`: Xen MAC addresses, the overlay IPv6 address, VPN relay, rule and cache file names, and a box order | None: these derive MAC addresses, addresses, file names, guest resource names and a sort order. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
-| Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. Freebox login: HMAC-SHA1. | Low: the NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | Vendor | The vendor changes the firmware. |
+| Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py`. SHA-256 on each line that carries the comment `SHA-256 label`: Xen MAC addresses, VPN relay, rule and cache file names, and a box order | None: these derive MAC addresses, addresses, file names, guest resource names and a sort order. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
+| Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. | Low: the NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | Vendor | The vendor changes the firmware. |
 | WebSocket handshake | SHA-1 (RFC 6455) | None: a protocol constant | IETF | Never. |
 
 ## Product inventory
@@ -182,7 +182,6 @@ Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
 | nginx | Alpine package | `local-ingress` (not deployed: no controller has its certificate) | Browser TLS |
 | `cloudflared` | Pinned in the `nextcloud-v2` images and the static site roles | DMZ | Post-quantum key exchange to the Cloudflare edge |
 | NanoKVM firmware | `kvm-4729` | Each box | Tailscale SSH (RSA 3072), vendor password transport |
-| Freebox | Vendor firmware | Home network | Vendor login |
 | MacBook OpenSSH | Not measured | Operator | SSH client of `kk` |
 | Browsers and mobile apps | Not measured | Household | Browser TLS |
 

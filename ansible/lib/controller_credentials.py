@@ -16,7 +16,6 @@ GUARD = '/usr/local/sbin/klokast-controller-guard'
 INSTANCE = Path('/home/smith/private/klokast/instance')
 READ_KEY = Path('/home/smith/.ssh/github-klokast-instance')
 WRITE_KEY = Path('/home/smith/.ssh/github-klokast-instance-write')
-FREEBOX_BROKER = Path('/usr/local/sbin/freebox-ipv6-broker')
 ORIGIN = re.compile(r'(?:git@github\.com:|ssh://git@ssh\.github\.com:443/)'
                     r'([A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance)\.git')
 
@@ -43,7 +42,6 @@ print(json.dumps(result))
 '''
 POLICY = '/etc/klokast/tailscale-policy.env'
 DEVICES = '/etc/klokast/tailscale-devices.env'
-FREEBOX = '/etc/klokast/freebox-ipv6.json'
 
 
 def run(argv, *, stdin=None, timeout=60, env=None):
@@ -141,17 +139,6 @@ def metadata_item():
                 'token installed' if configured else 'no public GitHub metadata token')
 
 
-def freebox_item(files):
-    # Only controllers of boxes in France install the broker: the Platform
-    # expects a Freebox there. Elsewhere the token has no use.
-    if not FREEBOX_BROKER.exists():
-        return [item('freebox', False, 'not-needed', 'OK: needed only for a box in France, behind a Freebox')]
-    present = files.get(FREEBOX, {}).get('present')
-    return [item('freebox', False, 'ok' if present else 'absent',
-                 'app token installed' if present else
-                 'optional: the box is in France; the token needs a physical approval at the Freebox')]
-
-
 def status():
     hostname = socket.gethostname().split('.', 1)[0]
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}-ops', hostname):
@@ -164,7 +151,7 @@ def status():
     origin = run(['git', '-C', str(INSTANCE), 'remote', 'get-url', 'origin'], timeout=10).stdout.strip()
     match = ORIGIN.fullmatch(origin)
     repository = match.group(1) if match else ''
-    probe = run(['doas', '-n', 'python3', '-', POLICY, DEVICES, FREEBOX], stdin=ROOT_PROBE, timeout=30)
+    probe = run(['doas', '-n', 'python3', '-', POLICY, DEVICES], stdin=ROOT_PROBE, timeout=30)
     if probe.returncode != 0:
         raise RuntimeError('cannot inspect root-only credential files: ' + failure(probe))
     files = json.loads(probe.stdout)
@@ -173,7 +160,7 @@ def status():
         items += instance_items(repository)
     else:
         items.append(item('instance-read', True, 'absent', 'no Instance checkout with a GitHub origin'))
-    items += [metadata_item()] + freebox_item(files)
+    items.append(metadata_item())
     return {'schema_version': 1, 'kind': 'klokast.controller-credentials.v1', 'box': box,
             'hostname': hostname, 'role': marker.get('role', 'unknown'),
             'instance_repository': repository,

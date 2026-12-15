@@ -277,7 +277,7 @@ Options considered:
    [ISP firewall traversal](#isp-firewall-traversal)).
 3. A fixed Tailscale port for each box, with a port forward on the ISP gateway.
 4. A public IPv6 address for ops: DHCPv6 prefix delegation to the router with
-   router advertisements on `br-ops` (the retired `overlay-ipv6` workflow), or
+   router advertisements on `br-ops` (removed on 2026-12-15), or
    a NIC of ops on the upstream LAN.
 5. A Tailscale peer relay on each router.
 6. A Tailscale subnet router.

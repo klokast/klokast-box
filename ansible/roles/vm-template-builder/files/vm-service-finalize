@@ -41,7 +41,6 @@ def validate(value):
         router_personalize.validate(value['router_configuration'])
         storage = value['router_storage']
         if (value['router_state']['box'] != value['box'] or value['router_configuration']['box'] != value['box'] or
-                'overlay_ipv6' in value['router_configuration'] or
                 not isinstance(storage, dict) or set(storage) != {'mode', 'seed_id'} or
                 storage['mode'] not in ('migrate', 'attach') or not re.fullmatch('[0-9a-f]{24}', storage['seed_id'])):
             raise RuntimeError('router finalization target or migration mode differs')

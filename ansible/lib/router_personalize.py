@@ -26,9 +26,6 @@ OPTIONAL_FILES = {
     'etc/klokast/app-resources/lan-print-nat.nft': 0o644,
     'etc/avahi/avahi-daemon.conf': 0o644,
     'etc/avahi/services/klokast-printer.service': 0o644,
-    'etc/network/if-up.d/91-klokast-ops-ipv6': 0o755,
-    'etc/sysctl.d/91-klokast-ops-ipv6.conf': 0o644,
-    'etc/dnsmasq.d/91-klokast-ops-ipv6.conf': 0o644,
 }
 SERVICES = ('networking', 'dhcpcd', 'dnsmasq', 'nftables', 'tailscale', 'ntpd')
 
@@ -65,7 +62,7 @@ def digest(value):
 
 def validate(value):
     fields = {'kind', 'box', 'role', 'inputs_sha512', 'files', 'packages'}
-    if (not isinstance(value, dict) or set(value) not in (fields, fields | {'overlay_ipv6'}) or
+    if (not isinstance(value, dict) or set(value) != fields or
             value['kind'] != 'klokast.router-personalization.v1' or value['role'] != 'router' or
             not isinstance(value['box'], str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', value['box']) or
             not isinstance(value['inputs_sha512'], str) or not re.fullmatch('[0-9a-f]{128}', value['inputs_sha512'])):
@@ -74,20 +71,8 @@ def validate(value):
     file_modes(files)
     if files['etc/hostname'] != value['box'] + '-router\n':
         raise ValueError('router personalization requires the exact bounded configuration and hostname')
-    if 'overlay_ipv6' in value:
-        import router_overlay_ipv6
-        selection = value['overlay_ipv6']
-        if (not isinstance(selection, dict) or set(selection) != {'source', 'wan', 'ops', 'ops_ipv4'} or
-                any(files.get(name) != content for name, content in router_overlay_ipv6.files(
-                    selection['source'], value['box'], wan=selection['wan'], ops=selection['ops'],
-                    ops_ipv4=selection['ops_ipv4']).items())):
-            raise ValueError('router personalization differs from the signed ops IPv6 recipe')
-    elif (files['etc/klokast/overlay-ipv6.nft'] != '# Ops IPv6 downstream is disabled.\n' or
-          any(name in files for name in (
-              'etc/network/if-up.d/91-klokast-ops-ipv6',
-              'etc/sysctl.d/91-klokast-ops-ipv6.conf',
-              'etc/dnsmasq.d/91-klokast-ops-ipv6.conf'))):
-        raise ValueError('router personalization has an unsigned IPv6 repair')
+    if files['etc/klokast/overlay-ipv6.nft'] != '# Ops IPv6 downstream is disabled.\n':
+        raise ValueError('router personalization changes the disabled IPv6 include')
     if re.findall(r'^\s*dhcp-leasefile\s*=\s*(\S+)\s*$', files['etc/dnsmasq.conf'], re.M) != [
             '/var/lib/misc/dnsmasq.leases']:
         raise ValueError('router personalization must use the fixed retained lease path')
@@ -220,7 +205,7 @@ def personalize(root, request):
             regular(root, 'etc/hostname').read_text() != 'klokast-router-template\n'):
         raise ValueError('router clone differs from its generic input and package identity')
     for relative in ('root/.ssh', 'var/lib/misc/dnsmasq.leases', 'etc/machine-id',
-                     'var/lib/dbus/machine-id', 'etc/sysctl.d/91-klokast-ops-ipv6.conf'):
+                     'var/lib/dbus/machine-id'):
         directory(root, str(Path(relative).parent), create=True)
         path = root / relative
         if path.exists() or path.is_symlink():

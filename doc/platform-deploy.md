@@ -255,8 +255,7 @@ The same-box state allowlist is `PRESERVE` in
 It includes controller machine and SSH identity, read-only Instance access,
 recovery keys, the private operations journal, image records, and selected
 private archives and application inputs, including the VPN inputs and cache.
-It also retains mutation nonce and execution records and Freebox recovery
-records. Files outside this list remain on the
+It also retains mutation nonce and execution records. Files outside this list remain on the
 retained old disk. The old operating system, Codex runtime, Instance worktree,
 authority publications are not restored. Explicitly allowlisted same-controller
 credentials are preserved with their ownership and permissions.

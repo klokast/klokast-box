@@ -420,23 +420,24 @@
   tags:
     - ops-controller-apply
 
-# doc/architecture.md#isp-firewall-traversal: the ISP gateways need no pinhole.
-- name: Find the retired Huawei pinhole check logs
-  ansible.builtin.find:
-    paths: /var/lib/klokast/network/overlay-ipv6-router
-    patterns: ['connectivity-check-*.log']
-  register: ops_controller_retired_pinhole_logs
-  tags:
-    - ops-controller-apply
-
-- name: Remove the retired Huawei pinhole baseline, evidence directory and check logs
+# doc/architecture.md#controller-ipv6: ops IPv6 needs no ISP gateway setting,
+# so the delegation helpers, the Freebox broker, its credential and its records go.
+- name: Remove the retired ops IPv6 delegation tools, Freebox credential and records
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop: >-
-    {{ ['/home/smith/private/klokast/huawei-tailscale-pinhole.json',
-        '/var/lib/klokast/network/overlay-ipv6-router/manual'] +
-       (ops_controller_retired_pinhole_logs.files | map(attribute='path') | list) }}
+  loop:
+    - /usr/local/sbin/overlay-ipv6-router
+    - /usr/local/sbin/overlay-ipv6-ops
+    - /usr/local/sbin/freebox-ipv6-broker
+    - /usr/local/sbin/ksa-freebox-credential
+    - /var/lib/klokast/network/overlay-ipv6-router
+    - /var/lib/klokast/network/overlay-ipv6-ops
+    - /var/lib/klokast/freebox-ipv6
+    - /etc/klokast/freebox-ipv6.json
+    - /etc/klokast/freebox-ipv6.pending.json
+    - /var/log/klokast/freebox-ipv6.jsonl
+    - /home/smith/private/klokast/huawei-tailscale-pinhole.json
   tags:
     - ops-controller-apply
 

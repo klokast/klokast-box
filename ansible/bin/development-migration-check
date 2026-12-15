@@ -70,24 +70,6 @@ def main():
     if args.backup:
         destination = root / 'development-model-migration' / 'recovery'
         destination.mkdir(mode=0o700, parents=True, exist_ok=True)
-        legacy = Path('/usr/local/sbin/ksa-apply')
-        overlay = root / 'network/overlay'
-        if legacy.is_file():
-            desired = json.loads(Path('/home/smith/private/klokast/instance/klokast-instance.json').read_text())
-            for box in desired['boxes']:
-                result = subprocess.run([str(legacy), 'overlay-source-status', '--box', box],
-                                        capture_output=True, text=True, timeout=120)
-                if result.returncode: continue
-                value = json.loads(result.stdout)
-                sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-                import router_overlay_ipv6
-                router_overlay_ipv6.validate_source(value, box)
-                overlay.mkdir(mode=0o700, parents=True, exist_ok=True)
-                path = overlay / (box + '.json')
-                if path.exists() and json.loads(path.read_text()) != value:
-                    parser.error('preserved overlay selection differs; reconcile it first')
-                path.write_text(json.dumps(value, sort_keys=True) + '\n')
-                path.chmod(0o600)
         for name in ('authority-states', 'active-authority-state', 'apply-executions',
                      'apply-rollback-material', 'instance-recovery-manifests', 'updates/executor'):
             source = root / name

@@ -31,8 +31,6 @@ def audit(operation, result):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='operation', required=True)
-    overlay = sub.add_parser('overlay-source')
-    overlay.add_argument('--box', required=True)
     network = sub.add_parser('network')
     network.add_argument('--recovery-operation')
     args = parser.parse_args(argv)
@@ -40,18 +38,14 @@ def main(argv=None):
         if os.geteuid() != 0: raise source.SourceError('invoke installed platform-maintenance through doas on the controller')
         source.require_controller()
         custody_checked = True
-        if args.operation == 'overlay-source':
-            import platform_overlay
-            result = platform_overlay.read(args.box)
-        else:
-            with maintenance.operation_lock():
-                import platform_network
-                result = platform_network.reconcile(args.recovery_operation)
-            audit(args.operation, result)
+        with maintenance.operation_lock():
+            import platform_network
+            result = platform_network.reconcile(args.recovery_operation)
+        audit(args.operation, result)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (source.SourceError, OSError, ValueError, KeyError) as error:
-        if locals().get('custody_checked') and args.operation != 'overlay-source' and getattr(args, 'action', '') not in ('status', 'schedule'):
+        if locals().get('custody_checked') and getattr(args, 'action', '') not in ('status', 'schedule'):
             try: audit(args.operation + '.' + getattr(args, 'action', 'execute'), {'result': 'failed', 'error': str(error)})
             except (source.SourceError, OSError): pass
         print('platform-maintenance: ' + str(error), file=sys.stderr)

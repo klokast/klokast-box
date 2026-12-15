@@ -145,16 +145,9 @@ def configuration_set(root, request):
                 if name.startswith('etc/klokast/app-resources/router-forward.d/')}
     if {p.name for p in includes.iterdir()} != expected:
         raise ValueError('router candidate has undeclared firewall includes')
-    selected = request['personalization']['files']
     dnsmasq = personalize.directory(root, 'etc/dnsmasq.d')
-    expected_dnsmasq = {'91-klokast-ops-ipv6.conf'} if 'overlay_ipv6' in request['personalization'] else set()
-    if {path.name for path in dnsmasq.iterdir()} != expected_dnsmasq:
+    if any(dnsmasq.iterdir()):
         raise ValueError('router candidate has undeclared DNS configuration')
-    for relative in ('etc/network/if-up.d/91-klokast-ops-ipv6',
-                     'etc/sysctl.d/91-klokast-ops-ipv6.conf'):
-        path = root / relative
-        if (relative in selected) != (path.exists() and not path.is_symlink()):
-            raise ValueError('router candidate has undeclared IPv6 configuration')
 
 
 def verify(root, request):
@@ -218,8 +211,6 @@ def verify(root, request):
             'tailscale':{key:component[key] for key in ('version', 'sha512', 'tailscale_sha512',
                                                        'tailscaled_sha512', 'openrc_sha512')},
             'configuration_files':hashes, 'identity_absent':True, 'replacement_authorized':False}
-    if 'overlay_ipv6' in request['personalization']:
-        evidence['overlay_source_sha512'] = request['personalization']['overlay_ipv6']['source']['source_sha512']
     return evidence
 
 

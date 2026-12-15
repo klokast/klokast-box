@@ -55,7 +55,6 @@ class ControllerCredentialReport(unittest.TestCase):
         with mock.patch.object(credentials, 'run', fake), \
                 mock.patch.object(credentials, 'READ_KEY', read), \
                 mock.patch.object(credentials, 'WRITE_KEY', write), \
-                mock.patch.object(credentials, 'FREEBOX_BROKER', Path(directory.name) / 'absent'), \
                 mock.patch.object(credentials.socket, 'gethostname', return_value='boxa-ops'):
             return credentials.status()
 
@@ -66,10 +65,7 @@ class ControllerCredentialReport(unittest.TestCase):
         value = self.report(Fake({credentials.POLICY: SAFE, credentials.DEVICES: SAFE}))
         self.assertTrue(value['ready'], value)
         self.assertEqual(value['instance_repository'], 'family/klokast-instance')
-        states = self.states(value)
-        # Outside France the optional Freebox token is reported as not needed.
-        self.assertEqual(states.pop('freebox'), 'not-needed')
-        self.assertEqual(set(states.values()), {'ok'})
+        self.assertEqual(set(self.states(value).values()), {'ok'})
 
     def test_absent_tailscale_clients_block_the_switch(self):
         value = self.report(Fake({credentials.POLICY: {'present': False}, credentials.DEVICES: {'present': False}}))

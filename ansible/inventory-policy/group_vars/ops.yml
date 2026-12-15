@@ -97,8 +97,6 @@ ops_approved_state_root: /var/lib/klokast/approved-state
 ops_controller_root_secret_files:
   - /etc/klokast/tailscale-policy.env
   - /etc/klokast/tailscale-devices.env
-ops_controller_optional_root_secret_files:
-  - /etc/klokast/freebox-ipv6.json
 ops_secret_authority_root: /etc/klokast/secret-authority
 ops_secret_authority_state_root: /var/lib/klokast/secret-authority
 ops_secret_authority_audit_log: /var/log/klokast/secret-authority.jsonl
@@ -176,17 +174,13 @@ ops_controller_tailscale_wrappers:
 
 ops_controller_secret_authority_wrapper_source_root: "{{ playbook_dir }}/../../klokast-ops/secret-authority/bin"
 ops_controller_secret_authority_wrappers: >-
-  {{ ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'] +
-     (['ksa-freebox-credential', 'freebox-ipv6-broker']
-      if platform_download_sources.country == 'FR' else []) }}
+  {{ ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'] }}
 
 ops_controller_apply_mutation_helper_source: "{{ playbook_dir }}/../../klokast-ops/tailscale/bin/ts-policy-mutate-internal"
 ops_controller_apply_renderer_source: "{{ playbook_dir }}/../bin/render-tailscale-policy"
 ops_controller_apply_platform_resources_source: "{{ playbook_dir }}/../bin/platform-resources"
 ops_controller_apply_platform_inventory_source: "{{ playbook_dir }}/../bin/platform-inventory"
 ops_controller_apply_platform_registry_source: "{{ playbook_dir }}/../bin/platform-registry"
-ops_controller_apply_router_network_helper_source: "{{ playbook_dir }}/../bin/overlay-ipv6-router"
-ops_controller_apply_ops_network_helper_source: "{{ playbook_dir }}/../bin/overlay-ipv6-ops"
 ops_controller_apply_policy_template_source: "{{ playbook_dir }}/../../klokast-ops/tailscale/policy.hujson.j2"
 
 ops_airunner_enabled: false

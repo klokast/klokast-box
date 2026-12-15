@@ -92,18 +92,14 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertIn("shutil.which('fsck.ext4')", program)
         self.assertEqual(check['when'], 'ops_controller_template_marker.stat.exists')
 
-    def test_controller_tools_include_apply_helpers_and_scope_freebox_to_france(self):
+    def test_controller_tools_include_apply_helpers(self):
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
         wrapper_template = NativeEnvironment().from_string(
             variables["ops_controller_secret_authority_wrappers"]
         )
         self.assertEqual(
-            wrapper_template.render(platform_download_sources={"country": "CN"}),
-            ["ksa-static-site", "ksa-instance-key", "ksa-air-git"],
-        )
-        self.assertEqual(
             wrapper_template.render(platform_download_sources={"country": "FR"}),
-            ["ksa-static-site", "ksa-instance-key", "ksa-air-git", "ksa-freebox-credential", "freebox-ipv6-broker"],
+            ["ksa-static-site", "ksa-instance-key", "ksa-air-git"],
         )
 
         tasks = yaml.safe_load(DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8"))
@@ -113,7 +109,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
             "Install the root-only Tailnet policy mutation helper",
             "Install the checked Tailnet policy renderer",
             "Install the checked Platform resource compiler",
-            "Install the checked overlay IPv6 network helpers",
         } <= names)
         installed_destinations = {
             task["ansible.builtin.copy"]["dest"]
@@ -126,8 +121,8 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         checks = yaml.safe_load(VERIFY_TASKS.read_text(encoding="utf-8"))
         check = next(task for task in checks if task.get("name") == "Inspect checked and installed Apply toolchain components")
         require = next(task for task in checks if task.get("name") == "Require exact checked and installed Apply toolchain bytes")
-        self.assertIn("platform_download_sources.country == 'FR'", check["when"])
-        self.assertIn("platform_download_sources.country == 'FR'", require["when"])
+        self.assertNotIn("when", check)
+        self.assertNotIn("when", require)
         # Each controller is a credential custodian; see doc/architecture.md#trust-and-revocation.
         required = next(task for task in checks if task.get("name") == "Require controller Tailnet policy credentials to be locked down")
         self.assertNotIn("when", required)

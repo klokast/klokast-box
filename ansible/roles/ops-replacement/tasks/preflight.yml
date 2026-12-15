@@ -32,7 +32,6 @@
         assert json.loads(root('/etc/klokast/deployment.json').read_text()) == {'schema_version': 1, 'lifecycle': 'development'}
         assert any(root(p).is_file() for p in ('/home/smith/.ssh/github-klokast-instance', '/etc/klokast/private-instance/github-readonly')), 'set up this controller Instance read key before replacement'
         for p in ('/etc/klokast/tailscale-policy.env', '/etc/klokast/tailscale-devices.env',
-                  '/etc/klokast/freebox-ipv6.json', '/etc/klokast/freebox-ipv6.pending.json',
                   '/etc/klokast/secret-authority/github-app.pem',
                   '/etc/klokast/secret-authority/air-git.json',
                   '/etc/klokast/secret-authority/github-metadata.json',

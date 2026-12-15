@@ -39,8 +39,7 @@ and [routine controller replacement](platform-deploy.md#routine-controller-repla
 
 Provision each controller's own provider credentials and development Instance
 Git credentials once. Keep them on that controller during replacement.
-Install public Tailnet tools on all controllers and Freebox tools only on
-controllers for boxes in France.
+Install the public Tailnet tools on all controllers.
 
 ### Public upstream metadata credentials
 

@@ -495,8 +495,7 @@ save the client secrets.
 
 Create new provider clients and tokens for each controller. Do not reuse
 the credentials of another controller. The command runs only on the operator
-MacBook, because the secrets pass through it. A Freebox app token needs a
-physical approval; the command reports it but cannot install it.
+MacBook, because the secrets pass through it.
 
 ## Nightly time
 

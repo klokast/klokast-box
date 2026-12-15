@@ -35,8 +35,7 @@ LABELS = {'tailscale-policy': 'Tailscale policy and enrollment client',
           'tailscale-devices': 'Tailscale devices client',
           'instance-read': 'Instance read key (GitHub deploy key)',
           'instance-write': 'Instance write key (GitHub account key)',
-          'github-metadata': 'GitHub public metadata token',
-          'freebox': 'Freebox app token (optional)'}
+          'github-metadata': 'GitHub public metadata token'}
 
 
 class SetupError(Exception):
@@ -252,10 +251,6 @@ def main(argv=None):
             if entry['required'] and entry['state'] != 'ok' and key not in done:
                 done.add(key)
                 repair(args.host, entry, value)
-        if any(e['id'] == 'freebox' and e['state'] == 'absent' for e in value['items']):
-            say('\nThe optional Freebox app token needs a physical approval at the Freebox of %s.'
-                % args.host[:-4])
-            say('See install-freebox-application in doc/cli-tools.md.')
         say()
         value = report(args.host)
         show(value)

@@ -272,7 +272,6 @@ router_tailscale_udp_egress_rules:
 
 # The VM zones stay IPv4-only: no router advertisement and no prefix delegation.
 # Only the ops link has IPv6, for Tailscale UDP; see doc/architecture.md#controller-ipv6.
-router_enable_ipv6_downstream: false
 router_enable_dnsmasq: true
 
 router_base_internal_interfaces:
