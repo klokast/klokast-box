@@ -949,8 +949,9 @@ def roll_back(current):
     generation = Path(current['generation'])
     loops = {Path(p.read_text().strip()) for p in Path('/sys/block').glob('loop*/loop/backing_file')}
     problems = []
+    # The EFI generation of the previous image can go: its bundle stays for a rollback.
     if (generation.parent != mount / 'klokast-dom0' or not ID.fullmatch(generation.name) or
-            generation.name in (accepted['image'], accepted.get('previous_image'))):
+            generation.name == accepted['image']):
         problems.append('the candidate generation ' + str(generation) + ' is not a removable generation')
     elif any(loop.is_relative_to(generation) for loop in loops):
         problems.append('the candidate generation ' + str(generation) + ' is still in use')

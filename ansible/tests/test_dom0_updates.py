@@ -610,7 +610,8 @@ class Dom0Updates(unittest.TestCase):
             (mount / 'boot/grub/grub.cfg').write_text(config)
             (mount / 'boxa-dom0.apkovl.tar.gz').write_bytes(b'candidate overlay')
             self.native.save(base / 'pending.json', record)
-            self.native.save(base / 'accepted.json', {'image': 'a' * 24, 'previous_image': 'e' * 24})
+            # The candidate is the previous image: its EFI generation goes, its bundle stays.
+            self.native.save(base / 'accepted.json', {'image': 'a' * 24, 'previous_image': 'b' * 24})
             candidate = Path(record['generation']); (candidate / 'boot').mkdir(parents=True)
             builds = Path(directory) / 'builds'
             for image in ('a' * 24, 'b' * 24, 'e' * 24):
@@ -637,7 +638,7 @@ class Dom0Updates(unittest.TestCase):
             # Only the accepted image and the image that it replaced stay (R-KEEP-LAST).
             self.assertFalse(candidate.exists())
             self.assertEqual(sorted(p.name for p in builds.iterdir() if (p / 'bundle.tar').exists()),
-                             ['a' * 24, 'e' * 24])
+                             ['a' * 24, 'b' * 24])
             self.assertEqual((mount / 'boot/grub/grub.cfg').read_text(), before)
             self.assertEqual((mount / 'boxa-dom0.apkovl.tar.gz').read_bytes(), b'accepted overlay')
             self.assertFalse((base / 'pending.json').exists())
