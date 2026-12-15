@@ -31,8 +31,6 @@
       - ops_controller_apply_mutation_helper_source | default('') | length > 0
       - ops_controller_apply_renderer_source | default('') | length > 0
       - ops_controller_apply_policy_template_source | default('') | length > 0
-      - ops_controller_apply_router_network_helper_source | default('') | length > 0
-      - ops_controller_apply_ops_network_helper_source | default('') | length > 0
       - ops_secret_authority_root | default('') is match('^/')
       - ops_secret_authority_state_root | default('') is match('^/')
       - ops_secret_authority_audit_log | default('') is match('^/')
