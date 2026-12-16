@@ -42,20 +42,29 @@ def reuse(box, frozen, result, inventory):
     for previous in sorted((STATE / 'dom0-builds').glob('*/build-result.json'),
                            key=lambda p: p.stat().st_mtime, reverse=True):
         saved = load(previous)
-        if saved.get('state') != 'bundle-built' or saved.get('box') != box:
+        removed = previous.parent / 'bundle-removed.json'
+        if saved.get('state') != 'bundle-built' or saved.get('box') != box or removed.exists():
             continue
         old = load(previous.parent / 'inputs.json')
         versions = lambda value: sorted((p['name'], p['version']) for p in value['packages'])
         if (old['profile_sha512'] != frozen['profile_sha512'] or old['branch'] != frozen['branch'] or
                 versions(old) != versions(frozen) or old.get('tailscale') != frozen.get('tailscale')):
             continue
-        arguments = result / 'reuse-args.json'
+        arguments, report = result / 'reuse-args.json', result / 'reuse-report.json'
+        report.unlink(missing_ok=True)
         write(arguments, {'dom0_reuse_box': box, 'dom0_reuse_image': saved['operation_id'],
-              'dom0_reuse_sha512': saved['bundle']['sha512'], 'dom0_reuse_bytes': saved['bundle']['bytes']})
+              'dom0_reuse_sha512': saved['bundle']['sha512'], 'dom0_reuse_bytes': saved['bundle']['bytes'],
+              'dom0_reuse_report': str(report)})
         with (result / 'reuse.log').open('w') as log:
             command(['ansible-playbook', '-vv', '-i', inventory,
                      REPO / 'ansible/playbooks/74-dom0-image-reuse.yml', '-e', '@' + str(arguments)],
                     timeout=300, log=log)
+        if report.exists():
+            # The dom0 deleted the bundle after a trial return; only a new build makes a candidate.
+            if load(report) != {'bundle': 'removed'}:
+                raise UpdateError('dom0 image reuse wrote an unknown report: ' + str(report))
+            write(removed, {'image': saved['operation_id'], 'reported_by': str(result)})
+            continue
         return dict(saved, state='bundle-reused', result_directory=str(result), image_result_directory=str(previous.parent))
 
 

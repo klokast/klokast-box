@@ -20,6 +20,19 @@
         path: '/mnt/dom0_data/klokast-dom0-builds/{{ dom0_reuse_image }}/bundle.tar'
         checksum_algorithm: sha512
       register: dom0_reuse_bundle
+    # A trial return deletes the bundle of its candidate on the dom0, which only
+    # the guardian records. Tell the controller of the image; it builds again.
+    - name: Report a bundle that the dom0 removed
+      ansible.builtin.copy:
+        dest: '{{ dom0_reuse_report }}'
+        content: '{"bundle": "removed"}'
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      when: not dom0_reuse_bundle.stat.exists
+    - name: Stop the reuse of a removed bundle
+      ansible.builtin.meta: end_play
+      when: not dom0_reuse_bundle.stat.exists
     - name: Read the completed native cleanup record
       ansible.builtin.slurp:
         src: '/mnt/dom0_data/klokast-dom0-builds/{{ dom0_reuse_image }}/lifecycle.json'

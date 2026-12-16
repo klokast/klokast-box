@@ -367,6 +367,18 @@ class Dom0Updates(unittest.TestCase):
                 verify.assert_not_called()
                 verify.side_effect = UpdateError('bundle checksum differs')
                 with self.assertRaises(UpdateError): dom0_images.reuse('boxa', frozen, result, root / 'inventory')
+                # After a trial return the dom0 has deleted the bundle: no reuse, and no later check.
+                verify.reset_mock(side_effect=True)
+                verify.side_effect = lambda *a, **k: (result / 'reuse-report.json').write_text('{"bundle": "removed"}')
+                self.assertIsNone(dom0_images.reuse('boxa', frozen, result, root / 'inventory'))
+                self.assertTrue((previous / 'bundle-removed.json').exists())
+                verify.reset_mock(side_effect=True)
+                self.assertIsNone(dom0_images.reuse('boxa', frozen, result, root / 'inventory'))
+                verify.assert_not_called()
+        import yaml
+        tasks = yaml.safe_load((Path(__file__).resolve().parents[1] / 'playbooks/74-dom0-image-reuse.yml').read_text())[0]['tasks']
+        names = [t['name'] for t in tasks]
+        self.assertLess(names.index('Stop the reuse of a removed bundle'), names.index('Read the completed native cleanup record'))
 
     def test_prepare_rearms_recovery_on_the_running_generation_and_reclaims_the_rest(self):
         with tempfile.TemporaryDirectory() as temporary:
