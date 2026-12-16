@@ -10,7 +10,6 @@ from pathlib import Path
 APP_RESOURCE_ROOT = Path(os.environ.get("KLOKAST_APP_RESOURCE_ROOT", "/etc/klokast/app-resources"))
 KIND_DIRS = {
     "router-forward": APP_RESOURCE_ROOT / "router-forward.d",
-    "vm-input": APP_RESOURCE_ROOT / "vm-input.d",
 }
 SENTINEL = "000-empty.nft"
 

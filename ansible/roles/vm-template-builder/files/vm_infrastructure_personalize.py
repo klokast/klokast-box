@@ -156,9 +156,7 @@ def finalize(value, digest):
     # No image has an OpenSSH server or a first-contact key. First enrollment
     # uses the temporary Xen disk of the guest-enrollment service.
     if value['role'] != 'ops':
-        for relative in ('etc/klokast/overlay-ipv6-input.nft', 'etc/klokast/app-resources/vm-input.nft',
-                         'etc/klokast/app-resources/vm-input.d/000-empty.nft'):
-            put(relative, '# No additional input rules.\n')
+        put('etc/klokast/overlay-ipv6-input.nft', '# No additional input rules.\n')
     if value['role'] == 'air':
         put('etc/nftables.nft', Path('/usr/local/libexec/air-firewall.nft').read_text())
         # The agent reads the managed Claude Code settings.

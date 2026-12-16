@@ -17,10 +17,12 @@ FILES = {
     'etc/network/interfaces': 0o644, 'etc/resolv.conf': 0o644,
     'etc/dhcpcd.conf': 0o644, 'etc/dnsmasq.conf': 0o644,
     'etc/nftables.nft': 0o644, 'etc/sysctl.conf': 0o644,
-    'etc/klokast/app-resources/router-forward.nft': 0o644,
     'etc/klokast/app-resources/router-forward.d/000-empty.nft': 0o644,
 }
 OPTIONAL_FILES = {
+    # Comment only, behind a legacy include. Phase 1: images accept its absence.
+    # Phase 2, when no router image needs it: remove it and its include.
+    'etc/klokast/app-resources/router-forward.nft': 0o644,
     # Comment only; it goes away in two phases (R-OLD-STATE-WARN).
     'etc/klokast/overlay-ipv6.nft': 0o600,
     'etc/klokast/app-resources/lan-print-input.nft': 0o644,

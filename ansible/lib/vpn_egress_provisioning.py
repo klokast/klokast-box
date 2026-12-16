@@ -42,12 +42,12 @@ def network(box, view, *, repo, inventory=None):
     compiled = compiler.compile_registry(REGISTRY, [], registry_input=view, repo_root=repo)
     controller_box = socket.gethostname().split('.')[0].removesuffix('-ops')
     boxes = {box, controller_box} & set(view['registry']['boxes'])
-    hosts = ','.join(name + suffix for name in sorted(boxes) for suffix in ('-router', '-ops'))
+    # Only routers hold app-resource rules; see the app-resources role.
+    hosts = ','.join(name + '-router' for name in sorted(boxes))
     ansible('69-air-network.yml', hosts, {
         'platform_resources_desired_json': json.dumps(compiled),
         'platform_resources_registry_sha512': compiled['registry_sha512'],
-        'platform_resources_compiler_version': compiled['compiler_version'],
-        'airunner_controller_hostname': socket.gethostname().split('.')[0]}, repo=repo, inventory=inventory)
+        'platform_resources_compiler_version': compiled['compiler_version']}, repo=repo, inventory=inventory)
 
 
 # A replacement never downloads. It uses the Mihomo archive and the last copies

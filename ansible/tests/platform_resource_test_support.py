@@ -133,6 +133,5 @@ class ResourceTestCase(unittest.TestCase):
         reconciler.APP_RESOURCE_ROOT = root
         reconciler.KIND_DIRS = {
             "router-forward": root / "router-forward.d",
-            "vm-input": root / "vm-input.d",
         }
 

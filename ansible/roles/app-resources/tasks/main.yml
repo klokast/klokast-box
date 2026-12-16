@@ -1,49 +1,7 @@
 ---
-- name: Ensure app-resource include directory exists
-  ansible.builtin.file:
-    path: /etc/klokast/app-resources
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-
-- name: Ensure keyed app-resource include directories exist
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  become: true
-  loop:
-    - /etc/klokast/app-resources/router-forward.d
-    - /etc/klokast/app-resources/vm-input.d
-
-- name: Ensure app-resource include glob sentinels exist
-  ansible.builtin.copy:
-    dest: "{{ item }}"
-    content: "# Empty placeholder so nft include globs always match.\n"
-    owner: root
-    group: root
-    mode: "0644"
-  become: true
-  loop:
-    - /etc/klokast/app-resources/router-forward.d/000-empty.nft
-    - /etc/klokast/app-resources/vm-input.d/000-empty.nft
-
-- name: Retire legacy aggregate app-resource include files
-  ansible.builtin.copy:
-    dest: "{{ item }}"
-    content: "# Legacy aggregate include retired by keyed platform-resources.\n"
-    owner: root
-    group: root
-    mode: "0644"
-  become: true
-  loop:
-    - /etc/klokast/app-resources/router-forward.nft
-    - /etc/klokast/app-resources/vm-input.nft
-
+# Only the router firewall reads app-resource rules: the compiler emits only the
+# router-forward kind. The router image holds the include files; the reconcile
+# helper keeps the keyed directory and its sentinel.
 - name: Converge declared LAN print resources
   ansible.builtin.import_tasks: lan-print.yml
   become: true
@@ -54,7 +12,7 @@
 # Each apply and verification stages its own copy of the helper, so a
 # replaced guest root needs no installed helper.
 - name: Reconcile app-resource rules with a temporary desired ledger
-  when: node_domain_role in ['router', 'ops']
+  when: node_domain_role == 'router'
   block:
     - name: Allocate a volatile app-resource work directory
       ansible.builtin.tempfile:

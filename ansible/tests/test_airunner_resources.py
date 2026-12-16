@@ -8,6 +8,25 @@ import platform_resource_guests as guests
 
 
 class RunnerResourcesTests(ResourceTestCase):
+    def test_only_the_router_holds_app_resource_rules(self):
+        # The compiler emits only router-forward rules, so no other host gets app-resource files.
+        import yaml
+        play = yaml.safe_load((REPO_ROOT / 'ansible/playbooks/69-air-network.yml').read_text())[0]
+        self.assertEqual(play['hosts'], 'router')
+        for role in ('app-resources', 'app-resources-verification'):
+            text = (REPO_ROOT / 'ansible/roles' / role / 'tasks/main.yml').read_text()
+            self.assertIn("when: node_domain_role == 'router'", text)
+            self.assertNotIn('vm-input', text)
+        for path in ('ansible/roles/podman-vm-firewall/templates/nftables.nft.j2',
+                     'ansible/roles/podman-vm-firewall/tasks/main.yml',
+                     'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
+                     'ansible/roles/app-resources/files/reconcile-app-resources.py'):
+            self.assertNotIn('vm-input', (REPO_ROOT / path).read_text(), path)
+        # Phase 1 of the legacy aggregate removal: router images accept a list without it.
+        import router_personalize
+        self.assertNotIn('etc/klokast/app-resources/router-forward.nft', router_personalize.FILES)
+        self.assertIn('etc/klokast/app-resources/router-forward.nft', router_personalize.OPTIONAL_FILES)
+
     def test_permanent_router_rules_track_runner_placement(self):
         for runners in (['boxa-air'], []):
             path = self.write_registry({'schema_version':1, 'boxes':{'boxa':{}},
