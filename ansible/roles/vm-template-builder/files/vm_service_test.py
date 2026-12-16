@@ -62,9 +62,14 @@ def prepare(run):
     run(['mount', '/dev/xvdd', str(source)])
     finalizer = load_finalizer()
     try:
-        files = json.loads(Path('/usr/local/libexec/personalization-config.json').read_text())
-        files.update({
+        # The finalizer only compares the hashes of the old-disk files; it copies
+        # none of their content. Any synthetic content serves.
+        files = {
             'etc/hostname': 'boxa-vpn-egress\n',
+            'etc/hosts': '127.0.0.1 localhost\n::1 localhost\n',
+            'etc/network/interfaces': 'auto lo\niface lo inet loopback\n',
+            'etc/resolv.conf': '# Synthetic networkless test.\nnameserver 192.0.2.53\n',
+            'etc/nftables.nft': '# Synthetic old firewall; the finalizer does not copy it.\n',
             'etc/passwd': Path('/etc/passwd').read_text() +
                 'neo:x:1000:1000::/home/neo:/bin/ash\n' +
                 f'vpn-egress:x:{UID}:{GID}::/var/lib/vpn-egress:/sbin/nologin\n',
@@ -84,7 +89,7 @@ def prepare(run):
             'etc/ssh/ssh_host_ed25519_key': 'synthetic private host key\n',
             'etc/ssh/ssh_host_ed25519_key.pub': 'synthetic public host key\n',
             'var/lib/vpn-egress/retained': 'retained service data\n',
-        })
+        }
         for name, content in files.items():
             path = source / name; path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content)
