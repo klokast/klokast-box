@@ -363,18 +363,24 @@ def appliance_image(target, output):
     running, _, stop = rest.partition('stop\n') if rest.startswith('stop\n') else rest.partition('\nstop\n')
     try:
         record, value = json.loads(installed.removeprefix('installed\n')), json.loads(result)
-        if (record['state'] != 'installed' or record['hostname'] != target or value['success'] is not True or
-                value['operation_id'] != record['operation_id'] or value['inputs_sha512'] != record['image']):
-            raise ValueError()
+        if record['state'] != 'installed' or record['hostname'] != target:
+            raise ValueError('installed.json is not an installed record of ' + target)
+        if value['success'] is not True or value['operation_id'] != record['operation_id']:
+            raise ValueError('build-result.json is not a successful build of operation ' + str(record['operation_id']))
+        if value['inputs_sha512'] != record['image']:
+            raise ValueError('installed.json names image ' + str(record['image'])[:24] + ' (' + str(len(str(record['image']))) +
+                             ' hex digits) and its build result ' + str(value['inputs_sha512'])[:24] +
+                             '; reinstall the appliance to write a current record')
         packages = value.get('runtime_packages') or value['packages']
         rows = [{'name': name, 'version': version} for name, version in sorted(packages.items())]
         if not rows or any(not re.fullmatch(FIELDS['P'][1], r['name']) or not re.fullmatch(VERSION, r['version']) for r in rows):
-            raise ValueError()
+            raise ValueError('the build result has an invalid package list')
         return {'image_built_at': int(built.strip()), 'image': record['image'][:24], 'operation': record['operation_id'],
                 'packages': rows, 'package_source': 'sealed image' if value.get('runtime_packages') else 'build closure',
                 'uptime': uptime(running, target.rsplit('-', 1)[-1]), 'health_stop': health_stop(target, stop)}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        raise RuntimeError('the dom0 returned an invalid appliance image record') from None
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        detail = str(error) if type(error) is ValueError and str(error) else type(error).__name__ + ': ' + str(error)
+        raise RuntimeError('the dom0 returned an invalid appliance image record: ' + detail) from None
 
 
 def appliance_spec(target):

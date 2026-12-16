@@ -90,6 +90,16 @@ class ApplianceImage(unittest.TestCase):
                        RECORD.replace(json.dumps(RESULT),json.dumps(dict(RESULT,packages={})))):
             with self.subTest(output=output[-60:]),self.assertRaises(RuntimeError):machine_status.appliance_image('k002-exit',output)
 
+    def test_the_error_names_the_failed_check(self):
+        # An install of 2026-12-08 recorded a 64-hex image beside a SHA-512 build result.
+        old=RECORD.replace(IMAGE,'9243'*16,1)
+        with self.assertRaisesRegex(RuntimeError,'names image 9243.* \\(64 hex digits\\) and its build result 4a59.*reinstall'):
+            machine_status.appliance_image('k002-exit',old)
+        with self.assertRaisesRegex(RuntimeError,'not an installed record of k002-exit'):
+            machine_status.appliance_image('k002-exit',RECORD.replace('k002-exit','k002-print'))
+        with self.assertRaisesRegex(RuntimeError,'record: JSONDecodeError: '):
+            machine_status.appliance_image('k002-exit','')
+
     def test_the_probe_reads_only_the_fixed_files_of_the_kind(self):
         script=machine_status.APPLIANCE_PROBE.replace('@KIND@','print')
         self.assertEqual(script.count('doas -n'),6);self.assertIn('base=/mnt/dom0_data/klokast-print\n',script)
