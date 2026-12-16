@@ -165,7 +165,10 @@ The official Alpine hosts `alpinelinux.org` (branch support dates),
 catalog) and `dl-cdn.alpinelinux.org` (mirror freshness reference) also use
 the VPN: no mirror in China carries this data, and their direct path from
 China fails at times (2026-12-05: a k001 image build could not read
-`releases.json`). Alpine packages and indexes come from the selected mirror of
+`releases.json`). `github.com`, the public Platform source, also uses the
+VPN: each controller run checks upstream main there, and the k001 owner runs at
+19:00 UTC on 2026-12-14 and 2026-12-15 failed on a direct TLS connection
+(`unexpected eof`). Alpine packages and indexes come from the selected mirror of
 the box. Each host of the official mirror list
 (`https://mirrors.alpinelinux.org/mirrors.json`) also uses the VPN and VPN
 DNS, so the mirror selection measures each mirror on that path. The operator

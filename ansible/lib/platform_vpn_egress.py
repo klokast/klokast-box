@@ -143,6 +143,8 @@ PLATFORM_DOWNLOAD_HOSTS = (
     'secdb.alpinelinux.org',
     'mirrors.alpinelinux.org',
     'dl-cdn.alpinelinux.org',
+    # The public Platform source: each controller run checks upstream main.
+    'github.com',
 )
 
 

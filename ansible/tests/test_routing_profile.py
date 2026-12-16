@@ -89,7 +89,8 @@ class GatewayRules(unittest.TestCase):
         rules = vpn.routing_rules(CN)
         self.assertEqual(vpn.PLATFORM_DOWNLOAD_HOSTS, ('pkgs.tailscale.com',
                          'ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com', 'alpinelinux.org',
-                         'secdb.alpinelinux.org', 'mirrors.alpinelinux.org', 'dl-cdn.alpinelinux.org'))
+                         'secdb.alpinelinux.org', 'mirrors.alpinelinux.org', 'dl-cdn.alpinelinux.org',
+                         'github.com'))
         for host in vpn.PLATFORM_DOWNLOAD_HOSTS:
             with self.subTest(host=host):
                 index = rules.index('DOMAIN,' + host + ',VPN')
