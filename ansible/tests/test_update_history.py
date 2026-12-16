@@ -95,5 +95,37 @@ class Status(unittest.TestCase):
         self.assertEqual(value['updated_at'], 5); self.assertNotIn('updates', value)
 
 
+
+class Trigger(unittest.TestCase):
+    def test_the_entry_point_sets_the_trigger_and_a_person_is_the_default(self):
+        self.assertEqual(history.trigger({}), 'manual')
+        for value in history.TRIGGERS:
+            self.assertEqual(history.trigger({history.TRIGGER_VARIABLE: value}), value)
+        with self.assertRaisesRegex(RuntimeError, 'KLOKAST_UPDATE_TRIGGER must be one of'):
+            history.trigger({history.TRIGGER_VARIABLE: 'cron'})
+
+    def test_the_entry_keeps_a_known_trigger_only(self):
+        self.assertEqual(history.entry('c' * 24, OLD, NEW, 0, trigger='nightly')['trigger'], 'nightly')
+        self.assertNotIn('trigger', history.entry('c' * 24, OLD, NEW, 0))
+
+    def test_the_status_shows_the_trigger_of_the_last_entry(self):
+        lines = ['boxa-dom0 ' + json.dumps(history.entry('c' * 24, OLD, NEW, 0, trigger=t)) for t in ('nightly',)]
+        lines.append('boxa-dom0 ' + json.dumps(history.entry('d' * 24, NEW, OLD, 60)))
+        entries = machine_status.history(lines)['boxa-dom0']
+        self.assertEqual([e['trigger'] for e in entries], ['nightly', None])
+        row = machine_status.add_updates({'target': 'boxa-dom0', 'state': 'reachable'}, {'boxa-dom0': entries[:1]})
+        self.assertEqual((row['updated_at'], row['updated_by']), (0, 'nightly'))
+        with self.assertRaisesRegex(RuntimeError, 'invalid update history'):
+            machine_status.history([lines[0].replace('"nightly"', '"cron"')])
+
+    def test_both_dom0_engines_pass_the_trigger_of_the_controller(self):
+        root = Path(__file__).resolve().parents[1]
+        dom0 = (root / 'roles/dom0-update/files/dom0_update.py').read_text()
+        # The dom0 helper parses its arguments before it loads update_history, so it repeats the values.
+        self.assertIn('choices=' + repr(history.TRIGGERS), dom0)
+        self.assertIn("'--trigger', dom0_update_trigger", (root / 'playbooks/74-dom0-update.yml').read_text())
+        self.assertIn("'{{ service_trigger }}'", (root / 'playbooks/74-vm-service-update.yml').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

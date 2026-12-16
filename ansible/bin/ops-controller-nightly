@@ -809,6 +809,9 @@ def main(argv=None):
     plans.add_argument('--run-plan', metavar='PLAN', help='platform owner: drive the update plan PLAN; --start-plan starts it')
     plans.add_argument('--plan-status', nargs='?', const='', metavar='PLAN', help='print the records of PLAN on this controller, by default of its latest plan')
     args = parser.parse_args(argv)
+    # The update history records what started each update; see update_history.TRIGGERS.
+    import update_history
+    os.environ[update_history.TRIGGER_VARIABLE] = 'plan' if args.plan or args.start_plan or args.run_plan else 'nightly'
     if args.running:
         if (args.box or args.plan or args.chain or args.guardian or args.dom0 or args.services or args.service_role or
                 args.start_plan or args.run_plan or args.plan_status is not None):

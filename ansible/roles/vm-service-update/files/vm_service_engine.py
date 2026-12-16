@@ -116,7 +116,7 @@ def require_memory():
         raise RuntimeError('insufficient free Xen memory for the isolated service copy')
 
 
-def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
+def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trigger='manual'):
     work = t.BASE / 'operations' / operation
     record_path = work / 'service.json'
     if record_path.exists():
@@ -196,6 +196,8 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512):
                  'image': config['image'], 'requested_configuration': config, 'inputs_sha512': inputs_sha512,
                  'old_uuid': old_uuid, 'new_uuid': str(uuid.uuid4()), 'old_disks': old_disks,
                  'new_disks': {}, 'stage': 'allocated', 'reboot_verification': {'status': 'required'},
+                 # A resume keeps the trigger of the start.
+                 'trigger': trigger,
                  **({'fenced_source': True} if fenced else {})}
         state.update(root_lv=volume(state,'root'),
                      data_lv=disks[1] if len(disks)==2 else volume(state,'data'),
@@ -280,7 +282,8 @@ def history_entry(work, state):
         record = read(path)
         if record.get('new_uuid') == state['old_uuid'] and record.get('stage') != 'abandoned':
             previous = generation(path.parent / 'receipt.json', record)
-    return update_history.entry(state['operation_id'], previous, generation(work / 'receipt.json', state))
+    return update_history.entry(state['operation_id'], previous, generation(work / 'receipt.json', state),
+                                trigger=state.get('trigger'))
 
 
 def record_history(work, state):

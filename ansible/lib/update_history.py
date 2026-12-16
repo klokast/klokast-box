@@ -13,8 +13,21 @@ import time
 
 ROOT = Path('/mnt/dom0_data/klokast-update-history')
 MACHINE = re.compile('[a-z][a-z0-9-]{0,62}')
+# What started an update: the nightly job, an update plan (`kk update --all`), or a person
+# (`kk update` or a Platform command). The entry point of the controller process sets the
+# variable; without it, a person started the update.
+TRIGGERS = ('nightly', 'plan', 'manual')
+TRIGGER_VARIABLE = 'KLOKAST_UPDATE_TRIGGER'
 # The package names of the upstream tools that an image holds outside APK.
 UPSTREAM = {'tailscale': 'tailscale', 'codex': 'codex', 'claude': 'claude-code'}
+
+
+def trigger(environ=None):
+    """Return the trigger of the updates that this controller process starts."""
+    value = (os.environ if environ is None else environ).get(TRIGGER_VARIABLE, 'manual')
+    if value not in TRIGGERS:
+        raise RuntimeError(TRIGGER_VARIABLE + ' must be one of ' + ', '.join(TRIGGERS) + ', not ' + repr(value))
+    return value
 
 
 def packages(apk, components):
@@ -41,8 +54,11 @@ def names(before, after):
     return sorted(n for n in set(before) | set(after) if before.get(n) != after.get(n))
 
 
-def entry(operation, before, after, at=None):
-    """Describe one accepted update. Each side has image, commit, packages, components and configuration."""
+def entry(operation, before, after, at=None, trigger=None):
+    """Describe one accepted update. Each side has image, commit, packages, components and configuration.
+
+    An operation that started before the trigger was recorded has no trigger.
+    """
     if not before: kind = 'first record'
     else:
         kinds = [name for name, key in (('image', 'image'), ('configuration', 'configuration'))
@@ -53,7 +69,8 @@ def entry(operation, before, after, at=None):
             'image': {'from': before.get('image'), 'to': after['image']},
             'commit': {'from': before.get('commit'), 'to': after.get('commit')},
             'packages': changes(before.get('packages'), after.get('packages')),
-            'configuration': names(before.get('components'), after.get('components'))}
+            'configuration': names(before.get('components'), after.get('components')),
+            **({'trigger': trigger} if trigger in TRIGGERS else {})}
 
 
 def record(machine, operation, describe, root=None):

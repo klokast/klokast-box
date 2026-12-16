@@ -371,7 +371,7 @@ class MacCommands(unittest.TestCase):
                      'started':'2026-11-14T09:00:00Z','finished':'2026-11-14T09:20:04Z'},
                  ('boxb-ops',(base+'ops-controller-nightly','--status','--box','boxa','--guardian')):{'state':'none'},
                  ('boxa-ops',(base+'machine-status','list')):{'observed_at':1794560000,'machines':[
-                     {'target':'boxa-dom0','state':'reachable','updated_at':1791430986,'alpine':'3.23.6','packages':95},
+                     {'target':'boxa-dom0','state':'reachable','updated_at':1791430986,'updated_by':'manual','alpine':'3.23.6','packages':95},
                      {'target':'boxa-dmz','state':'reachable','updated_at':1794543961,'alpine':'3.24.4','packages':143},
                      {'target':'boxb-exit','declared':'stopped','state':'stopped'}]}}
         used={}
@@ -411,10 +411,12 @@ class MacCommands(unittest.TestCase):
             self.assertIn('TARGET    STATE                       GUARDS',lines)
             self.assertIn('boxa-ops  configured, platform owner  boxb,boxc',lines)
             self.assertIn('boxb-ops  configured                  boxa',lines)
-            for line in ('TARGET     ALPINE  PACKAGES  UPDATE STARTED    UPDATE FINISHED   STATUS',
-                         'boxa-dom0  3.23.6  95        2025-11-24 09:00  2025-11-24 10:00  update complete',
-                         'boxa-dmz   3.24.4  143       2026-11-14 03:10  2026-11-14 03:40  update complete',
-                         'boxb-exit  -       -         -                 -                 stopped; no update run recorded',
+            # UPDATED and BY come from the dom0 update history, whatever started the update; LAST RUN
+            # is the newest job or nightly machine update, which can be older than a manual update.
+            for line in ('TARGET     ALPINE  PACKAGES  UPDATED           BY      LAST RUN          STATUS',
+                         'boxa-dom0  3.23.6  95        2026-10-08 03:43  manual  2025-11-24 09:00  update complete',
+                         'boxa-dmz   3.24.4  143       2026-11-13 04:26  -       2026-11-14 03:10  update complete',
+                         'boxb-exit  -       -         -                 -       -                 stopped; no update run recorded',
                          'NAME       boxa     boxb    boxc    COMMAND',
                          'present  Tailscale policy and enrollment client  fixture',
                          'nextcloud  absent   absent  absent  -',
@@ -437,7 +439,7 @@ class MacCommands(unittest.TestCase):
             self.assertEqual((code,probed,setup),(0,False,False),output)
             self.assertEqual(lines[0],'---------------------- kk status machines ----------------------')
             self.assertEqual([line for line in lines if line.startswith('# ')],['# Machines','# Help','# Summary'])
-            self.assertIn('boxa-dmz   3.24.4  143       2026-11-14 03:10  2026-11-14 03:40  update complete',lines)
+            self.assertIn('boxa-dmz   3.24.4  143       2026-11-13 04:26  -       2026-11-14 03:10  update complete',lines)
             self.assertIn('- `kk status` for all sections: machines, credentials, applications, controllers, runners',lines)
             self.assertEqual(lines[-3],'- No problem found.')
             with patch.object(self.client,'remote') as remote_call:
@@ -471,10 +473,11 @@ class MacCommands(unittest.TestCase):
             self.assertIn('- boxb-ops is unreachable. Cause: boxb-ops: connection timed out',lines)
             self.assertIn('boxa-air  unreachable  unknown    -        -     SSH connection failed',lines)
             # The records of the unreachable boxb-ops are not read.
-            self.assertIn('boxa-dom0  3.23.6  95        -                 -                 update record not read',lines)
+            # The dom0 history still gives the last update when the controller record is not read.
+            self.assertIn('boxa-dom0  3.23.6  95        2026-10-08 03:43  manual  -                 update record not read',lines)
             self.assertIn('- `kk update boxa-dmz` to restart job '+'c'*24,lines);self.assertNotIn('`kk update boxc-iot`',output)
             self.assertIn('- `kk reboot boxb-dom0` to restart job '+'e'*24,lines)
-            self.assertIn('boxa-dmz   -       -         2026-11-06 21:20  2026-11-06 21:30  unreachable; update failed: service step failed',lines)
+            self.assertIn('boxa-dmz   -       -         -                 -       2026-11-06 21:20  unreachable; update failed: service step failed',lines)
             self.assertIn('- boxa-dmz is unreachable. Cause: no answer in 30 seconds',lines)
             self.assertIn('  - `boxa-ops:/var/lib/klokast/ops-nightly/x.log`',lines)
             self.assertIn('- Not shown: the controller is unreachable.',lines)

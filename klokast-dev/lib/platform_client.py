@@ -471,10 +471,12 @@ def show_applications(instance):
 
 
 def show_machines(report,value,updates,unread):
-    """Print one line for each declared machine with the result of its last update. Return the problems found.
+    """Print one line for each declared machine with its last update and the result of its last update run.
+    Return the problems found.
 
-    updates maps each machine to its latest update job or nightly machine update; unread names the
-    controllers whose records were not read.
+    UPDATED and BY come from the update history that the dom0 keeps, so they include each trigger:
+    nightly, plan or manual. updates maps each machine to its latest update job or nightly machine
+    update, which can have failed; unread names the controllers whose records were not read.
     """
     machines=report.get('machines')
     if not isinstance(machines,list) or any(not isinstance(m,dict) for m in machines):raise RuntimeError('invalid machine list')
@@ -497,8 +499,10 @@ def show_machines(report,value,updates,unread):
             keeper=(value['guardians'] if role in GUARDED else value['owners']).get(box)
             feedback='update record not read' if keeper in unread else 'no update run recorded'
         when=lambda v:utc(v) if type(v) is int else '-'
-        return when(started),when(finished),(feedback if m.get('state')=='reachable' else str(m.get('state'))+'; '+feedback)
-    rows=[('TARGET','ALPINE','PACKAGES','UPDATE STARTED','UPDATE FINISHED','STATUS')]
+        # A machine without a history entry has no recorded trigger.
+        return (when(m.get('updated_at')),str(m.get('updated_by') or '-'),when(started),
+                (feedback if m.get('state')=='reachable' else str(m.get('state'))+'; '+feedback))
+    rows=[('TARGET','ALPINE','PACKAGES','UPDATED','BY','LAST RUN','STATUS')]
     for profile in sorted(groups,key=group_order):
         rows.append(())
         for m in sorted(groups[profile],key=lambda m:(m.get('role',''),str(m.get('target')))):
@@ -668,7 +672,8 @@ def machine_report(controller,target,machine,jobs=None):
                    ' in the build closure. This build recorded its packages before sealing, so the list also has '
                    'build-only packages that the image does not keep. The next build records the sealed list.'))
     if state=='reachable':
-        bullet('Last update: '+('no recorded update' if machine.get('updated_at') is None else utc(machine['updated_at'])))
+        bullet('Last update: '+('no recorded update' if machine.get('updated_at') is None else utc(machine['updated_at'])+
+               (' ('+machine['updated_by']+')' if machine.get('updated_by') else '')))
         if machine.get('image_built_at') is not None:bullet('Image built: '+utc(machine['image_built_at']))
         bullet('Last boot: '+utc(machine.get('booted_at')))
         bullet('Alpine release: '+str(machine.get('alpine')));bullet('Packages: %d'%len(packages))
@@ -728,6 +733,7 @@ def show_history(machine):
     if machine.get('history_error'):bullet('Not read from the dom0. Cause: '+str(machine['history_error']))
     for entry in reversed(machine.get('updates') or []):
         bullet(utc(entry['at'])+': '+entry['kind']+'; image '+str(entry['image']['to'])+
+              ('; by '+entry['trigger'] if entry.get('trigger') else '')+
               ' (recorded later, from the operation record)'*bool(entry.get('seeded')))
         packages=entry.get('packages')
         if packages is None:print('  - Packages: not compared; the previous set is unknown')

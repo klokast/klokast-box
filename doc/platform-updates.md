@@ -562,7 +562,13 @@ itself and for each VM of its box that a common replacement updates. Each line
 is one accepted update: the UTC time, the operation, the kind (`image`,
 `configuration`, `image and configuration`, `rebuild` or `first record`), the
 previous and the new image and Platform commit, the added, removed and changed
-packages, and the names of the changed configuration components. The packages
+packages, the names of the changed configuration components, and the trigger:
+`nightly`, `plan` or `manual` (`TRIGGERS` in `ansible/lib/update_history.py`).
+The entry point of the controller process sets `KLOKAST_UPDATE_TRIGGER`:
+`ops-controller-nightly` sets `nightly`, or `plan` in an update plan; without
+it, a person started the update. The prepare step stores the trigger in the
+operation record, so a resume keeps the trigger of the start. Entries written
+before 2026-12-16 have no trigger. The packages
 include the Tailscale, Codex and Claude Code versions outside APK. A value that
 is not known, such as the packages of a root without a retained receipt, is
 `null`. A dom0 has no configuration identity, so its `configuration` is `null`.

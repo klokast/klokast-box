@@ -11,6 +11,7 @@ import time
 from health_checks import STATES as HEALTH_STATES
 import platform_events as events
 import platform_source
+from update_history import TRIGGERS
 import vm_service_runtime
 from vm_lifecycle_roles import PROFILES
 
@@ -150,7 +151,10 @@ def history(lines):
                     if len(versions) != (2 if group == 'changed' else 1): raise ValueError()
                     for version in versions: require(version, VERSION, optional=False)
             for name in entry['configuration'] or (): require(name, COMPONENT, optional=False)
+            # An entry written before the trigger was recorded has none.
+            require(entry.get('trigger'), '(?:' + '|'.join(TRIGGERS) + ')')
             row = {key: entry[key] for key in ('operation', 'kind', 'image', 'commit', 'packages', 'configuration')}
+            row['trigger'] = entry.get('trigger')
             row.update(at=calendar.timegm(time.strptime(entry['at'], '%Y-%m-%dT%H:%M:%SZ')),
                        seeded=entry.get('seeded') is True)
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -253,7 +257,7 @@ def add_updates(row, histories):
     if row.get('state') != 'reachable': return row
     entries = histories.get(row['target'], [])
     row = {key: value for key, value in row.items() if key != 'history'}
-    if entries: row['updated_at'] = entries[-1]['at']
+    if entries: row.update(updated_at=entries[-1]['at'], updated_by=entries[-1].get('trigger'))
     elif role_of(row['target']) == 'dom0': row['updated_at'] = None
     return dict(row, updates=entries)
 

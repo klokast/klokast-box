@@ -9,6 +9,7 @@ import time
 import command_failure
 import ops_replacement_inputs as inputs
 import platform_source
+import update_history
 import vm_service_probe
 
 REPO = Path(__file__).resolve().parents[2]
@@ -60,7 +61,7 @@ def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=
         output = Path(temporary) / 'result.json'
         variables = {'service_box':box,'service_role':role,'service_action':action,'service_operation':operation,
                      'service_payload':payload or {},'service_receipt':receipt or {},'service_inputs_sha512':checksum,
-                     'service_result_path':str(output)}
+                     'service_result_path':str(output),'service_trigger':update_history.trigger()}
         inputs.save(Path(temporary) / 'variables.json', variables)
         result = subprocess.run(['ansible-playbook','-vv','-i',str(inventory or REPO/'ansible/execution-inventory/hosts'),
                  str(repo/'ansible/playbooks/74-vm-service-update.yml'),'--limit',box+'-dom0',

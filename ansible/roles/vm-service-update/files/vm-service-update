@@ -53,6 +53,7 @@ def main():
     parser.add_argument('--box', required=True); parser.add_argument('--role', choices=sorted(t.ROLES), required=True)
     parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan'), required=True)
     parser.add_argument('--inputs-sha512'); parser.add_argument('--operation'); parser.add_argument('--config'); parser.add_argument('--receipt')
+    parser.add_argument('--trigger', choices=engine.update_history.TRIGGERS, default='manual')
     args = parser.parse_args(); os.umask(0o077); t.require_dom0()
     if socket.gethostname().split('.')[0] != args.box + '-dom0': raise RuntimeError('service update belongs to another box')
     if args.action == 'status':
@@ -77,7 +78,8 @@ def main():
         if args.action == 'prepare':
             if not t.HEX.fullmatch(args.inputs_sha512 or ''): raise RuntimeError('frozen input checksum is required')
             with t.budget(1800), t.operation_lock(t.BASE):
-                result = engine.prepare(args.box, args.role, args.operation, Path(args.config), Path(args.receipt), args.inputs_sha512)
+                result = engine.prepare(args.box, args.role, args.operation, Path(args.config), Path(args.receipt), args.inputs_sha512,
+                                        args.trigger)
             # A resumed operation can already be armed; callers gate pre-stop work on this stage.
             journal = t.BASE / 'operations' / args.operation / 'journal.json'
             if journal.exists(): result = dict(result, journal=t.read(journal))

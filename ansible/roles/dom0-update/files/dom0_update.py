@@ -539,7 +539,7 @@ def prepare(args):
     current = {'operation': args.operation, 'image': args.image, 'box': args.box, 'state': 'prepared',
                'bundle_sha512': args.sha512, 'bundle': bundle, 'generation': str(generation),
                'boot_before': boot_id(), 'tailscale_id': identity(), 'domains': domains(),
-               'cache_before': os.readlink('/etc/apk/cache'), 'commit': args.commit}
+               'cache_before': os.readlink('/etc/apk/cache'), 'commit': args.commit, 'trigger': args.trigger}
     save(recovery / 'record.json', current)
     save(pending, current)
     return current
@@ -832,7 +832,7 @@ def history_entry(module, current):
     before, after = (value and {'image': value['image'], 'commit': value.get('commit'),
                                 'packages': module.packages(value['bundle'].get('packages'), value['bundle'])}
                      for value in (previous, current))
-    return module.entry(current['operation'], before, after)
+    return module.entry(current['operation'], before, after, trigger=current.get('trigger'))
 
 
 def record_history(current):
@@ -1087,6 +1087,9 @@ def main():
     p.add_argument('--box', required=True)
     p.add_argument('--operation'); p.add_argument('--image'); p.add_argument('--sha512')
     p.add_argument('--commit', help='public Platform commit of the controller that runs the update')
+    # The same values as update_history.TRIGGERS; the helper runs before that module is loaded.
+    p.add_argument('--trigger', choices=('nightly', 'plan', 'manual'), default='manual',
+                   help='what started the update, for the update history')
     p.add_argument('--guests', default='', help='comma-separated Xen guest names')
     args = p.parse_args()
     guests = args.guests.split(',') if args.guests else []

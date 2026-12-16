@@ -15,6 +15,7 @@ import machine_status
 import ops_replacement_inputs
 import platform_resource_runtime
 import platform_source
+import update_history
 from platform_maintenance import progress
 from platform_update_runtime import REPO, command, load, write
 from platform_updates import UpdateError
@@ -123,7 +124,8 @@ def step(box, operation, action, directory, image=None, sha512=None, guests=(), 
     arguments = directory / (action + '-args.json')
     write(arguments, {'dom0_update_box': box, 'dom0_update_operation': operation,
           'dom0_update_action': action, 'dom0_update_image': image or '', 'dom0_update_sha512': sha512 or '', 'dom0_update_commit': commit or '',
-          'dom0_update_guests': list(guests), 'dom0_update_result_file': str(result_file)})
+          'dom0_update_guests': list(guests), 'dom0_update_result_file': str(result_file),
+          'dom0_update_trigger': update_history.trigger()})
     with (directory / (action + '.log')).open('a') as log:
         command(['ansible-playbook', '-vv', '-i', REPO / 'ansible/execution-inventory/hosts',
                  REPO / 'ansible/playbooks/74-dom0-update.yml', '--limit', box + '-dom0',

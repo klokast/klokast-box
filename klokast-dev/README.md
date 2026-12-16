@@ -321,12 +321,20 @@ This count includes installed packages named in `/etc/apk/world`, plus
 Tailscale, Codex and Claude Code when installed outside APK. Dependencies are
 excluded unless they are also explicit packages. Upstream tool versions come
 from their version commands. The summary and target details use the same list.
-UPDATE STARTED and UPDATE FINISHED show the latest update of the machine: the
-newest `kk update` or `kk reboot` job, or the newest update of the machine in a
+UPDATED shows the time of the last accepted update of the machine, whatever
+started it, from the [update history](../doc/platform-updates.md#update-history)
+that its dom0 keeps. BY shows what started it: `nightly` (the nightly job,
+also when a person starts that job), `plan` (`kk update --all`) or `manual`
+(`kk update` or a Platform command such as `platform-update`). It shows `-`
+for an update recorded before 2026-12-16. A VM without a history entry shows
+the time at which its root was written.
+LAST RUN shows the start of the latest update run of the machine, which can
+have failed or changed nothing: the newest `kk update` or `kk reboot` job, or
+the newest update of the machine in a
 [nightly run](../doc/controller.md#nightly-coordinator), whichever started
 last. The controller that runs the work keeps the record: the guardian for the
 ops VM, the router and the dom0, the owner for the other machines. STATUS shows the result
-of that update: `update complete`, `update running`, `update waiting`,
+of that run: `update complete`, `update running`, `update waiting`,
 `update cancelled`, `update skipped:`, `update interrupted` or
 `update failed:` with the message, or `no update run recorded`. It shows
 `update record not read` when the controller with the record did not answer.
