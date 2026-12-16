@@ -14,9 +14,6 @@
       - ops_infra_user != ops_app_user
       - ops_infra_private_root | default('') is match('^/')
       - ops_approved_state_root | default('') is match('^/')
-      - ops_controller_legacy_repo_url | default('') == 'git@github.com:klokast/klokast-box.git'
-      - ops_controller_archive_repo_url | default('') == 'git@github.com:klokast/klokast-box-private-archive.git'
-      - ops_controller_rehome_source | default('') | length > 0
       - ops_vm_admin_ssh_key_path | default('') is match('^/home/')
       - ops_github_ssh_host | default('') | length > 0
       - ops_github_ssh_hostname | default('') | length > 0
@@ -257,14 +254,6 @@
     group: root
     mode: "0755"
 
-- name: Install the public checkout rehome helper
-  ansible.builtin.copy:
-    src: "{{ ops_controller_rehome_source }}"
-    dest: /usr/local/sbin/rehome-public-checkout
-    owner: root
-    group: root
-    mode: "0755"
-
 - name: Install root-owned Tailscale wrapper executables
   ansible.builtin.copy:
     src: "{{ ops_controller_tailscale_wrapper_source_root }}/{{ item }}"
@@ -357,61 +346,6 @@
     - name: pull.ff
       value: only
   changed_when: false
-
-- name: Inspect existing infra repository checkouts
-  ansible.builtin.stat:
-    path: "{{ item.dest }}/.git"
-  loop: "{{ ops_repositories }}"
-  register: ops_controller_repo_git
-
-- name: Read existing infra repository origins
-  ansible.builtin.command:
-    argv:
-      - /bin/su
-      - -s
-      - /bin/sh
-      - -c
-      - "git -C \"$1\" remote get-url origin"
-      - "{{ ops_infra_user }}"
-      - sh
-      - "{{ item.item.dest }}"
-  loop: "{{ ops_controller_repo_git.results }}"
-  register: ops_controller_repo_origins
-  changed_when: false
-  when: item.stat.isdir | default(false)
-
-- name: Require a known infra repository origin before migration
-  ansible.builtin.assert:
-    that:
-      - item.stdout in [item.item.item.repo, ops_controller_legacy_repo_url]
-    fail_msg: >-
-      Unexpected origin for {{ item.item.item.dest }}; refusing to rewrite it:
-      {{ item.stdout }}
-  loop: "{{ ops_controller_repo_origins.results }}"
-  when: not (item.skipped | default(false))
-
-- name: Rehome existing controller checkouts onto public history
-  ansible.builtin.command:
-    argv:
-      - /bin/su
-      - -s
-      - /bin/sh
-      - -c
-      - "exec \"$1\" --repo-dir \"$2\" --public-url \"$3\" --archive-url \"$4\""
-      - "{{ ops_infra_user }}"
-      - rehome-public-checkout
-      - /usr/local/sbin/rehome-public-checkout
-      - "{{ item.item.item.dest }}"
-      - "{{ item.item.item.repo }}"
-      - "{{ ops_controller_archive_repo_url }}"
-  loop: "{{ ops_controller_repo_origins.results }}"
-  register: ops_controller_repo_rehome
-  # Replacement already selected an exact public commit. Do not fast-forward
-  # it while reconstructing that recorded generation.
-  when:
-    - not (item.skipped | default(false))
-    - ops_controller_frozen_commit | default('') | length == 0
-  changed_when: "'already belongs to public history' not in ops_controller_repo_rehome.stdout"
 
 - name: Clone missing public infra repositories
   ansible.builtin.command:
