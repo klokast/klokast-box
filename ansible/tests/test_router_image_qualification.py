@@ -44,7 +44,7 @@ class Qualification(unittest.TestCase):
                 inputs_sha512=self.inputs['inputs_sha512'],success=True,kernel_release='test-virt',tested_root_sha512='c'*128,
                 router_qualification=proofs,tests=dict.fromkeys(p.ROUTER_TESTS,True)))
 
-    def release(self): return p.no_application_release(self.inputs,self.candidate,{}, {})
+    def release(self): return p.no_application_release(self.inputs,self.candidate,{})
 
     def test_complete_native_evidence_admits_router_without_podman(self):
         release = self.release()

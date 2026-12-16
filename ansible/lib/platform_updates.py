@@ -46,36 +46,13 @@ BASE_BOOT_TESTS = frozenset((
     "boot", "kernel_modules",
     "tailscale_offline", "rootless_podman", "nftables_kernel",
 ))
-# Qualification of the removed primitives retained_data.py and vm_personalize.py
-# (2026-12-15). An image qualified before then has these boot tests and the
-# personalized boot evidence; readers accept it until no such image remains.
-RETIRED_BOOT_TESTS = frozenset((
-    "retained_data_copy", "retained_data_stage", "retained_identity",
-    "retained_partition", "personalization",
-))
 OPENRC_TESTS = frozenset((
     "openrc_boot", "cgroup_v2", "kernel_modules", "tailscale_offline",
     "default_rootless_podman",
 ))
-PERSONALIZED_TESTS = frozenset((
-    "personalized_boot", "configuration",
-    "retained_mount", "runtime_identity", "tailscale_retained_state",
-    "firewall", "default_rootless_podman", "packages_unchanged",
-))
 NO_APPLICATION_TESTS = BASE_BUILD_TESTS | BASE_BOOT_TESTS | OPENRC_TESTS
 CONTAINER_TESTS = frozenset(("rootless_podman", "default_rootless_podman"))
 RELEASE_KIND = "klokast.vm-release.v3"
-# A v2 record also binds the removed full-disk backup restore test and its
-# maintenance boot. Recompute it only for images that were qualified before
-# that removal, until v3 images replace them on every box.
-LEGACY_RELEASE_KIND = "klokast.vm-release.v2"
-LEGACY_TESTS = frozenset(("backup_restore",))
-
-
-def retired_tests(candidate):
-    """Return the retired tests that an image qualified before 2026-12-15 carries."""
-    boot = candidate.get('boot_test', {}).get('tests')
-    return RETIRED_BOOT_TESTS if isinstance(boot, dict) and 'personalization' in boot else frozenset()
 
 
 def image_tests(tests, packages):
@@ -88,13 +65,7 @@ def verify_vpn_service_qualification(candidate, normal):
     reboot = boot.get('service_reboot_test', {})
     first, second = normal.get('service_replacement', {}), reboot.get('service_replacement', {})
     checks = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
-    prepared = boot.get('service_replacement')
-    # Builds before a5ae5e1b also recorded invalid_groups_refused for a removed
-    # account-copy test. It proves nothing that this check needs, and the
-    # installed images must stay valid until their replacement.
-    if isinstance(prepared, dict) and prepared.get('invalid_groups_refused') is True:
-        prepared = {k: v for k, v in prepared.items() if k != 'invalid_groups_refused'}
-    if (prepared != {'finalized': True, 'clean_root': True, 'production_data_used': False} or
+    if (boot.get('service_replacement') != {'finalized': True, 'clean_root': True, 'production_data_used': False} or
             reboot.get('success') is not True or reboot.get('operation_id') != boot.get('operation_id') or
             reboot.get('inputs_sha512') != candidate.get('inputs_sha512') or
             any(proof.get('tests') != checks or proof.get('production_data_used') is not False
@@ -146,16 +117,9 @@ def verify_router_qualification(inputs, candidate):
         raise UpdateError('router image identity, reboot, or storage refusal evidence differs')
 
 
-def no_application_release(inputs, candidate, normal, personalized, *, legacy=False,
-                           require_vpn_service=False, require_infrastructure_storage=False):
-    """Create non-authoritative release evidence from one checked template build.
-
-    legacy=True recomputes the v2 record of an image qualified before v3."""
-    maintenance = candidate.get('boot_test', {}).get('maintenance_restore', {}) if legacy else None
-    retired = retired_tests(candidate)
-    extra = (LEGACY_TESTS if legacy else frozenset()) | retired
-    if inputs.get('profile') == 'vpn-egress-alpine-v1' and (
-            require_vpn_service or 'service_replacement' in candidate.get('boot_test', {})):
+def no_application_release(inputs, candidate, normal):
+    """Create non-authoritative release evidence from one checked template build."""
+    if inputs.get('profile') == 'vpn-egress-alpine-v1':
         verify_vpn_service_qualification(candidate, normal)
     if inputs.get('profile') == 'air-alpine-v1':
         codex = inputs.get('codex', {})
@@ -168,23 +132,23 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
                 claude is not None and (not claude.get('version') or not claude.get('sha512')) or
                 candidate.get('boot_test', {}).get('native_tools') != expected):
             raise UpdateError('runner image lacks matching native Codex, Claude Code and sandbox qualification')
-    if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and (require_infrastructure_storage or 'infrastructure_storage' in candidate.get('boot_test', {})) and candidate.get('boot_test', {}).get('infrastructure_storage') != dict.fromkeys(
+    if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and candidate.get('boot_test', {}).get('infrastructure_storage') != dict.fromkeys(
             ('copy_verified','numeric_ownership','sqlite','symlinks','hardlinks','resume','no_reseed','wrong_volume_refused'),True):
         raise UpdateError('infrastructure image lacks retained-state migration qualification')
     router = inputs.get('profile') == 'router-alpine-v3'
     if router:
         verify_router_qualification(inputs, candidate)
+    # The personalization test and its boot evidence were removed on 2026-12-15.
+    if 'personalized_test' in candidate.get('boot_test', {}):
+        raise UpdateError("image has the evidence of the removed personalization test")
     if not router and (candidate.get("boot_test", {}).get("success") is not True or
-            normal.get("success") is not True or
-            (personalized.get("success") is not True if retired else personalized != {}) or
-            legacy and maintenance.get("success") is not True):
+            normal.get("success") is not True):
         raise UpdateError("no-application release needs complete successful component evidence")
     packages = {row["name"] for row in inputs["packages"]}
     components = ((candidate.get('tests'), BASE_BUILD_TESTS),
                   (candidate['boot_test'].get('tests'), ROUTER_TESTS)) if router else ((candidate.get("tests"), BASE_BUILD_TESTS),
-                             (candidate["boot_test"].get("tests"), image_tests(BASE_BOOT_TESTS | extra, packages)),
-                             (normal.get("tests"), image_tests(OPENRC_TESTS, packages))) + (
-                             ((personalized.get("tests"), image_tests(PERSONALIZED_TESTS, packages)),) if retired else ())
+                             (candidate["boot_test"].get("tests"), image_tests(BASE_BOOT_TESTS, packages)),
+                             (normal.get("tests"), image_tests(OPENRC_TESTS, packages)))
     for source, required in components:
         if (not isinstance(source, dict) or set(source) != required or
                 any(value is not True for value in source.values())):
@@ -192,12 +156,11 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
     tests = dict(candidate["tests"])
     tests.update(candidate["boot_test"]["tests"])
     tests.update(normal.get("tests", {}))
-    tests.update(personalized.get("tests", {}))
     if set(tests) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(
-            NO_APPLICATION_TESTS | extra | (PERSONALIZED_TESTS if retired else frozenset()), packages)) or any(value is not True for value in tests.values()):
+            NO_APPLICATION_TESTS, packages)) or any(value is not True for value in tests.values()):
         raise UpdateError("no-application release has incomplete base tests")
     value = {
-        "kind": LEGACY_RELEASE_KIND if legacy else RELEASE_KIND,
+        "kind": RELEASE_KIND,
         "engine_commit": inputs["engine_commit"],
         "profile": inputs["profile"],
         "qualification_profile": inputs['profile'].replace('-v1', '-no-application-v1'),
@@ -211,35 +174,28 @@ def no_application_release(inputs, candidate, normal, personalized, *, legacy=Fa
         "modules_release": candidate["modules_release"],
         "tests": tests,
         "application_tests": {"status": "not-run", "executed": False},
-        "component_sha512": component_digests(candidate, normal, personalized, maintenance),
+        "component_sha512": component_digests(candidate, normal),
     }
-    validate_no_application_release(value, inputs, candidate, normal, personalized, maintenance)
+    validate_no_application_release(value, inputs, candidate, normal)
     return value
 
 
-def component_digests(candidate, normal, personalized, maintenance):
-    """Bind each qualification component; only a v2 record has maintenance evidence."""
-    value = {"candidate": digest(candidate), "openrc": digest(normal), "personalized": digest(personalized)}
-    if maintenance is not None:
-        value["maintenance_restore"] = digest(maintenance)
-    return value
+def component_digests(candidate, normal):
+    """Bind each qualification component.
+
+    "personalized" is the digest of the empty evidence of the personalization
+    test, removed on 2026-12-15; the v3 record format keeps the entry."""
+    return {"candidate": digest(candidate), "openrc": digest(normal), "personalized": digest({})}
 
 
-def validate_no_application_release(release, inputs, candidate, normal, personalized, maintenance):
-    """Validate the closed no-application record and its frozen build inputs.
-
-    maintenance is None for a v3 record and the old restore evidence for a v2 record."""
-    retired = retired_tests(candidate)
-    extra = (frozenset() if maintenance is None else LEGACY_TESTS) | retired
-    if retired: extra |= PERSONALIZED_TESTS
+def validate_no_application_release(release, inputs, candidate, normal):
+    """Validate the closed no-application record and its frozen build inputs."""
     fields = {"kind", "engine_commit", "profile", "qualification_profile", "branch",
               "architecture", "inputs_sha512", "package_manifest", "packages",
               "artifacts", "kernel_release", "modules_release", "tests",
               "application_tests", "component_sha512"}
-    # A record from before 2026-12-15 has its self-seal release_sha512; readers
-    # ignore it (doc/cryptography.md#digest-removal).
-    if (not isinstance(release, dict) or set(release) - {"release_sha512"} != fields or
-            release.get("kind") != (RELEASE_KIND if maintenance is None else LEGACY_RELEASE_KIND) or
+    if (not isinstance(release, dict) or set(release) != fields or
+            release.get("kind") != RELEASE_KIND or
             release.get("profile") not in {'air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'} or
             release.get("qualification_profile") != release['profile'].replace('-v1', '-no-application-v1') or
             release.get("architecture") != "x86_64" or
@@ -302,7 +258,7 @@ def validate_no_application_release(release, inputs, candidate, normal, personal
             release["kernel_release"] != release["modules_release"]):
         raise UpdateError("no-application release artifact or kernel identity differs")
     if (not isinstance(release["tests"], dict) or
-            set(release["tests"]) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS | extra, names)) or
+            set(release["tests"]) != (BASE_BUILD_TESTS | ROUTER_TESTS if router else image_tests(NO_APPLICATION_TESTS, names)) or
             any(value is not True for value in release["tests"].values()) or
-            release["component_sha512"] != component_digests(candidate, normal, personalized, maintenance)):
+            release["component_sha512"] != component_digests(candidate, normal)):
         raise UpdateError("no-application release test evidence is incomplete")

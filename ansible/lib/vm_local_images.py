@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 
-from platform_updates import LEGACY_RELEASE_KIND, UpdateError, canonical, no_application_release, retired_tests, unique_object
+from platform_updates import UpdateError, canonical, no_application_release, unique_object
 
 FILES = ('selection.json', 'request.json', 'inputs.json', 'candidate.json',
          'lifecycle.json', 'test-lifecycle.json', 'release-evidence.json', 'build-result.json')
@@ -51,14 +51,13 @@ def validate(box, operation, files):
     request, inputs, candidate = (files[name] for name in ('request.json', 'inputs.json', 'candidate.json'))
     outcome, release, selection = (files[name] for name in ('build-result.json', 'release-evidence.json', 'selection.json'))
     boot = candidate['boot_test']
-    expected = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}),
-                                      legacy=release.get('kind') == LEGACY_RELEASE_KIND)
+    expected = no_application_release(inputs, candidate, boot.get('openrc_test', {}))
     if (request.get('kind') != 'klokast.vm-template-build-request.v1' or
             request.get('box') != box or request.get('operation_id') != operation or
             request.get('inputs_sha512') != inputs['inputs_sha512'] or
             candidate.get('box') != box or candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or
-            {k: v for k, v in release.items() if k != 'release_sha512'} != expected or
+            release != expected or
             outcome.get('operation_id') != operation or outcome.get('state') != 'candidate-built' or
             outcome.get('accepted') is not False or outcome.get('inputs_sha512') != inputs['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts'] or
@@ -68,9 +67,8 @@ def validate(box, operation, files):
     observed = dt.datetime.fromisoformat(selection['observed_at'].replace('Z', '+00:00'))
     if observed.utcoffset() != dt.timedelta(0):
         raise UpdateError('image receipt observation must use UTC')
-    # The router qualification names its migrate and attach guests with these
-    # prefixes. Another image has them only if it was qualified before 2026-12-15.
-    personal = retired_tests(candidate) or inputs.get('profile') == 'router-alpine-v3'
+    # The router qualification names its migrate and attach guests with these prefixes.
+    personal = inputs.get('profile') == 'router-alpine-v3'
     domains = (('openrc', 'vm-openrc-'),) + ((('personalize', 'vm-personalize-'), ('profile', 'vm-profile-'))
                                              if personal else ())
     for filename, expected in (
@@ -102,20 +100,15 @@ def export_receipt(builds, box, operation):
     return {'kind': 'klokast.vm-image-receipt.v1', 'box': box, 'operation_id': operation, 'files': files}
 
 
-def unsealed(receipt):
-    """The receipt without the receipt_sha512 of an older writer; a reader ignores it (doc/cryptography.md#digest-removal)."""
-    return {k: v for k, v in receipt.items() if k != 'receipt_sha512'}
-
-
 def import_receipt(builds, box, receipt):
-    if (not isinstance(receipt, dict) or set(unsealed(receipt)) != {'kind', 'box', 'operation_id', 'files'} or
+    if (not isinstance(receipt, dict) or set(receipt) != {'kind', 'box', 'operation_id', 'files'} or
             receipt['kind'] != 'klokast.vm-image-receipt.v1' or receipt['box'] != box):
         raise UpdateError('image receipt envelope is invalid')
     operation, files = receipt['operation_id'], receipt['files']
     validate(box, operation, files)
     destination = builds / operation
     if destination.exists() or destination.is_symlink():
-        if unsealed(export_receipt(builds, box, operation)) != unsealed(receipt):
+        if export_receipt(builds, box, operation) != receipt:
             raise UpdateError('image receipt conflicts with retained local evidence; original files preserved')
         return operation
     temporary = Path(tempfile.mkdtemp(prefix='.receipt-', dir=builds))

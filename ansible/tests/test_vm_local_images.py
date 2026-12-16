@@ -264,13 +264,12 @@ class ReceiptTests(unittest.TestCase):
                 images.import_receipt(self.destination, 'boxa', bad)
         self.assertEqual(list(self.destination.iterdir()), [])
 
-    def test_receipt_seal_is_ignored(self):
-        # A writer no longer seals the receipt; a reader ignores the seal of an
-        # older writer (doc/cryptography.md#digest-removal).
+    def test_sealed_receipt_is_refused(self):
+        # The receipt has no seal (doc/cryptography.md#digest-removal).
         self.assertNotIn('receipt_sha512', self.receipt)
-        for receipt in (self.receipt, {**self.receipt, 'receipt_sha512': '0' * 128}):
-            with self.subTest(sealed='receipt_sha512' in receipt):
-                self.assertEqual(images.import_receipt(self.destination, 'boxa', receipt), self.fixture.old)
+        with self.assertRaisesRegex(UpdateError, 'envelope'):
+            images.import_receipt(self.destination, 'boxa', {**self.receipt, 'receipt_sha512': '0' * 128})
+        self.assertEqual(images.import_receipt(self.destination, 'boxa', self.receipt), self.fixture.old)
 
     def test_symlink_partial_directory_and_interrupted_write_preserve_original(self):
         operation = self.fixture.old

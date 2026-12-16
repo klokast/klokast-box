@@ -10,7 +10,7 @@ import shutil
 import socket
 import sys
 import tempfile
-from platform_updates import LEGACY_RELEASE_KIND, UpdateError, digest, image_tests, no_application_release, retired_tests, timestamp, unique_object
+from platform_updates import UpdateError, digest, image_tests, no_application_release, timestamp, unique_object
 from platform_update_metadata import mirror_stable_branch
 import vm_template_inputs
 import platform_source
@@ -127,18 +127,14 @@ def saved_image(directory, box, profile, architecture):
             candidate.get('operation_id') != operation or
             candidate.get('validation') != 'base-boot-tested' or
             request.get('inputs_sha512') != frozen['inputs_sha512'] or
-            # A record from before 2026-12-15 has the self-seal release_sha512; ignore it.
-            {k: v for k, v in release.items() if k != 'release_sha512'} != no_application_release(frozen, candidate, boot.get('openrc_test', {}),
-                                               boot.get('personalized_test', {}),
-                                               legacy=release.get('kind') == LEGACY_RELEASE_KIND) or
+            release != no_application_release(frozen, candidate, boot.get('openrc_test', {})) or
             outcome.get('operation_id') != operation or outcome.get('accepted') is not False or
             outcome.get('inputs_sha512') != frozen['inputs_sha512'] or
             outcome.get('artifacts') != candidate['artifacts']):
         raise UpdateError('saved image differs from its qualification evidence')
-    # The router qualification names its migrate and attach guests with these
-    # prefixes. Another image has them only if it was qualified before 2026-12-15.
+    # The router qualification names its migrate and attach guests with these prefixes.
     personalize = ({'personalize_domain': 'vm-personalize-' + operation, 'profile_domain': 'vm-profile-' + operation}
-                   if retired_tests(candidate) or frozen.get('profile') == 'router-alpine-v3' else {})
+                   if frozen.get('profile') == 'router-alpine-v3' else {})
     for name, expected in (
             ('lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-build-' + operation}),
             ('test-lifecycle.json', {'stage': 'cleaned', 'domain': 'vm-test-' + operation,
@@ -396,8 +392,7 @@ def prepare(box, profile_name, inputs_only=False):
             raise UpdateError('unexpected application evidence without an approved test selection')
         if profile_name == 'vpn-egress-alpine-v1' and boot_test.get('service_replacement', {}).get('clean_root') is not True:
             raise UpdateError('VPN image lacks clean reconstruction qualification')
-        release_evidence = no_application_release(inputs, candidate, normal, {},
-                                                  require_vpn_service=True, require_infrastructure_storage=True)
+        release_evidence = no_application_release(inputs, candidate, normal)
         write(result / 'release-evidence.json', release_evidence)
         outcome = {"operation_id": operation, "inputs_sha512": inputs["inputs_sha512"], "state": "candidate-built",
                 "accepted": False, "result_directory": str(result), "artifacts": candidate["artifacts"],

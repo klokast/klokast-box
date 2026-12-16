@@ -105,9 +105,8 @@ def prepare_image(box, profile, *, repo):
     inputs = json.loads((evidence / 'inputs.json').read_text())
     candidate = json.loads((evidence / 'candidate.json').read_text())
     boot = candidate['boot_test']
-    release = no_application_release(inputs, candidate, boot.get('openrc_test', {}), boot.get('personalized_test', {}), require_infrastructure_storage=True)
+    release = no_application_release(inputs, candidate, boot.get('openrc_test', {}))
     recorded = json.loads((evidence / 'release-evidence.json').read_text())
-    recorded.pop('release_sha512', None)  # The self-seal of a record from before 2026-12-15.
     if inputs['profile'] != profile or candidate['box'] != box or recorded != release:
         raise RuntimeError('qualified image evidence differs from requested infrastructure profile')
     return result['operation_id']

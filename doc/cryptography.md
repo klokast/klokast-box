@@ -390,9 +390,10 @@ release by `image`, the 24-character build operation of the image. The VM
 update engine reads `image` or the older `release_sha512` in a request and in
 a previous assignment, and renders and reports the key that the record
 holds, so the provenance comment of a live assignment does not change. The
-release record has no self-seal `release_sha512`, and the build result has
-no `release_evidence_sha512`; readers ignore both fields in older records.
-The image receipt that a controller exports has no `receipt_sha512`.
+release record has no self-seal `release_sha512`, the build result has no
+`release_evidence_sha512`, and the image receipt that a controller exports
+has no `receipt_sha512`. Since 2026-12-16 no saved image on a box has these
+seals, and the readers refuse a release record or image receipt that has one.
 
 ### Encryption between kernels
 

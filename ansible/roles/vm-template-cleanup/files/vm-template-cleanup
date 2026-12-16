@@ -429,7 +429,7 @@ def failed_builds(box, referenced):
 
 def require_qualification(candidate):
     release = read(candidate['work'] / 'release-evidence.json')
-    if (release.get('kind') not in ('klokast.vm-release.v2', 'klokast.vm-release.v3') or
+    if (release.get('kind') != 'klokast.vm-release.v3' or
             release.get('inputs_sha512') != candidate['request']['inputs_sha512'] or
             release.get('profile') != candidate['scope'][0] or
             release.get('architecture') != candidate['scope'][1] or

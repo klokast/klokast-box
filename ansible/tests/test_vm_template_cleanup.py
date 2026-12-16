@@ -305,8 +305,7 @@ class Cleanup(unittest.TestCase):
         path.write_bytes(c.canonical(release))
 
     def test_legacy_copy_can_be_retired_but_not_selected_or_removed_while_referenced(self):
-        # An image qualified before v3 keeps its v2 release record.
-        self.legacy_copy(self.ids[0], 'klokast.vm-release.v2'); self.legacy_copy(self.ids[1])
+        self.legacy_copy(self.ids[0]); self.legacy_copy(self.ids[1])
         with self.assertRaisesRegex(c.Refused, 'built on this box'):
             c.plan('a', self.ids[0], set())
         with self.assertRaisesRegex(c.Refused, 'metadata'):
@@ -336,6 +335,13 @@ class Cleanup(unittest.TestCase):
         release = c.read(path); release['component_sha512']['candidate'] = 'f' * 128
         release.pop('release_sha512'); release['release_sha512'] = c.digest(release)
         path.write_bytes(c.canonical(release))
+        plan = c.plan('a', self.ids[-1], set())
+        self.assertIn(self.ids[0], {v['operation_id'] for v in plan['unknown_unchanged']})
+        self.assertNotIn(self.ids[0], {v['operation_id'] for v in plan['removals']})
+
+    def test_v2_release_record_is_not_a_qualification(self):
+        # The v2 release kind of the removed backup restore test is refused (2026-12-16).
+        self.legacy_copy(self.ids[0], 'klokast.vm-release.v2')
         plan = c.plan('a', self.ids[-1], set())
         self.assertIn(self.ids[0], {v['operation_id'] for v in plan['unknown_unchanged']})
         self.assertNotIn(self.ids[0], {v['operation_id'] for v in plan['removals']})

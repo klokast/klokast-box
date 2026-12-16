@@ -208,10 +208,10 @@ service finalization. It tests rootless Podman and installs the container
 configuration only when the frozen package set contains `podman`; the runner
 profile does not.
 
-Images qualified before 2026-12-15 also carry the tests of the removed
-qualification-only primitives `retained_data.py` and `vm_personalize.py`, and
-the personalized boot evidence. Readers accept these records for rollback and
-rebuild until no such image remains; a new build must not have them.
+The readers refuse the evidence of removed tests: the qualification-only
+primitives `retained_data.py` and `vm_personalize.py` with their personalized
+boot (removed 2026-12-15), and the full-disk backup restore of the release
+kind `klokast.vm-release.v2`. No saved image had them on 2026-12-16.
 
 After a new build passes controller validation, the command keeps that exact
 successful local image and removes checked, unused older images of the same

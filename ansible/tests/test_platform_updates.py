@@ -114,17 +114,17 @@ class SafetyRulesTests(unittest.TestCase):
                      'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                      'boot_test': {'success': True, 'tests': dict.fromkeys((
                          'boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
-                         'nftables_kernel', 'retained_data_copy', 'retained_data_stage',
-                         'retained_identity', 'retained_partition', 'personalization'), True)}}
+                         'nftables_kernel'), True),
+                         'infrastructure_storage': dict.fromkeys((
+                             'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
+                             'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
         normal = {'success': True, 'tests': dict.fromkeys((
             'openrc_boot', 'cgroup_v2', 'kernel_modules', 'tailscale_offline',
             'default_rootless_podman'), True)}
-        personalized = {'success': True, 'tests': dict.fromkeys((
-            'personalized_boot', 'configuration', 'retained_mount', 'runtime_identity',
-            'tailscale_retained_state', 'firewall', 'default_rootless_podman',
-            'packages_unchanged'), True)}
-        release = u.no_application_release(inputs, candidate, normal, personalized)
+        release = u.no_application_release(inputs, candidate, normal)
         self.assertEqual(release['kind'], 'klokast.vm-release.v3')
+        # The v3 format keeps the entry of the removed personalization test: the empty evidence.
+        self.assertEqual(release['component_sha512']['personalized'], u.digest({}))
         self.assertEqual(set(release['component_sha512']), {'candidate', 'openrc', 'personalized'})
         self.assertNotIn('backup_restore', release['tests'])
         self.assertEqual(release['application_tests'], {'status': 'not-run', 'executed': False})
@@ -136,34 +136,28 @@ class SafetyRulesTests(unittest.TestCase):
                        {'artifacts': {'root': release['artifacts']['root']}},
                        {'component_sha512': {**release['component_sha512'], 'openrc': '0' * 128}},
                        {'component_sha512': {**release['component_sha512'], 'maintenance_restore': '0' * 128}},
-                       {'kind': 'klokast.vm-release.v2'}):
+                       {'kind': 'klokast.vm-release.v2'},
+                       {'release_sha512': u.digest(release)}):
             with self.subTest(change=change), self.assertRaises(u.UpdateError):
-                u.validate_no_application_release({**release, **change}, inputs, candidate,
-                                                   normal, personalized, None)
+                u.validate_no_application_release({**release, **change}, inputs, candidate, normal)
         with self.assertRaises(u.UpdateError):
-            u.validate_no_application_release(release, {**inputs, 'branch': 'v3.23'},
-                                               candidate, normal, personalized, None)
+            u.validate_no_application_release(release, {**inputs, 'branch': 'v3.23'}, candidate, normal)
         failed_boot = copy.deepcopy(candidate)
         failed_boot['boot_test']['tests']['kernel_modules'] = False
         with self.assertRaises(u.UpdateError):
-            u.no_application_release(inputs, failed_boot, normal, personalized)
-        # An image qualified before v3 keeps its v2 record with the old restore evidence.
-        old = copy.deepcopy(candidate)
-        old['boot_test']['tests']['backup_restore'] = True
-        old['boot_test']['maintenance_restore'] = {'success': True}
-        legacy = u.no_application_release(inputs, old, normal, personalized, legacy=True)
-        self.assertEqual(legacy['kind'], 'klokast.vm-release.v2')
-        self.assertIs(legacy['tests']['backup_restore'], True)
-        self.assertEqual(legacy['component_sha512']['maintenance_restore'], u.digest({'success': True}))
-        with self.assertRaises(u.UpdateError):
-            u.no_application_release(inputs, old, normal, personalized)
-        for change in ({'maintenance_restore': {'success': False}}, {'maintenance_restore': None},
-                       {'tests': candidate['boot_test']['tests']}):
-            bad = copy.deepcopy(old)
-            bad['boot_test'].update(change)
-            if bad['boot_test']['maintenance_restore'] is None: del bad['boot_test']['maintenance_restore']
-            with self.subTest(legacy=change), self.assertRaises(u.UpdateError):
-                u.no_application_release(inputs, bad, normal, personalized, legacy=True)
+            u.no_application_release(inputs, failed_boot, normal)
+        # The evidence of removed tests and of the infrastructure storage gap is refused.
+        for name, change in (
+                ('retired boot tests', lambda boot: boot['tests'].update(dict.fromkeys((
+                    'retained_data_copy', 'retained_data_stage', 'retained_identity',
+                    'retained_partition', 'personalization'), True))),
+                ('backup restore', lambda boot: boot['tests'].update(backup_restore=True)),
+                ('personalized evidence', lambda boot: boot.update(personalized_test={'success': True})),
+                ('no storage test', lambda boot: boot.pop('infrastructure_storage'))):
+            old = copy.deepcopy(candidate)
+            change(old['boot_test'])
+            with self.subTest(old=name), self.assertRaises(u.UpdateError):
+                u.no_application_release(inputs, old, normal)
 
     def test_runner_release_without_podman_has_no_container_tests(self):
         self.assertEqual(u.image_tests(u.NO_APPLICATION_TESTS, {'linux-virt', 'podman'}), u.NO_APPLICATION_TESTS)
@@ -185,9 +179,11 @@ class SafetyRulesTests(unittest.TestCase):
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS),
                                        'native_tools': {'codex_version': '1.2.3', 'codex_sha256': 'f' * 64,
-                                                        'sandbox': True, 'native_tools': True}}}
-            return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {})
+                                                        'sandbox': True, 'native_tools': True},
+                                       'infrastructure_storage': dict.fromkeys((
+                                           'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
+                                           'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+            return inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)}
         release = u.no_application_release(*evidence('air-alpine-v1', False))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
         for profile, container_tests in (('air-alpine-v1', True), ('ops-alpine-v1', False)):
@@ -208,9 +204,20 @@ class SafetyRulesTests(unittest.TestCase):
                          'tests': {'package_closure': True, 'no_machine_identity': True},
                          'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
                          'kernel_release': '6.18-virt', 'modules_release': '6.18-virt',
-                         'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS)}}
-            return (inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)},
-                    {})
+                         'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS), 'operation_id': 'b' * 24,
+                                       'service_replacement': {'finalized': True, 'clean_root': True,
+                                                               'production_data_used': False},
+                                       'service_reboot_test': {'success': True, 'operation_id': 'b' * 24,
+                                                               'inputs_sha512': inputs['inputs_sha512'],
+                                                               'service_replacement': dict(proof, boot_id=second)},
+                                       'infrastructure_storage': dict.fromkeys((
+                                           'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
+                                           'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+            return inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS),
+                                       'service_replacement': dict(proof, boot_id=first)}
+        checks = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
+        proof = {'tests': checks, 'production_data_used': False}
+        first, second = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
         # The VPN gateway runs no containers.
         release = u.no_application_release(*evidence('vpn-egress-alpine-v1'))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
@@ -300,7 +307,7 @@ class ControllerTests(unittest.TestCase):
                         result = cli.prepare('boxa', 'ops-alpine-v1')
                         self.assertEqual(result['state'], 'candidate-built')
                         self.assertFalse(result['accepted'])
-                        self.assertFalse(u.RETIRED_BOOT_TESTS & set(result['base_tests']))
+                        self.assertFalse({'personalization', 'retained_data_copy'} & set(result['base_tests']))
                         self.assertNotIn('personalized_tests', result)
                         self.assertTrue(result['openrc_tests']['default_rootless_podman'])
                         select.assert_called_once_with('x86_64')

@@ -17,7 +17,7 @@ def load_cli():
 from router_release_fixtures import branch
 import platform_update_metadata as metadata
 from platform_updates import (UpdateError, digest, no_application_release, BASE_BUILD_TESTS,
-                              BASE_BOOT_TESTS, OPENRC_TESTS, PERSONALIZED_TESTS, RETIRED_BOOT_TESTS)
+                              BASE_BOOT_TESTS, OPENRC_TESTS)
 
 NOW = dt.datetime(2026, 10, 7, 12, tzinfo=dt.timezone.utc)
 
@@ -154,9 +154,11 @@ class TemplateReuseTests(unittest.TestCase):
             'tests': dict.fromkeys(BASE_BUILD_TESTS, True),
             'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
             'boot_test': {**component, 'tests': dict.fromkeys(BASE_BOOT_TESTS, True),
-                'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)}}}
+                'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)},
+                'infrastructure_storage': dict.fromkeys(('copy_verified', 'numeric_ownership', 'sqlite',
+                    'symlinks', 'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
         boot = self.candidate['boot_test']
-        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'], {})
+        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'])
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
             'inputs_sha512': self.inputs['inputs_sha512'], 'artifacts': self.candidate['artifacts'],
             'cleanup': {'status': 'deferred', 'complete': False, 'error': 'protected records'}}
@@ -233,7 +235,7 @@ class TemplateReuseTests(unittest.TestCase):
         self.candidate['boot_test']['native_tools'] = {
             'codex_version': '1.2.3', 'codex_sha256': 'f' * 64, 'sandbox': True, 'native_tools': True}
         boot = self.candidate['boot_test']
-        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'], {})
+        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'])
         for name, value in {'inputs.json': self.inputs, 'candidate.json': self.candidate,
                             'release-evidence.json': release,
                             'build-result.json': {**self.outcome, 'inputs_sha512': self.inputs['inputs_sha512']},
@@ -290,7 +292,7 @@ class TemplateReuseTests(unittest.TestCase):
             text = path.read_text().replace(self.old, older.name)
             (older / path.name).write_text(text)
         candidate = self.cli.load(older / 'candidate.json'); boot = candidate['boot_test']
-        release = no_application_release(self.inputs, candidate, boot['openrc_test'], {})
+        release = no_application_release(self.inputs, candidate, boot['openrc_test'])
         self.cli.write(older / 'release-evidence.json', release)
         self.cli.write(older / 'build-result.json', {**self.outcome, 'operation_id': older.name})
         self.cli.write(older / 'selection.json', {'observed_at': '2026-10-06T10:00:00Z'})
@@ -328,60 +330,36 @@ class TemplateReuseTests(unittest.TestCase):
         for gone in (failed, interrupted, self.result):
             self.assertFalse(gone.exists(), gone.name)
 
-    def retired_generation(self):
-        """Return the candidate as an image qualified before 2026-12-15, with personalization evidence."""
-        candidate = copy.deepcopy(self.candidate); boot = candidate['boot_test']
-        boot['tests'].update(dict.fromkeys(RETIRED_BOOT_TESTS, True))
-        boot['personalized_test'] = {**boot['openrc_test'], 'tests': dict.fromkeys(PERSONALIZED_TESTS, True)}
+    def test_evidence_of_removed_tests_is_incomplete(self):
+        # No saved image had these on 2026-12-16; the cleanup removes such build directories.
+        boot = self.candidate['boot_test']
+        release = no_application_release(self.inputs, self.candidate, boot['openrc_test'])
+        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))
+        retired = copy.deepcopy(self.candidate)
+        retired['boot_test']['tests'].update(dict.fromkeys((
+            'retained_data_copy', 'retained_data_stage', 'retained_identity', 'retained_partition',
+            'personalization'), True))
+        personalized = copy.deepcopy(self.candidate)
+        personalized['boot_test']['personalized_test'] = {**boot['openrc_test']}
+        restore = copy.deepcopy(self.candidate)
+        restore['boot_test']['tests']['backup_restore'] = True
+        restore['boot_test']['maintenance_restore'] = {'operation_id': self.old, 'success': True}
+        for name, candidate, evidence in (
+                ('retired tests', retired, release), ('personalized evidence', personalized, release),
+                ('v2 restore', restore, dict(release, kind='klokast.vm-release.v2')),
+                ('self-seal', self.candidate, dict(release, release_sha512='0' * 128))):
+            self.cli.write(self.directory / 'candidate.json', candidate)
+            self.cli.write(self.directory / 'release-evidence.json', evidence)
+            with self.subTest(old=name), self.assertRaises(self.cli.EVIDENCE_ERRORS):
+                self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64')
+        # Only the router qualification has personalization test domains.
+        self.cli.write(self.directory / 'candidate.json', self.candidate)
+        self.cli.write(self.directory / 'release-evidence.json', release)
         lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
         self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle,
             'personalize_domain': 'vm-personalize-' + self.old, 'profile_domain': 'vm-profile-' + self.old})
-        return candidate
-
-    def test_image_qualified_before_the_primitive_removal_stays_reusable(self):
-        # Rollback and --rebuild --image reuse an image with the removed personalization tests.
-        candidate = self.retired_generation(); boot = candidate['boot_test']
-        release = no_application_release(self.inputs, candidate, boot['openrc_test'], boot['personalized_test'])
-        self.assertTrue(RETIRED_BOOT_TESTS | PERSONALIZED_TESTS <= set(release['tests']))
-        self.cli.write(self.directory / 'candidate.json', candidate)
-        self.cli.write(self.directory / 'release-evidence.json', release)
-        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))
-        # Without its personalized evidence, the old generation is incomplete.
-        with self.assertRaisesRegex(UpdateError, 'component evidence'):
-            no_application_release(self.inputs, candidate, boot['openrc_test'], {})
-        # A new image must not carry personalized evidence or its test domains.
-        with self.assertRaisesRegex(UpdateError, 'component evidence'):
-            no_application_release(self.inputs, self.candidate, self.candidate['boot_test']['openrc_test'],
-                                   boot['personalized_test'])
-        self.cli.write(self.directory / 'candidate.json', self.candidate)
-        self.cli.write(self.directory / 'release-evidence.json', no_application_release(
-            self.inputs, self.candidate, self.candidate['boot_test']['openrc_test'], {}))
         with self.assertRaisesRegex(UpdateError, 'cleanup'):
             self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64')
-
-    def test_saved_v2_image_stays_qualified_only_with_its_restore_evidence(self):
-        # Running VMs need the evidence of images qualified before v3.
-        candidate = self.retired_generation(); boot = candidate['boot_test']
-        boot['tests']['backup_restore'] = True
-        boot['maintenance_restore'] = {'operation_id': self.old, 'success': True}
-        release = no_application_release(self.inputs, candidate, boot['openrc_test'],
-                                         boot['personalized_test'], legacy=True)
-        self.assertEqual(release['kind'], 'klokast.vm-release.v2')
-        self.cli.write(self.directory / 'candidate.json', candidate)
-        # A record from before 2026-12-15 has the self-seal; readers ignore it.
-        self.cli.write(self.directory / 'release-evidence.json', dict(release, release_sha512='0' * 128))
-        self.cli.write(self.directory / 'build-result.json',
-                       {**self.outcome, 'release_evidence_sha512': '0' * 128})
-        lifecycle = self.cli.load(self.directory / 'test-lifecycle.json')
-        self.cli.write(self.directory / 'test-lifecycle.json', {**lifecycle, 'restore_domain': 'vm-restore-' + self.old})
-        self.assertIsNotNone(self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64'))
-        for change in ({'success': False}, None):
-            altered = copy.deepcopy(candidate)
-            if change is None: del altered['boot_test']['maintenance_restore']
-            else: altered['boot_test']['maintenance_restore'].update(change)
-            self.cli.write(self.directory / 'candidate.json', altered)
-            with self.subTest(change=change), self.assertRaises(self.cli.EVIDENCE_ERRORS):
-                self.cli.saved_image(self.directory, 'boxa', 'ops-alpine-v1', 'x86_64')
 
     def test_prepare_reuses_before_capsule_bootstrap_or_guest_and_removes_only_new_cache(self):
         self.result.rmdir()  # prepare owns the new request directory.
