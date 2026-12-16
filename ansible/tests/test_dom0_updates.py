@@ -796,6 +796,15 @@ class Dom0Updates(unittest.TestCase):
         health.assert_called_once()
 
     def test_a_trial_that_fails_after_its_boot_waits_for_its_guard_and_rolls_back(self):
+        # The second cause names a booting state, as on k001 on 2026-12-16: the rollback
+        # error repeats it and must still end the wait.
+        for cause in ('dom0 health failed: router absent',
+                      'ansible-playbook 74-dom0-update.yml failed with exit status 4: Task failed: '
+                      'Timeout (12s) waiting for privilege escalation prompt:'):
+            with self.subTest(cause=cause[:40]):
+                self.trial_fails_after_its_boot(cause)
+
+    def trial_fails_after_its_boot(self, cause):
         operation = 'c' * 24
         pending = {'operation': operation, 'image': 'b' * 24, 'state': 'rebooting', 'trial': True}
         statuses = iter([RuntimeError('UNREACHABLE'), {'pending': pending, 'fallback': False},
@@ -811,7 +820,7 @@ class Dom0Updates(unittest.TestCase):
                                'trial_guard_deadline': '2026-12-15T10:00:00Z'},
                     'abort': {'state': 'rolled-back'}}[action]
         actions = []
-        health = [RuntimeError('dom0 health failed: router absent'), None]
+        health = [RuntimeError(cause), None]
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(dom0_updates, 'STATE', Path(directory)), \
                 patch.object(dom0_updates, 'authority', return_value={'instance': {'airunners': []}}), \
@@ -820,7 +829,7 @@ class Dom0Updates(unittest.TestCase):
                 patch.object(dom0_updates, 'health', side_effect=health), \
                 patch.object(dom0_updates.time, 'sleep'), \
                 patch.object(dom0_updates.time, 'time', return_value=1797310000.0):
-            with self.assertRaisesRegex(RuntimeError, 'cause: dom0 health failed: router absent.*rolled back'):
+            with self.assertRaisesRegex(RuntimeError, 'did not accept the trial boot.*rolled back'):
                 dom0_updates.execute('boxa', resume=operation, lock_held=True)
         self.assertEqual(actions, ['status', 'select', 'reboot', 'verify', 'status', 'status', 'status', 'abort'])
 

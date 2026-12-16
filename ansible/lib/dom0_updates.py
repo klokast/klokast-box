@@ -303,7 +303,7 @@ def await_return(box, pending, view, reboot, has_air, cause, deadline):
     while time.time() < deadline:
         try:
             if step(box, operation, 'status', directory).get('fallback'):
-                finish_return(box, pending, pending['image'], view, reboot, has_air, cause)
+                break
             error = None
         except (UpdateError, OSError, subprocess.SubprocessError) as failure:
             error = failure
@@ -312,12 +312,15 @@ def await_return(box, pending, view, reboot, has_air, cause, deadline):
                 raise
             error = failure
         time.sleep(30)
-    raise RuntimeError('%s is not accepted (cause: %s), and it did not start its accepted generation by %s%s. '
-                       'A power cycle of the box starts the accepted generation; a later dom0 run then records the '
-                       'rollback. Full log on the controller: %s' % (
-                           host, str(cause)[-600:], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline)),
-                           '' if error is None else ' (last cause: ' + unreachable(error) + ')',
-                           directory / 'status.log'))
+    else:
+        raise RuntimeError('%s is not accepted (cause: %s), and it did not start its accepted generation by %s%s. '
+                           'A power cycle of the box starts the accepted generation; a later dom0 run then records the '
+                           'rollback. Full log on the controller: %s' % (
+                               host, str(cause)[-600:], time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(deadline)),
+                               '' if error is None else ' (last cause: ' + unreachable(error) + ')',
+                               directory / 'status.log'))
+    # Outside the loop: the rollback error repeats the cause, which can name a booting state.
+    finish_return(box, pending, pending['image'], view, reboot, has_air, cause)
 
 
 def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abort=False, status=False, lock_held=False,
