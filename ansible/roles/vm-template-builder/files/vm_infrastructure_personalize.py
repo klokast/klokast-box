@@ -155,8 +155,6 @@ def finalize(value, digest):
     put('etc/doas.d/doas.conf', 'permit nopass :wheel\n', 0o600)
     # No image has an OpenSSH server or a first-contact key. First enrollment
     # uses the temporary Xen disk of the guest-enrollment service.
-    if value['role'] != 'ops':
-        put('etc/klokast/overlay-ipv6-input.nft', '# No additional input rules.\n')
     if value['role'] == 'air':
         put('etc/nftables.nft', Path('/usr/local/libexec/air-firewall.nft').read_text())
         # The agent reads the managed Claude Code settings.

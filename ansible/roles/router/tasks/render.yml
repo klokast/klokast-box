@@ -65,14 +65,10 @@
     mode: "0644"
     force: false
 
-- name: Ensure the disabled overlay IPv6 include exists
-  ansible.builtin.copy:
-    dest: /etc/klokast/overlay-ipv6.nft
-    content: "# Ops IPv6 downstream is disabled.\n"
-    owner: root
-    group: root
-    mode: "0600"
-    force: false
+- name: Remove the retired comment-only overlay IPv6 include
+  ansible.builtin.file:
+    path: /etc/klokast/overlay-ipv6.nft
+    state: absent
 
 - name: Ensure disabled LAN print includes exist on legacy routers
   ansible.builtin.copy:

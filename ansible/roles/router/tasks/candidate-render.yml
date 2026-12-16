@@ -35,7 +35,6 @@
         net.ipv4.ip_forward=1
         net.ipv6.conf.all.forwarding=1
         net.ipv6.conf.{{ router_wan_interface }}.forwarding=0
-      etc/klokast/overlay-ipv6.nft: "# Ops IPv6 downstream is disabled.\n"
   no_log: true
 
 - name: Add the exact compiled application rules

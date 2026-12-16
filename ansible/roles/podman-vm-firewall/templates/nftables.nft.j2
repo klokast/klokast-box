@@ -11,7 +11,6 @@ table inet klokast_vm_filter {
         iifname "tailscale0" accept comment "tailscale-management-input"
         ip protocol icmp accept
         ip6 nexthdr icmpv6 accept
-        include "/etc/klokast/overlay-ipv6-input.nft"
         {% for rule in podman_vm_firewall_input_tcp_rules | default([]) %}
         iifname "{{ rule.interface | default('eth0') }}" ip saddr {{ rule.source }} ip daddr {{ rule.destination }} tcp dport {{ rule.port }} accept comment "{{ rule.comment }}"
         {% endfor %}
