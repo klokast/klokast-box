@@ -244,6 +244,7 @@ def variables(box, config, topology, profile=None, mirrors=()):
             'vpn_egress_expected_relay_override': vpn.relay_provider('https://fixture.invalid/subscription')['override'],
             'vpn_egress_expected_relay_exclude_filter': vpn.relay_provider('https://fixture.invalid/subscription')['exclude-filter'],
             'vpn_egress_expected_relay_group': vpn.relay_group(),
+            'vpn_egress_expected_ordered_provider': vpn.ordered_provider(),
             'vpn_egress_expected_relay_health_check': vpn.relay_health_check()}
 
 

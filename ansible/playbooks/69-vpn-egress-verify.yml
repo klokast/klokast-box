@@ -25,7 +25,9 @@
             assert config['rule-providers'] == expected_providers, 'Rule provider differs from Platform configuration'
             assert config['proxy-groups'] == [expected_group], 'Relay selection differs from Platform configuration'
             assert not config.get('proxies'), 'Direct proxy entries can enable periodic health checks'
-            assert set(config['proxy-providers']) == {'relays'}, 'Unexpected relay provider'
+            assert set(config['proxy-providers']) == {'relays', 'ordered'}, 'Unexpected relay provider'
+            # The VPN group reads the order that the relay check writes; see doc/vpn-egress.md#relay-order.
+            assert config['proxy-providers']['ordered'] == json.loads(sys.argv[13]), 'Ordered relay provider differs'
             relays = config['proxy-providers']['relays']
             assert relays['type'] == 'http' and relays['interval'] == 0 and relays['proxy'] == 'DIRECT', 'Native subscription provider differs'
             assert relays['exclude-type'] == sys.argv[8], 'Relay protocol exclusions differ'
@@ -49,8 +51,10 @@
             assert api('configs')['mode'] == 'rule', 'Live gateway must use rule mode'
             live_group = api('proxies/VPN')
             assert live_group['type'] == 'Fallback' and not live_group['fixed'], 'Live VPN group must select the first available relay automatically'
-            live_provider = api('providers/proxies')['providers']['relays']
-            assert live_provider['vehicleType'] == 'HTTP', 'Live relay provider must use HTTP'
+            live_providers = api('providers/proxies')['providers']
+            assert live_providers['relays']['vehicleType'] == 'HTTP', 'Live subscription provider must use HTTP'
+            live_provider = live_providers['ordered']
+            assert live_provider['vehicleType'] == 'File', 'Live ordered relay provider must read its file'
             names = [proxy['name'] for proxy in live_provider['proxies']]
             group_names = live_group['all']
             assert all(not re.search(sys.argv[10], name) for name in names + group_names + [live_group['now']]), 'Excluded relay name is present in the live provider or VPN group'
@@ -81,6 +85,7 @@
           - '{{ vpn_egress_expected_relay_exclude_filter }}'
           - '{{ vpn_egress_expected_relay_payload | to_json }}'
           - '{{ vpn_egress_expected_redirect | to_json }}'
+          - '{{ vpn_egress_expected_ordered_provider | to_json }}'
       changed_when: false
       register: vpn_egress_routing_check
       retries: 6

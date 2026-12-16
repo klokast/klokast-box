@@ -193,7 +193,7 @@ def relay_group():
     # keeps its pre-update relay object after a subscription update, with frozen
     # alive/delay state, so it can stay on a dead relay. Fallback reads current
     # provider state on each dial. Do not restore a manual selection.
-    return {'name': 'VPN', 'type': 'fallback', 'use': ['relays'],
+    return {'name': 'VPN', 'type': 'fallback', 'use': [ORDERED_PROVIDER],
             'interval': 0, 'url': RELAY_TEST_URL, 'expected-status': '204',
             'max-failed-times': 2, 'timeout': 60000, 'disable-udp': True}
 
@@ -232,6 +232,21 @@ def relay_provider(url):
             'payload': [{'name': 'SUBSCRIPTION-UNAVAILABLE', 'type': 'ss',
                          'server': '127.0.0.1', 'port': 1, 'cipher': 'aes-128-gcm',
                          'password': 'unavailable', 'udp': False}],
+            'health-check': relay_health_check()}
+
+
+# The VPN group uses the relays of the subscription in the order that the relay
+# check writes: a random order of the quickest relays first. Mihomo reads the
+# order of this file provider; see doc/vpn-egress.md#relay-order.
+ORDERED_PROVIDER = 'ordered'
+ORDERED_PATH = './proxies/ordered.yaml'
+
+
+def ordered_provider():
+    # The same filters as the subscription provider: Mihomo applies them to the file too.
+    template = relay_provider('https://fixture.invalid/subscription')
+    return {'type': 'file', 'path': ORDERED_PATH,
+            **{key: template[key] for key in ('exclude-type', 'exclude-filter', 'override')},
             'health-check': relay_health_check()}
 
 
@@ -290,7 +305,7 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
                     'nameserver-policy': {urlsplit(subscription_url).hostname: resolvers,
                                           **servers['nameserver-policy']}},
             **({'listeners': [redirect_listener(address)], 'sniffer': sniffer()} if allowed_addresses else {}),
-            'proxy-providers': {'relays': provider},
+            'proxy-providers': {'relays': provider, ORDERED_PROVIDER: ordered_provider()},
             'proxy-groups': [relay_group()],
             'rule-providers': rule_providers(profile), 'rules': routing_rules(profile, mirrors)}
 

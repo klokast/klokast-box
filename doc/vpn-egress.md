@@ -101,8 +101,10 @@ creation or replacement. Converge the controller CLI before using new Instance
 fields. During migration, configure can record an existing profile only when
 the live values equal Instance and the guest UUID matches its protected assignment.
 
-Mihomo's HTTP proxy provider has no download timer: it downloads the
-subscription only when the [relay check](#relay-check) renews the list.
+Mihomo's HTTP proxy provider `relays` has no download timer: it downloads the
+subscription only when the [relay check](#relay-check) renews the list. The VPN
+group does not use it directly: it uses the file provider `ordered`, which
+holds the same relays in the [relay order](#relay-order).
 Downloads use direct HTTPS. Both
 the controller and native provider send `User-Agent: clash.meta` to request the
 same Clash YAML subscription format. An exact
@@ -198,8 +200,8 @@ are zero. This disables startup and scheduled relay tests. Do not put direct
 Real connection or supported handshake failures trigger a relay test round:
 two failures within 60 seconds, or an immediate connection refusal. Each relay
 gets a test request to `https://www.gstatic.com/generate_204`, with a five-second
-timeout. The group selects the first available relay in subscription order.
-It does not select by latency. Mihomo v1.19.25 `url-test` keeps its relay object
+timeout. The group selects the first available relay in the order of the
+[relay order](#relay-order) file. It does not select by latency itself. Mihomo v1.19.25 `url-test` keeps its relay object
 from before a subscription update, with frozen test results, so it can stay on
 a dead relay until restart. `fallback` reads the current relay state on each dial.
 An unavailable relay does not cause direct fallback. Continued real failures
@@ -220,10 +222,12 @@ The daily domain-list download continues; it is separate from relay tests.
 
 ### Relay check
 
-The check states two intents: the relay in use works, and the relay list is
-current. Mihomo still tests and selects the relays.
+The check states three intents: the relays are in a new [relay order](#relay-order),
+the relay in use works, and the relay list is current. Mihomo still tests and
+selects the relays.
 
-- `vpn-egress-relays check` on the gateway asks Mihomo to test the relay in
+- `vpn-egress-relays check` on the gateway first writes the relay order. Then
+  it asks Mihomo to test the relay in
   use with the test of the VPN group. When the test fails, Mihomo marks the
   relay dead and the fallback group uses the next relay, which the check tests
   in turn. The tests run one at a time and stop at the first relay that works.
@@ -240,7 +244,8 @@ current. Mihomo still tests and selects the relays.
   probes, in the owner run of the box owner after the updates, and with the
   `check` and `refresh` commands.
   Checks from different triggers wait for each other. One check takes at most
-  about 45 seconds, and a check with a renewal at most about 2 minutes. A failed
+  about 3 minutes (150 seconds of order tests and 40 seconds of tests of the
+  relay in use), and a check with a renewal at most about 6 minutes. A failed
   check at a start does not stop the service.
 - Two cases stay without a fix until the next trigger: a failure that only
   redirected traffic sees, and a relay that passes the test but stops
@@ -248,6 +253,37 @@ current. Mihomo still tests and selects the relays.
 
 At a start, the check writes its JSON result to the service log. The exit
 status is 0 when a relay works and 1 when no relay works.
+
+### Relay order
+
+Mihomo v1.19.25 has no strategy that picks a relay at random among the
+quickest. Its `fallback` group uses the first relay of its provider that is not
+dead, so with the subscription order it always used the same relay: the k001
+subscription lists its information labels (remaining traffic, expiry) first, as
+copies of one Hysteria2 relay. The operator selected on 2026-12-16 that the
+gateway changes the relay at each check and picks a random relay among the 5
+quickest; the fastest relay is not required.
+
+At each [relay check](#relay-check), `vpn-egress-relays` on the gateway:
+
+1. reads the subscription that the `relays` provider downloaded, and keeps one
+   entry for each relay: entries with the same settings and another name are
+   copies, and the last copy stays, because the labels come first;
+2. writes these relays to `/var/lib/vpn-egress/proxies/ordered.yaml` and tests
+   each relay once through the `ordered` provider, one test at a time, with the
+   test of the VPN group. It starts no new test after 150 seconds;
+3. writes the new order: the 5 quickest working relays in a random order, then
+   the other working relays by delay, then the untested relays, then the
+   failed relays. Mihomo reads the file again (`PUT providers/proxies/ordered`).
+   New content clears the test results, so the group then uses the first relay.
+
+The `ordered` provider has the same type and name exclusions and the same
+overrides as `relays`. Before Mihomo starts, `vpn-egress-relays prepare`
+writes the file when it is absent: the relays of the subscription in their
+order, or the unusable placeholder without a list. When real failures make
+Mihomo find the relay in use dead, the group uses the next relay of the file,
+which is the next of the quickest. A relay that fails real traffic but passes
+its next test stays in use until the next check.
 
 ### Manual relay selection
 
@@ -275,7 +311,7 @@ selection. When more than one box has a gateway, name the box with `--box BOX`.
 
 The group uses the selected relay while it is alive. When a test marks it
 dead, after real connection failures or in the relay check, Mihomo removes the
-choice and uses the first available relay in list order again. The choice does
+choice and uses the first available relay of the [relay order](#relay-order) again. The choice does
 not come back when the relay works again. `store-selected` is off, so a service
 restart or a gateway replacement also removes it. A list renewal keeps the
 choice while the relay is in the new list. When a renewal removes the relay,
@@ -294,8 +330,9 @@ holds it.
 Mihomo owns relay tests and relay selection. Use these native mechanisms rather
 than adding a second relay scheduler, failure counter or exit-selection loop.
 Platform code states only intent: Mihomo configuration, client routing, the
-[relay check](#relay-check) and the
-[manual relay selection](#manual-relay-selection). Change relay behavior by
+[relay check](#relay-check) with its [relay order](#relay-order), and the
+[manual relay selection](#manual-relay-selection). The relay order only sets the
+order of the provider file; Mihomo still selects from it. Change relay behavior by
 configuring, replacing or improving Mihomo, not by logic on top of it. A
 Platform check sends one request at a time, never a burst of concurrent probes;
 only the manual relay selection requests a burst.

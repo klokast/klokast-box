@@ -4,17 +4,27 @@
 Installed on BOX-vpn-egress as /usr/local/bin/vpn-egress-relays. Run as root:
 
     vpn-egress-relays status       print the list state and the relay in use
-    vpn-egress-relays check        check the relay in use; renew the list when it is due
-    vpn-egress-relays refresh      renew the list now, then check the relay in use
+    vpn-egress-relays prepare      write the relay order file before Mihomo starts, when it is absent
+    vpn-egress-relays check        order the relays, then check the relay in use; renew the list when it is due
+    vpn-egress-relays refresh      renew the list now, then order and check
     vpn-egress-relays list         test all relays at the same time and print the latencies
     vpn-egress-relays select ID    use the relay with this ID from list until Mihomo finds it dead
 
-Mihomo tests and selects the relays. The check states one intent: the relay in
-use works. It asks Mihomo to test that relay with the test URL of the VPN
-group. When the test fails, Mihomo marks the relay dead and the fallback group
-uses the next one, which the check tests in turn. The tests run one at a time
-and stop at the first relay that works, so the check never sends a burst of
-tests. Mihomo does not download the list on a timer: this check renews it.
+Mihomo downloads the subscription into the provider "relays" and tests and
+selects the relays. The VPN fallback group uses the provider "ordered", a file
+that this program writes; see doc/vpn-egress.md#relay-order. The order step
+keeps one entry for each relay (subscriptions repeat a relay under information
+labels), tests each relay one at a time, and writes a random order of the
+QUICKEST working relays first, then the other working relays by delay, then
+the others. Mihomo reads the new file and uses its first relay that is not
+dead, so the relay in use changes at each check.
+
+The check then states one intent: the relay in use works. It asks Mihomo to
+test that relay with the test URL of the VPN group. When the test fails,
+Mihomo marks the relay dead and the fallback group uses the next one, which
+the check tests in turn. All tests run one at a time, so the check never sends
+a burst of tests. Mihomo does not download the list on a timer: this check
+renews it.
 
 list and select are the manual relay selection of an operator; see
 doc/vpn-egress.md#manual-relay-selection. The ID of a relay is the SHA-256 of
@@ -30,8 +40,12 @@ import calendar
 import fcntl
 import hashlib
 import json
+import os
+import pwd
+import random
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -41,7 +55,12 @@ import yaml
 
 CONFIG = '/etc/vpn-egress/config.yml'
 LOCK = '/run/vpn-egress-relays.lock'
-PROVIDER, GROUP = 'relays', 'VPN'
+STATE = '/var/lib/vpn-egress'  # the Mihomo directory; provider paths are relative to it
+ACCOUNT = 'vpn-egress'
+# The subscription provider downloads the list; the VPN group uses the ordered provider.
+PROVIDER, ORDERED, GROUP = 'relays', 'ordered', 'VPN'
+QUICKEST = 5  # the order puts these quickest working relays first, in a random order
+ORDER_TIME = 150  # the order step starts no new test after this many seconds
 PLACEHOLDER = 'SUBSCRIPTION-UNAVAILABLE'  # the fixed payload while no list is loaded
 RENEWAL_AGE = 6 * 86400  # renew a list of this age
 RENEWAL_PAUSE = 3600  # a renewal for failed relays needs a list at least this old
@@ -97,7 +116,7 @@ def test_settings(config):
     """Use the test of the VPN group: its alive state is what the group reads."""
     group = next(g for g in config['proxy-groups'] if g['name'] == GROUP)
     return {'url': group['url'], 'expected': str(group['expected-status']),
-            'timeout': int(config['proxy-providers'][PROVIDER]['health-check']['timeout'])}
+            'timeout': int(config['proxy-providers'][ORDERED]['health-check']['timeout'])}
 
 
 def parse_time(value):
@@ -111,12 +130,14 @@ def parse_time(value):
 
 
 def status(api):
+    """The list age comes from the download; the relays and their tests from the provider that the group uses."""
     provider = api('providers/proxies/' + PROVIDER)
+    relays = api('providers/proxies/' + ORDERED)['proxies']
     group = api('proxies/' + GROUP)
     return {'provider': PROVIDER, 'updated_at': provider.get('updatedAt'), 'renewal_age': RENEWAL_AGE,
-            'server_count': len(provider['proxies']), 'selected_server': group['now'],
+            'server_count': len(relays), 'selected_server': group['now'],
             'health': [{'name': p['name'], 'alive': p.get('alive'), 'history': p.get('history', [])}
-                       for p in provider['proxies']]}
+                       for p in relays]}
 
 
 def ready(api, clock=time.monotonic, sleep=time.sleep):
@@ -135,11 +156,12 @@ def ready(api, clock=time.monotonic, sleep=time.sleep):
 def delay(api, test, name):
     """Test one relay with the test of the VPN group. Return the delay in milliseconds, or None when it failed.
 
-    Mihomo stores the result as the alive state of the relay, which the fallback group reads.
+    Mihomo stores the result as the alive state of the relay, which the fallback group reads. The
+    test names the ordered provider: the subscription provider has relays with the same names.
     """
     query = urllib.parse.urlencode({'url': test['url'], 'timeout': test['timeout'], 'expected': test['expected']})
     try:
-        return api('proxies/' + urllib.parse.quote(name, safe='') + '/delay?' + query,
+        return api('providers/proxies/' + ORDERED + '/' + urllib.parse.quote(name, safe='') + '/healthcheck?' + query,
                    timeout=test['timeout'] / 1000 + 5)['delay']
     except urllib.error.HTTPError as error:
         if error.code not in (503, 504): raise  # 503: the test failed; 504: it timed out
@@ -160,7 +182,113 @@ def check(api, test, clock=time.monotonic):
 
 
 def relay_names(api):
-    return [p['name'] for p in api('providers/proxies/' + PROVIDER)['proxies'] if p['name'] != PLACEHOLDER]
+    return [p['name'] for p in api('providers/proxies/' + ORDERED)['proxies'] if p['name'] != PLACEHOLDER]
+
+
+def provider_file(config, name):
+    path = config['proxy-providers'][name]['path']
+    if not re.fullmatch(r'\./proxies/[A-Za-z0-9_.-]+\.yaml', path): raise ValueError('invalid provider path')
+    return os.path.join(STATE, path[2:])
+
+
+def subscription_relays(config):
+    """Return the relay entries of the subscription that Mihomo downloaded, in list order, or None without a list."""
+    provider = config['proxy-providers'][PROVIDER]
+    try:
+        with open(provider_file(config, PROVIDER), 'rb') as stream:
+            data = stream.read(provider['size-limit'] + 1)
+    except FileNotFoundError:
+        return None
+    if len(data) > provider['size-limit']: raise ValueError('the subscription cache exceeds its size limit')
+    value = yaml.safe_load(data)
+    relays = value.get('proxies') if isinstance(value, dict) else None
+    if (not isinstance(relays, list) or not relays or
+            not all(isinstance(r, dict) and isinstance(r.get('name'), str) for r in relays)):
+        raise ValueError('the subscription cache has no relay list')
+    return relays
+
+
+def distinct(relays):
+    """Keep one entry for each relay. Subscriptions repeat a relay under information labels, such
+    as the remaining traffic, before its real name, so the last entry with the same settings stays."""
+    found = {}
+    for relay in relays:
+        key = json.dumps({k: v for k, v in relay.items() if k != 'name'}, sort_keys=True, default=str)
+        found.pop(key, None)
+        found[key] = relay
+    return list(found.values())
+
+
+def write_order(config, relays):
+    """Replace the file of the ordered provider in one step. Return True when its content changed."""
+    path = provider_file(config, ORDERED)
+    data = yaml.safe_dump({'proxies': relays}, allow_unicode=True, sort_keys=False).encode()
+    try:
+        with open(path, 'rb') as stream:
+            if stream.read() == data: return False
+    except FileNotFoundError:
+        pass
+    account = pwd.getpwnam(ACCOUNT)
+    # Mihomo creates the directory at its first download; a new gateway has none yet.
+    if not os.path.isdir(os.path.dirname(path)):
+        os.mkdir(os.path.dirname(path), 0o700)
+        os.chown(os.path.dirname(path), account.pw_uid, account.pw_gid)
+    handle, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.ordered-')
+    try:
+        with os.fdopen(handle, 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chown(temporary, account.pw_uid, account.pw_gid)
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+    return True
+
+
+def placeholder(config):
+    """The fixed unusable relay of the subscription provider, for a gateway without a list."""
+    return config['proxy-providers'][PROVIDER]['payload']
+
+
+def prepare(config):
+    """Write the ordered file before Mihomo starts, so that its provider loads. Keep an existing file."""
+    if os.path.exists(provider_file(config, ORDERED)): return {'prepared': False}
+    relays = subscription_relays(config)
+    write_order(config, distinct(relays) if relays else placeholder(config))
+    return {'prepared': True}
+
+
+def ranked(relays, delays, rng):
+    """A random order of the QUICKEST working relays, then the other working relays by delay,
+    then the untested relays, then the failed relays."""
+    working = sorted((r for r in relays if delays.get(r['name']) is not None), key=lambda r: delays[r['name']])
+    quickest, rest = working[:QUICKEST], working[QUICKEST:]
+    rng.shuffle(quickest)
+    return (quickest + rest + [r for r in relays if r['name'] not in delays] +
+            [r for r in relays if r['name'] in delays and delays[r['name']] is None])
+
+
+def order(api, test, config, clock=time.monotonic, rng=None):
+    """Test each relay once, one at a time, and write the new order; see doc/vpn-egress.md#relay-order.
+
+    A reload of new content clears the test results, so the group then uses the first relay of the file.
+    """
+    relays = subscription_relays(config)
+    if not relays:
+        if write_order(config, placeholder(config)): api('providers/proxies/' + ORDERED, 'PUT', timeout=UPDATE_TIMEOUT)
+        return {'relays': 0, 'tested': 0, 'working': 0}
+    relays = distinct(relays)
+    if write_order(config, relays): api('providers/proxies/' + ORDERED, 'PUT', timeout=UPDATE_TIMEOUT)
+    deadline, delays = clock() + ORDER_TIME, {}
+    for name in relay_names(api):
+        if clock() >= deadline: break
+        delays[name] = delay(api, test, name)
+    if write_order(config, ranked(relays, delays, rng or random.SystemRandom())):
+        api('providers/proxies/' + ORDERED, 'PUT', timeout=UPDATE_TIMEOUT)
+    return {'relays': len(relays), 'tested': len(delays), 'working': sum(d is not None for d in delays.values())}
 
 
 def choice(api):
@@ -218,24 +346,23 @@ def forget_missing_choice(api):
         api('proxies/' + GROUP, 'DELETE')
 
 
-def renewal(value, result, now):
-    """Return why the list needs a renewal now, or None."""
-    relays = value['health']
-    if [r['name'] for r in relays] in ([], [PLACEHOLDER]): return 'no list is loaded'
+def renewal(value, ordering, now):
+    """Return why the list needs a renewal now, or None. ordering is the result of order()."""
+    if not ordering['relays'] or [r['name'] for r in value['health']] in ([], [PLACEHOLDER]): return 'no list is loaded'
     updated = parse_time(value['updated_at'])
     if updated is None or now - updated >= RENEWAL_AGE: return 'the list is at least 6 days old'
     if now - updated < RENEWAL_PAUSE: return None
-    if not result['working']: return 'no relay works'
-    dead = sum(1 for r in relays if r['history'] and not r['alive'])
-    if dead * 2 >= len(relays): return '%d of %d relays failed their last test' % (dead, len(relays))
+    if not ordering['working']: return 'no relay works'
+    dead = ordering['tested'] - ordering['working']
+    if dead * 2 >= ordering['tested']: return '%d of %d relays failed their test' % (dead, ordering['tested'])
     return None
 
 
-def main(argv=None, clock=time.monotonic, now=time.time):
+def main(argv=None, clock=time.monotonic, now=time.time, rng=None):
     argv = sys.argv[1:] if argv is None else argv
-    if not (len(argv) == 1 and argv[0] in ('status', 'check', 'refresh', 'list') or
+    if not (len(argv) == 1 and argv[0] in ('status', 'prepare', 'check', 'refresh', 'list') or
             len(argv) == 2 and argv[0] == 'select' and re.fullmatch('[0-9a-f]{64}', argv[1])):
-        print('usage: vpn-egress-relays status|check|refresh|list|select ID', file=sys.stderr)
+        print('usage: vpn-egress-relays status|prepare|check|refresh|list|select ID', file=sys.stderr)
         return 2
     action = argv[0]
     config = None
@@ -247,6 +374,9 @@ def main(argv=None, clock=time.monotonic, now=time.time):
         if action == 'status':
             print(json.dumps(status(api), ensure_ascii=True))
             return 0
+        if action == 'prepare':
+            print(json.dumps(prepare(config), ensure_ascii=True))
+            return 0
         with open(LOCK, 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # one check at a time, also from different triggers
             ready(api)
@@ -254,20 +384,21 @@ def main(argv=None, clock=time.monotonic, now=time.time):
                 value = test_all(api, test) if action == 'list' else select(api, test, argv[1])
                 print(json.dumps(value, ensure_ascii=True))
                 return 0 if value.get('selected', True) else 1
-            result = None if action == 'refresh' else check(api, test, clock)
-            reason = 'requested' if action == 'refresh' else renewal(status(api), result, now())
+            ordering = None if action == 'refresh' else order(api, test, config, clock, rng)
+            reason = 'requested' if action == 'refresh' else renewal(status(api), ordering, now())
             renewed = None
             if reason:
                 try:
                     api('providers/proxies/' + PROVIDER, 'PUT', timeout=UPDATE_TIMEOUT)
                     renewed = True
-                    forget_missing_choice(api)
                 except (OSError, ValueError):
                     if action == 'refresh': raise
                     renewed = False  # Mihomo keeps the loaded list; the next check tries again
-                result = check(api, test, clock)
+                if renewed or ordering is None: ordering = order(api, test, config, clock, rng)
+            forget_missing_choice(api)
+            result = check(api, test, clock)
             value = status(api)
-        value['check'] = dict(result, renewal=reason, renewed=renewed)
+        value['check'] = dict(result, renewal=reason, renewed=renewed, order=ordering)
         print(json.dumps(value, ensure_ascii=True))
         return 0 if result['working'] else 1
     except Refused as error:

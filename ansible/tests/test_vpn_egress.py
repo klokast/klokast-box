@@ -279,11 +279,15 @@ class VPNEgressTests(ResourceTestCase):
                                      profile=dict(PROFILE, **{'domain-list-url': None}))
         self.assertEqual(unlisted['dns']['nameserver-policy'], {'subscription.example': PROFILE['bootstrap-dns']})
 
-    def test_platform_checks_only_the_relay_in_use(self):
-        # Mihomo owns relay tests. Only the manual list of an operator tests all relays.
+    def test_platform_tests_one_relay_at_a_time(self):
+        # Only the manual list of an operator tests all relays at once. The provider-wide
+        # test of Mihomo also tests all relays at once; the check names one relay in each test.
         text = (REPO_ROOT / 'ansible/roles/vpn-egress-runtime/templates/mihomo.openrc.j2').read_text()
         script = (REPO_ROOT / 'ansible/roles/vpn-egress-runtime/files/vpn-egress-relays').read_text()
-        self.assertNotIn('healthcheck', text + script)
+        self.assertNotIn('healthcheck', text)
+        self.assertEqual(script.count("/healthcheck?'"), 1)
+        self.assertIn("'providers/proxies/' + ORDERED + '/' + urllib.parse.quote(name, safe='') + '/healthcheck?'", script)
+        self.assertIn('/usr/local/bin/vpn-egress-relays prepare', text.split('start_pre() {', 1)[1].split('}', 1)[0])
         post = text.split('start_post() {', 1)[1]
         self.assertIn('/usr/local/bin/vpn-egress-relays check', post)
         # The role installs it where the service start and the provider playbook call it.
@@ -509,10 +513,17 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(group['type'], 'fallback')  # url-test keeps stale relays after updates.
         self.assertEqual(group['interval'], 0)
         self.assertNotIn('proxies', group)  # Direct members silently enable a 300s timer.
-        self.assertEqual(group['use'], ['relays'])
+        # The group reads the order that the relay check writes; see doc/vpn-egress.md#relay-order.
+        self.assertEqual(group['use'], ['ordered'])
         self.assertFalse(config['profile']['store-selected'])
         self.assertNotIn('proxies', config)
-        self.assertEqual(set(config['proxy-providers']), {'relays'})
+        self.assertEqual(set(config['proxy-providers']), {'relays', 'ordered'})
+        ordered = config['proxy-providers']['ordered']
+        self.assertEqual((ordered['type'], ordered['path']), ('file', './proxies/ordered.yaml'))
+        self.assertNotIn('url', ordered)  # only the subscription provider downloads
+        for key in ('exclude-type', 'exclude-filter', 'override'):
+            self.assertEqual(ordered[key], config['proxy-providers']['relays'][key])
+        self.assertEqual(ordered['health-check'], vpn.relay_health_check())
         relays = config['proxy-providers']['relays']
         self.assertEqual(relays['type'], 'http')
         self.assertEqual(relays['interval'], 0)  # the relay check renews the list

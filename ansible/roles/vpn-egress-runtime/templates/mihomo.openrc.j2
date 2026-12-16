@@ -16,6 +16,9 @@ depend() {
 
 start_pre() {
     checkpath -f -o vpn-egress:vpn-egress -m 0600 /var/log/vpn-egress.log
+    # The VPN group reads the relay order file; see doc/vpn-egress.md#relay-order.
+    /usr/local/bin/vpn-egress-relays prepare >>/var/log/vpn-egress.log 2>&1 ||
+        { eerror "VPN relay order file not prepared; see /var/log/vpn-egress.log"; return 1; }
 }
 
 start_post() {
