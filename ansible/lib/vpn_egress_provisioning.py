@@ -189,7 +189,8 @@ def validate_subscription(data, binary, provider):
         inline.update(type='inline', payload=payload)
         # -t parses inline providers but does not initialize network providers.
         config = {'mode': 'rule', 'rules': ['MATCH,REJECT'], 'dns': {'enable': False},
-                  'proxy-providers': {'relays': inline},
+                  # The VPN group reads the ordered provider; it has the same filters.
+                  'proxy-providers': {vpn.ORDERED_PROVIDER: inline},
                   'proxy-groups': [vpn.relay_group()]}
         with tempfile.TemporaryDirectory(prefix='vpn-validate-') as directory:
             root = Path(directory)

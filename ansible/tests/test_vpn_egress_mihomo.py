@@ -114,13 +114,33 @@ def relay_script():
     return module
 
 
-def run_relay_script(action, config_path, directory, *arguments):
-    """Run the relay check on a test configuration; return its exit status and result."""
+class Account:
+    pw_uid, pw_gid = os.getuid(), os.getgid()
+
+
+class NameOrder:
+    """An order of the quickest relays by name, in place of the random order."""
+    def shuffle(self, relays):
+        relays.sort(key=lambda relay: relay['name'])
+
+
+def run_relay_script(action, config_path, directory, *arguments, rng=None):
+    """Run the relay check on a test configuration in the Mihomo DIRECTORY; return its exit status and result."""
     script, out = relay_script(), io.StringIO()
     with patch.object(script, 'CONFIG', str(config_path)), patch.object(script, 'LOCK', str(Path(directory) / 'relays.lock')), \
+            patch.object(script, 'STATE', str(directory)), patch.object(script.pwd, 'getpwnam', lambda name: Account), \
             contextlib.redirect_stdout(out):
-        code = script.main([action, *arguments])
+        code = script.main([action, *arguments], rng=rng or NameOrder())
     return code, (json.loads(out.getvalue()) if out.getvalue() else None)
+
+
+def local_relays(config, payload=None, http=False):
+    """Give both relay providers inline relays: no download and no order file."""
+    for name in ('relays', 'ordered'):
+        provider = config['proxy-providers'][name]
+        provider.update(type='inline', **({'payload': payload} if payload is not None else {}))
+        if http: provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
+    return config['proxy-providers']['ordered']
 
 
 def unused_port():
@@ -138,8 +158,7 @@ class MihomoFailoverTests(unittest.TestCase):
             port = unused_port()
             config.update({'mixed-port': unused_port(), 'external-controller': f'127.0.0.1:{port}',
                            'dns': {'enable': False}, 'rule-providers': {}, 'rules': ['MATCH,VPN']})
-            provider = config['proxy-providers']['relays']
-            provider.update(type='inline', payload=[{'name': 'fixture', 'type': 'hysteria2',
+            local_relays(config, [{'name': 'fixture', 'type': 'hysteria2',
                 'server': '127.0.0.1', 'port': unused_port(), 'password': 'fixture'}])
             path = Path(directory) / 'config.yml'
             path.write_text(yaml.safe_dump(config))
@@ -215,7 +234,7 @@ class MihomoFailoverTests(unittest.TestCase):
         config.update({'mixed-port': unused_port(),
                        'external-controller': f'127.0.0.1:{unused_port()}', 'dns': {'enable': False},
                        'rule-providers': {}, 'rules': [r for r in config['rules'] if not r.startswith('RULE-SET,')]})
-        config['proxy-providers']['relays'].update(type='inline')
+        local_relays(config)
         with contextlib.ExitStack() as cleanup:
             process = self.mihomo(cleanup, config)
             connect(redirect).close()
@@ -253,7 +272,7 @@ class MihomoFailoverTests(unittest.TestCase):
                     config['rule-providers'] = {name: {'type': 'inline', 'behavior': 'domain', 'payload': ['+.blocked.test']}
                                                 for name in config['rule-providers']}
                     config.update({'mixed-port': unused_port(), 'external-controller': f'127.0.0.1:{unused_port()}'})
-                    config['proxy-providers']['relays'].update(type='inline')
+                    local_relays(config)
                     process = self.mihomo(run, config)
                     deadline = time.monotonic() + 10
                     while True:
@@ -293,10 +312,8 @@ class MihomoFailoverTests(unittest.TestCase):
                            'listeners': [{'name': 'redirect-fixture', 'type': 'tunnel', 'port': tunnel,
                                           'listen': '127.0.0.1', 'network': ['tcp'], 'target': '127.0.0.2:443'}],
                            'rules': ['DOMAIN-SUFFIX,listed.example.test,VPN', 'MATCH,REJECT']})
-            provider = config['proxy-providers']['relays']
-            provider.update(type='inline', payload=[{'name': 'fixture', 'type': 'http', 'server': '127.0.0.1',
-                                                     'port': relay.server_address[1]}])
-            provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
+            local_relays(config, [{'name': 'fixture', 'type': 'http', 'server': '127.0.0.1',
+                                   'port': relay.server_address[1]}], http=True)
             self.assertEqual(config['sniffer']['override-destination'], False)
             process = self.mihomo(cleanup, config)
             for name in ('www.listed.example.test', 'unlisted.example.test'):
@@ -359,12 +376,16 @@ class MihomoFailoverTests(unittest.TestCase):
             provider = config['proxy-providers']['relays']
             provider['url'] = f'http://127.0.0.1:{subscription.server_port}/subscription'
             # HTTP relay fixtures are local; production excludes this protocol.
-            provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
+            health_url = 'http://health.invalid/health'
+            for name in ('relays', 'ordered'):
+                config['proxy-providers'][name]['exclude-type'] = provider['exclude-type'].replace('http|', '')
+                config['proxy-providers'][name]['health-check']['url'] = health_url
+            config['proxy-groups'][0]['url'] = health_url
             cache = directory / provider['path']
             cache.parent.mkdir(); cache.write_bytes(subscription.body)
-            health_url = 'http://health.invalid/health'
-            config['proxy-providers']['relays']['health-check']['url'] = health_url
-            config['proxy-groups'][0]['url'] = health_url
+            # As vpn-egress-relays prepare at the start: the relays of the subscription in their order.
+            order_file = directory / config['proxy-providers']['ordered']['path']
+            order_file.write_bytes(subscription.body)
             path = directory / 'config.yml'
             path.write_text(yaml.safe_dump(config))
             log = cleanup.enter_context((directory / 'mihomo.log').open('w+'))
@@ -387,7 +408,8 @@ class MihomoFailoverTests(unittest.TestCase):
                     data = response.read()
                     return json.loads(data) if data else None
             def histories():
-                proxies = api('providers/proxies')['providers']['relays']['proxies']
+                # The group uses the relays of the ordered provider.
+                proxies = api('providers/proxies')['providers']['ordered']['proxies']
                 return {p['name']: p['history'] for p in proxies}
             def request():
                 with proxied.open('http://request.invalid/work', timeout=3) as response:
@@ -450,6 +472,9 @@ class MihomoFailoverTests(unittest.TestCase):
                     cache.unlink()
                 else:
                     cache.write_bytes(startup_cache)
+                # A gateway without a usable list starts with the file that prepare writes.
+                order_file.unlink()
+                self.assertEqual(run_relay_script('prepare', path, directory)[0], 0)
                 subscription.status = 503
                 process = subprocess.Popen([os.environ['MIHOMO_TEST_BINARY'], '-d', directory, '-f', str(path)],
                                            stdout=log, stderr=subprocess.STDOUT)
@@ -460,12 +485,14 @@ class MihomoFailoverTests(unittest.TestCase):
                 subscription.status = 200
                 time.sleep(2)
                 self.assertEqual(api('proxies/VPN')['now'], 'SUBSCRIPTION-UNAVAILABLE', 'Mihomo retried on a timer')
-                # The relay check renews a missing list, then tests only the relay in use.
+                # The relay check renews a missing list, orders it, then tests the relay in use.
                 code, value = run_relay_script('check', path, directory)
                 self.assertEqual((code, value['check']['renewal'], value['check']['renewed']), (0, 'no list is loaded', True))
-                self.assertEqual(api('proxies/VPN')['now'], 'primary')
+                self.assertEqual(api('proxies/VPN')['now'], 'fast')  # the order by name of the quickest
                 self.assertEqual(set(api('proxies/VPN')['all']), set(relays))
-                self.assertEqual({name for name, history in histories().items() if history}, {'primary'})
+                self.assertEqual({name for name, history in histories().items() if history}, {'fast'})
+            # Put the list order back for the failover steps below; Mihomo reads the file again.
+            order_file.write_bytes(subscription.body); api('providers/proxies/ordered', 'PUT')
             print('Native check: missing and all-excluded caches fail closed; the relay check renews them and tests one relay.', flush=True)
 
             def fail_relay(name, expected):
@@ -494,11 +521,11 @@ class MihomoFailoverTests(unittest.TestCase):
                     print('Native check: healthy traffic continues without new relay tests.', flush=True)
                     report += 30
                 time.sleep(5)
-            # A subscription update replaces relay objects. Selection must use their
+            # A new relay order replaces relay objects. Selection must use their
             # new state; v1.19.25 url-test kept a stale dead relay in this case.
-            subscription.body = accepted + b'# changed relay list\n'
-            api('providers/proxies/relays', 'PUT')
-            self.assertTrue(all(not h for h in histories().values()), 'Subscription update kept old relay state')
+            order_file.write_bytes(accepted + b'# changed relay order\n')
+            api('providers/proxies/ordered', 'PUT')
+            self.assertTrue(all(not h for h in histories().values()), 'A new relay order kept old relay state')
             relays['slow'].fail = True
             for _ in range(2):
                 try:
@@ -535,23 +562,33 @@ class MihomoFailoverTests(unittest.TestCase):
             config['listeners'][0]['port'] = unused_port()
             provider = config['proxy-providers']['relays']
             provider['url'] = f'http://127.0.0.1:{unused_port()}/never-downloaded'
-            provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
-            health_url = 'http://health.invalid/health'
-            provider['health-check']['url'] = config['proxy-groups'][0]['url'] = health_url
-            process = self.mihomo(cleanup, config, {provider['path']: yaml.safe_dump({'proxies': payload}).encode()})
+            health_url = config['proxy-groups'][0]['url'] = 'http://health.invalid/health'
+            for name in ('relays', 'ordered'):
+                config['proxy-providers'][name]['exclude-type'] = provider['exclude-type'].replace('http|', '')
+                config['proxy-providers'][name]['health-check']['url'] = health_url
+            # The cached subscription, and the order file as prepare writes it: the list order.
+            listed = yaml.safe_dump({'proxies': payload}).encode()
+            process = self.mihomo(cleanup, config, {provider['path']: listed,
+                                                    config['proxy-providers']['ordered']['path']: listed})
             code, value = run_relay_script('check', process.args[4], process.args[2])
             self.assertEqual(code, 0, json.dumps(value) + (Path(process.args[2]) / 'mihomo.log').read_text())
+            # The order tested each relay once and put the working relays first; the group
+            # then uses the first relay of the new file, and the check tests only that relay.
             self.assertEqual(value['selected_server'], 'good-1')
-            self.assertEqual(value['check'], {'tests': 3, 'working': True, 'renewal': None, 'renewed': None})
-            self.assertEqual({r['name'] for r in value['health'] if r['history']}, {'dead-1', 'dead-2', 'good-1'})
-            self.assertEqual(servers['good-2'].spans, [], 'the check tested a relay after the first that works')
+            self.assertEqual(value['check'], {'tests': 1, 'working': True, 'renewal': None, 'renewed': None,
+                                              'order': {'relays': 4, 'tested': 4, 'working': 2}})
+            self.assertEqual([r['name'] for r in value['health']], ['good-1', 'good-2', 'dead-1', 'dead-2'])
+            self.assertEqual({name: len(server.spans) for name, server in servers.items()},
+                             {'dead-1': 1, 'dead-2': 1, 'good-1': 2, 'good-2': 1})
             spans = sorted(span for server in servers.values() for span in server.spans)
             self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), 'relay tests overlapped')
-            # A second check costs one test of the relay in use.
+            # A second check gives the same order, so Mihomo keeps the file and its results.
             code, value = run_relay_script('check', process.args[4], process.args[2])
             self.assertEqual((code, value['check']['tests'], value['selected_server']), (0, 1, 'good-1'))
-            self.assertEqual(sum(len(server.spans) for server in servers.values()), 4)
-            print('Native check: the relay check left two dead relays one at a time and stopped at the first that works.', flush=True)
+            self.assertEqual(sum(len(server.spans) for server in servers.values()), 10)
+            spans = sorted(span for server in servers.values() for span in server.spans)
+            self.assertTrue(all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), 'relay tests overlapped')
+            print('Native check: the relay order tested one relay at a time and put the dead relays last.', flush=True)
 
     def test_manual_selection_keeps_automatic_failover(self):
         """See doc/vpn-egress.md#manual-relay-selection."""
@@ -580,10 +617,14 @@ class MihomoFailoverTests(unittest.TestCase):
             config['listeners'][0]['port'] = unused_port()
             provider = config['proxy-providers']['relays']
             provider['url'] = f'http://127.0.0.1:{unused_port()}/never-downloaded'
-            provider['exclude-type'] = provider['exclude-type'].replace('http|', '')
-            health_url = 'http://health.invalid/health'
-            provider['health-check']['url'] = config['proxy-groups'][0]['url'] = health_url
-            process = self.mihomo(cleanup, config, {provider['path']: yaml.safe_dump({'proxies': payload}).encode()})
+            health_url = config['proxy-groups'][0]['url'] = 'http://health.invalid/health'
+            for name in ('relays', 'ordered'):
+                config['proxy-providers'][name]['exclude-type'] = provider['exclude-type'].replace('http|', '')
+                config['proxy-providers'][name]['health-check']['url'] = health_url
+            # The cached subscription, and the order file as prepare writes it: the list order.
+            listed = yaml.safe_dump({'proxies': payload}).encode()
+            process = self.mihomo(cleanup, config, {provider['path']: listed,
+                                                    config['proxy-providers']['ordered']['path']: listed})
             run = lambda action, *arguments: run_relay_script(action, process.args[4], process.args[2], *arguments)
             relay_id = relay_script().relay_id
             def group():
@@ -637,7 +678,7 @@ class MihomoFailoverTests(unittest.TestCase):
             servers['good-3'].fail = False
             code, value = run('check')
             self.assertEqual((code, value['selected_server']), (0, 'good-1'))
-            print('Native check: after real failures of the selected relay, the group used the list order again.', flush=True)
+            print('Native check: after real failures of the selected relay, the group used the relay order again.', flush=True)
 
 
 if __name__ == '__main__':

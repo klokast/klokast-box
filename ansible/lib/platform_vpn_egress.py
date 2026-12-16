@@ -245,8 +245,10 @@ ORDERED_PATH = './proxies/ordered.yaml'
 def ordered_provider():
     # The same filters as the subscription provider: Mihomo applies them to the file too.
     template = relay_provider('https://fixture.invalid/subscription')
+    # The placeholder keeps the group from the native COMPATIBLE (direct) member when the
+    # file has no usable relay, as for the subscription provider.
     return {'type': 'file', 'path': ORDERED_PATH,
-            **{key: template[key] for key in ('exclude-type', 'exclude-filter', 'override')},
+            **{key: template[key] for key in ('exclude-type', 'exclude-filter', 'override', 'payload')},
             'health-check': relay_health_check()}
 
 
