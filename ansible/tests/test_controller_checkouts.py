@@ -33,12 +33,24 @@ class PublicGitTests(unittest.TestCase):
             (origin / 'implementation').write_text('next')
             git('-C', origin, 'commit', '-am', 'next')
             tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/public-revision.yml').read_text())
-            script = next(task['ansible.builtin.shell'] for task in tasks[0]['block']
+            installed, transfer = tasks[0], next(task for task in tasks if 'block' in task)
+            script = next(task['ansible.builtin.shell'] for task in transfer['block']
                           if 'ansible.builtin.shell' in task)
             script = script.replace('https://github.com/klokast/klokast-box.git', str(origin))
+            def read():
+                return subprocess.run(['sh', '-s'], input=installed['ansible.builtin.shell'], text=True,
+                                      capture_output=True, check=True, env=dict(os.environ, REPO=str(checkout))).stdout.strip()
+            # No checkout yet: the transfer runs.
+            self.assertEqual(read(), '')
+            self.assertEqual(transfer['when'], "ops_public_installed.stdout != 'main ' ~ ops_controller_frozen_commit")
             subprocess.run(['sh', '-s'], input=script, text=True, capture_output=True, check=True,
                            env=dict(os.environ, REPO=str(checkout), BUNDLE=str(bundle), EXPECTED=frozen))
             self.assertEqual(git('-C', checkout, 'rev-parse', 'HEAD'), frozen)
+            # A clean checkout on main at the frozen commit skips the transfer.
+            self.assertEqual(read(), 'main ' + frozen)
+            (checkout / 'implementation').write_text('local')
+            self.assertEqual(read(), '')
+            git('-C', checkout, 'checkout', '--', 'implementation')
             git('-C', checkout, 'pull', '--ff-only')
             self.assertEqual(git('-C', checkout, 'rev-parse', 'HEAD'),
                              git('-C', origin, 'rev-parse', 'HEAD'))

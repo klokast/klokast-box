@@ -1,5 +1,20 @@
 ---
+# A controller replacement clones the frozen commit before the first boot
+# (doc/controller.md#controller-source); then no bundle is sent again.
+- name: Read the installed public revision
+  ansible.builtin.shell: |
+    set -eu
+    test -d "$REPO/.git" || exit 0
+    test -z "$(git -C "$REPO" status --porcelain)" || exit 0
+    printf '%s %s\n' "$(git -C "$REPO" symbolic-ref --short HEAD)" "$(git -C "$REPO" rev-parse HEAD)"
+  environment:
+    REPO: /home/smith/src/klokast/klokast-box
+  become_user: smith
+  register: ops_public_installed
+  changed_when: false
+
 - name: Install the approved public revision through a temporary public bundle
+  when: ops_public_installed.stdout != 'main ' ~ ops_controller_frozen_commit
   block:
     - name: Create private controller bundle staging
       ansible.builtin.tempfile:

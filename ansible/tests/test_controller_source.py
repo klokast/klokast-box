@@ -1,0 +1,233 @@
+"""The controller source: frozen public and Instance commits reach the new ops root before boot.
+
+See doc/controller.md#controller-source.
+"""
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+for path in ('ansible/lib', 'ansible/roles/vm-update-recovery/files', 'ansible/roles/vm-service-update/files',
+             'ansible/roles/vm-template-builder/files'):
+    sys.path.insert(0, str(ROOT / path))
+import vm_control_updates
+import vm_service_finalization as finalization
+import vm_control_personalize as guest
+
+ORIGIN = 'ssh://git@ssh.github.com:443/example/klokast-instance.git'
+OWNER = (os.getuid(), os.getgid())
+REAL_RUN = subprocess.run
+
+
+def unprivileged(command, **options):
+    """Run Git as this test user: only root can set the user, group and groups of a child."""
+    for key in ('user', 'group', 'extra_groups'):
+        options.pop(key, None)
+    return REAL_RUN(command, **options)
+
+
+def git(*argv):
+    return REAL_RUN(['git', *map(str, argv)], check=True, capture_output=True, text=True,
+                    env=dict(os.environ, GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')).stdout.strip()
+
+
+def repository(path, *messages):
+    """Create a repository on main with one commit for each message; return the commit IDs."""
+    git('init', '-q', '-b', 'main', path)
+    commits = []
+    for message in messages:
+        (path / 'file').write_text(message + '\n')
+        git('-C', path, 'add', 'file')
+        git('-C', path, '-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-q', '-m', message)
+        commits.append(git('-C', path, 'rev-parse', 'HEAD'))
+    return commits
+
+
+class ControllerArchiveTests(unittest.TestCase):
+    def test_archive_holds_bundles_of_the_frozen_clones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            public = repository(work / 'public', 'one', 'two')
+            instance = repository(work / 'instance', 'a')
+            archive = vm_control_updates.source_archive(work, public[-1], instance[-1])
+            self.assertEqual(archive, work / vm_control_updates.SOURCE_ARCHIVE)
+            self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+            with tarfile.open(archive) as stream:
+                self.assertEqual(stream.getnames(), ['public.bundle', 'instance.bundle'])
+            # The bundle must name the frozen commit, so a moved clone fails.
+            archive.unlink()
+            with self.assertRaisesRegex(RuntimeError, 'not the frozen commit'):
+                vm_control_updates.source_archive(work, public[0], instance[-1])
+            self.assertFalse(archive.exists())
+            self.assertEqual([p.name for p in work.iterdir() if p.name.startswith('controller-source-')], [])
+
+
+class Dom0SlotTests(unittest.TestCase):
+    def test_only_a_controller_operation_with_source_commits_stores_an_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            source = work / 'upload.tar'; source.write_bytes(b'x' * 512)
+            config = {'role': 'ops', 'controller_source': {}}
+            with self.assertRaisesRegex(RuntimeError, 'requires their source archive'):
+                finalization.store_source(work, config, None)
+            with self.assertRaisesRegex(RuntimeError, 'no other operation accepts one'):
+                finalization.store_source(work, {'role': 'router'}, source)
+            finalization.store_source(work, {'role': 'router'}, None)
+            self.assertFalse((work / finalization.SOURCE).exists())
+            finalization.store_source(work, config, source)
+            self.assertEqual((work / finalization.SOURCE).read_bytes(), source.read_bytes())
+            state = {'operation_id': 'a' * 24, 'requested_configuration': config, 'stage': 'allocated'}
+            finalization.require_source(work, state, None)
+            finalization.drop_source(work, state)
+            self.assertTrue((work / finalization.SOURCE).exists())
+            for stage in ('finalized', 'abandoned'):
+                (work / finalization.SOURCE).write_bytes(b'x')
+                finalization.drop_source(work, dict(state, stage=stage))
+                self.assertFalse((work / finalization.SOURCE).exists())
+            # Until the finalizer used it, a resumed prepare needs the stored archive.
+            with self.assertRaisesRegex(RuntimeError, 'is missing'):
+                finalization.require_source(work, state, source)
+            finalization.require_source(work, dict(state, stage='finalized'), None)
+
+
+class GuestTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.public = repository(self.root / 'upstream-public', 'p1', 'p2')
+        self.instance = repository(self.root / 'upstream-instance', 'i1', 'i2')
+        self.bundles = self.root / 'bundles'; self.bundles.mkdir()
+        for name, path in (('public.bundle', 'upstream-public'), ('instance.bundle', 'upstream-instance')):
+            git('-C', self.root / path, 'bundle', 'create', self.bundles / name, 'HEAD')
+        self.source = {'public_commit': self.public[-1], 'instance_commit': self.instance[-1],
+                       'instance_origin': ORIGIN}
+        self.state = self.root / 'state'
+        (self.state / 'home/smith/private/klokast').mkdir(parents=True)
+        patcher = patch.object(guest.subprocess, 'run', side_effect=unprivileged)
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.addCleanup(self.directory.cleanup)
+
+    def checkout(self):
+        return self.state / guest.INSTANCE
+
+    def bundles_at(self, commit):
+        """Return a bundle directory whose Instance bundle names COMMIT, as the controller makes it."""
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        clone = directory / 'clone'
+        git('clone', '-q', self.root / 'upstream-instance', clone)
+        git('-C', clone, 'checkout', '-q', '--detach', commit)
+        git('-C', clone, 'bundle', 'create', directory / 'instance.bundle', 'HEAD')
+        return directory
+
+    def test_validation_accepts_only_commits_and_an_instance_origin(self):
+        guest.validate_source({'role': 'ops', 'controller_source': self.source})
+        guest.validate_source({'role': 'ops'})
+        for change in ({'public_commit': 'HEAD'}, {'instance_origin': 'https://example.org/x.git'},
+                       {'extra': 1}):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, 'controller source'):
+                guest.validate_source({'role': 'ops', 'controller_source': dict(self.source, **change)})
+        with self.assertRaisesRegex(RuntimeError, 'controller source'):
+            guest.validate_source({'role': 'air', 'controller_source': self.source})
+
+    def test_archive_from_the_controller_unpacks_on_the_read_only_disk(self):
+        work = self.root / 'work'
+        for name in ('public', 'instance'):
+            git('clone', '-q', self.root / ('upstream-' + name), work / name)
+        archive = vm_control_updates.source_archive(work, self.public[-1], self.instance[-1])
+        readonly = self.root / 'ro'; readonly.write_text('1\n')
+        target = self.root / 'unpacked'; target.mkdir()
+        with patch.object(guest, 'SOURCE_DEVICE', archive), patch.object(guest, 'SOURCE_READONLY', readonly):
+            guest.unpack_source(target)
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ['instance.bundle', 'public.bundle'])
+            readonly.write_text('0\n')
+            with self.assertRaisesRegex(RuntimeError, 'read-only'):
+                guest.unpack_source(target)
+
+    def test_unexpected_or_missing_members_are_refused(self):
+        readonly = self.root / 'ro'; readonly.write_text('1\n')
+        for names in (('public.bundle', 'evil'), ('public.bundle',), ('public.bundle', 'public.bundle')):
+            archive = self.root / 'archive.tar'
+            with tarfile.open(archive, 'w') as stream:
+                for name in names:
+                    entry = tarfile.TarInfo(name); entry.size = 1
+                    stream.addfile(entry, io.BytesIO(b'x'))
+            target = Path(tempfile.mkdtemp(dir=self.root))
+            with self.subTest(names=names), patch.object(guest, 'SOURCE_DEVICE', archive), \
+                    patch.object(guest, 'SOURCE_READONLY', readonly), self.assertRaises(RuntimeError):
+                guest.unpack_source(target)
+
+    def test_public_clone_is_on_main_at_the_frozen_commit_with_the_github_origin(self):
+        public = self.root / 'home/smith/src/klokast/klokast-box'
+        (self.root / 'home/smith').mkdir(parents=True)
+        with patch.object(guest, 'PUBLIC', public):
+            guest.install_public(OWNER, self.bundles, self.public[-1])
+            self.assertEqual(git('-C', public, 'rev-parse', 'HEAD'), self.public[-1])
+            self.assertEqual(git('-C', public, 'symbolic-ref', '--short', 'HEAD'), 'main')
+            self.assertEqual(git('-C', public, 'remote', 'get-url', 'origin'), guest.PUBLIC_ORIGIN)
+            self.assertEqual(git('-C', public, 'status', '--porcelain'), '')
+            with self.assertRaisesRegex(RuntimeError, 'already has a public checkout'):
+                guest.install_public(OWNER, self.bundles, self.public[-1])
+        other = self.root / 'other/src/klokast/klokast-box'
+        (self.root / 'other').mkdir()
+        with patch.object(guest, 'PUBLIC', other), self.assertRaisesRegex(RuntimeError, 'not the frozen commit'):
+            guest.install_public(OWNER, self.bundles, self.public[0])
+
+    def test_first_replacement_creates_the_instance_checkout(self):
+        guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), self.instance[-1])
+        self.assertEqual(git('-C', self.checkout(), 'remote', 'get-url', 'origin'), ORIGIN)
+
+    def test_retained_instance_moves_forward_or_back_to_the_frozen_commit(self):
+        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
+        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
+        for start in (self.instance[0], self.instance[-1]):
+            git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', start)
+            for frozen in self.instance:
+                guest.update_instance(OWNER, self.bundles_at(frozen), dict(self.source, instance_commit=frozen), self.state)
+                self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), frozen)
+
+    def test_retained_instance_refusals_keep_the_checkout(self):
+        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
+        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
+        with self.assertRaisesRegex(RuntimeError, 'origin'):
+            guest.update_instance(OWNER, self.bundles, dict(self.source, instance_origin=ORIGIN.replace('example', 'other')),
+                                  self.state)
+        (self.checkout() / 'file').write_text('local\n')
+        with self.assertRaisesRegex(RuntimeError, 'local changes'):
+            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        git('-C', self.checkout(), 'checkout', '-q', 'file')
+        git('-C', self.checkout(), 'checkout', '-q', '-b', 'topic')
+        with self.assertRaisesRegex(RuntimeError, 'main branch'):
+            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        git('-C', self.checkout(), 'checkout', '-q', 'main')
+        git('-C', self.checkout(), 'reset', '-q', '--hard', self.instance[0])
+        (self.checkout() / 'file').write_text('diverged\n')
+        git('-C', self.checkout(), '-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-q', '-am', 'local')
+        head = git('-C', self.checkout(), 'rev-parse', 'HEAD')
+        with self.assertRaisesRegex(RuntimeError, 'diverged'):
+            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), head)
+
+    def test_git_runs_without_hooks(self):
+        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
+        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
+        git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', self.instance[0])
+        marker = self.root / 'hook-ran'
+        hook = self.checkout() / '.git/hooks/post-checkout'
+        hook.write_text('#!/bin/sh\ntouch ' + str(marker) + '\n'); hook.chmod(0o755)
+        guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        self.assertFalse(marker.exists())
+
+    def test_errors_name_the_git_command_and_its_native_text(self):
+        with self.assertRaisesRegex(RuntimeError, r'git -C .* rev-parse HEAD failed with exit status \d+: fatal'):
+            guest.git(OWNER, '-C', self.root / 'absent', 'rev-parse', 'HEAD')
+
+
+if __name__ == '__main__':
+    unittest.main()

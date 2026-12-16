@@ -116,7 +116,7 @@ def require_memory():
         raise RuntimeError('insufficient free Xen memory for the isolated service copy')
 
 
-def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trigger='manual'):
+def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trigger='manual', source=None):
     work = t.BASE / 'operations' / operation
     record_path = work / 'service.json'
     if record_path.exists():
@@ -124,6 +124,8 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         if (state['box'] != box or state['role'] != role or state['inputs_sha512'] != inputs_sha512 or
                 state['requested_configuration'] != read(config_path)):
             raise RuntimeError('service operation inputs differ from its frozen configuration')
+        # The first prepare stored the source archive; the finalizer deletes it once it is used.
+        finalization.require_source(work, state, source)
     else:
         if pending(box): raise RuntimeError('an incomplete service update requires resume')
         config = read(config_path)
@@ -192,6 +194,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         t.secure(work, True)
         t.atomic(work / 'old.cfg', old_content)
         shutil.copyfile(receipt_path, work / 'receipt.json'); (work / 'receipt.json').chmod(0o600)
+        finalization.store_source(work, config, source)
         state = {'kind': 'klokast.vm-service-update.v1', 'operation_id': operation, 'box': box, 'role': role,
                  'image': config['image'], 'requested_configuration': config, 'inputs_sha512': inputs_sha512,
                  'old_uuid': old_uuid, 'new_uuid': str(uuid.uuid4()), 'old_disks': old_disks,
@@ -331,7 +334,9 @@ def abandon(work, state):
             if any(native.device(d['pdev_path']) in devices for d in guest.get('config',{}).get('disks',[])):
                 raise RuntimeError('an unarmed candidate disk is still in use')
         native.persist()
-    # This retires only the unfinished attempt. No disk or image is deleted.
+    # This retires only the unfinished attempt. No disk or image is deleted;
+    # only the source archive of a controller attempt, which nothing reads again.
     state['stage'] = 'abandoned'; write(work/'service.json',state)
+    finalization.drop_source(work, state)
     return state
 

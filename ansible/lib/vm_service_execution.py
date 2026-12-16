@@ -131,7 +131,9 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             state=service.step(box,role,'abandon',**options)
             return {'state':state['stage'],'box':box,'role':role,'operation_id':operation}
         progress('preparing the replacement disks on '+box+'-dom0')
-        state=service.step(box,role,'prepare',payload=config,receipt=variables['service_receipt'],**options)
+        # The source archive goes to dom0 with the inputs; the finalizer reads it before the first boot.
+        source=work/'controller-source.tar' if 'controller_source' in config else None
+        state=service.step(box,role,'prepare',payload=config,receipt=variables['service_receipt'],source=source,**options)
         if role == 'air' and resume and state.get('journal', {}).get('stage') in ('starting', 'booted'):
             # A resume never repeats a configuration step after boot.
             raise RuntimeError('the candidate '+name+' booted before this resume')

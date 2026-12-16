@@ -32,6 +32,7 @@
           - service_action != 'fence' or service_role == 'air'
           - service_action != 'return' or service_role in ['router', 'vpn-egress', 'ops']
           - service_action != 'window' or service_role == 'vpn-egress'
+          - service_source_path | default('') | length == 0 or (service_action == 'prepare' and service_role == 'ops')
     - name: Recheck current execution authority independently of frozen inventory
       ansible.builtin.command:
         argv: [/usr/local/sbin/platform-source, controllers]
@@ -119,6 +120,16 @@
               {{ service_helpers | combine({'config.json': service_payload | default({}) | to_json,
                  'receipt.json': service_receipt | default({}) | to_json}) | to_json }}
           no_log: true
+        # The finalizer clones the frozen public and Instance commits from this
+        # archive before the first boot; see doc/controller.md#controller-source.
+        - name: Transfer the controller source archive of a controller replacement
+          ansible.builtin.copy:
+            src: '{{ service_source_path }}'
+            dest: '{{ service_stage.path }}/source.tar'
+            owner: root
+            group: root
+            mode: '0600'
+          when: service_source_path | default('') | length > 0
         - name: Recheck current authority immediately before the step
           ansible.builtin.command:
             argv: [/usr/local/sbin/platform-source, controllers]
@@ -150,6 +161,8 @@
               - '{{ service_stage.path }}/receipt.json'
               - --inputs-sha512
               - '{{ service_inputs_sha512 | default("") }}'
+              - --source
+              - "{{ (service_stage.path ~ '/source.tar') if service_source_path | default('') | length > 0 else '' }}"
               - --trigger
               - '{{ service_trigger }}'
           async: 3900

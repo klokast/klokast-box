@@ -639,8 +639,11 @@ For `ops`, migrate the existing controller state allowlist: read and recovery
 keys, private working files, frozen operation inputs, journals, audit records,
 update history and download-source selection. Bind writable directories,
 including `/home/smith/private/klokast`, so atomic file replacement works.
-Reconstruct the Instance checkout and generated controller tools there from
-approved sources; do not seed source checkouts from the old root. Preserve
+Reconstruct the generated controller tools from approved sources. The
+finalizer clones the frozen public commit and moves the retained Instance
+checkout to the frozen Instance commit before the first boot
+([controller source](controller.md#controller-source)); do not seed source
+checkouts from the old root. Preserve
 explicitly allowlisted provider files directly from the stopped same-controller
 root into its new root. This preserves file ownership, permissions and normal
 atomic credential updates without restoring managed `/etc` trees. Retain Git

@@ -107,6 +107,29 @@ the [root retirement](#root-retirement) rules after verification. The runner has
 a separate disk and lifecycle; controller replacement grants no authority to
 stop, copy, or change it.
 
+### Controller source
+
+The new root has both checkouts before its first boot. When a replacement
+freezes its inputs, the guardian writes Git bundles of the frozen public commit
+and the frozen Instance commit, from the clones of the freeze, into one archive
+in the operation directory. The `prepare` step sends this archive once to the
+target dom0, which keeps it in the dom0 operation directory. The networkless
+finalizer reads it from the read-only disk `xvdf`:
+
+- It clones the public commit into `/home/smith/src/klokast/klokast-box` of the
+  new root, with the GitHub origin, on `main`.
+- It moves the retained Instance checkout in `/home/smith/private/klokast/instance`
+  to the Instance commit. The rules of the update after boot apply: the same
+  origin, no local changes, the `main` branch, no diverged history. A first
+  replacement creates the checkout.
+
+Git runs as `smith` with no hooks and no user or system configuration. Each
+bundle must name its frozen commit. Git object names are the integrity check
+(see [cryptography](cryptography.md)), so the archive has no digest of its
+own. Dom0 deletes the archive when the finalizer succeeded or the attempt is
+abandoned. The Instance content is on the target dom0, part of the integrity
+TCB, only for this time.
+
 ## Frozen inputs and recovery repair
 
 An unfinished replacement freezes its image, public implementation commit,

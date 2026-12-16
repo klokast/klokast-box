@@ -62,6 +62,38 @@ def configure(box, role, work, variables):
     playbook(box,'74-vm-infrastructure-configure.yml',values,repo=work/'public',inventory=work/'inventory/hosts.json')
 
 
+# The finalizer reads this archive from a read-only disk and clones both
+# repositories before the first boot; see doc/controller.md#controller-source.
+SOURCE_ARCHIVE = 'controller-source.tar'
+SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
+
+
+def source_archive(work, public_commit, instance_commit):
+    """Write the Git bundles of the frozen public and Instance commits into WORK. Return the archive path.
+
+    The bundles come from the clones that the freeze made in WORK, detached at
+    the frozen commits. Each holds the history up to that commit.
+    """
+    import tarfile
+    with tempfile.TemporaryDirectory(prefix='controller-source-', dir=work) as temporary:
+        for name, checkout, commit in (('public.bundle', work / 'public', public_commit),
+                                       ('instance.bundle', work / 'instance', instance_commit)):
+            path = Path(temporary) / name
+            inputs.run(['git', '-C', str(checkout), 'bundle', 'create', str(path), 'HEAD'], timeout=600)
+            heads = inputs.run(['git', '-C', str(checkout), 'bundle', 'list-heads', str(path)])
+            if heads.split() != [commit, 'HEAD']:
+                raise RuntimeError(name + ' of ' + str(checkout) + ' names ' + heads + ', not the frozen commit ' + commit)
+            if path.stat().st_size > SOURCE_MEMBERS[name]:
+                raise RuntimeError(name + ' is larger than its limit of ' + str(SOURCE_MEMBERS[name]) + ' bytes')
+        archive = work / SOURCE_ARCHIVE
+        with tarfile.open(Path(temporary) / SOURCE_ARCHIVE, 'w', format=tarfile.PAX_FORMAT) as stream:
+            for name in SOURCE_MEMBERS:
+                stream.add(Path(temporary) / name, arcname=name, recursive=False)
+        os.chmod(Path(temporary) / SOURCE_ARCHIVE, 0o600)
+        os.replace(Path(temporary) / SOURCE_ARCHIVE, archive)
+    return archive
+
+
 def grow_data(box, *, repo):
     """Explicit first-migration maintenance, before replacement inputs freeze."""
     playbook(box, '66-ops-data.yml', {'ops_data_size_gib': 50}, repo=repo)

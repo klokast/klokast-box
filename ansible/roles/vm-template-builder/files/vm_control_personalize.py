@@ -4,13 +4,118 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
 
 import vm_infrastructure_personalize as base
 import vm_infrastructure_storage as storage
 
 
+# The controller source: Git bundles of the frozen public and Instance commits on
+# the read-only disk xvdf (doc/controller.md#controller-source).
+SOURCE_DEVICE = Path('/dev/xvdf')
+SOURCE_READONLY = Path('/sys/class/block/xvdf/ro')
+SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
+PUBLIC = Path('/home/smith/src/klokast/klokast-box')
+PUBLIC_ORIGIN = 'https://github.com/klokast/klokast-box.git'
+INSTANCE = 'home/smith/private/klokast/instance'
+COMMIT = re.compile('[0-9a-f]{40}')
+INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:443/)[A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance[.]git')
+
+
+def validate_source(value):
+    source = value.get('controller_source')
+    if source is None: return
+    if (value['role'] != 'ops' or not isinstance(source, dict) or
+            set(source) != {'public_commit', 'instance_commit', 'instance_origin'} or
+            not all(isinstance(source[k], str) and COMMIT.fullmatch(source[k]) for k in ('public_commit', 'instance_commit')) or
+            not isinstance(source['instance_origin'], str) or not INSTANCE_ORIGIN.fullmatch(source['instance_origin'])):
+        raise RuntimeError('the controller source names no valid public commit, Instance commit and Instance origin')
+
+
+def unpack_source(directory):
+    """Copy the two bundles from the read-only source disk into DIRECTORY."""
+    if SOURCE_READONLY.read_text().strip() != '1':
+        raise RuntimeError('the controller source disk must be attached read-only')
+    seen = set()
+    with SOURCE_DEVICE.open('rb') as stream, tarfile.open(fileobj=stream, mode='r|') as archive:
+        for member in archive:
+            if (member.name not in SOURCE_MEMBERS or member.name in seen or not member.isreg() or
+                    not 0 < member.size <= SOURCE_MEMBERS[member.name]):
+                raise RuntimeError('the controller source archive has an unexpected member: ' + member.name[:80])
+            seen.add(member.name)
+            with archive.extractfile(member) as data, (directory / member.name).open('xb') as target:
+                shutil.copyfileobj(data, target)
+    if seen != set(SOURCE_MEMBERS):
+        raise RuntimeError('the controller source archive lacks ' + ', '.join(sorted(set(SOURCE_MEMBERS) - seen)))
+
+
+def git(owner, *argv, accepted=(0,)):
+    """Run Git as OWNER with no hooks and no user or system configuration; return the result."""
+    command = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', *map(str, argv)]
+    environment = {'HOME': '/home/smith', 'PATH': '/usr/bin:/bin', 'GIT_CONFIG_GLOBAL': '/dev/null',
+                   'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0'}
+    result = subprocess.run(command, user=owner[0], group=owner[1], extra_groups=[], env=environment,
+                            capture_output=True, text=True, timeout=900)
+    if result.returncode not in accepted:
+        raise RuntimeError(('git ' + ' '.join(map(str, argv)))[:300] + ' failed with exit status ' + str(result.returncode) +
+                           ': ' + (result.stderr or result.stdout).strip()[-1000:])
+    return result
+
+
+def select(owner, checkout, bundle, commit):
+    """Fetch BUNDLE into CHECKOUT and check out COMMIT on main."""
+    git(owner, '-C', checkout, 'fetch', '-q', bundle, 'HEAD')
+    fetched = git(owner, '-C', checkout, 'rev-parse', 'FETCH_HEAD').stdout.strip()
+    if fetched != commit:
+        raise RuntimeError(bundle.name + ' names ' + fetched + ', not the frozen commit ' + commit)
+    git(owner, '-C', checkout, 'checkout', '-q', '-B', 'main', commit)
+    git(owner, '-C', checkout, 'config', 'branch.main.remote', 'origin')
+    git(owner, '-C', checkout, 'config', 'branch.main.merge', 'refs/heads/main')
+
+
+def install_public(owner, bundles, commit):
+    """Clone the frozen public commit into the new root, which has no public checkout."""
+    for path in (PUBLIC.parent.parent, PUBLIC.parent):
+        path.mkdir(exist_ok=True); os.chown(path, *owner); path.chmod(0o750)
+    if PUBLIC.exists() or PUBLIC.is_symlink():
+        raise RuntimeError('the candidate root already has a public checkout: ' + str(PUBLIC))
+    git(owner, 'init', '-q', '-b', 'main', PUBLIC)
+    git(owner, '-C', PUBLIC, 'remote', 'add', 'origin', PUBLIC_ORIGIN)
+    select(owner, PUBLIC, bundles / 'public.bundle', commit)
+
+
+def update_instance(owner, bundles, source, state):
+    """Move the retained Instance checkout to the frozen commit; create it on the first replacement.
+
+    The rules are those of the post-boot update that this replaces: the same
+    origin, no local changes, the main branch, and no diverged history.
+    """
+    checkout = storage.safe_path(state, INSTANCE)
+    commit = source['instance_commit']
+    if checkout.exists():
+        origin = git(owner, '-C', checkout, 'remote', 'get-url', 'origin').stdout.strip()
+        if origin != source['instance_origin']:
+            raise RuntimeError('the retained Instance origin ' + origin + ' differs from ' + source['instance_origin'])
+        if git(owner, '-C', checkout, 'status', '--porcelain').stdout.strip():
+            raise RuntimeError('the retained Instance checkout has local changes; commit and push them first')
+        if git(owner, '-C', checkout, 'symbolic-ref', '--short', 'HEAD').stdout.strip() != 'main':
+            raise RuntimeError('the retained Instance checkout is not on the main branch')
+        head = git(owner, '-C', checkout, 'rev-parse', 'HEAD').stdout.strip()
+        git(owner, '-C', checkout, 'fetch', '-q', bundles / 'instance.bundle', 'HEAD')
+        if not any(git(owner, '-C', checkout, 'merge-base', '--is-ancestor', a, b, accepted=(0, 1)).returncode == 0
+                   for a, b in ((head, commit), (commit, head))):
+            raise RuntimeError('the retained Instance at ' + head + ' and the frozen commit ' + commit + ' diverged')
+    else:
+        git(owner, 'init', '-q', '-b', 'main', checkout)
+        git(owner, '-C', checkout, 'remote', 'add', 'origin', source['instance_origin'])
+    select(owner, checkout, bundles / 'instance.bundle', commit)
+
+
 def validate(value):
-    if set(value) != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts',
+    if set(value) - {'controller_source'} != {'kind', 'box', 'role', 'root_partition', 'source_files', 'accounts',
                       'infrastructure_creation', 'infrastructure_storage'}:
         raise RuntimeError('infrastructure finalizer inputs are incomplete')
     if value['kind'] != 'klokast.vm-service-finalize.v1' or value['role'] not in ('ops', 'air'):
@@ -28,6 +133,7 @@ def validate(value):
         raise RuntimeError('infrastructure finalizer requires source account evidence')
     if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{128}',v) for v in value['source_files'].values()):
         raise RuntimeError('invalid infrastructure source checksum')
+    validate_source(value)
     return value
 
 
@@ -56,5 +162,17 @@ def reconstruct(value, source):
                 raise RuntimeError('runner image contains unexpected home state')
             path.unlink()
     Path('/home/neo/.ssh/authorized_keys').unlink(missing_ok=True)
-    identity=storage.finalize(data,source)
+    controller = value.get('controller_source')
+    if controller is None:
+        return {'infrastructure_storage':storage.finalize(data,source)}
+    owner = value['accounts']['smith']
+    bundles = Path(tempfile.mkdtemp(prefix='controller-source-', dir='/var/tmp'))
+    try:
+        os.chown(bundles, *owner)
+        unpack_source(bundles)
+        for name in SOURCE_MEMBERS: os.chown(bundles / name, *owner)
+        install_public(owner, bundles, controller['public_commit'])
+        identity=storage.finalize(data,source,retained=lambda state: update_instance(owner, bundles, controller, state))
+    finally:
+        shutil.rmtree(bundles)
     return {'infrastructure_storage':identity}

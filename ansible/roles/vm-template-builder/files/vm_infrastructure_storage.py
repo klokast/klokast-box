@@ -251,8 +251,10 @@ def configure(value):
     return identity
 
 
-def finalize(value, source):
-    """Called after image personalization, with the old root mounted read-only."""
+def finalize(value, source, retained=None):
+    """Called after image personalization, with the old root mounted read-only.
+
+    RETAINED, when given, runs with the retained state tree while the data volume is mounted."""
     identity = contract(value)
     machine = source / 'etc/machine-id'
     observed = hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
@@ -268,6 +270,7 @@ def finalize(value, source):
         seed(source, value)
         preserve_identity(source, Path('/'), tailscale_source=DATA / 'state/var/lib/tailscale/tailscaled.state', require_ssh=value['role'] == 'ops')
         configure(value)
+        if retained: retained(DATA / 'state')
         os.sync()
     finally: base.run(['umount', str(DATA)])
     return identity
