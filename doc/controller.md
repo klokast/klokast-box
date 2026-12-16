@@ -123,7 +123,10 @@ finalizer reads it from the read-only disk `xvdf`:
   origin, no local changes, the `main` branch, no diverged history. A first
   replacement creates the checkout.
 
-Git runs as `smith` with no hooks and no user or system configuration. Each
+Git runs as `smith` with no hooks and no user or system configuration. The
+retained state root is readable only by root, so the finalizer binds the
+retained `/home/smith/private/klokast` at that path for the Instance step, as
+the boot does. Each
 bundle must name its frozen commit. Git object names are the integrity check
 (see [cryptography](cryptography.md)), so the archive has no digest of its
 own. Dom0 deletes the archive when the finalizer succeeded or the attempt is

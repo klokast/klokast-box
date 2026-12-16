@@ -1,4 +1,5 @@
 """Role configuration for ops and air using the common retained root finalizer."""
+import contextlib
 import hashlib
 import json
 import os
@@ -20,7 +21,7 @@ SOURCE_READONLY = Path('/sys/class/block/xvdf/ro')
 SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
 PUBLIC = Path('/home/smith/src/klokast/klokast-box')
 PUBLIC_ORIGIN = 'https://github.com/klokast/klokast-box.git'
-INSTANCE = 'home/smith/private/klokast/instance'
+PRIVATE = 'home/smith/private/klokast'
 COMMIT = re.compile('[0-9a-f]{40}')
 INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:443/)[A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance[.]git')
 
@@ -87,13 +88,26 @@ def install_public(owner, bundles, commit):
     select(owner, PUBLIC, bundles / 'public.bundle', commit)
 
 
-def update_instance(owner, bundles, source, state):
-    """Move the retained Instance checkout to the frozen commit; create it on the first replacement.
+@contextlib.contextmanager
+def retained_private(state):
+    """Bind the retained private directory at its path in the new root, as the boot does.
+
+    The retained state root is root-only (0700), so smith reaches the retained
+    files only through this bind.
+    """
+    target = Path('/') / PRIVATE
+    base.run(['mount', '-o', 'bind', str(storage.safe_path(state, PRIVATE)), str(target)])
+    try: yield target
+    finally: base.run(['umount', str(target)])
+
+
+def update_instance(owner, bundles, source, private):
+    """Move the retained Instance checkout in PRIVATE to the frozen commit; create it on the first replacement.
 
     The rules are those of the post-boot update that this replaces: the same
     origin, no local changes, the main branch, and no diverged history.
     """
-    checkout = storage.safe_path(state, INSTANCE)
+    checkout = private / 'instance'
     commit = source['instance_commit']
     if checkout.exists():
         origin = git(owner, '-C', checkout, 'remote', 'get-url', 'origin').stdout.strip()
@@ -172,7 +186,10 @@ def reconstruct(value, source):
         unpack_source(bundles)
         for name in SOURCE_MEMBERS: os.chown(bundles / name, *owner)
         install_public(owner, bundles, controller['public_commit'])
-        identity=storage.finalize(data,source,retained=lambda state: update_instance(owner, bundles, controller, state))
+        def retained(state):
+            with retained_private(state) as private:
+                update_instance(owner, bundles, controller, private)
+        identity=storage.finalize(data,source,retained=retained)
     finally:
         shutil.rmtree(bundles)
     return {'infrastructure_storage':identity}

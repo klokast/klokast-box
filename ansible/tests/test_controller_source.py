@@ -113,8 +113,11 @@ class GuestTests(unittest.TestCase):
         patcher.start(); self.addCleanup(patcher.stop)
         self.addCleanup(self.directory.cleanup)
 
+    def private(self):
+        return self.state / guest.PRIVATE
+
     def checkout(self):
-        return self.state / guest.INSTANCE
+        return self.private() / 'instance'
 
     def bundles_at(self, commit):
         """Return a bundle directory whose Instance bundle names COMMIT, as the controller makes it."""
@@ -179,7 +182,7 @@ class GuestTests(unittest.TestCase):
             guest.install_public(OWNER, self.bundles, self.public[0])
 
     def test_first_replacement_creates_the_instance_checkout(self):
-        guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        guest.update_instance(OWNER, self.bundles, self.source, self.private())
         self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), self.instance[-1])
         self.assertEqual(git('-C', self.checkout(), 'remote', 'get-url', 'origin'), ORIGIN)
 
@@ -189,7 +192,7 @@ class GuestTests(unittest.TestCase):
         for start in (self.instance[0], self.instance[-1]):
             git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', start)
             for frozen in self.instance:
-                guest.update_instance(OWNER, self.bundles_at(frozen), dict(self.source, instance_commit=frozen), self.state)
+                guest.update_instance(OWNER, self.bundles_at(frozen), dict(self.source, instance_commit=frozen), self.private())
                 self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), frozen)
 
     def test_retained_instance_refusals_keep_the_checkout(self):
@@ -197,22 +200,35 @@ class GuestTests(unittest.TestCase):
         git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
         with self.assertRaisesRegex(RuntimeError, 'origin'):
             guest.update_instance(OWNER, self.bundles, dict(self.source, instance_origin=ORIGIN.replace('example', 'other')),
-                                  self.state)
+                                  self.private())
         (self.checkout() / 'file').write_text('local\n')
         with self.assertRaisesRegex(RuntimeError, 'local changes'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+            guest.update_instance(OWNER, self.bundles, self.source, self.private())
         git('-C', self.checkout(), 'checkout', '-q', 'file')
         git('-C', self.checkout(), 'checkout', '-q', '-b', 'topic')
         with self.assertRaisesRegex(RuntimeError, 'main branch'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+            guest.update_instance(OWNER, self.bundles, self.source, self.private())
         git('-C', self.checkout(), 'checkout', '-q', 'main')
         git('-C', self.checkout(), 'reset', '-q', '--hard', self.instance[0])
         (self.checkout() / 'file').write_text('diverged\n')
         git('-C', self.checkout(), '-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-q', '-am', 'local')
         head = git('-C', self.checkout(), 'rev-parse', 'HEAD')
         with self.assertRaisesRegex(RuntimeError, 'diverged'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.state)
+            guest.update_instance(OWNER, self.bundles, self.source, self.private())
         self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), head)
+
+    def test_smith_reaches_the_retained_checkout_through_a_bind_at_its_boot_path(self):
+        # The retained state root is root-only; Git as smith works only through the bind.
+        calls = []
+        with patch.object(guest.base, 'run', side_effect=calls.append):
+            with guest.retained_private(self.state) as private:
+                self.assertEqual(private, Path('/home/smith/private/klokast'))
+                self.assertEqual(calls, [['mount', '-o', 'bind', str(self.private()), '/home/smith/private/klokast']])
+            self.assertEqual(calls[-1], ['umount', '/home/smith/private/klokast'])
+            calls.clear()
+            with self.assertRaisesRegex(RuntimeError, 'failed'), guest.retained_private(self.state):
+                raise RuntimeError('failed')
+            self.assertEqual(calls[-1], ['umount', '/home/smith/private/klokast'])
 
     def test_git_runs_without_hooks(self):
         git('clone', '-q', self.root / 'upstream-instance', self.checkout())
@@ -221,7 +237,7 @@ class GuestTests(unittest.TestCase):
         marker = self.root / 'hook-ran'
         hook = self.checkout() / '.git/hooks/post-checkout'
         hook.write_text('#!/bin/sh\ntouch ' + str(marker) + '\n'); hook.chmod(0o755)
-        guest.update_instance(OWNER, self.bundles, self.source, self.state)
+        guest.update_instance(OWNER, self.bundles, self.source, self.private())
         self.assertFalse(marker.exists())
 
     def test_errors_name_the_git_command_and_its_native_text(self):
