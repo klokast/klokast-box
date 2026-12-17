@@ -8,7 +8,7 @@ the [platform owner](architecture.md#authority). Do not copy private journals
 between controllers. The Instance
 repository holds desired state, not
 case history. Do not put journal content or Platform private state on a
-runner (`<box>-air`).
+runner (`<box>-air`), except the [copy of the journal](#copy-of-the-journal).
 
 Create the directories with
 `ansible/playbooks/67-ops-operations-journal.yml`. The `ops-controller` role
@@ -76,9 +76,29 @@ Do not use the forum as an exclusive task claim or lease. If agents may change
 the same files, coordinate in the forum and use Git. If they may change the
 same Platform resource, use its existing operation lock and authority checks.
 
-This first phase has no copy on another controller and no off-controller
-backup. The planned S3 backup is separate work. Controller recovery does not
-copy this history to another controller. If the platform owner is unavailable,
+No copy exists on another controller, and controller recovery does not
+copy this history to another controller. The only off-controller copy is the
+[copy of the journal](#copy-of-the-journal). If the platform owner is unavailable,
 start new Platform-wide case notes on the controller that Instance
 `platform-owner` names after the change.
 Do not create a journal on a runner.
+
+## Copy of the journal
+
+During development, the loss of a box must not lose the journal. The
+development runner k002-air keeps a copy of the entries of each controller
+in the private development repository `klokast-mac/klokast-plan`, with the
+development plan. This is not the public or the Instance repository.
+
+- After you write an entry, run `~/src/klokast/plans/bin/save` on k002-air.
+  It reads the entries through `tailscale ssh smith@BOX-ops`, copies only
+  the entry files of `cases/` and `forum/` to `journal/<box>/`, refuses a
+  file that looks like a secret, and pushes. The `README.md` of that
+  repository tells how to restore it.
+- The copy is plain text. Off-platform storage normally receives only
+  encrypted data ([trust boundaries](architecture.md#external-dependencies-and-trust-boundaries));
+  this is an accepted exception while no production deployment exists.
+  Before production, each controller encrypts its own entries for an
+  off-controller backup and the plain-text copy stops.
+- The copy is history, not the journal. Write entries on the controller only.
+  Never copy an entry from the copy back to a controller.

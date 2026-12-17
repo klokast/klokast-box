@@ -1728,7 +1728,7 @@ See:
 | Cloud providers | May provide bootstrap compute or optional development agent runtimes. The provider controls its hosted machine; controller authority exists only while the machine has that explicit role. |
 | Package and image providers | Supply software executed within defined Platform scopes. Their release/authentication mechanisms are part of the supply-chain trust accepted for that scope. |
 | Connector repositories | Supply application code that the family admin selects. The Platform verifies the maintainer signature of the pinned commit and contains the connector to its approved capabilities; see [application connectors](threat-model.md#application-connectors). |
-| Off-platform storage | May store encrypted recovery and backup data. It should not receive plaintext or general Platform authority. |
+| Off-platform storage | May store encrypted recovery and backup data. It should not receive plaintext or general Platform authority. Development exception: the plain-text [copy of the journal](operations-journal.md#copy-of-the-journal). |
 
 External-service credentials remain outside application workloads and, where practical, outside the development agent.
 
