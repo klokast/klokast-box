@@ -1,4 +1,5 @@
 """Bounded infrastructure health and conservative runner activity checks."""
+import hashlib
 import json
 import re
 import subprocess
@@ -6,6 +7,18 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'roles/vm-template-builder/files'))
 from vm_controller_state import PROVIDER_FILES
+import vm_control_personalize as finalizer
+
+# The controller paths that the probe reads on an ops root. The finalizer
+# writes the rendered files and installs the tree; doc/controller.md#controller-checks.
+CONTROLLER = {'public': str(finalizer.PUBLIC), 'instance': '/home/smith/private/klokast/instance',
+              'tree': finalizer.TREE_FILES, 'rendered': sorted('/' + v for v in finalizer.OPS_FILES),
+              'commands': ['ansible-inventory', 'ansible-playbook', 'doas', 'git', 'jq', 'openssl', 'platform-known-hosts',
+                           'platform-tailscale-ssh', 'podman', 'python3', 'skopeo', 'tailscale'],
+              # Codex belongs on the runner; the controller had a GitHub deploy key before the Instance key.
+              'absent': ['/usr/bin/codex', '/usr/local/bin/codex', '/opt/codex', '/usr/local/lib/node_modules/@openai/codex',
+                         '/home/smith/.local/bin/codex', '/home/smith/.npm-global/bin/codex',
+                         '/home/smith/.ssh/github-klokast-box', '/home/smith/.ssh/github-klokast-box.pub']}
 
 PROBE = r'''
 import fcntl,grp,hashlib,json,os,pathlib,pwd,shlex,subprocess
@@ -19,6 +32,76 @@ def sha(path):
  if p.is_symlink() or not p.is_file():raise RuntimeError('required regular infrastructure file is absent: '+path)
  return hashlib.sha512(p.read_bytes()).hexdigest()
 role=os.uname().nodename.rsplit('-',1)[-1]
+def native(argv,user=None):
+ env={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8'}
+ if user:env.update(HOME='/home/smith',GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1')
+ p=subprocess.run(argv,capture_output=True,text=True,timeout=60,env=env,cwd='/',
+                  **({'user':user[0],'group':user[1],'extra_groups':[]} if user else {}))
+ if p.returncode:raise RuntimeError(' '.join(argv)+' failed with exit status '+str(p.returncode)+': '+(p.stderr or p.stdout).strip()[-500:])
+ return p.stdout
+def described(path):
+ p=P(path)
+ if p.is_symlink() or not p.is_file():return None
+ info=p.stat()
+ return {'sha512':hashlib.sha512(p.read_bytes()).hexdigest(),'mode':format(info.st_mode&0o7777,'04o'),'uid':info.st_uid,'gid':info.st_gid}
+def checkout(path,smith):
+ git=['git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-C',path]
+ return {'head':native(git+['rev-parse','HEAD'],smith).strip(),'origin':native(git+['remote','get-url','origin'],smith).strip(),
+         'clean':not native(git+['status','--porcelain'],smith).strip()}
+def tree_differences(public):
+ # The rule of vm_control_personalize.install_tree: each installed file is its checkout source, as root.
+ value=json.loads(P(public,CONTROLLER['tree']).read_text());differs=[];count=0
+ def compare(source,destination,mode):
+  nonlocal count;count+=1
+  src=P(public,source);installed=described(destination)
+  if (os.path.realpath(src)!=str(src) or not src.is_file() or installed is None or installed['uid'] or installed['gid'] or
+      installed['mode']!=mode or installed['sha512']!=hashlib.sha512(src.read_bytes()).hexdigest()):differs.append(destination)
+ for entry in value['files']:compare(entry['source'],entry['destination'],entry['mode'])
+ for entry in value['modules']:
+  names={v.name for v in P(public,entry['source']).glob('*.py')}
+  for name in sorted(names):compare(entry['source']+'/'+name,entry['destination']+'/'+name,'0644')
+  differs.extend(sorted(str(v) for v in P(entry['destination']).glob('*.py') if v.name not in names))
+ for name in value['boot_services']:
+  link='/etc/runlevels/boot/'+name
+  if not os.path.islink(link) or os.readlink(link)!='/etc/init.d/'+name:differs.append(link)
+ return {'count':count,'differs':differs[:20],'differ_count':len(differs)}
+def controller_state(smith):
+ # Each value and check of the controller after boot; an error is reported, not raised, so a
+ # probe of an older root still answers (doc/controller.md#controller-checks).
+ state={'checks':{}}
+ def check(name,action):
+  try:
+   value=action()
+   state['checks'][name]=None
+   return value
+  except Exception as error:
+   state['checks'][name]=type(error).__name__+': '+str(error)[-500:]
+ box=os.uname().nodename[:-4]
+ state['public']=check('public',lambda:checkout(CONTROLLER['public'],smith))
+ state['instance']=check('instance',lambda:checkout(CONTROLLER['instance'],smith))
+ state['tree']=check('tree',lambda:tree_differences(CONTROLLER['public']))
+ state['rendered']={path:described(path) for path in CONTROLLER['rendered']}
+ state['alpine_country']=check('alpine',lambda:json.loads(P('/var/lib/klokast/download-sources/alpine.json').read_text())['country'])
+ check('network',lambda:native(['python3','/usr/local/libexec/klokast/ops_network_guest.py','verify']))
+ check('retained_data',lambda:native(['python3','/usr/local/libexec/vm_ops_data.py','--box',box,'--verify']))
+ def system():
+  if 'ID=alpine' not in P('/etc/os-release').read_text().splitlines():raise RuntimeError('/etc/os-release does not name Alpine')
+  if not P('/lib/modules',os.uname().release,'modules.dep').stat().st_size:raise RuntimeError('modules.dep of the running kernel is empty')
+  import shutil
+  missing=[v for v in CONTROLLER['commands'] if not shutil.which(v,path='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin')]
+  if missing:raise RuntimeError('commands are absent: '+', '.join(missing))
+  found=[v for v in CONTROLLER['absent'] if os.path.lexists(v)]
+  if found:raise RuntimeError('files that belong to no controller are present: '+', '.join(found))
+ check('system',system)
+ check('modules',lambda:native(['python3','-B','-c',"import sys; sys.path.insert(0,'/usr/local/lib/klokast'); import bcrypt, tailscale_distsign; "
+                                "from app_support.tailscale_ssh import ansible_environment; ansible_environment({})"]))
+ def ssh_policy():
+  effective=native(['ssh','-G','controller-policy-check.invalid'],smith).splitlines()
+  wanted=[v for v in P(CONTROLLER['public'],'ansible/lib/ssh-crypto-policy.conf').read_text().splitlines() if v and not v.startswith('#')]
+  missing=[v for v in wanted if v.split(' ',1)[0].lower()+' '+v.split(' ',1)[1] not in effective]
+  if missing:raise RuntimeError('the SSH client does not apply: '+'; '.join(missing))
+ check('ssh_policy',ssh_policy)
+ return state
 tail=json.loads(run(['tailscale','status','--json']))
 names=('neo','smith','minion') if role=='ops' else ('neo','agent')
 accounts={n:[pwd.getpwnam(n).pw_uid,pwd.getpwnam(n).pw_gid] for n in names}
@@ -66,6 +149,7 @@ else:
   fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  guard=json.loads(run(['/usr/local/sbin/klokast-controller-guard','--status','--json']))
  if not guard.get('configured') or guard.get('schema_version')!=2:raise RuntimeError('controller target is not a configured controller: '+str(guard.get('error','')))
+ controller=controller_state(accounts['smith'])
  identity['instance_read_key']=sha('/home/smith/.ssh/github-klokast-instance.pub')
  # Only a controller that was created with an OpenSSH server has this file.
  identity['recovery_keys']=sha('/home/smith/.ssh/authorized_keys') if P('/home/smith/.ssh/authorized_keys').exists() else None
@@ -103,7 +187,7 @@ result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][
  'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),'online':tail['BackendState']=='Running',
  'firewall':bool(run(['nft','list','ruleset']).strip()),'service':True,
  'workloads':{'running':[],'containers':[],'images':[],'volumes':[]}}
-if role=='ops':result.update(guard=guard,nightly=nightly,credentials=credentials)
+if role=='ops':result.update(guard=guard,nightly=nightly,credentials=credentials,controller=controller)
 else:result['activity']=activity
 print(json.dumps(result,sort_keys=True))
 '''
@@ -114,7 +198,7 @@ def probe(box, role, *, repair=False):
         raise RuntimeError('invalid infrastructure probe target')
     user='smith' if role=='ops' else 'neo'
     result=subprocess.run(['tailscale','ssh',user+'@'+box+'-'+role,'doas','-n','python3','-'],
-                          input='PROVIDER_FILES = '+repr(PROVIDER_FILES)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
+                          input='PROVIDER_FILES = '+repr(PROVIDER_FILES)+'\nCONTROLLER = '+repr(CONTROLLER)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
     if result.returncode or len(result.stdout)>1024*1024:
         raise RuntimeError('infrastructure health probe failed for '+box+'-'+role+': '+result.stderr[-1000:])
     value=json.loads(result.stdout)
@@ -139,9 +223,42 @@ def verify(before, after, state, *, unfinished=True):
         raise RuntimeError('controller authority changed during replacement: '+state['box']+'-ops names another guardian')
     if state['role']=='ops' and 'credentials' in before and after.get('credentials')!=before['credentials']:
         raise RuntimeError('same-controller credential content, ownership or permissions changed')
+    if state['role']=='ops' and 'controller_source' in config:
+        verify_controller(after['controller'],config,before['accounts']['smith'])
     image=config['image_evidence']
     if after['kernel']!=image['kernel_release'] or after['packages_sha512']!=image['packages_sha512']:
         raise RuntimeError('infrastructure packages or kernel differ from the qualified image')
     if not all(after[k] for k in ('kernel_modules','online','firewall','service')):
         raise RuntimeError('replacement infrastructure health failed')
     return {k:True for k in ('boot','kernel_modules','identity','firewall','retained_state','workloads_unchanged','service','reboot')}
+
+
+def verify_controller(report, config, smith):
+    """Compare the controller report of the new root with the frozen inputs; see doc/controller.md#controller-checks."""
+    failed = [name + ': ' + text for name, text in sorted(report['checks'].items()) if text]
+    if failed:
+        raise RuntimeError('controller checks failed: ' + '; '.join(failed))
+    source = config['controller_source']
+    for name, wanted in (('public', {'head': source['public_commit'], 'origin': finalizer.PUBLIC_ORIGIN, 'clean': True}),
+                         ('instance', {'head': source['instance_commit'], 'origin': source['instance_origin'], 'clean': True})):
+        if report[name] != wanted:
+            raise RuntimeError('the ' + name + ' checkout ' + json.dumps(report[name], sort_keys=True) +
+                               ' differs from the frozen ' + json.dumps(wanted, sort_keys=True))
+    tree = report['tree']
+    if tree['differ_count'] or not tree['count']:
+        raise RuntimeError(str(tree['differ_count']) + ' installed controller files differ from the frozen public tree: ' +
+                           ', '.join(tree['differs']))
+    files = config['infrastructure_creation'].get('ops_files')
+    if files is not None:
+        ids = {'root': (0, 0), 'smith': tuple(smith)}
+        for path, entry in sorted(files.items()):
+            wanted = {'sha512': hashlib.sha512(entry['content'].encode()).hexdigest(), 'mode': entry['mode'],
+                      'uid': ids[entry['owner']][0], 'gid': ids[entry['group']][1]}
+            if report['rendered'].get(path) != wanted:
+                raise RuntimeError('the controller file ' + path + ' differs from the frozen rendered file: ' +
+                                   json.dumps(report['rendered'].get(path), sort_keys=True))
+    if 'download_country' in config and report['alpine_country'] != config['download_country']:
+        raise RuntimeError('the Alpine mirrors were measured for country ' + repr(report['alpine_country']) +
+                           ', but the Instance declares ' + repr(config['download_country']) +
+                           '; measure them again with converge-ops-controller --box ' + config['box'] +
+                           ', then apply them with ansible/playbooks/66-alpine-mirrors.yml')

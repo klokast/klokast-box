@@ -152,6 +152,33 @@ own. Dom0 deletes the archive when the finalizer succeeded or the attempt is
 abandoned. The Instance content is on the target dom0, part of the integrity
 TCB, only for this time.
 
+### Controller checks
+
+After each boot of a new ops root, the guardian runs one probe on it
+(`ansible/lib/vm_control_probe.py`, one `doas python3` command) and compares
+the JSON report with the frozen inputs of the operation:
+
+- The public checkout is clean, on the frozen public commit, with the GitHub
+  origin; the Instance checkout is clean, on the frozen Instance commit, with
+  the frozen origin. Git runs as `smith` with no hooks and no user or system
+  configuration.
+- Each file of `tree-files.json` and each module is the same as its source in
+  the checkout, owned by root, with the listed mode; no module directory has a
+  module without a source; the boot services are enabled.
+- Each rendered file has the frozen content, mode and owner.
+- The Alpine mirrors were measured for the country that the Instance declares
+  for the box.
+- The network and retained data helpers verify, the required commands and
+  Python modules are present, the SSH client applies the
+  [cryptography](cryptography.md) policy, and no Codex or obsolete GitHub
+  deploy key is present.
+
+The probe reports each failed check with its native error text and does not
+stop, so a probe of an older root still answers; only the comparison of the
+new root fails. An operation that was frozen before the source disk existed
+skips these checks. The `ops-controller-verification` role keeps the same
+checks for `ansible/playbooks/72-platform-check-ops.yml`.
+
 ## Frozen inputs and recovery repair
 
 An unfinished replacement freezes its image, public implementation commit,

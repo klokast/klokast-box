@@ -509,8 +509,9 @@ The VPN gateway follows rule 1; see [gateway replacement](vpn-egress.md#gateway-
 The ops finalizer writes the public and Instance checkouts, the static
 controller files of the public tree and the controller files that the role
 declares, with the nightly schedule, before the first boot
-([controller source](controller.md#controller-source)); the controller
-directories, services and the other roles are still written after boot. Only the runner has the `failed`
+([controller source](controller.md#controller-source)), and the guardian
+checks the new root with one probe ([controller checks](controller.md#controller-checks));
+the controller directories, services and the other roles are still written after boot. Only the runner has the `failed`
 state (rules 2 and 3).
 For the other roles, the [common VM replacement](platform-updates.md#common-vm-replacement)
 describes the current behavior.

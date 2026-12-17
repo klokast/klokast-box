@@ -27,12 +27,8 @@
   tasks:
     - name: Reconstruct controller configuration from the frozen source
       ansible.builtin.import_tasks: ../roles/ops-replacement/tasks/configure.yml
-    - name: Verify the complete controller baseline
-      ansible.builtin.import_role:
-        name: ops-controller-verification
-      vars:
-        ops_controller_frozen_commit: '{{ service_configuration.engine_commit }}'
-        ops_controller_check_source_current: true
+    # The guardian probe checks the new root against the frozen inputs after
+    # this play (vm_control_probe; doc/controller.md#controller-checks).
     - name: Verify the current standby after configuration
       ansible.builtin.import_tasks: ../roles/ops-replacement/tasks/preflight.yml
       vars:

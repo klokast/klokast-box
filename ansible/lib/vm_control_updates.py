@@ -32,6 +32,8 @@ def configuration(box, role, before, observed, *, migrate):
         public['replacement'] = {'guardian':guardian, 'old_root_partition':before['root_partition'],
                                  'accounts':{n:before['accounts'][n] for n in ('smith','minion')}}
         values['guardian'] = guardian
+        # The probe compares the measured Alpine mirrors with this country after boot.
+        values['download_country'] = view['instance']['boxes'][box].get('country', '')
         import vm_control_toolchains
         values['toolchains'] = vm_control_toolchains.resolve()
     return values

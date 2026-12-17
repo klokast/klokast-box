@@ -1,0 +1,141 @@
+"""The guardian probe checks a new controller root against the frozen inputs."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'ansible/lib'))
+import vm_control_probe as probe
+
+
+def sha(text):
+    return hashlib.sha512(text.encode()).hexdigest()
+
+
+def config():
+    files = {'/etc/conf.d/ntpd': {'content': 'ntp\n', 'mode': '0644', 'owner': 'root', 'group': 'root'},
+             '/home/smith/.gitconfig': {'content': 'git\n', 'mode': '0644', 'owner': 'smith', 'group': 'smith'}}
+    return {'box': 'boxa', 'download_country': 'CN', 'infrastructure_creation': {'ops_files': files},
+            'controller_source': {'public_commit': 'a' * 40, 'instance_commit': 'b' * 40,
+                                  'instance_origin': 'git@github.com:owner/klokast-instance.git'}}
+
+
+def report():
+    return {'checks': {'public': None, 'tree': None, 'network': None},
+            'public': {'head': 'a' * 40, 'origin': probe.finalizer.PUBLIC_ORIGIN, 'clean': True},
+            'instance': {'head': 'b' * 40, 'origin': 'git@github.com:owner/klokast-instance.git', 'clean': True},
+            'tree': {'count': 128, 'differs': [], 'differ_count': 0},
+            'rendered': {'/etc/conf.d/ntpd': {'sha512': sha('ntp\n'), 'mode': '0644', 'uid': 0, 'gid': 0},
+                         '/home/smith/.gitconfig': {'sha512': sha('git\n'), 'mode': '0644', 'uid': 1002, 'gid': 1002}},
+            'alpine_country': 'CN'}
+
+
+class Comparison(unittest.TestCase):
+    def test_a_root_that_matches_the_frozen_inputs_passes(self):
+        probe.verify_controller(report(), config(), [1002, 1002])
+
+    def test_each_difference_names_its_cause(self):
+        cases = (
+            (lambda r: r['checks'].update(network='RuntimeError: ops_network_guest.py verify failed with exit status 1: link down'),
+             'controller checks failed: network: RuntimeError: .*link down'),
+            (lambda r: r['public'].update(head='c' * 40), 'the public checkout .* differs from the frozen'),
+            (lambda r: r['instance'].update(clean=False), 'the instance checkout .* differs from the frozen'),
+            (lambda r: r['tree'].update(differs=['/usr/local/sbin/platform-source'], differ_count=1),
+             '1 installed controller files differ from the frozen public tree: /usr/local/sbin/platform-source'),
+            (lambda r: r['tree'].update(count=0), 'installed controller files differ'),
+            (lambda r: r['rendered']['/etc/conf.d/ntpd'].update(sha512=sha('other\n')), 'controller file /etc/conf.d/ntpd differs'),
+            (lambda r: r['rendered']['/home/smith/.gitconfig'].update(uid=0), 'controller file /home/smith/.gitconfig differs'),
+            (lambda r: r['rendered'].update({'/etc/conf.d/ntpd': None}), 'controller file /etc/conf.d/ntpd differs'),
+            (lambda r: r.update(alpine_country='FR'), "measured for country 'FR', but the Instance declares 'CN'"))
+        for change, message in cases:
+            value = report()
+            change(value)
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                probe.verify_controller(value, config(), [1002, 1002])
+
+    def test_an_operation_frozen_before_the_rendered_files_checks_the_rest(self):
+        value, frozen = report(), config()
+        del frozen['infrastructure_creation']['ops_files'], frozen['download_country']
+        value['rendered'] = {}
+        value['alpine_country'] = None
+        probe.verify_controller(value, frozen, [1002, 1002])
+
+    def test_verify_checks_the_controller_only_for_an_operation_with_a_source(self):
+        accounts = {'smith': [1002, 1002]}
+        before = {'identity': {'hostname': 'boxa-ops'}, 'accounts': accounts}
+        frozen = dict(config(), guardian='boxb', image_evidence={'kernel_release': 'k', 'packages_sha512': 'p'})
+        state = {'box': 'boxa', 'role': 'ops', 'data_uuid': 'u', 'new_uuid': 'x', 'requested_configuration': frozen}
+        after = {'identity': {'hostname': 'boxa-ops'}, 'accounts': accounts, 'retained_uuid': 'u', 'xen_uuid': 'x',
+                 'persistent_storage': {'kind': 'klokast.infrastructure-storage.v1', 'box': 'boxa', 'role': 'ops',
+                                        'filesystem_uuid': 'u', 'accounts': accounts},
+                 'guard': {'guardians': {'boxa': 'boxb'}}, 'kernel': 'k', 'packages_sha512': 'p',
+                 'kernel_modules': True, 'online': True, 'firewall': True, 'service': True, 'controller': report()}
+        self.assertTrue(probe.verify(before, after, state)['service'])
+        after['controller']['checks']['tree'] = 'RuntimeError: tree-files.json is absent'
+        with self.assertRaisesRegex(RuntimeError, 'controller checks failed: tree: RuntimeError: tree-files.json is absent'):
+            probe.verify(before, after, state)
+        del frozen['controller_source'], after['controller']
+        self.assertTrue(probe.verify(before, after, state)['service'])
+
+def probe_functions(controller):
+    """The function definitions of the remote probe, with the injected controller paths."""
+    start = probe.PROBE.index('def native(')
+    end = probe.PROBE.index('\ntail=json.loads(')
+    scope = {'CONTROLLER': controller}
+    exec(probe.PROBE[:probe.PROBE.index('role=os.uname()')] + probe.PROBE[start:end], scope)
+    return scope
+
+
+class TreeComparison(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.public = self.root / 'public'
+        (self.public / 'lib').mkdir(parents=True)
+        (self.public / 'bin').mkdir()
+        (self.public / 'bin/tool').write_text('#!/bin/sh\n')
+        (self.public / 'lib/one.py').write_text('one\n')
+        self.installed = self.root / 'installed'
+        (self.installed / 'lib').mkdir(parents=True)
+        (self.installed / 'tool').write_text('#!/bin/sh\n'); os.chmod(self.installed / 'tool', 0o755)
+        (self.installed / 'lib/one.py').write_text('one\n'); os.chmod(self.installed / 'lib/one.py', 0o644)
+        (self.public / 'tree.json').write_text(json.dumps({
+            'files': [{'source': 'bin/tool', 'destination': str(self.installed / 'tool'), 'mode': '0755'}],
+            'modules': [{'source': 'lib', 'destination': str(self.installed / 'lib')}], 'boot_services': []}))
+        self.scope = probe_functions({'tree': 'tree.json'})
+        described = self.scope['described']
+        # The test user owns the files; the probe runs as root on root-owned files.
+        self.scope['described'] = lambda path: described(path) and dict(described(path), uid=0, gid=0)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def differences(self):
+        return self.scope['tree_differences'](str(self.public))
+
+    def test_an_installed_tree_equal_to_its_sources_has_no_difference(self):
+        self.assertEqual(self.differences(), {'count': 2, 'differs': [], 'differ_count': 0})
+
+    def test_a_changed_file_a_wrong_mode_and_a_module_that_has_no_source_differ(self):
+        (self.installed / 'tool').write_text('#!/bin/sh\nexit 1\n')
+        os.chmod(self.installed / 'lib/one.py', 0o755)
+        (self.installed / 'lib/stale.py').write_text('stale\n')
+        self.assertEqual(self.differences()['differs'], [str(self.installed / 'tool'), str(self.installed / 'lib/one.py'),
+                                                          str(self.installed / 'lib/stale.py')])
+
+    def test_a_source_that_is_a_symbolic_link_differs(self):
+        (self.public / 'bin/tool').unlink()
+        (self.public / 'bin/tool').symlink_to(self.installed / 'tool')
+        self.assertEqual(self.differences()['differs'], [str(self.installed / 'tool')])
+
+    def test_a_failed_command_keeps_its_native_error_text(self):
+        with self.assertRaisesRegex(RuntimeError, 'sh -c echo broken >&2; exit 3 failed with exit status 3: broken'):
+            self.scope['native'](['sh', '-c', 'echo broken >&2; exit 3'])
+
+
+if __name__ == '__main__':
+    unittest.main()

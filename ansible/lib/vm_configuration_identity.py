@@ -41,7 +41,7 @@ RECIPES = {
     'ops': {
         # The guardian renders the controller files before boot; the rest runs after boot.
         'playbooks': {'74-ops-candidate-render.yml': None, '74-vm-infrastructure-configure.yml': 'ops'},
-        'roles': ('alpine-mirror', 'ops-candidate', 'ops-controller', 'ops-controller-verification', 'ops-data', 'ops-network',
+        'roles': ('alpine-mirror', 'ops-candidate', 'ops-controller', 'ops-data', 'ops-network',
                   'podman-vm-firewall', 'router-boot-assignment', 'tailscale-client', 'vm-base'),
         # The playbook and ops-controller import only these task files of other roles.
         'files': NETWORK + ('ansible/roles/ops-replacement/tasks/configure.yml',
