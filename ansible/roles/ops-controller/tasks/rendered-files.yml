@@ -1,0 +1,101 @@
+---
+# The controller files whose content the role declares. Inventory values only: the guardian renders them before the freeze (ops-candidate), the
+# finalizer writes them before the first boot, and the ops-controller role
+# installs the same values after boot. See doc/controller.md#controller-source.
+- name: Require the inputs of the rendered controller files
+  ansible.builtin.assert:
+    that:
+      - ops_infra_user == 'smith'
+      - ops_app_user == 'minion'
+      - platform_magicdns_suffix is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
+      - ops_git_user_name is match('^[A-Za-z0-9 ._-]+$')
+      - ops_git_user_email is match('^[a-z0-9._-]+@[a-z0-9.-]+$')
+      - ops_controller_tailscale_wrappers | reject('match', '^[a-z0-9-]+$') | list | length == 0
+      - ops_controller_secret_authority_wrappers | reject('match', '^[a-z0-9-]+$') | list | length == 0
+    fail_msg: "the inputs of the rendered controller files are invalid: platform_magicdns_suffix={{ platform_magicdns_suffix | default('') | to_json }}"
+
+- name: Render the controller files from inventory values
+  ansible.builtin.set_fact:
+    ops_controller_rendered_files:
+      /etc/conf.d/ntpd:
+        mode: '0644'
+        owner: root
+        group: root
+        content: |
+          # Public UTC source for the Platform controller.
+          NTPD_OPTS="-N -p time.cloudflare.com"
+      # doc/architecture.md#overlay-management-plane: every SSH client on the
+      # controller checks a Tailnet host key against the Tailscale network map, as
+      # Ansible does, and keeps no copy. A short name becomes the MagicDNS name first.
+      # `final` also selects a full MagicDNS name, which is not canonicalized.
+      /etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf:
+        mode: '0644'
+        owner: root
+        group: root
+        content: |
+          # Managed by the ops-controller role. See doc/architecture.md#overlay-management-plane.
+          CanonicalizeHostname yes
+          CanonicalDomains {{ platform_magicdns_suffix }}
+          CanonicalizeMaxDots 0
+          CanonicalizeFallbackLocal yes
+          Match final host "*.{{ platform_magicdns_suffix }}"
+              StrictHostKeyChecking yes
+              UpdateHostKeys no
+              UserKnownHostsFile none
+              GlobalKnownHostsFile none
+              KnownHostsCommand /usr/local/bin/platform-known-hosts %H
+      /etc/sudoers.d/10-smith-tailscale:
+        mode: '0440'
+        owner: root
+        group: root
+        content: |
+          Defaults:{{ ops_infra_user }} !requiretty
+          Cmnd_Alias KLOKAST_INFRA_TAILSCALE_WRAPPERS = {{ ops_controller_tailscale_wrappers | map('regex_replace', '^(.*)$', '/usr/local/sbin/\1') | join(', ') }}
+          {{ ops_infra_user }} ALL=(root) NOPASSWD: KLOKAST_INFRA_TAILSCALE_WRAPPERS
+      /etc/sudoers.d/10-smith-secret-authority:
+        mode: '0440'
+        owner: root
+        group: root
+        content: |
+          Defaults:{{ ops_infra_user }} !requiretty
+          Cmnd_Alias KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS = {{ ops_controller_secret_authority_wrappers | map('regex_replace', '^(.*)$', '/usr/local/sbin/\1 *') | join(', ') }}
+          {{ ops_infra_user }} ALL=(root) NOPASSWD: KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS
+      /etc/sudoers.d/20-minion-immich:
+        mode: '0440'
+        owner: root
+        group: root
+        content: |
+          Defaults:{{ ops_app_user }} !requiretty
+          {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-immich --hostname photos --tags tag\:immich
+      /etc/sudoers.d/20-minion-nextcloud:
+        mode: '0440'
+        owner: root
+        group: root
+        content: |
+          Defaults:{{ ops_app_user }} !requiretty
+          {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-nextcloud --hostname next --tags tag\:nextcloud
+      # Each rule names one root command; doas reads /etc/doas.d after /etc/doas.conf.
+      /etc/doas.d/20-klokast-controller.conf:
+        mode: '0600'
+        owner: root
+        group: root
+        content: |
+          # Managed by the ops-controller role.
+          permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-github-metadata
+          permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/platform-maintenance
+          permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-static-site
+          permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-instance-key
+          permit nopass root as {{ ops_infra_user }}
+      /usr/local/sbin/platform-print-appliance:
+        mode: '0755'
+        owner: root
+        group: root
+        content: |
+          #!/bin/sh
+          exec /home/smith/src/klokast/klokast-box/ansible/bin/platform-print-appliance "$@"
+      # The format of `git config --global`.
+      /home/smith/.gitconfig:
+        mode: '0644'
+        owner: smith
+        group: smith
+        content: "[user]\n\tname = {{ ops_git_user_name }}\n\temail = {{ ops_git_user_email }}\n[init]\n\tdefaultBranch = main\n[pull]\n\tff = only\n"

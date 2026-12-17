@@ -1,0 +1,15 @@
+---
+# Called by vm_control_configuration.ops_files on the guardian of the box.
+# Inventory host variables select the connection of a controller; play
+# variables take precedence over them, so the render runs only on the calling
+# controller as the calling user.
+- name: Render the Instance-dependent controller files for the finalizer
+  hosts: ops
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    ansible_connection: local
+    ansible_become: false
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
+  roles:
+    - ops-candidate

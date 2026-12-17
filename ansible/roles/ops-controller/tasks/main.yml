@@ -57,22 +57,6 @@
 - name: Converge the declared controller package set
   ansible.builtin.import_tasks: packages.yml
 
-- name: Configure the ops controller UTC source
-  ansible.builtin.copy:
-    dest: /etc/conf.d/ntpd
-    owner: root
-    group: root
-    mode: '0644'
-    content: |
-      # Public UTC source for the Platform controller.
-      NTPD_OPTS="-N -p time.cloudflare.com"
-
-- name: Keep the existing ops controller NTP service enabled
-  ansible.builtin.service:
-    name: ntpd
-    enabled: true
-    state: started
-
 - name: Install the current verified controller Ansible collection
   ansible.builtin.import_tasks: ansible-toolchain.yml
   tags: ops-controller-ansible-toolchain
@@ -249,6 +233,13 @@
   ansible.builtin.import_tasks: development-tools.yml
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
 
+# The tools install /etc/conf.d/ntpd (rendered-files.yml).
+- name: Keep the existing ops controller NTP service enabled
+  ansible.builtin.service:
+    name: ntpd
+    enabled: true
+    state: started
+
 - name: Activate development operations on the controller
   ansible.builtin.import_tasks: development-activation.yml
   when: (development_controller_role.stdout | from_json).configured | bool
@@ -281,28 +272,6 @@
     - path: "{{ ops_vm_admin_ssh_key_path }}.pub"
       mode: "0644"
 
-- name: Configure the infra Git defaults
-  ansible.builtin.command:
-    argv:
-      - /bin/su
-      - -s
-      - /bin/sh
-      - -c
-      - >-
-        cd {{ ('/home/' ~ ops_infra_user) | quote }} &&
-        git config --global {{ item.name | quote }} {{ item.value | quote }}
-      - "{{ ops_infra_user }}"
-  loop:
-    - name: user.name
-      value: "{{ ops_git_user_name }}"
-    - name: user.email
-      value: "{{ ops_git_user_email }}"
-    - name: init.defaultBranch
-      value: main
-    - name: pull.ff
-      value: only
-  changed_when: false
-
 - name: Clone missing public infra repositories
   ansible.builtin.command:
     argv:
@@ -317,52 +286,6 @@
       - "{{ ops_infra_user }}"
     creates: "{{ item.dest }}/.git"
   loop: "{{ ops_repositories }}"
-
-- name: Permit the infra account to call the narrow Tailscale wrappers through sudo
-  ansible.builtin.copy:
-    dest: "/etc/sudoers.d/10-{{ ops_infra_user }}-tailscale"
-    owner: root
-    group: root
-    mode: "0440"
-    validate: /usr/sbin/visudo -cf %s
-    content: |
-      Defaults:{{ ops_infra_user }} !requiretty
-      Cmnd_Alias KLOKAST_INFRA_TAILSCALE_WRAPPERS = {{ ops_controller_tailscale_wrappers | map('regex_replace', '^(.*)$', '/usr/local/sbin/\1') | join(', ') }}
-      {{ ops_infra_user }} ALL=(root) NOPASSWD: KLOKAST_INFRA_TAILSCALE_WRAPPERS
-
-- name: Permit the infra account to call the narrow Secret Authority wrappers through sudo
-  ansible.builtin.copy:
-    dest: "/etc/sudoers.d/10-{{ ops_infra_user }}-secret-authority"
-    owner: root
-    group: root
-    mode: "0440"
-    validate: /usr/sbin/visudo -cf %s
-    content: |
-      Defaults:{{ ops_infra_user }} !requiretty
-      Cmnd_Alias KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS = {{ ops_controller_secret_authority_wrappers | map('regex_replace', '^(.*)$', '/usr/local/sbin/\1 *') | join(', ') }}
-      {{ ops_infra_user }} ALL=(root) NOPASSWD: KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS
-
-- name: Permit the app account to mint only the Immich private ingress key
-  ansible.builtin.copy:
-    dest: "/etc/sudoers.d/20-{{ ops_app_user }}-immich"
-    owner: root
-    group: root
-    mode: "0440"
-    validate: /usr/sbin/visudo -cf %s
-    content: |
-      Defaults:{{ ops_app_user }} !requiretty
-      {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-immich --hostname photos --tags tag\:immich
-
-- name: Permit the app account to mint only the Nextcloud private ingress key
-  ansible.builtin.copy:
-    dest: "/etc/sudoers.d/20-{{ ops_app_user }}-nextcloud"
-    owner: root
-    group: root
-    mode: "0440"
-    validate: /usr/sbin/visudo -cf %s
-    content: |
-      Defaults:{{ ops_app_user }} !requiretty
-      {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-nextcloud --hostname next --tags tag\:nextcloud
 
 - name: Document the approved-state boundary on the controller
   ansible.builtin.copy:

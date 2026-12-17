@@ -49,7 +49,7 @@ def validate(value):
     except ValueError:
         raise RuntimeError('bootstrap DNS requires two distinct public IPv4 resolvers') from None
     base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'data_uuid', 'ops_data_uuid',
-                                                   'public_key', 'bootstrap_source', 'runner_files')}
+                                                   'public_key', 'bootstrap_source', 'runner_files', 'ops_files')}
     required = {'kind', 'box', 'role', 'address', 'gateway', 'bridge', 'agent_uid', 'agent_gid'}
     if (set(base) != required or
             value['kind'] != 'klokast.infrastructure-config.v1' or value['role'] not in ('air', 'ops', 'vpn-egress') or
@@ -71,6 +71,8 @@ def validate(value):
     if any(type(value[k]) is not int or not 1001 <= value[k] <= 60000 for k in ('agent_uid', 'agent_gid')):
         raise RuntimeError('invalid bootstrap public key or runner numeric ownership')
     validate_runner_files(value)
+    if 'ops_files' in value and value['role'] != 'ops':
+        raise RuntimeError('only the controller role has rendered controller files')
     if 'data_uuid' in value:
         raise RuntimeError('infrastructure finalization accepts no shared guest data volume')
     if 'ops_data_uuid' in value:

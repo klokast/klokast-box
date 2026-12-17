@@ -506,10 +506,11 @@ Migration status: only the runner follows the three rules. Its image owns the
 static runner files, and the controller renders the runner files that depend on
 Instance values for the finalizer; see [runner configuration](airunner.md#runner-configuration).
 The VPN gateway follows rule 1; see [gateway replacement](vpn-egress.md#gateway-replacement).
-The ops finalizer writes the public and Instance checkouts and the static
-controller files of the public tree before the first boot
-([controller source](controller.md#controller-source)); the ops files that
-depend on the Instance and the other roles are still written after boot. Only the runner has the `failed`
+The ops finalizer writes the public and Instance checkouts, the static
+controller files of the public tree and the controller files that the role
+declares from inventory values before the first boot
+([controller source](controller.md#controller-source)); the nightly schedule,
+the controller directories and the other roles are still written after boot. Only the runner has the `failed`
 state (rules 2 and 3).
 For the other roles, the [common VM replacement](platform-updates.md#common-vm-replacement)
 describes the current behavior.

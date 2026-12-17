@@ -65,6 +65,25 @@
   loop_control:
     label: '{{ item.destination }}'
 
+# The finalizer writes the same files before the first boot of a new root.
+- name: Render the controller files from inventory values
+  ansible.builtin.import_tasks: rendered-files.yml
+
+- name: Install the rendered controller files
+  ansible.builtin.copy:
+    content: '{{ item.value.content }}'
+    dest: '{{ item.key }}'
+    owner: '{{ item.value.owner }}'
+    group: '{{ item.value.group }}'
+    mode: '{{ item.value.mode }}'
+    validate: >-
+      {{ '/usr/sbin/visudo -cf %s' if item.key.startswith('/etc/sudoers.d/') else
+         '/usr/bin/doas -C %s' if item.key.startswith('/etc/doas.d/') else
+         '/bin/sh -n %s' if item.key.startswith('/usr/local/sbin/') else omit }}
+  loop: '{{ ops_controller_rendered_files | dict2items }}'
+  loop_control:
+    label: '{{ item.key }}'
+
 - name: Prepare controller temporary storage now and at boot
   ansible.builtin.import_tasks: runtime.yml
 
@@ -77,17 +96,6 @@
     group: '{{ ops_infra_user }}'
     mode: '0700'
   loop: [print, exit]
-
-- name: Install the fixed print appliance controller entry point
-  ansible.builtin.copy:
-    dest: /usr/local/sbin/platform-print-appliance
-    content: |
-      #!/bin/sh
-      exec /home/smith/src/klokast/klokast-box/ansible/bin/platform-print-appliance "$@"
-    owner: root
-    group: root
-    mode: '0755'
-    validate: /bin/sh -n %s
 
 # ansible/lib/tailscale_distsign.py verifies Tailscale archives; nothing is compiled for it.
 # Instance declarations select controller authority; see doc/architecture.md#controller.
@@ -105,35 +113,6 @@
 
 - name: Install the local public metadata capability
   ansible.builtin.import_tasks: github-metadata.yml
-
-# doc/architecture.md#overlay-management-plane: every SSH client on the
-# controller checks a Tailnet host key against the Tailscale network map, as
-# Ansible does, and keeps no copy. A short name becomes the MagicDNS name first.
-# `final` also selects a full MagicDNS name, which is not canonicalized.
-- name: Require the MagicDNS domain of the Tailnet
-  ansible.builtin.assert:
-    that:
-      - platform_magicdns_suffix is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
-    fail_msg: "platform_magicdns_suffix is not a DNS domain: {{ platform_magicdns_suffix | default('') | to_json }}"
-
-- name: Install the Tailnet SSH host key rule
-  ansible.builtin.copy:
-    dest: /etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf
-    owner: root
-    group: root
-    mode: '0644'
-    content: |
-      # Managed by the ops-controller role. See doc/architecture.md#overlay-management-plane.
-      CanonicalizeHostname yes
-      CanonicalDomains {{ platform_magicdns_suffix }}
-      CanonicalizeMaxDots 0
-      CanonicalizeFallbackLocal yes
-      Match final host "*.{{ platform_magicdns_suffix }}"
-          StrictHostKeyChecking yes
-          UpdateHostKeys no
-          UserKnownHostsFile none
-          GlobalKnownHostsFile none
-          KnownHostsCommand /usr/local/bin/platform-known-hosts %H
 
 - name: Create a stable installation lock
   ansible.builtin.copy:

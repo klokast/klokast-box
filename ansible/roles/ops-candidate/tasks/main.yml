@@ -1,0 +1,22 @@
+---
+# Controller-only rendering of the controller files that depend on inventory
+# values. The finalizer writes them before the first boot, so no step after boot
+# needs to change them (doc/architecture.md#complete-before-boot-accepted-or-fenced).
+# The cloned public tree gives the static files (doc/controller.md#controller-source).
+# This role does not connect to a controller.
+- name: Require an exact controller render request
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,30}-ops$')
+      - node_hostname == inventory_hostname
+      - ops_candidate_result is match('^/[^\0]+/ops-files[.]json$')
+    fail_msg: the controller render request is invalid; start a new update
+
+- name: Render the controller files through the common declaration
+  ansible.builtin.import_tasks: ../../ops-controller/tasks/rendered-files.yml
+
+- name: Write the bounded controller files on the controller
+  ansible.builtin.copy:
+    content: '{{ ops_controller_rendered_files | to_nice_json }}'
+    dest: '{{ ops_candidate_result }}'
+    mode: '0600'

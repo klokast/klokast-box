@@ -6,7 +6,7 @@ import tempfile
 
 import ops_replacement_inputs as inputs
 import platform_source
-from vm_control_configuration import guest_config, runner_files
+from vm_control_configuration import guest_config, ops_files, runner_files
 
 
 def configuration(box, role, before, observed, *, migrate):
@@ -15,6 +15,8 @@ def configuration(box, role, before, observed, *, migrate):
                           view=view['rendered']['projection'])
     if role == 'air':
         public['runner_files'] = runner_files(box, public)
+    if role == 'ops':
+        public['ops_files'] = ops_files(box)
     source = observed.get('infrastructure_source')
     persistent = bool(before.get('persistent_storage'))
     if not persistent and not migrate:

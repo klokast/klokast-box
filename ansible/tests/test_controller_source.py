@@ -246,6 +246,75 @@ class GuestTests(unittest.TestCase):
             guest.git(OWNER, '-C', self.root / 'absent', 'rev-parse', 'HEAD')
 
 
+def rendered_declaration():
+    import yaml
+    tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/rendered-files.yml').read_text())
+    return tasks[1]['ansible.builtin.set_fact']['ops_controller_rendered_files']
+
+
+class RenderedFileTests(unittest.TestCase):
+    """The controller files that the guardian renders from inventory values."""
+
+    def files(self):
+        return {path: dict(entry, content='rendered ' + path + '\n') for path, entry in rendered_declaration().items()}
+
+    def value(self, files):
+        return {'role': 'ops', 'accounts': {'smith': [os.getuid(), os.getgid()]},
+                'infrastructure_creation': {'ops_files': files}}
+
+    def test_the_declaration_and_the_finalizer_list_name_the_same_files_modes_and_owners(self):
+        declared = {path: (entry['mode'], entry['owner'], entry['group']) for path, entry in rendered_declaration().items()}
+        listed = {'/' + name: (format(mode, '04o'), owner, group) for name, (mode, owner, group) in guest.OPS_FILES.items()}
+        self.assertEqual(declared, listed)
+
+    def test_the_finalizer_writes_each_file_and_checks_each_sudoers_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = []
+            with patch.object(guest.os, 'fchown'), patch.object(guest.os, 'chown'), \
+                    patch.object(guest.base, 'run', side_effect=calls.append):
+                guest.write_ops_files(self.value(self.files()), root=root)
+            for name, (mode, _owner, _group) in guest.OPS_FILES.items():
+                self.assertEqual((root / name).read_text(), 'rendered /' + name + '\n')
+                self.assertEqual((root / name).stat().st_mode & 0o777, mode, name)
+            self.assertEqual(sorted(tuple(call[:-1]) for call in calls),
+                             sorted(tuple(check) for check in guest.CHECKS.values()))
+            self.assertEqual(len(calls), 6)
+            self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
+
+    def test_the_role_runs_the_checks_of_the_finalizer(self):
+        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        for check in guest.CHECKS.values():
+            self.assertIn(' '.join(check) + ' %s', tools)
+
+    def test_the_declared_entry_point_is_valid_shell(self):
+        import subprocess
+        content = rendered_declaration()['/usr/local/sbin/platform-print-appliance']['content']
+        subprocess.run(['/bin/sh', '-n'], input=content, text=True, check=True)
+
+    def test_a_failed_sudoers_check_writes_no_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def visudo(argv):
+                raise RuntimeError('guest finalization command failed: /usr/sbin/visudo: syntax error')
+            with patch.object(guest.os, 'fchown'), patch.object(guest.os, 'chown'), \
+                    patch.object(guest.base, 'run', side_effect=visudo), self.assertRaisesRegex(RuntimeError, 'syntax error'):
+                guest.write_ops_files(self.value(self.files()), root=root)
+            self.assertFalse((root / 'etc/sudoers.d/10-smith-tailscale').exists())
+            self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
+
+    def test_a_render_with_another_file_list_mode_or_owner_is_refused(self):
+        files = self.files()
+        guest.validate_ops_files({'infrastructure_creation': {'ops_files': files}})
+        guest.validate_ops_files({'infrastructure_creation': {}})
+        for change in ({'/etc/shadow': dict(files['/etc/conf.d/ntpd'])},
+                       {'/etc/sudoers.d/20-minion-immich': dict(files['/etc/sudoers.d/20-minion-immich'], mode='0644')},
+                       {'/home/smith/.gitconfig': dict(files['/home/smith/.gitconfig'], owner='root')},
+                       {'/etc/conf.d/ntpd': dict(files['/etc/conf.d/ntpd'], content='')}):
+            with self.subTest(change=list(change)), self.assertRaisesRegex(RuntimeError, 'rendered controller file'):
+                guest.validate_ops_files({'infrastructure_creation': {'ops_files': dict(files, **change)}})
+
+
 class TreeFileTests(unittest.TestCase):
     """The static controller files: one list for the finalizer and the ops-controller role."""
 

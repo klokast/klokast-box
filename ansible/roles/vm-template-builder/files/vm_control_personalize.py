@@ -26,6 +26,67 @@ COMMIT = re.compile('[0-9a-f]{40}')
 INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:443/)[A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance[.]git')
 
 
+# The controller files that the guardian renders from inventory values
+# (roles/ops-controller/tasks/rendered-files.yml): path, mode, owner, group.
+OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
+             'etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf': (0o644, 'root', 'root'),
+             'etc/sudoers.d/10-smith-tailscale': (0o440, 'root', 'root'),
+             'etc/sudoers.d/10-smith-secret-authority': (0o440, 'root', 'root'),
+             'etc/sudoers.d/20-minion-immich': (0o440, 'root', 'root'),
+             'etc/sudoers.d/20-minion-nextcloud': (0o440, 'root', 'root'),
+             'etc/doas.d/20-klokast-controller.conf': (0o600, 'root', 'root'),
+             'usr/local/sbin/platform-print-appliance': (0o755, 'root', 'root'),
+             'home/smith/.gitconfig': (0o644, 'smith', 'smith')}
+assert {owner for _mode, owner, group in OPS_FILES.values()} | {group for _m, _o, group in OPS_FILES.values()} <= {'root', 'smith'}
+
+
+# The syntax check of each rendered file that has one; the role uses the same checks.
+CHECKS = {**{name: ['/usr/sbin/visudo', '-cf'] for name in OPS_FILES if name.startswith('etc/sudoers.d/')},
+          'etc/doas.d/20-klokast-controller.conf': ['/usr/bin/doas', '-C'],
+          'usr/local/sbin/platform-print-appliance': ['/bin/sh', '-n']}
+
+
+def validate_ops_files(value):
+    """Require exactly the declared controller files, each with its declared mode and owner."""
+    files = value['infrastructure_creation'].get('ops_files')
+    if files is None:
+        return
+    if not isinstance(files, dict) or set(files) != {'/' + name for name in OPS_FILES}:
+        raise RuntimeError('the rendered controller files differ from the declared list')
+    for name, (mode, owner, group) in OPS_FILES.items():
+        entry = files['/' + name]
+        if (not isinstance(entry, dict) or set(entry) != {'content', 'mode', 'owner', 'group'} or
+                (entry['mode'], entry['owner'], entry['group']) != (format(mode, '04o'), owner, group) or
+                not isinstance(entry['content'], str) or not entry['content'] or len(entry['content']) > 65536 or
+                '\0' in entry['content']):
+            raise RuntimeError('the rendered controller file /' + name + ' is invalid')
+
+
+def write_ops_files(value, root=Path('/')):
+    """Write the rendered controller files with numeric owners; check each sudoers file."""
+    files = value['infrastructure_creation'].get('ops_files')
+    if files is None:
+        return
+    ids = {'root': (0, 0), 'smith': tuple(value['accounts']['smith'])}
+    for name, (mode, owner, group) in sorted(OPS_FILES.items()):
+        target = root / name
+        if target.parent.is_symlink() or target.is_symlink():
+            raise RuntimeError('controller file path is unsafe: /' + name)
+        if not target.parent.is_dir():
+            target.parent.mkdir(parents=True); os.chown(target.parent, 0, 0); target.parent.chmod(0o755)
+        handle, temporary = tempfile.mkstemp(prefix='.ops-file-', dir=target.parent)
+        try:
+            with os.fdopen(handle, 'w') as stream:
+                os.fchown(stream.fileno(), ids[owner][0], ids[group][1]); os.fchmod(stream.fileno(), mode)
+                stream.write(files['/' + name]['content'])
+            if name in CHECKS:
+                base.run([*CHECKS[name], temporary])
+            os.replace(temporary, target)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
+
+
 def validate_source(value):
     source = value.get('controller_source')
     if source is None: return
@@ -230,6 +291,7 @@ def validate(value):
     if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{128}',v) for v in value['source_files'].values()):
         raise RuntimeError('invalid infrastructure source checksum')
     validate_source(value)
+    validate_ops_files(value)
     return value
 
 
@@ -248,6 +310,7 @@ def reconstruct(value, source):
         for name in ('home/smith/.ssh', 'home/smith/private', 'home/smith/private/klokast'):
             p=Path('/')/name; p.mkdir(parents=True,exist_ok=True); p.chmod(0o700)
             os.chown(p,*value['accounts']['smith'])
+        write_ops_files(value)
     else:
         # Account creation installs only image-owned skeleton files. A home bind
         # must not hide unexpected data already present in a candidate image.

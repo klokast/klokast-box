@@ -27,13 +27,14 @@ class KnownHostsTest(unittest.TestCase):
                                  ['github.com ssh-rsa AAAA'])
 
     def test_controller_ssh_reads_tailnet_keys_from_the_network_map(self):
-        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
-        tasks = yaml.safe_load(tools)
-        names = [t['name'] for t in tasks]
-        self.assertLess(names.index('Require the MagicDNS domain of the Tailnet'),
-                        names.index('Install the Tailnet SSH host key rule'))
-        rule = tasks[names.index('Install the Tailnet SSH host key rule')]['ansible.builtin.copy']
-        self.assertEqual(rule['dest'], '/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf')
+        tools = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
+        names = [t['name'] for t in tools]
+        rendered = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/rendered-files.yml').read_text())
+        self.assertIn("platform_magicdns_suffix is match('^[a-z0-9-]+(\\.[a-z0-9-]+)+$')",
+                      rendered[0]['ansible.builtin.assert']['that'])
+        rule = rendered[1]['ansible.builtin.set_fact']['ops_controller_rendered_files'][
+            '/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf']
+        self.assertEqual((rule['mode'], rule['owner']), ('0644', 'root'))
         content = rule['content'].splitlines()
         for line in ('CanonicalizeHostname yes', 'CanonicalDomains {{ platform_magicdns_suffix }}',
                      'CanonicalizeMaxDots 0', 'CanonicalizeFallbackLocal yes',
@@ -43,11 +44,10 @@ class KnownHostsTest(unittest.TestCase):
             self.assertIn(line, content)
         # The rule uses the installed key source.
         self.assertLess(names.index('Install the static controller files of the public tree'),
-                        names.index('Install the Tailnet SSH host key rule'))
+                        names.index('Install the rendered controller files'))
         import json
         self.assertIn('/usr/local/bin/platform-known-hosts', {entry['destination'] for entry in json.loads(
             (ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files']})
-
 
 if __name__ == '__main__':
     unittest.main()

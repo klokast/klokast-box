@@ -9,14 +9,3 @@
   loop:
     - /etc/klokast/secret-authority
     - /var/lib/klokast/github-metadata
-
-- name: Permit only the controller operator to invoke the metadata broker
-  ansible.builtin.blockinfile:
-    path: /etc/doas.conf
-    create: true
-    marker: '# {mark} Klokast GitHub metadata'
-    block: |
-      permit nopass smith as root cmd /usr/local/sbin/ksa-github-metadata
-    owner: root
-    group: root
-    mode: '0600'

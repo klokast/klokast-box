@@ -131,6 +131,15 @@ finalizer reads it from the read-only disk `xvdf`:
   same list, so this list is the only declaration of these files; the
   [configuration identity](platform-updates.md#configuration-identity) of
   `ops` includes each listed source.
+- It writes the controller files whose content the role declares from
+  inventory values, in `ansible/roles/ops-controller/tasks/rendered-files.yml`:
+  the SSH host key rule, the sudoers and doas rules, the NTP source, the Git
+  defaults of `smith` and the print appliance entry point. Before the freeze,
+  the guardian renders them with `ansible/playbooks/74-ops-candidate-render.yml`,
+  which does not connect to the controller, and sends them in the
+  configuration. The finalizer accepts only the declared paths, modes and
+  owners, and checks each sudoers, doas and shell file before it replaces the
+  file. The role installs the same declaration with the same checks.
 
 Git runs as `smith` with no hooks and no user or system configuration. The
 retained state root is readable only by root, so the finalizer binds the

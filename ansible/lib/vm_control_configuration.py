@@ -28,6 +28,30 @@ def guest_config(box, role, uid=1004, gid=1004, *, view=None):
 
 
 
+def ops_files(box, *, repo=REPO, inventory=None):
+    """Render the controller files that depend on inventory values.
+
+    The finalizer writes them before the first boot; see
+    doc/controller.md#controller-source. The render runs on the guardian and
+    does not connect to a controller.
+    """
+    with tempfile.TemporaryDirectory(prefix='ops-candidate-') as directory:
+        work = Path(directory)
+        arguments, result = work / 'arguments.json', work / 'ops-files.json'
+        arguments.write_text(json.dumps({'ops_candidate_result': str(result)}))
+        # The playbook output goes to the operation log, not to the JSON result.
+        completed = subprocess.run(
+            ['ansible-playbook', '-i', str(inventory or repo / 'ansible/execution-inventory/hosts'),
+             str(repo / 'ansible/playbooks/74-ops-candidate-render.yml'), '--limit', box + '-ops',
+             '-e', '@' + str(arguments)],
+            cwd=repo, env=dict(os.environ, ANSIBLE_CONFIG=str(repo / 'ansible/ansible.cfg')),
+            stdout=sys.stderr, stderr=sys.stderr, timeout=300)
+        if completed.returncode or not result.is_file():
+            raise RuntimeError('rendering the controller files of ' + box + '-ops failed; '
+                               'read the 74-ops-candidate-render.yml output above')
+        return json.loads(result.read_text())
+
+
 def runner_files(box, public, *, repo=REPO, inventory=None):
     """Render the runner files that depend on Instance values.
 
