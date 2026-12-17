@@ -234,6 +234,50 @@ another application, or a flow that the family admin did not approve. The base
 enforces this containment; the security of the base does not depend on the
 quality of a connector.
 
+<a id="network-censorship"></a>
+## Network censorship (Great Firewall of China)
+
+The Great Firewall of China (GFW) filters each path between mainland China and
+the rest of the Internet. A box in China and every peer of that box use such
+paths. The GFW is a main cause of unavailability of the Platform. Its effects
+are often hidden: they look like a slow network, a bad mirror or a defect of a
+tool, and they change with the time of day, the date, the address family and
+the destination.
+
+The GFW is an attacker on availability. It can block, slow or cut a flow, and
+it can give false DNS answers. It must not change what the Platform installs
+or runs: each flow is encrypted and authenticated (TLS, WireGuard, SSH), and
+each download has a signature or a digest. A false answer thus makes an
+operation fail; it does not change the operation.
+
+Techniques that the Platform saw:
+
+- false DNS answers for blocked names;
+- resets or a TLS end-of-file on a direct connection, for example to
+  `github.com`;
+- packets lost without a signal to some addresses, for example to Tailscale
+  DERP and control servers in Europe on 2026-12-17;
+- loss and low speed at the evening peak of China, about 12:00 to 16:00 UTC;
+- VPN sessions that stop without a signal, and relays that become blocked;
+  many relay tests at the same time are a pattern that can identify them
+  ([relay check](vpn-egress.md#relay-check));
+- different results for IPv4 and IPv6: on 2026-12-17, IPv4 to the Tailscale
+  servers in Europe failed while IPv6 to the same servers worked.
+
+Rules:
+
+- A cut of some minutes on a cross-border path is normal operation. Each
+  operation that needs the path fails with a clear error; it does not hide the
+  cut with a retry ([root causes](../AGENTS.md#root-causes-not-retries)).
+- The gateway of the box sends a domain through the VPN relays or directly,
+  from a list ([vpn-egress](vpn-egress.md)). The Tailnet does not depend on the
+  VPN provider: its connections use the direct path.
+- The integrity of an input never depends on its path.
+- A failure on a cross-border path is not proof of the GFW. Record each
+  suspected case, with its evidence, in the operations journal case `gfw` of
+  the platform owner, and mark it as confirmed, suspected or ruled out. These
+  records show which techniques recur and which design changes they need.
+
 ## Controller compromise
 
 The attacker in scope runs code as root on one `<box>-ops`. Examples are a
@@ -350,6 +394,7 @@ In particular:
   [controller compromise](#controller-compromise);
 - a malicious update from a trusted software supplier may compromise the scope in which that software runs;
 - compromise of the human authorization mechanism may authorize malicious changes;
+- while the [GFW](#network-censorship) blocks every cross-border path of a box in China, the work that needs these paths stops (updates, remote management, downloads);
 - until Tailscale releases a post-quantum key exchange, an attacker that records Tailnet traffic may decrypt it later with a quantum computer, unless the traffic has its own [hybrid layer](cryptography.md#algorithms);
 - until the [interim values](cryptography.md#exceptions) end, a weakness of Ed25519 permits a login with a Platform SSH user key, and a quantum computer at the time of a connection permits a forged RSA host key.
 
