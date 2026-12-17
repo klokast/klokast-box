@@ -49,20 +49,18 @@ def playbook(box, name, variables, *, repo, inventory=None):
 
 
 def configure(box, role, work, variables):
+    """Run the read-only checks after the first boot of a runner root.
+
+    The finalizer wrote the complete root before its first boot. A controller
+    root needs no play: the guardian probe checks it after this
+    (doc/controller.md#controller-checks), so only the authority is checked here.
+    """
+    if role == 'ops':
+        import vm_service_runtime
+        vm_service_runtime.authority(box, role)
+        return
     config=variables['service_configuration']
-    values={'service_configuration':config,'service_role':role,'service_box':box,
-            'ops_replace_box':box,'ops_replace_guardian_box':config.get('guardian'),
-            'ops_instance_repo_url':variables.get('ops_instance_repo_url',''),
-            **({'ops_frozen_toolchain':config['toolchains']} if role=='ops' else {}),
-            'ops_replacement':{'stage':'booted','requested_configuration':config},
-            'infrastructure_agent_uid':config['accounts'].get('agent',[1004,1004])[0],
-            'infrastructure_agent_gid':config['accounts'].get('agent',[1004,1004])[1]}
-    if role=='ops':
-        nightly=config['before']['nightly']
-        values.update(ops_controller_nightly_service_roles=nightly['roles'],
-                      ops_controller_nightly_services=nightly['all'],
-                      ops_controller_nightly_enabled=nightly['enabled'],
-                      ops_controller_nightly_dom0=nightly.get('dom0',False))
+    values={'service_configuration':config,'service_role':role,'service_box':box}
     playbook(box,'74-vm-infrastructure-configure.yml',values,repo=work/'public',inventory=work/'inventory/hosts.json')
 
 

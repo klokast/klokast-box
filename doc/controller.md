@@ -184,6 +184,11 @@ the JSON report with the frozen inputs of the operation:
   Python modules are present, the SSH client applies the
   [cryptography](cryptography.md) policy, and no Codex or obsolete GitHub
   deploy key is present.
+- The current Ansible collection is the frozen version.
+- The deployment record declares the development lifecycle. As `smith`, the
+  resource compiler modules of the checkout import, the Instance checkout
+  validates offline, and each Tailscale SSH peer has a usable RSA host key
+  (`platform-known-hosts --check`).
 
 The probe reports each failed check with its native error text and does not
 stop, so a probe of an older root still answers; only the comparison of the

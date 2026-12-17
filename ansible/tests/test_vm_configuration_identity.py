@@ -127,6 +127,9 @@ class RecipeCompleteness(unittest.TestCase):
                            if not any(f.startswith('ansible/roles/' + role + '/') for role in spec['roles'])}
                 tree = {f for f in (identity.tree_sources(spec['tree']) if 'tree' in spec else ())
                         if not any(f.startswith('ansible/roles/' + role + '/') for role in spec['roles'])}
+                if 'tree' in spec:
+                    # The finalizer installs the tree list before boot; no playbook reads it.
+                    outside |= tree | {spec['tree']}
                 listed = set(spec['files']) | {'ansible/playbooks/' + p for p in spec['playbooks']} | tree
                 self.assertEqual(sorted(outside), sorted(listed))
 

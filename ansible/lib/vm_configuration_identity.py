@@ -20,8 +20,6 @@ from platform_updates import digest
 REPO = Path(__file__).resolve().parents[2]
 ROLE_DIRECTORY = 'ansible/roles/'
 GROUP_VARS = 'ansible/inventory-policy/group_vars/'
-NETWORK = ('ansible/roles/vm-template-builder/files/ops_network.py',
-           'ansible/roles/vm-template-builder/files/ops_network_guest.py')
 
 # Each recipe lists the configuration playbooks (the runner render before boot and
 # the post-boot playbooks), the complete roles they import, and the
@@ -39,16 +37,13 @@ RECIPES = {
                   'ansible/lib/ssh-crypto-policy.conf'),
     },
     'ops': {
-        # The guardian renders the controller files before boot; the rest runs after boot.
-        'playbooks': {'74-ops-candidate-render.yml': None, '74-vm-infrastructure-configure.yml': 'ops'},
-        'roles': ('alpine-mirror', 'ops-candidate', 'ops-controller', 'ops-data', 'ops-network',
-                  'podman-vm-firewall', 'router-boot-assignment', 'tailscale-client', 'vm-base'),
-        # The playbook and ops-controller import only these task files of other roles.
-        'files': NETWORK + ('ansible/roles/ops-replacement/tasks/configure.yml',
-                            'ansible/roles/ops-replacement/tasks/preflight.yml',
-                            'ansible/roles/platform-update-discovery/tasks/main.yml',
-                            'ansible/lib/alpine_mirrors.py',
-                            'ansible/update-profiles/ops-alpine-v1.json'),
+        # The guardian renders the controller files before boot; the finalizer writes
+        # them and installs the tree. No play changes the root after boot.
+        'playbooks': {'74-ops-candidate-render.yml': None},
+        'roles': ('ops-candidate',),
+        'files': ('ansible/roles/ops-controller/tasks/rendered-files.yml',
+                  'ansible/roles/ops-controller/tasks/nightly-schedule.yml',
+                  'ansible/roles/ops-controller/files/tree-files.json'),
         # Each source of this list; the finalizer and ops-controller install them.
         'tree': 'ansible/roles/ops-controller/files/tree-files.json',
     },

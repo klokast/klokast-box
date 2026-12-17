@@ -103,6 +103,17 @@ def controller_state(smith):
   missing=[v for v in wanted if v.split(' ',1)[0].lower()+' '+v.split(' ',1)[1] not in effective]
   if missing:raise RuntimeError('the SSH client does not apply: '+'; '.join(missing))
  check('ssh_policy',ssh_policy)
+ def deployment():
+  if json.loads(P('/etc/klokast/deployment.json').read_text())!={'schema_version':1,'lifecycle':'development'}:
+   raise RuntimeError('/etc/klokast/deployment.json does not declare the development lifecycle')
+ check('deployment',deployment)
+ # Run as smith: the checkout is writable by smith, so its code never runs as root here.
+ check('checkout_modules',lambda:native(['python3','-B','-c',"import sys; sys.path.insert(0,'"+CONTROLLER['public']+"/ansible/lib'); "
+       "import platform_resource_model, platform_resource_guests, platform_resource_compiler, platform_resource_runtime, "
+       "platform_update_images, vpn_egress_provisioning, vm_service_updates, vm_service_runtime, vm_service_execution, klokast_instance"],smith))
+ check('instance_valid',lambda:native(['/usr/local/bin/klokast','check','--instance',CONTROLLER['instance'],'--json'],smith))
+ # doc/cryptography.md#rollout: each Tailscale SSH peer has a usable RSA host key.
+ check('known_hosts',lambda:native(['python3','/usr/local/bin/platform-known-hosts','--check'],smith))
  return state
 tail=json.loads(run(['tailscale','status','--json']))
 names=('neo','smith','minion') if role=='ops' else ('neo','agent')
