@@ -48,7 +48,10 @@ def qualify_profile(profile, *, repo):
     if profile['profile'] == 'vpn-egress-alpine-v1':
         recipe_files += ('vm-template-builder/files/vm_vpn_reconstruct.py',
                          'vm-template-builder/files/vm_service_test.py',
-                         'vpn-egress-runtime/templates/mihomo.openrc.j2')
+                         'vpn-egress-runtime/templates/mihomo.openrc.j2',
+                         # The image test runs the relay helper with a fixture from these providers.
+                         'vpn-egress-runtime/files/vpn-egress-relays',
+                         '../lib/platform_vpn_egress.py')
     if profile['profile'] == 'router-alpine-v3':
         recipe_files += ('vm-template-builder/files/vm_router_state.py',
                          'vm-template-builder/files/vm_router_image_test.py',

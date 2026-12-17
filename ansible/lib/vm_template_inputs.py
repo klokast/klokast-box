@@ -600,6 +600,8 @@ def capsule(directory, output, guest_job, smoke_job, *, expected_profile):
             archive.add(Path(guest_job).with_name('vm_service_test.py'), arcname='vm_service_test.py', recursive=False)
             archive.add(Path(guest_job).parents[2] / 'vpn-egress-runtime/templates/mihomo.openrc.j2',
                         arcname='vpn-fixture.openrc', recursive=False)
+            archive.add(Path(guest_job).parents[2] / 'vpn-egress-runtime/files/vpn-egress-relays',
+                        arcname='vpn-fixture-relays', recursive=False)
             import platform_vpn_egress
             payload = canonical(platform_vpn_egress.fixture_config()).encode()
             entry = tarfile.TarInfo('vpn-fixture-config.json'); entry.size = len(payload); entry.mode = 0o600

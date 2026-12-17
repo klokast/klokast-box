@@ -129,6 +129,8 @@ def prepare(run):
         # Install public fixture artifacts in place of the controller-private production inputs.
         for name, content, mode in (('/usr/local/bin/mihomo',DAEMON,0o755),
                 ('/etc/init.d/vpn-egress',Path('/usr/local/libexec/vpn-fixture.openrc').read_text(),0o755),
+                # The production relay helper: the init script runs it before and after Mihomo starts.
+                ('/usr/local/bin/vpn-egress-relays',Path('/usr/local/libexec/vpn-fixture-relays').read_text(),0o750),
                 # The production relay providers: the service start prepares its relay order file from them.
                 ('/etc/vpn-egress/config.yml',Path('/usr/local/libexec/vpn-fixture-config.json').read_text(),0o640)):
             path=Path(name);path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);path.chmod(mode)

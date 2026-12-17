@@ -144,7 +144,7 @@ def baseline(manifest):
     else:
         install_tailscale(manifest)
     if manifest['profile'] == 'vpn-egress-alpine-v1':
-        for name in ('vm_service_test.py', 'vpn-fixture.openrc', 'vpn-fixture-config.json', 'vm_vpn_reconstruct.py'):
+        for name in ('vm_service_test.py', 'vpn-fixture.openrc', 'vpn-fixture-relays', 'vpn-fixture-config.json', 'vm_vpn_reconstruct.py'):
             put('usr/local/libexec/' + name, (INPUT / name).read_text(), 0o600)
     if manifest['profile'] in ('vpn-egress-alpine-v1', 'router-alpine-v3', 'ops-alpine-v1', 'air-alpine-v1'):
         if manifest['profile'] != 'router-alpine-v3':

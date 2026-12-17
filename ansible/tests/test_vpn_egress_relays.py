@@ -243,6 +243,15 @@ class RelayCheckTests(unittest.TestCase):
         self.assertEqual((code, value, error), (0, {'prepared': True}, ''))
         self.assertEqual(self.ordered(), ['SUBSCRIPTION-UNAVAILABLE'])
 
+    def test_the_image_test_installs_each_program_that_the_init_script_runs(self):
+        import re
+        script = (ROOT / 'ansible/roles/vpn-egress-runtime/templates/mihomo.openrc.j2').read_text()
+        test = (ROOT / 'ansible/roles/vm-template-builder/files/vm_service_test.py').read_text()
+        programs = set(re.findall(r'/usr/local/bin/[A-Za-z0-9_.-]+', script))
+        self.assertEqual(programs, {'/usr/local/bin/mihomo', '/usr/local/bin/vpn-egress-relays'})
+        for program in programs:
+            self.assertIn("('" + program + "',", test, program + ' is missing in the image OpenRC test')
+
     def test_a_gateway_without_a_list_uses_the_placeholder_and_renews(self):
         api = FakeMihomo([], age=60, renewed=[('A', 300)])
         api.state, api.config = self.state, self.config
