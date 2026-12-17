@@ -69,118 +69,8 @@
       - from github import Auth, GithubIntegration; import cryptography
   changed_when: false
 
-- name: Ensure ops controller private directories exist
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: "{{ item.owner }}"
-    group: "{{ item.group }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - path: "/home/{{ ops_infra_user }}/private"
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: "{{ ops_infra_private_root }}"
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: "/home/{{ ops_infra_user }}/src"
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0750"
-    - path: "{{ ops_infra_repo_parent }}"
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0750"
-    - path: "/home/{{ ops_infra_user }}/.ssh"
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: "{{ ops_app_workspace_root }}"
-      owner: "{{ ops_app_user }}"
-      group: "{{ ops_app_user }}"
-      mode: "0750"
-    - path: /var/lib/klokast
-      owner: root
-      group: root
-      mode: "0755"
-    - path: /var/lib/klokast/operations-journal
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: /var/lib/klokast/operations-journal/cases
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: /var/lib/klokast/operations-journal/forum
-      owner: "{{ ops_infra_user }}"
-      group: "{{ ops_infra_user }}"
-      mode: "0700"
-    - path: "{{ ops_approved_state_root }}"
-      owner: root
-      group: "{{ ops_app_user }}"
-      mode: "0750"
-    - path: "{{ ops_approved_state_root }}/apps"
-      owner: root
-      group: "{{ ops_app_user }}"
-      mode: "2770"
-    - path: /usr/local/sbin
-      owner: root
-      group: root
-      mode: "0755"
-    - path: /etc/sudoers.d
-      owner: root
-      group: root
-      mode: "0750"
-    - path: /etc/klokast
-      owner: root
-      group: root
-      mode: "0755"
-    - path: "{{ ops_secret_authority_root }}"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: "{{ ops_secret_authority_root }}/apps"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: "{{ ops_secret_authority_root }}/apps/static-site"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: "{{ ops_secret_authority_root }}/instance-bootstrap"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: /etc/klokast/private-instance
-      owner: root
-      group: root
-      mode: "0700"
-    - path: /etc/tailscale-auth
-      owner: root
-      group: root
-      mode: "0700"
-    - path: "{{ ops_secret_authority_state_root }}"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: "{{ ops_secret_authority_state_root }}/instance"
-      owner: root
-      group: root
-      mode: "0700"
-    - path: /var/lib/klokast/instance-sources
-      owner: root
-      group: "{{ ops_infra_user }}"
-      mode: "0750"
-    - path: /var/lib/klokast/engine-promotions
-      owner: root
-      group: "{{ ops_infra_user }}"
-      mode: "0750"
-    - path: "{{ ops_secret_authority_audit_log | dirname }}"
-      owner: root
-      group: root
-      mode: "0750"
+- name: Create the controller directories
+  ansible.builtin.import_tasks: tree-directories.yml
 
 - name: Keep renamed infra account ownership aligned
   ansible.builtin.file:
@@ -287,17 +177,6 @@
     creates: "{{ item.dest }}/.git"
   loop: "{{ ops_repositories }}"
 
-- name: Document the approved-state boundary on the controller
-  ansible.builtin.copy:
-    dest: "{{ ops_approved_state_root }}/README"
-    owner: root
-    group: "{{ ops_app_user }}"
-    mode: "0640"
-    content: |
-      This directory is the infra-approved state export readable by {{ ops_app_user }}.
-      Do not store private SSH keys, Tailscale OAuth material, reusable auth keys,
-      or mutable infrastructure state here.
-
 - name: Verify the infra repository checkout is available locally
   ansible.builtin.stat:
     path: "{{ ops_infra_repo_dest }}/ansible/playbooks/65-vm-ops.yml"
@@ -317,5 +196,3 @@
 - name: Maintain the nightly standby update schedule
   ansible.builtin.import_tasks: nightly.yml
 
-- name: Configure the controller rootless OCI builder
-  ansible.builtin.import_tasks: oci-builder.yml

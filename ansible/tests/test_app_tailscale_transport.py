@@ -107,8 +107,8 @@ class ControllerDeliveryTest(unittest.TestCase):
         self.assertEqual(module_task[4:], ['/home/smith/src/klokast/klokast-box/ansible/lib', '/usr/local/lib/klokast'])
         namespace = {'__name__': 'fixture'}
         exec(module_task[3], namespace)
-        dirs = next(task['loop'] for task in tasks if task.get('name') == 'Create controller tool and state directories')
-        self.assertIn({'path': '/usr/local/lib/klokast/app_support', 'owner': 'root', 'mode': '0755'}, dirs)
+        dirs = json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['directories']
+        self.assertIn({'path': '/usr/local/lib/klokast/app_support', 'owner': 'root', 'group': 'root', 'mode': '0755'}, dirs)
 
         # Reproduce the declared source selection in a temporary install root.
         with tempfile.TemporaryDirectory() as directory:

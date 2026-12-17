@@ -124,8 +124,12 @@ finalizer reads it from the read-only disk `xvdf`:
   replacement creates the checkout.
 - It installs the static controller files of the cloned public tree as
   `root`: the files and Python module directories of
-  `ansible/roles/ops-controller/files/tree-files.json`, and it enables the
-  boot services that the list names. Each source must be a regular file of
+  `ansible/roles/ops-controller/files/tree-files.json`. It creates the
+  directories of the list with their owner and mode; a directory under a
+  retained bind gets them in the retained data, because the boot binds that
+  copy over the root. It enables the boot and default services of the list,
+  adds `smith` to the `minion` group, and writes the mirror of the image
+  repositories to `/etc/klokast-alpine-mirror`. Each source must be a regular file of
   the tree, with no symbolic link in its path, and each destination must be
   under a fixed set of directories. The `ops-controller` role installs the
   same list, so this list is the only declaration of these files; the
@@ -133,7 +137,8 @@ finalizer reads it from the read-only disk `xvdf`:
   `ops` includes each listed source.
 - It writes the controller files whose content the role declares from
   inventory values, in `ansible/roles/ops-controller/tasks/rendered-files.yml`:
-  the SSH host key rule, the sudoers and doas rules, the NTP source, the Git
+  the SSH host key rule, the sudoers and doas rules, the NTP source, the
+  subordinate IDs of `smith`, the README of the approved state, the Git
   defaults of `smith` and the print appliance entry point; and the nightly
   schedule and its entry point, in `nightly-schedule.yml`. Before the freeze,
   the guardian renders them with `ansible/playbooks/74-ops-candidate-render.yml`,

@@ -262,7 +262,7 @@ class RenderedFileTests(unittest.TestCase):
         return {path: dict(entry, content='rendered ' + path + '\n') for path, entry in rendered_declaration().items()}
 
     def value(self, files):
-        return {'role': 'ops', 'accounts': {'smith': [os.getuid(), os.getgid()]},
+        return {'role': 'ops', 'accounts': {'smith': [os.getuid(), os.getgid()], 'minion': [os.getuid(), os.getgid()]},
                 'infrastructure_creation': {'ops_files': files}}
 
     def test_the_declaration_and_the_finalizer_list_name_the_same_files_modes_and_owners(self):
@@ -331,7 +331,13 @@ class TreeFileTests(unittest.TestCase):
         self.value = json.loads((ROOT / guest.TREE_FILES).read_text())
 
     def test_the_finalizer_installs_each_listed_file_and_module_from_the_public_tree(self):
+        # The image has the init scripts of its packages.
+        (self.root / 'etc/init.d').mkdir(parents=True)
+        for name in self.value['default_services']:
+            (self.root / 'etc/init.d' / name).write_text('#!/sbin/openrc-run\n')
         count = guest.install_tree(public=ROOT, root=self.root)
+        for name in ('crond', 'ntpd'):
+            self.assertEqual(os.readlink(self.root / 'etc/runlevels/default' / name), '/etc/init.d/' + name)
         modules = len(list((ROOT / 'ansible/lib').glob('*.py'))) + len(list((ROOT / 'ansible/lib/app_support').glob('*.py')))
         self.assertEqual(count, len(self.value['files']) + modules)
         for entry in self.value['files']:
@@ -379,6 +385,59 @@ class TreeFileTests(unittest.TestCase):
                     self.fail(path.name + ' installs ' + copy['dest'] + ' outside the tree file list')
         tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
         self.assertIn("roles/ops-controller/files/tree-files.json') | from_json).files", tools)
+
+
+class DirectoryTests(unittest.TestCase):
+    """The controller directories of the tree list, on the new root or in the retained state."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        self.owners = []
+        patcher = patch.object(guest.os, 'chown', side_effect=lambda path, uid, gid: self.owners.append((str(path), uid, gid)))
+        patcher.start(); self.addCleanup(patcher.stop)
+        self.accounts = {'smith': [1002, 1002], 'minion': [1003, 1003]}
+        self.entries = [{'path': '/var/lib/klokast/approved-state/apps', 'owner': 'root', 'group': 'minion', 'mode': '2770'},
+                        {'path': '/var/lib/klokast/approved-state', 'owner': 'root', 'group': 'minion', 'mode': '0750'},
+                        {'path': '/var/log/klokast', 'owner': 'root', 'group': 'root', 'mode': '0755'}]
+
+    def test_the_root_gets_each_directory_outside_a_retained_bind_with_its_owner_and_mode(self):
+        guest.make_directories(self.entries, self.accounts, self.base, ('var/log/klokast',), retained=False)
+        state = self.base / 'var/lib/klokast/approved-state'
+        self.assertEqual(oct(state.stat().st_mode & 0o7777), '0o750')
+        self.assertEqual(oct((state / 'apps').stat().st_mode & 0o7777), '0o2770')
+        self.assertIn((str(state / 'apps'), 0, 1003), self.owners)
+        self.assertFalse((self.base / 'var/log/klokast').exists())
+        guest.make_directories(self.entries, self.accounts, self.base, ('var/log/klokast',), retained=True)
+        self.assertTrue((self.base / 'var/log/klokast').is_dir())
+
+    def test_a_symbolic_link_in_a_path_is_refused(self):
+        (self.base / 'var/lib').mkdir(parents=True)
+        (self.base / 'var/lib/klokast').symlink_to(self.base)
+        with self.assertRaisesRegex(RuntimeError, 'controller directory path is unsafe'):
+            guest.make_directories(self.entries, self.accounts, self.base, (), retained=False)
+
+    def test_the_tree_list_names_only_safe_directories(self):
+        value = guest.tree_value(ROOT)
+        self.assertIn({'path': '/home/smith/.ssh', 'owner': 'smith', 'group': 'smith', 'mode': '0700'}, value['directories'])
+        self.assertEqual(len({v['path'] for v in value['directories']}), len(value['directories']))
+        for path in ('/etc/klokast/../shadow', '/root/x', '/var/lib/klokast/.'):
+            with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, 'invalid controller directory'):
+                bad = dict(value, directories=[{'path': path, 'owner': 'root', 'group': 'root', 'mode': '0700'}])
+                with patch.object(guest, 'tree_source') as source:
+                    source.return_value.read_text.return_value = json.dumps(bad)
+                    guest.tree_value(ROOT)
+
+    def test_the_mirror_of_the_image_repositories_is_published_with_a_newline(self):
+        (self.base / 'etc/apk').mkdir(parents=True)
+        (self.base / 'etc/apk/repositories').write_text(
+            'https://mirrors.example.cn/alpine/v3.25/main\nhttps://mirrors.example.cn/alpine/v3.25/community\n')
+        self.assertEqual(guest.publish_mirror(self.base), 'https://mirrors.example.cn/alpine')
+        self.assertEqual((self.base / 'etc/klokast-alpine-mirror').read_text(), 'https://mirrors.example.cn/alpine\n')
+        (self.base / 'etc/apk/repositories').write_text('/media/cdrom/apks\n')
+        with self.assertRaisesRegex(RuntimeError, 'no HTTPS Alpine mirror'):
+            guest.publish_mirror(self.base)
+
 
 
 if __name__ == '__main__':

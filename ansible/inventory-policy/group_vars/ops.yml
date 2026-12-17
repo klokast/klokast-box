@@ -65,9 +65,6 @@ vm_local_users:
   - name: minion
     shell: /bin/ash
     groups: []
-  - name: agent
-    shell: /bin/ash
-    groups: []
 
 # vm-base adds each entry to the APK world. `ansible` pulls in python3, so the
 # world does not name it.

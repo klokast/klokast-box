@@ -36,7 +36,7 @@ def report():
 
 class Comparison(unittest.TestCase):
     def test_a_root_that_matches_the_frozen_inputs_passes(self):
-        probe.verify_controller(report(), config(), [1002, 1002])
+        probe.verify_controller(report(), config(), {'smith': [1002, 1002], 'minion': [1003, 1003]})
 
     def test_each_difference_names_its_cause(self):
         cases = (
@@ -55,17 +55,17 @@ class Comparison(unittest.TestCase):
             value = report()
             change(value)
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
-                probe.verify_controller(value, config(), [1002, 1002])
+                probe.verify_controller(value, config(), {'smith': [1002, 1002], 'minion': [1003, 1003]})
 
     def test_an_operation_frozen_before_the_rendered_files_checks_the_rest(self):
         value, frozen = report(), config()
         del frozen['infrastructure_creation']['ops_files'], frozen['download_country']
         value['rendered'] = {}
         value['alpine_country'] = None
-        probe.verify_controller(value, frozen, [1002, 1002])
+        probe.verify_controller(value, frozen, {'smith': [1002, 1002], 'minion': [1003, 1003]})
 
     def test_verify_checks_the_controller_only_for_an_operation_with_a_source(self):
-        accounts = {'smith': [1002, 1002]}
+        accounts = {'smith': [1002, 1002], 'minion': [1003, 1003]}
         before = {'identity': {'hostname': 'boxa-ops'}, 'accounts': accounts}
         frozen = dict(config(), guardian='boxb', image_evidence={'kernel_release': 'k', 'packages_sha512': 'p'})
         state = {'box': 'boxa', 'role': 'ops', 'data_uuid': 'u', 'new_uuid': 'x', 'requested_configuration': frozen}

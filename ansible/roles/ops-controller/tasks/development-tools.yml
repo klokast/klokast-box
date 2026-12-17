@@ -2,30 +2,8 @@
 - name: Check the controller role, source checkout, and development property
   ansible.builtin.import_tasks: development-preflight.yml
 
-- name: Create controller tool and state directories
-  ansible.builtin.file:
-    path: '{{ item.path }}'
-    state: directory
-    owner: '{{ item.owner }}'
-    group: '{{ item.owner }}'
-    mode: '{{ item.mode }}'
-  loop:
-    - {path: /etc/klokast, owner: root, mode: '0755'}
-    - {path: /usr/local/lib/klokast, owner: root, mode: '0755'}
-    - {path: /usr/local/share/klokast/tailscale, owner: root, mode: '0755'}
-    - {path: /usr/local/lib/klokast/app_support, owner: root, mode: '0755'}
-    - {path: /var/lib/klokast/apply, owner: smith, mode: '0700'}
-    - {path: /var/lib/klokast/platform-map, owner: smith, mode: '0700'}
-    - {path: /var/log/klokast, owner: root, mode: '0755'}
-    - {path: /var/lib/klokast/network, owner: root, mode: '0755'}
-    - {path: /var/lib/klokast/updates/recovery, owner: smith, mode: '0700'}
-    - {path: /var/lib/klokast/updates, owner: root, mode: '0755'}
-    - {path: /var/lib/klokast/updates/executor, owner: root, mode: '0700'}
-    - {path: /var/lib/klokast/updates/discovery, owner: smith, mode: '0700'}
-    - {path: /var/lib/klokast/updates/discovery/builds, owner: smith, mode: '0700'}
-    - {path: /var/cache/klokast/updates, owner: smith, mode: '0700'}
-    - {path: /usr/local/libexec/klokast, owner: root, mode: '0755'}
-    - {path: /usr/local/share/klokast, owner: root, mode: '0755'}
+- name: Create the controller directories
+  ansible.builtin.import_tasks: tree-directories.yml
 
 - name: Refuse the SSH host key policy while a Tailscale SSH peer has no usable RSA host key
   # doc/cryptography.md#rollout: the host key source and the client policy
@@ -87,16 +65,6 @@
 - name: Prepare controller temporary storage now and at boot
   ansible.builtin.import_tasks: runtime.yml
 
-- name: Allocate private appliance evidence storage
-  ansible.builtin.file:
-    path: '/var/lib/klokast/{{ item }}-appliance'
-    state: directory
-    # smith builds appliances; the application account has no build authority.
-    owner: '{{ ops_infra_user }}'
-    group: '{{ ops_infra_user }}'
-    mode: '0700'
-  loop: [print, exit]
-
 # ansible/lib/tailscale_distsign.py verifies Tailscale archives; nothing is compiled for it.
 # Instance declarations select controller authority; see doc/architecture.md#controller.
 - name: Set the development deployment property once
@@ -123,5 +91,3 @@
     group: smith
     mode: '0660'
 
-- name: Configure the controller rootless OCI builder
-  ansible.builtin.import_tasks: oci-builder.yml

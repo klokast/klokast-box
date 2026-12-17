@@ -7,6 +7,7 @@
     that:
       - ops_infra_user == 'smith'
       - ops_app_user == 'minion'
+      - ops_approved_state_root == '/var/lib/klokast/approved-state'
       - platform_magicdns_suffix is match('^[a-z0-9-]+(\.[a-z0-9-]+)+$')
       - ops_git_user_name is match('^[A-Za-z0-9 ._-]+$')
       - ops_git_user_email is match('^[a-z0-9._-]+@[a-z0-9.-]+$')
@@ -93,6 +94,25 @@
         content: |
           #!/bin/sh
           exec /home/smith/src/klokast/klokast-box/ansible/bin/platform-print-appliance "$@"
+      # The rootless OCI builder of smith; see oci-builder.yml.
+      /etc/subuid:
+        mode: '0644'
+        owner: root
+        group: root
+        content: "{{ ops_infra_user }}:200000:65536\n"
+      /etc/subgid:
+        mode: '0644'
+        owner: root
+        group: root
+        content: "{{ ops_infra_user }}:200000:65536\n"
+      /var/lib/klokast/approved-state/README:
+        mode: '0640'
+        owner: root
+        group: minion
+        content: |
+          This directory is the infra-approved state export readable by {{ ops_app_user }}.
+          Do not store private SSH keys, Tailscale OAuth material, reusable auth keys,
+          or mutable infrastructure state here.
       # The format of `git config --global`.
       /home/smith/.gitconfig:
         mode: '0644'

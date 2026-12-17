@@ -1,5 +1,6 @@
 """Role configuration for ops and air using the common retained root finalizer."""
 import contextlib
+import grp
 import hashlib
 import json
 import os
@@ -39,8 +40,10 @@ OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
              'usr/local/sbin/platform-print-appliance': (0o755, 'root', 'root'),
              'etc/crontabs/smith': (0o600, 'root', 'root'),
              'usr/local/sbin/ops-controller-nightly': (0o755, 'root', 'root'),
+             'etc/subuid': (0o644, 'root', 'root'),
+             'etc/subgid': (0o644, 'root', 'root'),
+             'var/lib/klokast/approved-state/README': (0o640, 'root', 'minion'),
              'home/smith/.gitconfig': (0o644, 'smith', 'smith')}
-assert {owner for _mode, owner, group in OPS_FILES.values()} | {group for _m, _o, group in OPS_FILES.values()} <= {'root', 'smith'}
 
 
 # The syntax check of each rendered file that has one; the role uses the same checks.
@@ -71,7 +74,7 @@ def write_ops_files(value, root=Path('/')):
     files = value['infrastructure_creation'].get('ops_files')
     if files is None:
         return
-    ids = {'root': (0, 0), 'smith': tuple(value['accounts']['smith'])}
+    ids = {'root': (0, 0), 'smith': tuple(value['accounts']['smith']), 'minion': tuple(value['accounts']['minion'])}
     for name, (mode, owner, group) in sorted(OPS_FILES.items()):
         target = root / name
         if target.parent.is_symlink() or target.is_symlink():
@@ -169,8 +172,15 @@ def retained_private(state):
 # The static controller files of the public tree; the ops-controller role installs the same list.
 TREE_FILES = 'ansible/roles/ops-controller/files/tree-files.json'
 TREE_PREFIXES = ('/usr/local/sbin/', '/usr/local/bin/', '/usr/local/libexec/klokast/', '/usr/local/lib/klokast/',
-                 '/usr/local/share/klokast/', '/etc/init.d/', '/etc/ssh/ssh_config.d/')
-TREE_MODES = {'0644': 0o644, '0700': 0o700, '0755': 0o755}
+                 '/usr/local/share/klokast/', '/etc/init.d/', '/etc/ssh/ssh_config.d/', '/usr/local/libexec/alpine_mirrors.py')
+TREE_MODES = {'0600': 0o600, '0644': 0o644, '0700': 0o700, '0755': 0o755}
+TREE_KEYS = {'kind', 'files', 'modules', 'directories', 'boot_services', 'default_services'}
+DIRECTORY_PREFIXES = ('/etc/klokast', '/etc/sudoers.d', '/etc/tailscale-auth', '/home/smith/', '/home/minion/',
+                      '/usr/local/', '/var/lib/klokast', '/var/cache/klokast', '/var/log/klokast')
+DIRECTORY_MODES = {'0700': 0o700, '0750': 0o750, '0755': 0o755, '2770': 0o2770}
+OWNERS = ('root', 'smith', 'minion')
+# An absolute path; a name can start with a dot, but no part is . or ..
+DIRECTORY_PATH = re.compile(r'(/(?![.][.]?(?:/|$))[A-Za-z0-9_.][A-Za-z0-9_.+-]*)+')
 SAFE_PATH = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*')
 
 
@@ -212,12 +222,51 @@ def put_tree_file(source, target, mode):
         raise
 
 
-def install_tree(public=PUBLIC, root=Path('/')):
-    """Install the static controller files of the cloned public tree into the new root; return their number."""
+def tree_value(public=PUBLIC):
     value = json.loads(tree_source(public, TREE_FILES).read_text())
     if (not isinstance(value, dict) or value.get('kind') != 'klokast.ops-tree-files.v1' or
-            set(value) - {'_comment'} != {'kind', 'files', 'modules', 'boot_services'}):
+            set(value) - {'_comment'} != TREE_KEYS):
         raise RuntimeError('invalid controller tree file list: ' + TREE_FILES)
+    for entry in value['directories']:
+        if (not isinstance(entry, dict) or set(entry) != {'path', 'owner', 'group', 'mode'} or
+                not isinstance(entry['path'], str) or not entry['path'].startswith(DIRECTORY_PREFIXES) or
+                not DIRECTORY_PATH.fullmatch(entry['path']) or entry['owner'] not in OWNERS or
+                entry['group'] not in OWNERS or entry['mode'] not in DIRECTORY_MODES):
+            raise RuntimeError('invalid controller directory entry: ' + repr(entry)[:200])
+    return value
+
+
+def under(relative, binds):
+    return any(relative == b or relative.startswith(b + '/') for b in binds)
+
+
+def make_directories(entries, accounts, base, binds, retained):
+    """Create each listed directory with its owner and mode under BASE.
+
+    RETAINED selects the directories under a retained bind (BINDS, relative
+    paths): the boot binds the retained copy over the root one, so it must
+    carry the owner and mode. A missing parent becomes root 0755. No part of a
+    path may be a symbolic link.
+    """
+    ids = {'root': (0, 0), 'smith': tuple(accounts['smith']), 'minion': tuple(accounts['minion'])}
+    for entry in sorted(entries, key=lambda v: v['path']):
+        relative = entry['path'][1:]
+        if under(relative, binds) != retained:
+            continue
+        current = base
+        for part in relative.split('/'):
+            current = current / part
+            if current.is_symlink() or (current.exists() and not current.is_dir()):
+                raise RuntimeError('controller directory path is unsafe: ' + str(current))
+            if not current.exists():
+                current.mkdir(); os.chown(current, 0, 0); current.chmod(0o755)
+        os.chown(current, ids[entry['owner']][0], ids[entry['group']][1])
+        current.chmod(DIRECTORY_MODES[entry['mode']])
+
+
+def install_tree(public=PUBLIC, root=Path('/')):
+    """Install the static controller files of the cloned public tree into the new root; return their number."""
+    value = tree_value(public)
     count = 0
     for entry in value['files']:
         if not isinstance(entry, dict) or set(entry) != {'source', 'destination', 'mode'} or entry['mode'] not in TREE_MODES:
@@ -237,15 +286,27 @@ def install_tree(public=PUBLIC, root=Path('/')):
             put_tree_file(tree_source(public, entry['source'] + '/' + name),
                           tree_destination(root, entry['destination'] + '/' + name), 0o644)
             count += 1
-    for name in value['boot_services']:
-        if not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name) or \
-                not (root / 'etc/init.d' / name).is_file():
-            raise RuntimeError('controller boot service has no installed init script: ' + repr(name)[:80])
-        link = root / 'etc/runlevels/boot' / name
-        link.parent.mkdir(parents=True, exist_ok=True)
-        if link.is_symlink() or link.exists(): link.unlink()
-        link.symlink_to('/etc/init.d/' + name)
+    for runlevel, names in (('boot', value['boot_services']), ('default', value['default_services'])):
+        for name in names:
+            if not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name) or \
+                    not (root / 'etc/init.d' / name).is_file():
+                raise RuntimeError('controller service has no installed init script: ' + repr(name)[:80])
+            link = root / 'etc/runlevels' / runlevel / name
+            link.parent.mkdir(parents=True, exist_ok=True)
+            if link.is_symlink() or link.exists(): link.unlink()
+            link.symlink_to('/etc/init.d/' + name)
     return count
+
+
+def publish_mirror(root=Path('/')):
+    """Write the Alpine mirror of the image repositories for local container recipes."""
+    for line in (root / 'etc/apk/repositories').read_text().splitlines():
+        match = re.fullmatch(r'(https://[a-z0-9.-]+/alpine)/v[0-9]+[.][0-9]+/[a-z]+', line.strip())
+        if match:
+            target = root / 'etc/klokast-alpine-mirror'
+            target.write_text(match.group(1) + '\n'); target.chmod(0o644)
+            return match.group(1)
+    raise RuntimeError('the image repositories name no HTTPS Alpine mirror: /etc/apk/repositories')
 
 
 def update_instance(owner, bundles, source, private):
@@ -336,7 +397,13 @@ def reconstruct(value, source):
         for name in SOURCE_MEMBERS: os.chown(bundles / name, *owner)
         install_public(owner, bundles, controller['public_commit'])
         install_tree()
+        binds = tuple(storage.bind_mappings('ops'))
+        make_directories(tree_value()['directories'], value['accounts'], Path('/'), binds, retained=False)
+        publish_mirror()
+        if 'smith' not in grp.getgrnam('minion').gr_mem:
+            base.run(['addgroup', 'smith', 'minion'])  # smith publishes approved application grants.
         def retained(state):
+            make_directories(tree_value()['directories'], value['accounts'], state, binds, retained=True)
             with retained_private(state) as private:
                 update_instance(owner, bundles, controller, private)
         identity=storage.finalize(data,source,retained=retained)

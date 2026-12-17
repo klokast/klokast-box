@@ -1,6 +1,6 @@
 {
  "kind": "klokast.ops-tree-files.v1",
- "_comment": "Static controller files of the public tree. The finalizer installs them before the first boot; the ops-controller role installs the same list. See doc/controller.md#controller-source.",
+ "_comment": "Static controller files, directories and services of the public tree. The finalizer installs them before the first boot; the ops-controller role installs the same list. A directory under a retained bind is set in the retained data. See doc/controller.md#controller-source.",
  "files": [
   {
    "source": "ansible/roles/ops-controller/files/klokast-controller-guard",
@@ -196,6 +196,21 @@
    "source": "ansible/lib/ssh-crypto-policy.conf",
    "destination": "/etc/ssh/ssh_config.d/10-klokast-crypto.conf",
    "mode": "0644"
+  },
+  {
+   "source": "ansible/lib/alpine_mirrors.py",
+   "destination": "/usr/local/libexec/alpine_mirrors.py",
+   "mode": "0644"
+  },
+  {
+   "source": "ansible/roles/vm-template-builder/files/ops_network.py",
+   "destination": "/usr/local/libexec/klokast/ops_network.py",
+   "mode": "0600"
+  },
+  {
+   "source": "ansible/roles/vm-template-builder/files/ops_network_guest.py",
+   "destination": "/usr/local/libexec/klokast/ops_network_guest.py",
+   "mode": "0600"
   }
  ],
  "modules": [
@@ -208,7 +223,289 @@
    "destination": "/usr/local/lib/klokast/app_support"
   }
  ],
+ "directories": [
+  {
+   "path": "/etc/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/etc/klokast/private-instance",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/etc/klokast/secret-authority",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/etc/klokast/secret-authority/apps",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/etc/klokast/secret-authority/apps/static-site",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/etc/klokast/secret-authority/instance-bootstrap",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/etc/sudoers.d",
+   "owner": "root",
+   "group": "root",
+   "mode": "0750"
+  },
+  {
+   "path": "/etc/tailscale-auth",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/home/minion/src",
+   "owner": "minion",
+   "group": "minion",
+   "mode": "0750"
+  },
+  {
+   "path": "/home/smith/.ssh",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/home/smith/private",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/home/smith/private/klokast",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/home/smith/src",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0750"
+  },
+  {
+   "path": "/home/smith/src/klokast",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0750"
+  },
+  {
+   "path": "/usr/local/lib/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/usr/local/lib/klokast/app_support",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/usr/local/libexec/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/usr/local/sbin",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/usr/local/share/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/usr/local/share/klokast/tailscale",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/cache/klokast/updates",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/cache/klokast/updates/router",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/lib/klokast/apply",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/approved-state",
+   "owner": "root",
+   "group": "minion",
+   "mode": "0750"
+  },
+  {
+   "path": "/var/lib/klokast/approved-state/apps",
+   "owner": "root",
+   "group": "minion",
+   "mode": "2770"
+  },
+  {
+   "path": "/var/lib/klokast/engine-promotions",
+   "owner": "root",
+   "group": "smith",
+   "mode": "0750"
+  },
+  {
+   "path": "/var/lib/klokast/exit-appliance",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/github-metadata",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/instance-sources",
+   "owner": "root",
+   "group": "smith",
+   "mode": "0750"
+  },
+  {
+   "path": "/var/lib/klokast/network",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/lib/klokast/operations-journal",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/operations-journal/cases",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/operations-journal/forum",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/platform-map",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/print-appliance",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/secret-authority",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/secret-authority/instance",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  },
+  {
+   "path": "/var/lib/klokast/updates/discovery",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates/discovery/builds",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates/discovery/qualifications",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates/discovery/router",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates/executor",
+   "owner": "root",
+   "group": "root",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/lib/klokast/updates/recovery",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
+   "path": "/var/log/klokast",
+   "owner": "root",
+   "group": "root",
+   "mode": "0755"
+  }
+ ],
  "boot_services": [
   "klokast-controller-runtime"
+ ],
+ "default_services": [
+  "crond",
+  "ntpd"
  ]
 }

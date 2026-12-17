@@ -46,7 +46,7 @@ class ControllerRender(unittest.TestCase):
             host = {'node_hostname': 'k001-ops', 'ansible_connection': 'ssh', 'ansible_host': '192.0.2.1',
                     'ansible_become': True, 'ansible_become_method': 'doas', 'ansible_user': 'neo',
                     'ansible_python_interpreter': '/nonexistent/python3',
-                    'platform_magicdns_suffix': 'tail0000.ts.net', 'ops_infra_user': 'smith', 'ops_app_user': 'minion',
+                    'platform_magicdns_suffix': 'tail0000.ts.net', 'ops_infra_user': 'smith', 'ops_app_user': 'minion', 'ops_approved_state_root': '/var/lib/klokast/approved-state',
                     'ops_git_user_name': GROUP['ops_git_user_name'], 'ops_git_user_email': 'smith@k001-ops',
                     'ops_controller_tailscale_wrappers': GROUP['ops_controller_tailscale_wrappers'],
                     'ops_controller_secret_authority_wrappers': ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'],

@@ -224,7 +224,7 @@ def verify(before, after, state, *, unfinished=True):
     if state['role']=='ops' and 'credentials' in before and after.get('credentials')!=before['credentials']:
         raise RuntimeError('same-controller credential content, ownership or permissions changed')
     if state['role']=='ops' and 'controller_source' in config:
-        verify_controller(after['controller'],config,before['accounts']['smith'])
+        verify_controller(after['controller'],config,before['accounts'])
     image=config['image_evidence']
     if after['kernel']!=image['kernel_release'] or after['packages_sha512']!=image['packages_sha512']:
         raise RuntimeError('infrastructure packages or kernel differ from the qualified image')
@@ -233,7 +233,7 @@ def verify(before, after, state, *, unfinished=True):
     return {k:True for k in ('boot','kernel_modules','identity','firewall','retained_state','workloads_unchanged','service','reboot')}
 
 
-def verify_controller(report, config, smith):
+def verify_controller(report, config, accounts):
     """Compare the controller report of the new root with the frozen inputs; see doc/controller.md#controller-checks."""
     failed = [name + ': ' + text for name, text in sorted(report['checks'].items()) if text]
     if failed:
@@ -250,7 +250,7 @@ def verify_controller(report, config, smith):
                            ', '.join(tree['differs']))
     files = config['infrastructure_creation'].get('ops_files')
     if files is not None:
-        ids = {'root': (0, 0), 'smith': tuple(smith)}
+        ids = {'root': (0, 0), **{name: tuple(accounts[name]) for name in ('smith', 'minion')}}
         for path, entry in sorted(files.items()):
             wanted = {'sha512': hashlib.sha512(entry['content'].encode()).hexdigest(), 'mode': entry['mode'],
                       'uid': ids[entry['owner']][0], 'gid': ids[entry['group']][1]}

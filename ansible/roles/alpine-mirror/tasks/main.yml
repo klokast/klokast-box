@@ -50,7 +50,7 @@
 - name: Publish the selected mirror for local container recipes
   ansible.builtin.copy:
     dest: /etc/klokast-alpine-mirror
-    content: '{{ alpine_mirror }}{{ "\n" }}'
+    content: "{{ alpine_mirror }}\n"
     owner: root
     group: root
     mode: '0644'
