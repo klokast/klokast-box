@@ -240,16 +240,26 @@ def relay_provider(url):
 # order of this file provider; see doc/vpn-egress.md#relay-order.
 ORDERED_PROVIDER = 'ordered'
 ORDERED_PATH = './proxies/ordered.yaml'
+FIXTURE_SUBSCRIPTION = 'https://fixture.invalid/subscription'
 
 
 def ordered_provider():
     # The same filters as the subscription provider: Mihomo applies them to the file too.
-    template = relay_provider('https://fixture.invalid/subscription')
+    template = relay_provider(FIXTURE_SUBSCRIPTION)
     # The placeholder keeps the group from the native COMPATIBLE (direct) member when the
     # file has no usable relay, as for the subscription provider.
     return {'type': 'file', 'path': ORDERED_PATH,
             **{key: template[key] for key in ('exclude-type', 'exclude-filter', 'override', 'payload')},
             'health-check': relay_health_check()}
+
+
+def fixture_config():
+    """The gateway configuration of the networkless image test: the relay providers of production, no list.
+
+    The service start prepares the relay order file from it, as on a new gateway.
+    """
+    return {'fixture': True, 'proxy-providers': {'relays': relay_provider(FIXTURE_SUBSCRIPTION),
+                                                 ORDERED_PROVIDER: ordered_provider()}}
 
 
 def redirect_listener(address):

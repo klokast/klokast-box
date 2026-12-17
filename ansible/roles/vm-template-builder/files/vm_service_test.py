@@ -18,7 +18,7 @@ DAEMON = '''#!/usr/bin/python3
 import json, os, pathlib, time
 p = pathlib.Path
 assert os.getuid() == 2002 and os.getgid() == 2003
-assert json.loads(p('/etc/vpn-egress/config.yml').read_text()) == {'fixture': True}
+assert json.loads(p('/etc/vpn-egress/config.yml').read_text())['fixture'] is True
 assert not p('/var/lib/vpn-egress/retained').exists()
 assert not p('/opt/old-vpn-drift').exists()
 assert not p('/var/lib/klokast-service-origin').exists()
@@ -129,7 +129,8 @@ def prepare(run):
         # Install public fixture artifacts in place of the controller-private production inputs.
         for name, content, mode in (('/usr/local/bin/mihomo',DAEMON,0o755),
                 ('/etc/init.d/vpn-egress',Path('/usr/local/libexec/vpn-fixture.openrc').read_text(),0o755),
-                ('/etc/vpn-egress/config.yml','{"fixture":true}\n',0o640)):
+                # The production relay providers: the service start prepares its relay order file from them.
+                ('/etc/vpn-egress/config.yml',Path('/usr/local/libexec/vpn-fixture-config.json').read_text(),0o640)):
             path=Path(name);path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content);path.chmod(mode)
         os.chown('/etc/vpn-egress/config.yml',0,GID);os.chown('/etc/vpn-egress',0,GID);Path('/etc/vpn-egress').chmod(0o750)
         state=Path('/var/lib/vpn-egress');state.mkdir(mode=0o700);os.chown(state,UID,GID)

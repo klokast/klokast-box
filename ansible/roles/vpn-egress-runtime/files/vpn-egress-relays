@@ -370,12 +370,13 @@ def main(argv=None, clock=time.monotonic, now=time.time, rng=None):
         with open(CONFIG) as stream: config = yaml.safe_load(stream)
         if config['proxy-providers'][PROVIDER]['type'] != 'http':
             raise ValueError('native provider not installed')
+        if action == 'prepare':
+            # Before Mihomo starts: only the providers are needed, not its API.
+            print(json.dumps(prepare(config), ensure_ascii=True))
+            return 0
         api, test = Api(config), test_settings(config)
         if action == 'status':
             print(json.dumps(status(api), ensure_ascii=True))
-            return 0
-        if action == 'prepare':
-            print(json.dumps(prepare(config), ensure_ascii=True))
             return 0
         with open(LOCK, 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # one check at a time, also from different triggers

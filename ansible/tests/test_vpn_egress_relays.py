@@ -234,6 +234,15 @@ class RelayCheckTests(unittest.TestCase):
         self.assertIsNone(self.m.renewal(early, {'relays': 1, 'tested': 1, 'working': 0}, NOW))
         self.assertEqual(self.m.renewal(early, {'relays': 0, 'tested': 0, 'working': 0}, NOW), 'no list is loaded')
 
+    def test_the_service_start_of_the_image_test_prepares_from_the_fixture_config(self):
+        # The image OpenRC test boots the production init script with this configuration
+        # (vm_service_test.py); its start_pre runs prepare before Mihomo starts.
+        self.config = vpn.fixture_config()
+        with patch.object(self.m, 'Api', side_effect=AssertionError('prepare needs no Mihomo API')):
+            code, value, error = self.run_main(None, 'prepare')
+        self.assertEqual((code, value, error), (0, {'prepared': True}, ''))
+        self.assertEqual(self.ordered(), ['SUBSCRIPTION-UNAVAILABLE'])
+
     def test_a_gateway_without_a_list_uses_the_placeholder_and_renews(self):
         api = FakeMihomo([], age=60, renewed=[('A', 300)])
         api.state, api.config = self.state, self.config
