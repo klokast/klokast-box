@@ -69,11 +69,12 @@ def configure(box, role, work, variables):
 # The finalizer reads this archive from a read-only disk and clones both
 # repositories before the first boot; see doc/controller.md#controller-source.
 SOURCE_ARCHIVE = 'controller-source.tar'
-SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
+SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2, 'collection.tar.gz': 16 * 1024**2}
 
 
-def source_archive(work, public_commit, instance_commit):
-    """Write the Git bundles of the frozen public and Instance commits into WORK. Return the archive path.
+def source_archive(work, public_commit, instance_commit, toolchain):
+    """Write the Git bundles of the frozen public and Instance commits and the frozen collection
+    archive of TOOLCHAIN into WORK. Return the archive path.
 
     The bundles come from the clones that the freeze made in WORK, detached at
     the frozen commits. Each holds the history up to that commit.
@@ -89,6 +90,8 @@ def source_archive(work, public_commit, instance_commit):
                 raise RuntimeError(name + ' of ' + str(checkout) + ' names ' + heads + ', not the frozen commit ' + commit)
             if path.stat().st_size > SOURCE_MEMBERS[name]:
                 raise RuntimeError(name + ' is larger than its limit of ' + str(SOURCE_MEMBERS[name]) + ' bytes')
+        import vm_control_toolchains
+        os.replace(vm_control_toolchains.download(toolchain, temporary), Path(temporary) / 'collection.tar.gz')
         archive = work / SOURCE_ARCHIVE
         with tarfile.open(Path(temporary) / SOURCE_ARCHIVE, 'w', format=tarfile.PAX_FORMAT) as stream:
             for name in SOURCE_MEMBERS:

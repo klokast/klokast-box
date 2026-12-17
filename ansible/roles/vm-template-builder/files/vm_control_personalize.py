@@ -19,7 +19,12 @@ import vm_infrastructure_storage as storage
 # the read-only disk xvdf (doc/controller.md#controller-source).
 SOURCE_DEVICE = Path('/dev/xvdf')
 SOURCE_READONLY = Path('/sys/class/block/xvdf/ro')
-SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
+SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2, 'collection.tar.gz': 16 * 1024**2}
+# The frozen community.general collection (vm_control_toolchains); the ops-controller
+# role installs it the same way (ansible-toolchain.yml).
+COLLECTIONS = Path('/usr/local/share/klokast/ansible')
+COLLECTION_CACHE = Path('/var/cache/klokast/ansible')
+VERSION = re.compile(r'[0-9]+[.][0-9]+[.][0-9]+')
 PUBLIC = Path('/home/smith/src/klokast/klokast-box')
 PUBLIC_ORIGIN = 'https://github.com/klokast/klokast-box.git'
 PRIVATE = 'home/smith/private/klokast'
@@ -98,10 +103,18 @@ def validate_source(value):
     source = value.get('controller_source')
     if source is None: return
     if (value['role'] != 'ops' or not isinstance(source, dict) or
-            set(source) != {'public_commit', 'instance_commit', 'instance_origin'} or
+            set(source) != {'public_commit', 'instance_commit', 'instance_origin', 'collection'} or
             not all(isinstance(source[k], str) and COMMIT.fullmatch(source[k]) for k in ('public_commit', 'instance_commit')) or
             not isinstance(source['instance_origin'], str) or not INSTANCE_ORIGIN.fullmatch(source['instance_origin'])):
         raise RuntimeError('the controller source names no valid public commit, Instance commit and Instance origin')
+    collection = source['collection']
+    if (not isinstance(collection, dict) or set(collection) != {'version', 'artifact'} or
+            not isinstance(collection['version'], str) or not VERSION.fullmatch(collection['version']) or
+            not isinstance(collection['artifact'], dict) or set(collection['artifact']) != {'filename', 'sha256'} or
+            collection['artifact']['filename'] != 'community-general-' + collection['version'] + '.tar.gz' or
+            not isinstance(collection['artifact']['sha256'], str) or
+            not re.fullmatch('[0-9a-f]{64}', collection['artifact']['sha256'])):
+        raise RuntimeError('the controller source names no valid collection release')
 
 
 def unpack_source(directory):
@@ -298,6 +311,54 @@ def install_tree(public=PUBLIC, root=Path('/')):
     return count
 
 
+def ansible_tool(argv, collections):
+    """Run an Ansible tool offline that reads only the private collection path; keep its native error."""
+    home = Path(tempfile.mkdtemp(prefix='ansible-home-', dir='/var/tmp'))
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=300, cwd='/', env={
+            'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': str(home), 'LANG': 'C.UTF-8',
+            # Alpine's ansible package bundles collections in site-packages; read only the private path.
+            'ANSIBLE_COLLECTIONS_PATH': str(collections), 'ANSIBLE_COLLECTIONS_SCAN_SYS_PATH': 'false'})
+    finally:
+        shutil.rmtree(home)
+    if result.returncode:
+        raise RuntimeError(' '.join(argv) + ' failed with exit status ' + str(result.returncode) + ': ' +
+                           (result.stderr or result.stdout).strip()[-1000:])
+    return result.stdout
+
+
+def install_collection(archive, collection, collections=COLLECTIONS, cache=COLLECTION_CACHE):
+    """Install the frozen collection ARCHIVE offline and select it as the current collection."""
+    artifact = collection['artifact']
+    # The source disk is outside the configuration digest, so the frozen digest names it.
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()  # SHA-256 upstream: Galaxy publishes it (doc/cryptography.md)
+    if digest != artifact['sha256']:
+        raise RuntimeError('the collection archive has SHA-256 ' + digest + ', not the frozen ' + artifact['sha256'])
+    target = collections / collection['version']
+    for directory in (collections, target, cache):
+        directory.mkdir(parents=True, exist_ok=True); os.chown(directory, 0, 0); directory.chmod(0o755)
+    cached = cache / artifact['filename']
+    shutil.copyfile(archive, cached); os.chown(cached, 0, 0); cached.chmod(0o644)
+    ansible_tool(['/usr/bin/ansible-galaxy', 'collection', 'install', str(cached), '--no-deps',
+                  '--collections-path', str(target)], target)
+    for path in [target, *target.rglob('*')]:
+        if path.is_symlink(): continue
+        os.chown(path, 0, 0)
+        path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
+    manifest = target / 'ansible_collections/community/general/MANIFEST.json'
+    with tarfile.open(cached) as stream:
+        if manifest.read_bytes() != stream.extractfile('MANIFEST.json').read():
+            raise RuntimeError('the installed collection manifest differs from the frozen archive')
+    ansible_tool(['/usr/bin/ansible-galaxy', 'collection', 'verify', 'community.general:' + collection['version'],
+                  '--offline', '--collections-path', str(target)], target)
+    if 'allow_pipelining' not in ansible_tool(['/usr/bin/ansible-doc', '-t', 'become', 'community.general.doas', '--json'], target):
+        raise RuntimeError('the installed collection has no doas pipelining option')
+    link = collections / ('.current-' + collection['version'])
+    if link.is_symlink(): link.unlink()
+    link.symlink_to(target)
+    os.replace(link, collections / 'current')
+
+
 def publish_mirror(root=Path('/')):
     """Write the Alpine mirror of the image repositories for local container recipes."""
     for line in (root / 'etc/apk/repositories').read_text().splitlines():
@@ -397,6 +458,7 @@ def reconstruct(value, source):
         for name in SOURCE_MEMBERS: os.chown(bundles / name, *owner)
         install_public(owner, bundles, controller['public_commit'])
         install_tree()
+        install_collection(bundles / 'collection.tar.gz', controller['collection'])
         binds = tuple(storage.bind_mappings('ops'))
         make_directories(tree_value()['directories'], value['accounts'], Path('/'), binds, retained=False)
         publish_mirror()

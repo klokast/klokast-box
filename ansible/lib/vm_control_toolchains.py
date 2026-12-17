@@ -6,7 +6,9 @@ resolution serves the process, so the configuration identity and the frozen
 replacement inputs name the same releases.
 """
 import copy
+import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 from urllib.parse import urlsplit
@@ -14,6 +16,8 @@ from urllib.parse import urlsplit
 import command_failure
 
 GALAXY='https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/index/community/general/'
+ARTIFACTS='https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/'
+COLLECTION_BYTES=16*1024**2
 RESOLVED=None
 
 
@@ -51,6 +55,27 @@ def fetch():
         raise RuntimeError('controller collection release is not a stable version')
     collection=metadata(GALAXY+'versions/'+version+'/')
     return validate({'collection':{'version':version,'artifact':{k:collection['artifact'][k] for k in ('filename','sha256')}}})
+
+
+def download(value, directory):
+    """Download the frozen collection archive into DIRECTORY and check its published digest. Return its path.
+
+    The finalizer installs it before the first boot; see doc/controller.md#controller-source.
+    """
+    artifact=validate(value)['collection']['artifact']
+    path=Path(directory)/artifact['filename']
+    # curl inherits the proxy variables of an open gateway tunnel.
+    result=subprocess.run(['curl','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https',
+        '--connect-timeout','10','--max-time','300','--max-filesize',str(COLLECTION_BYTES),'--output',str(path),
+        ARTIFACTS+artifact['filename']],capture_output=True,text=True,timeout=320)
+    if result.returncode:
+        raise RuntimeError('cannot download the controller collection '+artifact['filename']+' (curl '+
+                           command_failure.detail(result)+'); no replacement was started')
+    digest=hashlib.sha256(path.read_bytes()).hexdigest()  # SHA-256 upstream: Galaxy publishes it (doc/cryptography.md)
+    if digest!=artifact['sha256']:
+        raise RuntimeError('the downloaded controller collection '+artifact['filename']+' has SHA-256 '+digest+
+                           ', not the published '+artifact['sha256']+'; no replacement was started')
+    return path
 
 
 def resolve():

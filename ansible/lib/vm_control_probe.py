@@ -81,6 +81,8 @@ def controller_state(smith):
  state['instance']=check('instance',lambda:checkout(CONTROLLER['instance'],smith))
  state['tree']=check('tree',lambda:tree_differences(CONTROLLER['public']))
  state['rendered']={path:described(path) for path in CONTROLLER['rendered']}
+ link='/usr/local/share/klokast/ansible/current'
+ state['collection']=os.readlink(link) if os.path.islink(link) else None
  state['alpine_country']=check('alpine',lambda:json.loads(P('/var/lib/klokast/download-sources/alpine.json').read_text())['country'])
  check('network',lambda:native(['python3','/usr/local/libexec/klokast/ops_network_guest.py','verify']))
  check('retained_data',lambda:native(['python3','/usr/local/libexec/vm_ops_data.py','--box',box,'--verify']))
@@ -244,6 +246,9 @@ def verify_controller(report, config, accounts):
         if report[name] != wanted:
             raise RuntimeError('the ' + name + ' checkout ' + json.dumps(report[name], sort_keys=True) +
                                ' differs from the frozen ' + json.dumps(wanted, sort_keys=True))
+    if 'collection' in source and report['collection'] != '/usr/local/share/klokast/ansible/' + source['collection']['version']:
+        raise RuntimeError('the current controller collection ' + repr(report['collection']) + ' is not the frozen ' +
+                           source['collection']['version'])
     tree = report['tree']
     if tree['differ_count'] or not tree['count']:
         raise RuntimeError(str(tree['differ_count']) + ' installed controller files differ from the frozen public tree: ' +

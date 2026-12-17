@@ -50,21 +50,36 @@ def repository(path, *messages):
     return commits
 
 
+# The frozen collection of a replacement; a test downloads no archive.
+TOOLCHAIN = {'collection': {'version': '14.1.0', 'artifact': {'filename': 'community-general-14.1.0.tar.gz', 'sha256': 'c' * 64}}}
+
+
+def fake_download(value, directory):
+    path = Path(directory) / value['collection']['artifact']['filename']
+    path.write_bytes(b'collection')
+    return path
+
+
 class ControllerArchiveTests(unittest.TestCase):
+    def setUp(self):
+        import vm_control_toolchains
+        patcher = patch.object(vm_control_toolchains, 'download', side_effect=fake_download)
+        patcher.start(); self.addCleanup(patcher.stop)
+
     def test_archive_holds_bundles_of_the_frozen_clones(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             public = repository(work / 'public', 'one', 'two')
             instance = repository(work / 'instance', 'a')
-            archive = vm_control_updates.source_archive(work, public[-1], instance[-1])
+            archive = vm_control_updates.source_archive(work, public[-1], instance[-1], TOOLCHAIN)
             self.assertEqual(archive, work / vm_control_updates.SOURCE_ARCHIVE)
             self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
             with tarfile.open(archive) as stream:
-                self.assertEqual(stream.getnames(), ['public.bundle', 'instance.bundle'])
+                self.assertEqual(stream.getnames(), ['public.bundle', 'instance.bundle', 'collection.tar.gz'])
             # The bundle must name the frozen commit, so a moved clone fails.
             archive.unlink()
             with self.assertRaisesRegex(RuntimeError, 'not the frozen commit'):
-                vm_control_updates.source_archive(work, public[0], instance[-1])
+                vm_control_updates.source_archive(work, public[0], instance[-1], TOOLCHAIN)
             self.assertFalse(archive.exists())
             self.assertEqual([p.name for p in work.iterdir() if p.name.startswith('controller-source-')], [])
 
@@ -107,7 +122,7 @@ class GuestTests(unittest.TestCase):
         for name, path in (('public.bundle', 'upstream-public'), ('instance.bundle', 'upstream-instance')):
             git('-C', self.root / path, 'bundle', 'create', self.bundles / name, 'HEAD')
         self.source = {'public_commit': self.public[-1], 'instance_commit': self.instance[-1],
-                       'instance_origin': ORIGIN}
+                       'instance_origin': ORIGIN, 'collection': TOOLCHAIN['collection']}
         self.state = self.root / 'state'
         (self.state / 'home/smith/private/klokast').mkdir(parents=True)
         patcher = patch.object(guest.subprocess, 'run', side_effect=unprivileged)
@@ -132,8 +147,9 @@ class GuestTests(unittest.TestCase):
     def test_validation_accepts_only_commits_and_an_instance_origin(self):
         guest.validate_source({'role': 'ops', 'controller_source': self.source})
         guest.validate_source({'role': 'ops'})
+        other = dict(TOOLCHAIN['collection'], artifact={'filename': 'community-general-1.0.0.tar.gz', 'sha256': 'c' * 64})
         for change in ({'public_commit': 'HEAD'}, {'instance_origin': 'https://example.org/x.git'},
-                       {'extra': 1}):
+                       {'extra': 1}, {'collection': other}):
             with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, 'controller source'):
                 guest.validate_source({'role': 'ops', 'controller_source': dict(self.source, **change)})
         with self.assertRaisesRegex(RuntimeError, 'controller source'):
@@ -143,12 +159,14 @@ class GuestTests(unittest.TestCase):
         work = self.root / 'work'
         for name in ('public', 'instance'):
             git('clone', '-q', self.root / ('upstream-' + name), work / name)
-        archive = vm_control_updates.source_archive(work, self.public[-1], self.instance[-1])
+        import vm_control_toolchains
+        with patch.object(vm_control_toolchains, 'download', side_effect=fake_download):
+            archive = vm_control_updates.source_archive(work, self.public[-1], self.instance[-1], TOOLCHAIN)
         readonly = self.root / 'ro'; readonly.write_text('1\n')
         target = self.root / 'unpacked'; target.mkdir()
         with patch.object(guest, 'SOURCE_DEVICE', archive), patch.object(guest, 'SOURCE_READONLY', readonly):
             guest.unpack_source(target)
-            self.assertEqual(sorted(p.name for p in target.iterdir()), ['instance.bundle', 'public.bundle'])
+            self.assertEqual(sorted(p.name for p in target.iterdir()), ['collection.tar.gz', 'instance.bundle', 'public.bundle'])
             readonly.write_text('0\n')
             with self.assertRaisesRegex(RuntimeError, 'read-only'):
                 guest.unpack_source(target)

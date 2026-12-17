@@ -129,7 +129,14 @@ finalizer reads it from the read-only disk `xvdf`:
   retained bind gets them in the retained data, because the boot binds that
   copy over the root. It enables the boot and default services of the list,
   adds `smith` to the `minion` group, and writes the mirror of the image
-  repositories to `/etc/klokast-alpine-mirror`. Each source must be a regular file of
+  repositories to `/etc/klokast-alpine-mirror`.
+- It installs the frozen `community.general` collection offline, as the role
+  does: the guardian downloads the archive of the frozen release when it
+  freezes the inputs, checks the SHA-256 that Galaxy publishes, and adds it to
+  the source archive. The finalizer checks the same digest, installs the
+  archive without dependencies, compares the manifest, verifies the files
+  offline, requires the doas pipelining option, and selects the version as
+  `/usr/local/share/klokast/ansible/current`. Each source must be a regular file of
   the tree, with no symbolic link in its path, and each destination must be
   under a fixed set of directories. The `ops-controller` role installs the
   same list, so this list is the only declaration of these files; the
