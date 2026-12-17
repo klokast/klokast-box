@@ -234,6 +234,93 @@ another application, or a flow that the family admin did not approve. The base
 enforces this containment; the security of the base does not depend on the
 quality of a connector.
 
+## Controller compromise
+
+The attacker in scope runs code as root on one `<box>-ops`. Examples are a
+malicious upstream package in the controller image, a defect in a parser of
+downloaded content, and, in development, a prompt injection in a runner agent.
+The runner has the `smith` account on its controller.
+
+This section gives two goals of the target design. They are not implemented;
+see [current gaps](#current-gaps).
+
+### Goals
+
+- Eviction: a replacement of the ops root removes the attacker, when the
+  attacker did not get access outside that root. Only the retained data LV
+  crosses a replacement.
+- Containment: a compromised box does not give the attacker access to another
+  box. The [guardian](architecture.md#authority) ring must not move a
+  compromise from one box to the next box.
+
+### Rules of the target design
+
+1. Retained data is data. The retained data LV keeps only the listed files.
+   Each reader checks the format of each value. No program reads a retained
+   file as code, or as a configuration that can start a command. Examples of
+   such configurations are a Git configuration, an SSH client configuration
+   and an Ansible variables file: Ansible runs the templates in it.
+2. The old root is not a source of trust for the new root. The trust anchors
+   of a new root come only from the admitted Platform release, the Instance
+   and the signatures of the upstream suppliers.
+3. A box is not a source of trust for another box. A peer controller, also
+   the guardian, supplies availability: it schedules, transports and
+   restarts. It does not supply integrity.
+4. The target box does the verification. A component that the sender cannot
+   change verifies each input against the anchors of rule 2. This component
+   is the dom0 of the target box, or a networkless build guest that this dom0
+   starts. The sender is the controller of the box or its guardian. It is a
+   transport that is not trusted.
+5. Access stays in one box. A controller has no shell on a machine of
+   another box. It sends requests to a narrow interface, and the dom0 that
+   receives them validates them. Each credential of a controller has the
+   scope of its own box.
+
+A Platform-scope credential, for example the Tailnet policy or write access
+to the Instance, gives access to all boxes. Containment does not apply to the
+box that holds such a credential. A compromised guardian can also stop or
+delay the work on the box that it guards. This is a loss of availability
+only.
+
+### Current gaps
+
+Today, a compromise of one controller gives the attacker access to all boxes,
+and a replacement of the ops root does not remove the attacker:
+
+- The Tailnet policy lets each `tag:ops` log in as `neo` on each dom0, and
+  `neo` gets root through `doas`. Each `tag:ops` can also log in as `smith`
+  on each other controller, and as `root` on each NanoKVM.
+- Each controller holds the Tailnet credentials. In development, each
+  controller also has write access to the Instance.
+- The guardian ring moves a compromise from box to box. The guardian sends
+  the source, the rendered files and the commands that configure the
+  controller of the box that it guards. That controller guards the next box.
+- The ops VM keeps whole directories on its retained data LV. Some retained
+  files act as code, for example the Git configuration of the Instance
+  checkout.
+- The controller of a box builds and qualifies the images of its box, also
+  its own next image. It uses the signing keys and the tools of its own root.
+  The guardian accepts the receipt of that build.
+
+### Response to a suspected compromise
+
+Until the rules above are implemented, a suspected compromise of one
+controller is a compromise of the Platform. The human does these steps from
+the MacBook:
+
+1. Revoke the provider credentials of all controllers: the Tailscale OAuth
+   clients, the GitHub App keys and SSH keys, the GitHub metadata tokens and
+   the Cloudflare tunnel tokens. Replace the VPN subscription URLs.
+2. Examine the Tailnet device list, the Tailnet policy, and the history of
+   Instance `main` and of public `main`.
+3. Install the vendor firmware on each NanoKVM again.
+4. Deploy each box again as in the
+   [initial Platform deployment](architecture.md#initial-platform-deployment),
+   because no current controller is trusted. A replacement of a VM is not
+   sufficient: the attacker can have root on each dom0.
+5. An application data LV can contain changes of the attacker. Examine it,
+   or restore it from a backup that was made before the compromise.
+
 ## Future quantum computers
 
 An attacker can record encrypted traffic now and decrypt it later with a quantum computer.
@@ -258,7 +345,9 @@ The model does not claim to survive compromise of every integrity-TCB component.
 In particular:
 
 - compromise of `dom0` may compromise its guests;
-- compromise of privileged Platform executors may bypass Platform policy;
+- compromise of privileged Platform executors may bypass Platform policy:
+  today in all boxes, and in the target design only in their own box; see
+  [controller compromise](#controller-compromise);
 - a malicious update from a trusted software supplier may compromise the scope in which that software runs;
 - compromise of the human authorization mechanism may authorize malicious changes;
 - until Tailscale releases a post-quantum key exchange, an attacker that records Tailnet traffic may decrypt it later with a quantum computer, unless the traffic has its own [hybrid layer](cryptography.md#algorithms);

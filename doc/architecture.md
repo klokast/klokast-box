@@ -841,6 +841,8 @@ replacement stays unavailable until a corrected image is built, and the
 controller of another box keeps a network to build it. Thus the guardian of a
 box is always another controller. With one controller,
 the box has no guardian; see [one-box Platform](#one-box-platform).
+In the target design, the guardian supplies availability, not integrity: see
+[controller compromise](threat-model.md#controller-compromise).
 
 For two controllers `k001` and `k002`, `k001-ops` owns `k001`, and `k002-ops`
 owns `k002`. `k002-ops` guards `k001`, and `k001-ops` guards `k002`.
@@ -966,7 +968,8 @@ Tailnet credentials today; box-scoped Tailnet credentials are later work. The
 guard prevents accidental concurrent supported operations. It cannot contain a
 compromised controller root account with provider credentials. To remove a
 controller, remove its box from Instance `controllers` and publish Instance.
-Suspected compromise also requires provider-side credential revocation.
+For a suspected compromise, follow the
+[response to a suspected compromise](threat-model.md#response-to-a-suspected-compromise).
 
 #### Box failure
 
