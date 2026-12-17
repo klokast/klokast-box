@@ -16,7 +16,7 @@ def configuration(box, role, before, observed, *, migrate):
     if role == 'air':
         public['runner_files'] = runner_files(box, public)
     if role == 'ops':
-        public['ops_files'] = ops_files(box)
+        public['ops_files'] = ops_files(box, before['nightly'])
     source = observed.get('infrastructure_source')
     persistent = bool(before.get('persistent_storage'))
     if not persistent and not migrate:

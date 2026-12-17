@@ -249,7 +249,10 @@ class GuestTests(unittest.TestCase):
 def rendered_declaration():
     import yaml
     tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/rendered-files.yml').read_text())
-    return tasks[1]['ansible.builtin.set_fact']['ops_controller_rendered_files']
+    files = dict(tasks[1]['ansible.builtin.set_fact']['ops_controller_rendered_files'])
+    schedule = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/nightly-schedule.yml').read_text())
+    files.update(schedule[-1]['ansible.builtin.set_fact']['ops_controller_nightly_files'])
+    return files
 
 
 class RenderedFileTests(unittest.TestCase):
@@ -279,18 +282,20 @@ class RenderedFileTests(unittest.TestCase):
                 self.assertEqual((root / name).stat().st_mode & 0o777, mode, name)
             self.assertEqual(sorted(tuple(call[:-1]) for call in calls),
                              sorted(tuple(check) for check in guest.CHECKS.values()))
-            self.assertEqual(len(calls), 6)
+            self.assertEqual(len(calls), 7)
             self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
 
     def test_the_role_runs_the_checks_of_the_finalizer(self):
-        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        tasks = ROOT / 'ansible/roles/ops-controller/tasks'
+        tools = (tasks / 'development-tools.yml').read_text() + (tasks / 'nightly.yml').read_text()
         for check in guest.CHECKS.values():
             self.assertIn(' '.join(check) + ' %s', tools)
 
     def test_the_declared_entry_point_is_valid_shell(self):
         import subprocess
-        content = rendered_declaration()['/usr/local/sbin/platform-print-appliance']['content']
-        subprocess.run(['/bin/sh', '-n'], input=content, text=True, check=True)
+        for name in ('platform-print-appliance', 'ops-controller-nightly'):
+            content = rendered_declaration()['/usr/local/sbin/' + name]['content']
+            subprocess.run(['/bin/sh', '-n'], input=content, text=True, check=True)
 
     def test_a_failed_sudoers_check_writes_no_file(self):
         with tempfile.TemporaryDirectory() as directory:

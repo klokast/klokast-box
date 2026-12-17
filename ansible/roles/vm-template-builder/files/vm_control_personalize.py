@@ -27,7 +27,8 @@ INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:4
 
 
 # The controller files that the guardian renders from inventory values
-# (roles/ops-controller/tasks/rendered-files.yml): path, mode, owner, group.
+# (roles/ops-controller/tasks/rendered-files.yml) and from the nightly schedule
+# selection (nightly-schedule.yml): path, mode, owner, group.
 OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
              'etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf': (0o644, 'root', 'root'),
              'etc/sudoers.d/10-smith-tailscale': (0o440, 'root', 'root'),
@@ -36,6 +37,8 @@ OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
              'etc/sudoers.d/20-minion-nextcloud': (0o440, 'root', 'root'),
              'etc/doas.d/20-klokast-controller.conf': (0o600, 'root', 'root'),
              'usr/local/sbin/platform-print-appliance': (0o755, 'root', 'root'),
+             'etc/crontabs/smith': (0o600, 'root', 'root'),
+             'usr/local/sbin/ops-controller-nightly': (0o755, 'root', 'root'),
              'home/smith/.gitconfig': (0o644, 'smith', 'smith')}
 assert {owner for _mode, owner, group in OPS_FILES.values()} | {group for _m, _o, group in OPS_FILES.values()} <= {'root', 'smith'}
 
@@ -43,7 +46,8 @@ assert {owner for _mode, owner, group in OPS_FILES.values()} | {group for _m, _o
 # The syntax check of each rendered file that has one; the role uses the same checks.
 CHECKS = {**{name: ['/usr/sbin/visudo', '-cf'] for name in OPS_FILES if name.startswith('etc/sudoers.d/')},
           'etc/doas.d/20-klokast-controller.conf': ['/usr/bin/doas', '-C'],
-          'usr/local/sbin/platform-print-appliance': ['/bin/sh', '-n']}
+          'usr/local/sbin/platform-print-appliance': ['/bin/sh', '-n'],
+          'usr/local/sbin/ops-controller-nightly': ['/bin/sh', '-n']}
 
 
 def validate_ops_files(value):

@@ -182,19 +182,22 @@ controller is separate work.
 
 ### Nightly schedule
 
-Each controller has two Ansible-managed cron jobs. The
-[schedule](architecture.md#schedule-and-locks) gives their times, and the
-[nightly coordinator](controller.md#nightly-coordinator) gives their steps.
+The crontab of `smith` on each controller holds only the nightly jobs, and
+`ansible/roles/ops-controller/tasks/nightly-schedule.yml` declares the whole
+file. The [schedule](architecture.md#schedule-and-locks) gives their times, and
+the [nightly coordinator](controller.md#nightly-coordinator) gives their steps.
 
-- `klokast-ops-controller-nightly-BOX` runs the owner run of each owned box at
-  the start of the maintenance window of that box.
-- `klokast-ops-controller-guardian-BOX` runs `ops-controller-nightly --guardian`
-  for each guarded box at the middle of its window. With
-  `ops_controller_nightly_dom0: true`, it adds `--dom0`. A controller that
-  guards no box has no guardian job.
+- One job runs the owner run of each owned box at the start of the
+  maintenance window of that box.
+- One job runs `ops-controller-nightly --guardian` for each guarded box at the
+  middle of its window. With `ops_controller_nightly_dom0: true`, it adds
+  `--dom0`. A controller that guards no box has no guardian job.
 
-The convergence removes the jobs of a box that the controller no longer owns
-or guards.
+A disabled schedule keeps its jobs as comments. A controller replacement keeps
+the role selection, the enablement and `--dom0` of the current schedule: the
+guardian reads them on the current root and renders the new file before the
+freeze ([controller source](controller.md#controller-source)). The file has no
+job for a box that the controller does not own or guard.
 
 The platform owner installs the schedules of all controllers with
 `ansible/bin/platform-apply nightly`. `ops-controller-nightly --box BOX --dry-run-plan`

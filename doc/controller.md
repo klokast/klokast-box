@@ -134,7 +134,8 @@ finalizer reads it from the read-only disk `xvdf`:
 - It writes the controller files whose content the role declares from
   inventory values, in `ansible/roles/ops-controller/tasks/rendered-files.yml`:
   the SSH host key rule, the sudoers and doas rules, the NTP source, the Git
-  defaults of `smith` and the print appliance entry point. Before the freeze,
+  defaults of `smith` and the print appliance entry point; and the nightly
+  schedule and its entry point, in `nightly-schedule.yml`. Before the freeze,
   the guardian renders them with `ansible/playbooks/74-ops-candidate-render.yml`,
   which does not connect to the controller, and sends them in the
   configuration. The finalizer accepts only the declared paths, modes and
