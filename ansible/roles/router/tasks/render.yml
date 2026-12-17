@@ -55,21 +55,6 @@
     group: root
     mode: "0644"
 
-- name: Ensure router app-resource include file exists
-  ansible.builtin.copy:
-    dest: /etc/klokast/app-resources/router-forward.nft
-    content: |
-      # Managed by Klokast platform-resources. Empty until deployment policy is applied.
-    owner: root
-    group: root
-    mode: "0644"
-    force: false
-
-- name: Remove the retired comment-only overlay IPv6 include
-  ansible.builtin.file:
-    path: /etc/klokast/overlay-ipv6.nft
-    state: absent
-
 - name: Ensure disabled LAN print includes exist on legacy routers
   ansible.builtin.copy:
     dest: '/etc/klokast/app-resources/{{ item }}'

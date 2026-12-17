@@ -20,8 +20,8 @@ topology, Tailnet ownership, dom0 state, or privileged builder placement.
 - `router-accepted-health-verification`: checks the router services before a
   change.
 - `app-resources`: applies keyed router-forward snippets under
-  `router-forward.d/`, behind the stable
-  `/etc/klokast/app-resources/router-forward.nft` anchor.
+  `/etc/klokast/app-resources/router-forward.d/`, which the router firewall
+  includes.
 - `platform-resources-metadata`: records the apply provenance.
 - `app-resources-verification`: checks persisted include files and the live
   nftables ruleset for every expected compiled rule.

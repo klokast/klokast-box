@@ -18,8 +18,6 @@ def rendered_includes(compiled, box):
             not isinstance(compiled.get('app_resource_effective_files'), list)):
         raise UpdateError('router include inspection requires complete current resource compiler output')
     files = {
-        '/etc/klokast/app-resources/router-forward.nft':
-            '# Legacy aggregate include retired by keyed platform-resources.\n',
         '/etc/klokast/app-resources/router-forward.d/000-empty.nft':
             '# Empty placeholder so nft include globs always match.\n',
     }

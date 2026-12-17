@@ -16,7 +16,7 @@ class RouterIncludeTests(unittest.TestCase):
         value = r.rendered_includes(compiled, 'boxa')
         self.assertEqual(value['/etc/klokast/app-resources/router-forward.d/aabbcc.nft'],
                          row['content'])
-        self.assertEqual(len(value), 5)
+        self.assertEqual(len(value), 4)
         self.assertIn('/etc/klokast/app-resources/lan-print-input.nft', value)
         self.assertIn('/etc/klokast/app-resources/lan-print-nat.nft', value)
         for mutation in (lambda c: c.pop('app_resource_effective_files'),

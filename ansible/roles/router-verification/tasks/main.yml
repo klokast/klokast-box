@@ -326,7 +326,6 @@
       - '"internal-dns-udp" in verify_router_nft_conf.stdout'
       - '"internal-dns-tcp" in verify_router_nft_conf.stdout'
       - '"internal-dhcp" in verify_router_nft_conf.stdout'
-      - '"/etc/klokast/app-resources/router-forward.nft" in verify_router_nft_conf.stdout'
       - '"/etc/klokast/app-resources/router-forward.d/*.nft" in verify_router_nft_conf.stdout'
       - >-
         (not (router_local_presence_vpn_gateway_enabled | default(false) | bool))

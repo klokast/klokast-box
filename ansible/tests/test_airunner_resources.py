@@ -22,10 +22,6 @@ class RunnerResourcesTests(ResourceTestCase):
                      'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
                      'ansible/roles/app-resources/files/reconcile-app-resources.py'):
             self.assertNotIn('vm-input', (REPO_ROOT / path).read_text(), path)
-        # Phase 1 of the legacy aggregate removal: router images accept a list without it.
-        import router_personalize
-        self.assertNotIn('etc/klokast/app-resources/router-forward.nft', router_personalize.FILES)
-        self.assertIn('etc/klokast/app-resources/router-forward.nft', router_personalize.OPTIONAL_FILES)
 
     def test_permanent_router_rules_track_runner_placement(self):
         for runners in (['boxa-air'], []):

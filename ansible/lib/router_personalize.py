@@ -20,11 +20,6 @@ FILES = {
     'etc/klokast/app-resources/router-forward.d/000-empty.nft': 0o644,
 }
 OPTIONAL_FILES = {
-    # Comment only, behind a legacy include. Phase 1: images accept its absence.
-    # Phase 2, when no router image needs it: remove it and its include.
-    'etc/klokast/app-resources/router-forward.nft': 0o644,
-    # Comment only; it goes away in two phases (R-OLD-STATE-WARN).
-    'etc/klokast/overlay-ipv6.nft': 0o600,
     'etc/klokast/app-resources/lan-print-input.nft': 0o644,
     'etc/klokast/app-resources/lan-print-nat.nft': 0o644,
     'etc/avahi/avahi-daemon.conf': 0o644,
@@ -74,8 +69,6 @@ def validate(value):
     file_modes(files)
     if files['etc/hostname'] != value['box'] + '-router\n':
         raise ValueError('router personalization requires the exact bounded configuration and hostname')
-    if files.get('etc/klokast/overlay-ipv6.nft', '# Ops IPv6 downstream is disabled.\n') != '# Ops IPv6 downstream is disabled.\n':
-        raise ValueError('router personalization changes the disabled IPv6 include')
     if re.findall(r'^\s*dhcp-leasefile\s*=\s*(\S+)\s*$', files['etc/dnsmasq.conf'], re.M) != [
             '/var/lib/misc/dnsmasq.leases']:
         raise ValueError('router personalization must use the fixed retained lease path')

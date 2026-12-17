@@ -31,8 +31,7 @@ def contract():
 
 def configuration():
     files={name:'# frozen recipe\n' for name in router_personalize.FILES}
-    files.update({'etc/hostname':'boxa-router\n','etc/dnsmasq.conf':'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n',
-                  'etc/klokast/overlay-ipv6.nft':'# Ops IPv6 downstream is disabled.\n'})
+    files.update({'etc/hostname':'boxa-router\n','etc/dnsmasq.conf':'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n'})
     return dict(kind='klokast.router-personalization.v1',box='boxa',role='router',inputs_sha512='a'*128,files=files,
                 packages={name:'1-r0' for name in ('linux-virt','dhcpcd','dnsmasq','nftables')})
 

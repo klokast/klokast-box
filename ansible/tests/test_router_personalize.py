@@ -29,8 +29,7 @@ class PersonalizationTests(unittest.TestCase):
             self.put('etc/init.d/' + name, '#!/sbin/openrc-run\n')
         files = {name: '# synthetic\n' for name in p.FILES}
         files.update({'etc/hostname': 'boxa-router\n',
-                      'etc/dnsmasq.conf': 'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n',
-                      'etc/klokast/overlay-ipv6.nft': '# Ops IPv6 downstream is disabled.\n'})
+                      'etc/dnsmasq.conf': 'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n'})
         self.request = {'kind': 'klokast.router-personalization.v1', 'box': 'boxa', 'role': 'router',
                         'inputs_sha512': self.manifest['inputs_sha512'], 'files': files,
                         'packages': {v['name']: v['version'] for v in self.manifest['packages']}}
@@ -54,17 +53,13 @@ class PersonalizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'generic input'):
             self.apply()
 
-    def test_request_without_the_retired_ipv6_include_is_accepted(self):
-        # A newer controller stops writing the comment-only include (phase 2 of PATHS-7).
-        self.request['files'].pop('etc/klokast/overlay-ipv6.nft')
-        p.validate(self.request)
-
     def test_wrong_role_box_unknown_file_and_unsupported_state_refuse(self):
         original = copy.deepcopy(self.request)
         for mutate in (
                 lambda v: v.update(role='dmz'), lambda v: v.update(box='boxb'),
                 lambda v: v['files'].update({'root/.ssh/authorized_keys': 'key\n'}),
                 lambda v: v['files'].update({'etc/klokast/overlay-ipv6.nft': 'accept\n'}),
+                lambda v: v['files'].update({'etc/klokast/app-resources/router-forward.nft': '# legacy\n'}),
                 lambda v: v.update(overlay_ipv6={}),
                 lambda v: v['files'].update({'etc/sysctl.d/91-klokast-ops-ipv6.conf': 'x=1\n'}),
                 lambda v: v['files'].update({'etc/dnsmasq.conf': 'dhcp-leasefile=/other\n'})):

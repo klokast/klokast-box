@@ -24,7 +24,7 @@ RUNLEVELS = {'sysinit': ('devfs', 'dmesg', 'mdev'),
              'boot': ('hostname', 'modules', 'sysctl', 'bootmisc', 'localmount'),
              'shutdown': ('killprocs', 'mount-ro')}
 ABSENT = ('etc/machine-id', 'var/lib/dbus/machine-id', 'root/.ssh',
-          'etc/klokast/app-resources', 'etc/klokast/overlay-ipv6.nft',
+          'etc/klokast/app-resources',
           'var/lib/misc/dnsmasq.leases')
 EMPTY = ('var/lib/tailscale', 'var/lib/dhcpcd')
 def unique(pairs):

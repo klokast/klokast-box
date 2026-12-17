@@ -37,12 +37,6 @@ def rendered_router_files():
 
 
 class RouterRoleTest(unittest.TestCase):
-    def test_comment_only_overlay_ipv6_include_is_retired(self):
-        # PATHS-7 phase 2: no include line and no writer; the router
-        # personalization reader still accepts the file (R-OLD-STATE-WARN).
-        self.assertNotIn("overlay-ipv6", ROUTER_TEMPLATE)
-        self.assertNotIn("overlay-ipv6.nft:", (ROLE / "tasks" / "candidate-render.yml").read_text(encoding="utf-8"))
-
     def test_sysctl_service_is_enabled_in_boot_runlevel(self):
         tasks = "\n".join((ROLE / "tasks" / name).read_text(encoding="utf-8")
                           for name in ("render.yml", "activate.yml"))

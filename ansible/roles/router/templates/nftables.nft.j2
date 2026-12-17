@@ -24,7 +24,6 @@ table inet filter {
 
         ct state { established, related } accept
         tcp flags syn tcp option maxseg size set rt mtu
-        include "/etc/klokast/app-resources/router-forward.nft"
         include "/etc/klokast/app-resources/router-forward.d/*.nft"
         {% for rule in router_tailscale_interzone_udp_rules | default([]) %}
         iifname "{{ rule.in_interface }}" oifname "{{ rule.out_interface }}" ip saddr {{ rule.source }} ip daddr {{ rule.destination }} udp dport {{ rule.port }} accept comment "{{ rule.comment }}"
