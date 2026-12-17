@@ -103,17 +103,11 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         )
 
         tasks = yaml.safe_load(DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8"))
-        names = {task.get("name") for task in tasks}
-        self.assertTrue({
-            "Install root-owned Secret Authority wrapper executables",
-            "Install the root-only Tailnet policy mutation helper",
-            "Install the checked Tailnet policy renderer",
-            "Install the checked Platform resource compiler",
-        } <= names)
-        installed_destinations = {
-            task["ansible.builtin.copy"]["dest"]
-            for task in tasks if "ansible.builtin.copy" in task
-        }
+        import json
+        tree = OPS_VARS.parents[2] / "roles/ops-controller/files/tree-files.json"
+        installed_destinations = {entry["destination"] for entry in json.loads(tree.read_text())["files"]}
+        self.assertTrue({"/usr/local/sbin/ksa-static-site", "/usr/local/sbin/ksa-instance-key",
+                         "/usr/local/sbin/ksa-air-git", "/usr/local/sbin/platform-resources"} <= installed_destinations)
         self.assertIn("/usr/local/libexec/klokast/ts-policy-mutate-internal", installed_destinations)
         self.assertIn("/usr/local/sbin/render-tailscale-policy", installed_destinations)
         self.assertFalse(any("tailscale-policy.env" in str(task) for task in tasks))

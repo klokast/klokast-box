@@ -140,7 +140,6 @@ ops_controller_packages:
   - tmux
   - wget
 
-ops_controller_tailscale_wrapper_source_root: "{{ playbook_dir }}/../../klokast-ops/tailscale/bin"
 ops_controller_tailscale_wrappers:
   - ts-authkey-mint
   - ts-authkey-bootstrap
@@ -164,16 +163,9 @@ ops_controller_tailscale_wrappers:
   - ts-devices-list
   - ts-device-delete-stale
 
-ops_controller_secret_authority_wrapper_source_root: "{{ playbook_dir }}/../../klokast-ops/secret-authority/bin"
 ops_controller_secret_authority_wrappers: >-
   {{ ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'] }}
 
-ops_controller_apply_mutation_helper_source: "{{ playbook_dir }}/../../klokast-ops/tailscale/bin/ts-policy-mutate-internal"
-ops_controller_apply_renderer_source: "{{ playbook_dir }}/../bin/render-tailscale-policy"
-ops_controller_apply_platform_resources_source: "{{ playbook_dir }}/../bin/platform-resources"
-ops_controller_apply_platform_inventory_source: "{{ playbook_dir }}/../bin/platform-inventory"
-ops_controller_apply_platform_registry_source: "{{ playbook_dir }}/../bin/platform-registry"
-ops_controller_apply_policy_template_source: "{{ playbook_dir }}/../../klokast-ops/tailscale/policy.hujson.j2"
 
 ops_airunner_enabled: false
 ops_airunner_user: agent

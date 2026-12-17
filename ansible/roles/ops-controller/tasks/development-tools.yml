@@ -24,42 +24,17 @@
     - {path: /var/lib/klokast/updates/discovery, owner: smith, mode: '0700'}
     - {path: /var/lib/klokast/updates/discovery/builds, owner: smith, mode: '0700'}
     - {path: /var/cache/klokast/updates, owner: smith, mode: '0700'}
+    - {path: /usr/local/libexec/klokast, owner: root, mode: '0755'}
+    - {path: /usr/local/share/klokast, owner: root, mode: '0755'}
 
-- name: Prepare controller temporary storage now and at boot
-  ansible.builtin.import_tasks: runtime.yml
-
-- name: Create the root-only Apply helper directory
-  ansible.builtin.file:
-    path: /usr/local/libexec/klokast
-    state: directory
-    owner: root
-    group: root
-    mode: '0755'
-
-- name: Install root-owned Secret Authority wrapper executables
-  ansible.builtin.copy:
-    src: '{{ ops_controller_secret_authority_wrapper_source_root }}/{{ item }}'
-    dest: '/usr/local/sbin/{{ item }}'
-    owner: root
-    group: root
-    mode: '0755'
-  loop: '{{ ops_controller_secret_authority_wrappers }}'
-
-- name: Install the root-only Tailnet policy mutation helper
-  ansible.builtin.copy:
-    src: '{{ ops_controller_apply_mutation_helper_source }}'
-    dest: /usr/local/libexec/klokast/ts-policy-mutate-internal
-    owner: root
-    group: root
-    mode: '0700'
-
-- name: Install the checked Tailnet policy renderer
-  ansible.builtin.copy:
-    src: '{{ ops_controller_apply_renderer_source }}'
-    dest: /usr/local/sbin/render-tailscale-policy
-    owner: root
-    group: root
-    mode: '0755'
+- name: Refuse the SSH host key policy while a Tailscale SSH peer has no usable RSA host key
+  # doc/cryptography.md#rollout: the host key source and the client policy
+  # accept only one RSA host key of 3072 bits or more. With them installed
+  # first, this controller could no longer reach the dom0 whose key must change.
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../bin/platform-known-hosts --check"
+    executable: python3
+  changed_when: false
 
 - name: Check the resource compiler modules in the controller checkout
   ansible.builtin.command:
@@ -77,13 +52,21 @@
         vm_service_execution, klokast_instance
   changed_when: false
 
-- name: Install the checked Platform resource compiler
+# The finalizer installs the same list before the first boot of a new root;
+# see doc/controller.md#controller-source.
+- name: Install the static controller files of the public tree
   ansible.builtin.copy:
-    src: '{{ ops_controller_apply_platform_resources_source }}'
-    dest: /usr/local/sbin/platform-resources
+    src: '{{ playbook_dir }}/../../{{ item.source }}'
+    dest: '{{ item.destination }}'
     owner: root
     group: root
-    mode: '0755'
+    mode: '{{ item.mode }}'
+  loop: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../roles/ops-controller/files/tree-files.json') | from_json).files }}"
+  loop_control:
+    label: '{{ item.destination }}'
+
+- name: Prepare controller temporary storage now and at boot
+  ansible.builtin.import_tasks: runtime.yml
 
 - name: Allocate private appliance evidence storage
   ansible.builtin.file:
@@ -106,14 +89,6 @@
     mode: '0755'
     validate: /bin/sh -n %s
 
-- name: Install the controller authority guard
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../roles/ops-controller/files/klokast-controller-guard'
-    dest: /usr/local/sbin/klokast-controller-guard
-    owner: root
-    group: root
-    mode: '0755'
-
 # ansible/lib/tailscale_distsign.py verifies Tailscale archives; nothing is compiled for it.
 # Instance declarations select controller authority; see doc/architecture.md#controller.
 - name: Set the development deployment property once
@@ -130,41 +105,6 @@
 
 - name: Install the local public metadata capability
   ansible.builtin.import_tasks: github-metadata.yml
-
-- name: Install the application Tailscale SSH transport adapter
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../bin/platform-tailscale-ssh'
-    dest: /usr/local/bin/platform-tailscale-ssh
-    owner: root
-    group: root
-    mode: '0755'
-
-- name: Refuse the SSH host key policy while a Tailscale SSH peer has no usable RSA host key
-  # doc/cryptography.md#rollout: the host key source and the client policy
-  # accept only one RSA host key of 3072 bits or more. With them installed
-  # first, this controller could no longer reach the dom0 whose key must change.
-  ansible.builtin.script:
-    cmd: "{{ playbook_dir }}/../bin/platform-known-hosts --check"
-    executable: python3
-  changed_when: false
-
-- name: Install the Tailnet SSH host key source
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../bin/platform-known-hosts'
-    dest: /usr/local/bin/platform-known-hosts
-    owner: root
-    group: root
-    mode: '0755'
-
-# doc/cryptography.md: each SSH client on the controller offers one algorithm
-# for each usage. Command-line options cannot add another one.
-- name: Install the SSH client cryptography policy
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../lib/ssh-crypto-policy.conf'
-    dest: /etc/ssh/ssh_config.d/10-klokast-crypto.conf
-    owner: root
-    group: root
-    mode: '0644'
 
 # doc/architecture.md#overlay-management-plane: every SSH client on the
 # controller checks a Tailnet host key against the Tailscale network map, as
@@ -195,15 +135,6 @@
           GlobalKnownHostsFile none
           KnownHostsCommand /usr/local/bin/platform-known-hosts %H
 
-- name: Install development controller entry points
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../bin/{{ item }}'
-    dest: '/usr/local/sbin/{{ item }}'
-    owner: root
-    group: root
-    mode: '0755'
-  loop: [platform-source, platform-maintenance, platform-inventory, platform-registry]
-
 - name: Create a stable installation lock
   ansible.builtin.copy:
     dest: /var/lib/klokast/updates/operation.lock
@@ -212,33 +143,6 @@
     owner: root
     group: smith
     mode: '0660'
-
-# The command imports the root-owned module copy in /usr/local/lib/klokast.
-- name: Install the klokast Instance command
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../bin/klokast'
-    dest: /usr/local/bin/klokast
-    owner: root
-    group: root
-    mode: '0755'
-
-# The Platform has no Go code to compile: klokast and the Tailscale verifier are Python.
-- name: Install the current VM enrollment validator
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../../klokast-ops/tailscale/bin/ts-authkey-mint'
-    dest: /usr/local/sbin/ts-authkey-mint
-    owner: root
-    group: root
-    mode: '0755'
-    validate: /bin/bash -n %s
-
-- name: Install the current Platform Tailnet policy template
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../../klokast-ops/tailscale/policy.hujson.j2'
-    dest: /usr/local/share/klokast/tailscale/policy.hujson.j2
-    owner: root
-    group: root
-    mode: '0644'
 
 - name: Configure the controller rootless OCI builder
   ansible.builtin.import_tasks: oci-builder.yml

@@ -93,12 +93,14 @@ app.run_playbook('/selected/playbook.yml', sys.argv[3], '/private/vars.yml',
 
 class ControllerDeliveryTest(unittest.TestCase):
     def test_tasks_deliver_an_independent_importable_package_and_adapter(self):
+        import json
+        copy_adapter = next(entry for entry in json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files']
+                            if entry['destination'] == '/usr/local/bin/platform-tailscale-ssh')
+        self.assertEqual((copy_adapter['source'], copy_adapter['mode']), ('ansible/bin/platform-tailscale-ssh', '0755'))
+        # The finalizer and the role install each listed file as root:root.
         tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        copy_adapter = next(task['ansible.builtin.copy'] for task in tasks
-                            if task.get('ansible.builtin.copy', {}).get('dest') ==
-                            '/usr/local/bin/platform-tailscale-ssh')
-        self.assertEqual(copy_adapter['mode'], '0755')
-        self.assertEqual((copy_adapter['owner'], copy_adapter['group']), ('root', 'root'))
+        loop = next(task for task in tasks if task.get('name') == 'Install the static controller files of the public tree')
+        self.assertEqual((loop['ansible.builtin.copy']['owner'], loop['ansible.builtin.copy']['group']), ('root', 'root'))
         self.assertTrue(any(task.get('ansible.builtin.import_tasks') == 'development-modules.yml' for task in tasks))
         module_task = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-modules.yml')
                                      .read_text())[0]['ansible.builtin.command']['argv']
@@ -115,8 +117,7 @@ class ControllerDeliveryTest(unittest.TestCase):
             installed = namespace['install'](ROOT / 'ansible/lib', install_root, (os.getuid(), os.getgid()))
             self.assertIn('app_support/tailscale_ssh.py', installed)
             adapter = install_root / 'platform-tailscale-ssh'
-            source = copy_adapter['src'].replace('{{ playbook_dir }}/../', '')
-            shutil.copy2(ROOT / 'ansible' / source, adapter)
+            shutil.copy2(ROOT / copy_adapter['source'], adapter)
             result = subprocess.run([sys.executable, '-B', '-I', '-c',
                 'import sys; sys.path.insert(0, sys.argv[1]); '
                 'from app_support.tailscale_ssh import ansible_environment; '

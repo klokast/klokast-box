@@ -46,15 +46,10 @@ RECIPES = {
         'files': NETWORK + ('ansible/roles/ops-replacement/tasks/configure.yml',
                             'ansible/roles/ops-replacement/tasks/preflight.yml',
                             'ansible/roles/platform-update-discovery/tasks/main.yml',
-                            'ansible/lib/alpine_mirrors.py', 'ansible/lib/github_metadata.py',
-                            'ansible/lib/ssh-crypto-policy.conf',
-                            'ansible/update-profiles/ops-alpine-v1.json',
-                            'klokast-ops/secret-authority/bin/ksa-github-metadata',
-                            'klokast-ops/tailscale/bin/ts-authkey-mint',
-                            'klokast-ops/tailscale/policy.hujson.j2') + tuple(
-            'ansible/bin/' + name for name in (
-                'klokast', 'platform-inventory', 'platform-known-hosts',
-                'platform-maintenance', 'platform-registry', 'platform-source', 'platform-tailscale-ssh')),
+                            'ansible/lib/alpine_mirrors.py',
+                            'ansible/update-profiles/ops-alpine-v1.json'),
+        # Each source of this list; the finalizer and ops-controller install them.
+        'tree': 'ansible/roles/ops-controller/files/tree-files.json',
     },
     'vpn-egress': {
         'playbooks': {'69-vpn-egress-runtime.yml': None},
@@ -74,12 +69,19 @@ def file_digest(path):
     return hashlib.sha512(path.read_bytes()).hexdigest()
 
 
+def tree_sources(name, *, repo=REPO):
+    """The public sources that a tree file list installs."""
+    return [entry['source'] for entry in json.loads((repo / name).read_text())['files']]
+
+
 def recipe(role, *, repo=REPO):
     """Hash the public files that configure a root of this role after boot."""
     if role not in RECIPE_OF:
         raise RuntimeError('no configuration recipe is declared for role ' + role)
     spec = RECIPES[RECIPE_OF[role]]
     names = ['ansible/playbooks/' + name for name in spec['playbooks']] + list(spec['files'])
+    if 'tree' in spec:
+        names += tree_sources(spec['tree'], repo=repo)
     for name in spec['roles']:
         directory = repo / (ROLE_DIRECTORY + name)
         if not directory.is_dir():

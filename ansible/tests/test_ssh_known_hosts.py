@@ -42,8 +42,11 @@ class KnownHostsTest(unittest.TestCase):
                      '    KnownHostsCommand /usr/local/bin/platform-known-hosts %H'):
             self.assertIn(line, content)
         # The rule uses the installed key source.
-        self.assertLess(names.index('Install the Tailnet SSH host key source'),
+        self.assertLess(names.index('Install the static controller files of the public tree'),
                         names.index('Install the Tailnet SSH host key rule'))
+        import json
+        self.assertIn('/usr/local/bin/platform-known-hosts', {entry['destination'] for entry in json.loads(
+            (ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files']})
 
 
 if __name__ == '__main__':

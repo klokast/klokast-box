@@ -3,6 +3,7 @@
 See doc/controller.md#controller-source.
 """
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -243,6 +244,67 @@ class GuestTests(unittest.TestCase):
     def test_errors_name_the_git_command_and_its_native_text(self):
         with self.assertRaisesRegex(RuntimeError, r'git -C .* rev-parse HEAD failed with exit status \d+: fatal'):
             guest.git(OWNER, '-C', self.root / 'absent', 'rev-parse', 'HEAD')
+
+
+class TreeFileTests(unittest.TestCase):
+    """The static controller files: one list for the finalizer and the ops-controller role."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        for name in ('chown', 'fchown'):
+            patcher = patch.object(guest.os, name); patcher.start(); self.addCleanup(patcher.stop)
+        self.value = json.loads((ROOT / guest.TREE_FILES).read_text())
+
+    def test_the_finalizer_installs_each_listed_file_and_module_from_the_public_tree(self):
+        count = guest.install_tree(public=ROOT, root=self.root)
+        modules = len(list((ROOT / 'ansible/lib').glob('*.py'))) + len(list((ROOT / 'ansible/lib/app_support').glob('*.py')))
+        self.assertEqual(count, len(self.value['files']) + modules)
+        for entry in self.value['files']:
+            target = self.root / entry['destination'][1:]
+            self.assertEqual(target.read_bytes(), (ROOT / entry['source']).read_bytes(), entry['destination'])
+            self.assertEqual(oct(target.stat().st_mode & 0o777), oct(int(entry['mode'], 8)), entry['destination'])
+        self.assertEqual(os.readlink(self.root / 'etc/runlevels/boot/klokast-controller-runtime'),
+                         '/etc/init.d/klokast-controller-runtime')
+        self.assertTrue((self.root / 'usr/local/lib/klokast/app_support').is_dir())
+        # A second run on the same root gives the same result.
+        self.assertEqual(guest.install_tree(public=ROOT, root=self.root), count)
+
+    def test_unsafe_sources_and_destinations_are_refused(self):
+        public = self.root / 'public'; (public / 'bin').mkdir(parents=True)
+        (public / 'bin/tool').write_text('#!/bin/sh\n')
+        (public / 'bin/link').symlink_to('/etc/shadow')
+        for source, destination, message in (('bin/link', '/usr/local/sbin/x', 'not a regular file'),
+                                             ('bin/../bin/tool', '/usr/local/sbin/x', 'invalid controller tree source'),
+                                             ('bin/tool', '/etc/shadow', 'invalid controller tree destination'),
+                                             ('bin/tool', '/usr/local/sbin/../../../etc/x', 'invalid controller tree destination')):
+            with self.subTest(source=source, destination=destination), self.assertRaisesRegex(RuntimeError, message):
+                guest.put_tree_file(guest.tree_source(public, source), guest.tree_destination(self.root, destination), 0o755)
+
+    def test_the_list_holds_the_declared_wrappers(self):
+        import yaml
+        variables = yaml.safe_load((ROOT / 'ansible/inventory-policy/group_vars/ops.yml').read_text())
+        installed = {entry['destination'] for entry in self.value['files']}
+        secret = ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git']
+        self.assertIn(str(secret), variables['ops_controller_secret_authority_wrappers'].replace('"', "'"))
+        for name in variables['ops_controller_tailscale_wrappers'] + secret:
+            self.assertIn('/usr/local/sbin/' + name, installed)
+        self.assertEqual(len(installed), len(self.value['files']))
+
+    def test_the_role_installs_the_listed_files_only_through_the_list(self):
+        import yaml
+        listed = {entry['destination'] for entry in self.value['files']}
+        def walk(tasks):
+            for task in tasks or []:
+                yield from walk(task.get('block'))
+                yield task
+        for path in sorted((ROOT / 'ansible/roles/ops-controller/tasks').glob('*.yml')):
+            for task in walk(yaml.safe_load(path.read_text())):
+                copy = task.get('ansible.builtin.copy')
+                if isinstance(copy, dict) and copy.get('dest') in listed:
+                    self.fail(path.name + ' installs ' + copy['dest'] + ' outside the tree file list')
+        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        self.assertIn("roles/ops-controller/files/tree-files.json') | from_json).files", tools)
 
 
 if __name__ == '__main__':

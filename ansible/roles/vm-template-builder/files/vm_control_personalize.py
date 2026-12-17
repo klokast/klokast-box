@@ -101,6 +101,88 @@ def retained_private(state):
     finally: base.run(['umount', str(target)])
 
 
+# The static controller files of the public tree; the ops-controller role installs the same list.
+TREE_FILES = 'ansible/roles/ops-controller/files/tree-files.json'
+TREE_PREFIXES = ('/usr/local/sbin/', '/usr/local/bin/', '/usr/local/libexec/klokast/', '/usr/local/lib/klokast/',
+                 '/usr/local/share/klokast/', '/etc/init.d/', '/etc/ssh/ssh_config.d/')
+TREE_MODES = {'0644': 0o644, '0700': 0o700, '0755': 0o755}
+SAFE_PATH = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.+-]*(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)*')
+
+
+def tree_source(public, relative):
+    """Return the regular file RELATIVE of the public tree; no part of its path is a symbolic link."""
+    if not isinstance(relative, str) or not SAFE_PATH.fullmatch(relative):
+        raise RuntimeError('invalid controller tree source: ' + repr(relative)[:120])
+    path = public / relative
+    if path.resolve() != path or path.is_symlink() or not path.is_file():
+        raise RuntimeError('controller tree source is not a regular file of the public tree: ' + relative)
+    return path
+
+
+def tree_destination(root, absolute):
+    if (not isinstance(absolute, str) or not absolute.startswith(TREE_PREFIXES) or
+            not SAFE_PATH.fullmatch(absolute[1:])):
+        raise RuntimeError('invalid controller tree destination: ' + repr(absolute)[:120])
+    return root / absolute[1:]
+
+
+def put_tree_file(source, target, mode):
+    """Write SOURCE to TARGET as root with MODE; create missing parent directories (root, 0755)."""
+    missing = []
+    parent = target.parent
+    while not parent.exists() and not parent.is_symlink():
+        missing.append(parent); parent = parent.parent
+    for directory in reversed(missing):
+        directory.mkdir(); os.chown(directory, 0, 0); directory.chmod(0o755)
+    if target.parent.resolve() != target.parent or target.is_symlink() or (target.exists() and not target.is_file()):
+        raise RuntimeError('controller tree destination is unsafe: ' + str(target))
+    handle, temporary = tempfile.mkstemp(prefix='.tree-', dir=target.parent)
+    try:
+        with os.fdopen(handle, 'wb') as stream:
+            os.fchown(stream.fileno(), 0, 0); os.fchmod(stream.fileno(), mode)
+            stream.write(source.read_bytes())
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def install_tree(public=PUBLIC, root=Path('/')):
+    """Install the static controller files of the cloned public tree into the new root; return their number."""
+    value = json.loads(tree_source(public, TREE_FILES).read_text())
+    if (not isinstance(value, dict) or value.get('kind') != 'klokast.ops-tree-files.v1' or
+            set(value) - {'_comment'} != {'kind', 'files', 'modules', 'boot_services'}):
+        raise RuntimeError('invalid controller tree file list: ' + TREE_FILES)
+    count = 0
+    for entry in value['files']:
+        if not isinstance(entry, dict) or set(entry) != {'source', 'destination', 'mode'} or entry['mode'] not in TREE_MODES:
+            raise RuntimeError('invalid controller tree file entry: ' + repr(entry)[:200])
+        put_tree_file(tree_source(public, entry['source']), tree_destination(root, entry['destination']),
+                      TREE_MODES[entry['mode']])
+        count += 1
+    for entry in value['modules']:
+        if not isinstance(entry, dict) or set(entry) != {'source', 'destination'}:
+            raise RuntimeError('invalid controller module entry: ' + repr(entry)[:200])
+        directory = public / entry['source']
+        if not SAFE_PATH.fullmatch(entry['source']) or directory.resolve() != directory or not directory.is_dir():
+            raise RuntimeError('controller module source is not a directory of the public tree: ' + entry['source'])
+        modules = sorted(p.name for p in directory.glob('*.py'))
+        if not modules: raise RuntimeError('controller module source has no module: ' + entry['source'])
+        for name in modules:
+            put_tree_file(tree_source(public, entry['source'] + '/' + name),
+                          tree_destination(root, entry['destination'] + '/' + name), 0o644)
+            count += 1
+    for name in value['boot_services']:
+        if not isinstance(name, str) or not re.fullmatch('[a-z][a-z0-9-]*', name) or \
+                not (root / 'etc/init.d' / name).is_file():
+            raise RuntimeError('controller boot service has no installed init script: ' + repr(name)[:80])
+        link = root / 'etc/runlevels/boot' / name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_symlink() or link.exists(): link.unlink()
+        link.symlink_to('/etc/init.d/' + name)
+    return count
+
+
 def update_instance(owner, bundles, source, private):
     """Move the retained Instance checkout in PRIVATE to the frozen commit; create it on the first replacement.
 
@@ -186,6 +268,7 @@ def reconstruct(value, source):
         unpack_source(bundles)
         for name in SOURCE_MEMBERS: os.chown(bundles / name, *owner)
         install_public(owner, bundles, controller['public_commit'])
+        install_tree()
         def retained(state):
             with retained_private(state) as private:
                 update_instance(owner, bundles, controller, private)

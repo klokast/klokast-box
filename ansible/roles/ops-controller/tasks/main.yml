@@ -20,13 +20,8 @@
       - ops_github_ssh_port | int > 0
       - ops_github_ssh_host_key_alias | default('') | length > 0
       - ops_repositories | default([]) | length > 0
-      - ops_controller_tailscale_wrapper_source_root | default('') | length > 0
       - ops_controller_tailscale_wrappers | default([]) | length > 0
-      - ops_controller_secret_authority_wrapper_source_root | default('') | length > 0
       - ops_controller_secret_authority_wrappers | default([]) | length > 0
-      - ops_controller_apply_mutation_helper_source | default('') | length > 0
-      - ops_controller_apply_renderer_source | default('') | length > 0
-      - ops_controller_apply_policy_template_source | default('') | length > 0
       - ops_secret_authority_root | default('') is match('^/')
       - ops_secret_authority_state_root | default('') is match('^/')
       - ops_secret_authority_audit_log | default('') is match('^/')
@@ -245,45 +240,6 @@
     group: "{{ ops_app_user }}"
     mode: "2770"
   loop: "{{ ops_controller_approved_app_grant_dirs.files }}"
-
-- name: Install the controller authority guard
-  ansible.builtin.copy:
-    src: klokast-controller-guard
-    dest: /usr/local/sbin/klokast-controller-guard
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Install root-owned Tailscale wrapper executables
-  ansible.builtin.copy:
-    src: "{{ ops_controller_tailscale_wrapper_source_root }}/{{ item }}"
-    dest: "/usr/local/sbin/{{ item }}"
-    owner: root
-    group: root
-    mode: "0755"
-  loop: "{{ ops_controller_tailscale_wrappers }}"
-  tags:
-    - ops-controller-tailscale-wrappers
-
-- name: Install the checked Platform inventory source client
-  ansible.builtin.copy:
-    src: "{{ ops_controller_apply_platform_inventory_source }}"
-    dest: /usr/local/sbin/platform-inventory
-    owner: root
-    group: root
-    mode: "0755"
-  tags:
-    - ops-controller-apply
-
-- name: Install the checked Platform registry source client
-  ansible.builtin.copy:
-    src: "{{ ops_controller_apply_platform_registry_source }}"
-    dest: /usr/local/sbin/platform-registry
-    owner: root
-    group: root
-    mode: "0755"
-  tags:
-    - ops-controller-apply
 
 # doc/architecture.md#controller-ipv6: ops IPv6 needs no ISP gateway setting,
 # so the delegation helpers, the Freebox broker, its credential and its records go.

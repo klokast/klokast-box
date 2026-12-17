@@ -96,7 +96,8 @@ class OpsAirunnerRoleTest(unittest.TestCase):
         self.assertIn("--advertise-tags={{ ops_airunner_tailscale_advertise_tags | quote }}", TASKS)
         self.assertIn('summary["tags"] == [expected_tag]', TASKS)
         self.assertIn("- doas\n      - \"{{ ops_airunner_tailscale_authkey_wrapper }}\"", TASKS)
-        self.assertIn("ops-controller-tailscale-wrappers", OPS_CONTROLLER_TASKS)
+        self.assertIn("/usr/local/sbin/ts-authkey-airunner",
+                      (REPO_ROOT / "ansible/roles/ops-controller/files/tree-files.json").read_text())
 
     def test_blue_green_instances_follow_platform_naming(self):
         self.assertIn('"{{ node_name }}-ops-airunner"', OPS_VARS)

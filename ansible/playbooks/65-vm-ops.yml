@@ -22,7 +22,7 @@
 
     - name: Install current-controller Tailscale wrapper executables before ops enrollment
       ansible.builtin.copy:
-        src: "{{ hostvars[ops_enrollment_target].ops_controller_tailscale_wrapper_source_root }}/{{ item }}"
+        src: "{{ playbook_dir }}/../../klokast-ops/tailscale/bin/{{ item }}"
         dest: "/usr/local/sbin/{{ item }}"
         owner: root
         group: root

@@ -67,15 +67,11 @@ class RenderTailscalePolicyTest(unittest.TestCase):
         self.assertNotIn("{{", rendered)
 
     def test_installed_cli_uses_ansible_template_destination(self):
-        tasks = yaml.safe_load(
-            (REPO_ROOT / "ansible/roles/ops-controller/tasks/development-tools.yml").read_text()
-        )
+        import json
+        entries = json.loads((REPO_ROOT / "ansible/roles/ops-controller/files/tree-files.json").read_text())["files"]
         destinations = {
-            Path(task["ansible.builtin.copy"]["dest"]).name: Path(task["ansible.builtin.copy"]["dest"])
-            for task in tasks
-            if Path(task.get("ansible.builtin.copy", {}).get("dest", "")).name in {
-                SCRIPT.name, TEMPLATE.name,
-            }
+            Path(entry["destination"]).name: Path(entry["destination"])
+            for entry in entries if Path(entry["destination"]).name in {SCRIPT.name, TEMPLATE.name}
         }
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

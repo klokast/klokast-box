@@ -22,8 +22,9 @@ class ResourceCliTest(ResourceTestCase):
         tasks = yaml.safe_load((REPO_ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
         check = next(task for task in tasks if task.get('name') ==
                      'Check the resource compiler modules in the controller checkout')
+        # The tree file list installs the entry point /usr/local/sbin/platform-resources.
         install = next(task for task in tasks if task.get('name') ==
-                       'Install the checked Platform resource compiler')
+                       'Install the static controller files of the public tree')
         self.assertLess(tasks.index(check), tasks.index(install))
         code = check['ansible.builtin.command']['argv'][-1]
         with tempfile.TemporaryDirectory() as empty:

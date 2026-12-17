@@ -1,12 +1,4 @@
 ---
-- name: Install controller temporary storage boot task
-  ansible.builtin.copy:
-    src: '{{ playbook_dir }}/../roles/ops-controller/files/klokast-controller-runtime.openrc'
-    dest: /etc/init.d/klokast-controller-runtime
-    owner: root
-    group: root
-    mode: '0755'
-
 - name: Enable controller temporary storage in the boot runlevel
   ansible.builtin.service:
     name: klokast-controller-runtime

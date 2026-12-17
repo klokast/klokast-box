@@ -150,9 +150,10 @@ class PolicyInstallation(unittest.TestCase):
             self.assertEqual(text.count('HostKey '), 1, name)
 
     def test_platform_ssh_clients_apply_the_policy(self):
-        controller = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
-        self.assertIn("src: '{{ playbook_dir }}/../lib/ssh-crypto-policy.conf'\n"
-                      "    dest: /etc/ssh/ssh_config.d/10-klokast-crypto.conf", controller)
+        import json
+        self.assertIn({'source': 'ansible/lib/ssh-crypto-policy.conf',
+                       'destination': '/etc/ssh/ssh_config.d/10-klokast-crypto.conf', 'mode': '0644'},
+                      json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files'])
         sys.path.insert(0, str(ROOT / 'ansible/lib'))
         import vm_template_inputs
         self.assertEqual(vm_template_inputs.AIR_ROOT_FILES['etc/ssh/ssh_config.d/10-klokast-crypto.conf'],
@@ -168,9 +169,10 @@ class PolicyInstallation(unittest.TestCase):
         # doc/cryptography.md#rollout: the controller checks every peer before it
         # installs the host key source and the client policy.
         tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
+        # The tree file list installs both; a new root gets them from its finalizer, after
+        # the rollout check passed on the controller that it replaces.
         check = tools.index('platform-known-hosts --check')
-        self.assertLess(check, tools.index("dest: /usr/local/bin/platform-known-hosts"))
-        self.assertLess(check, tools.index('dest: /etc/ssh/ssh_config.d/10-klokast-crypto.conf'))
+        self.assertLess(check, tools.index('- name: Install the static controller files of the public tree'))
         # tailscaled makes a 2048-bit RSA key on a host without one: dom0 gets
         # a 3072-bit key at its first boot and from each Tailscale converge.
         dom0 = yaml.safe_load((ROOT / 'ansible/roles/dom0-tailscale/tasks/main.yml').read_text())

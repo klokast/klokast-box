@@ -1,0 +1,214 @@
+{
+ "kind": "klokast.ops-tree-files.v1",
+ "_comment": "Static controller files of the public tree. The finalizer installs them before the first boot; the ops-controller role installs the same list. See doc/controller.md#controller-source.",
+ "files": [
+  {
+   "source": "ansible/roles/ops-controller/files/klokast-controller-guard",
+   "destination": "/usr/local/sbin/klokast-controller-guard",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/roles/ops-controller/files/klokast-controller-runtime.openrc",
+   "destination": "/etc/init.d/klokast-controller-runtime",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-mint",
+   "destination": "/usr/local/sbin/ts-authkey-mint",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-bootstrap",
+   "destination": "/usr/local/sbin/ts-authkey-bootstrap",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-dom0",
+   "destination": "/usr/local/sbin/ts-authkey-dom0",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-vm",
+   "destination": "/usr/local/sbin/ts-authkey-vm",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-ops",
+   "destination": "/usr/local/sbin/ts-authkey-ops",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-infra",
+   "destination": "/usr/local/sbin/ts-authkey-infra",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-infra-agent",
+   "destination": "/usr/local/sbin/ts-authkey-infra-agent",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-airunner",
+   "destination": "/usr/local/sbin/ts-authkey-airunner",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-back",
+   "destination": "/usr/local/sbin/ts-authkey-back",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-usr",
+   "destination": "/usr/local/sbin/ts-authkey-usr",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-streamer",
+   "destination": "/usr/local/sbin/ts-authkey-streamer",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-nextcloud",
+   "destination": "/usr/local/sbin/ts-authkey-nextcloud",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-immich",
+   "destination": "/usr/local/sbin/ts-authkey-immich",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-music",
+   "destination": "/usr/local/sbin/ts-authkey-music",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-music-upload",
+   "destination": "/usr/local/sbin/ts-authkey-music-upload",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-print",
+   "destination": "/usr/local/sbin/ts-authkey-print",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-exit",
+   "destination": "/usr/local/sbin/ts-authkey-exit",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-policy-pull",
+   "destination": "/usr/local/sbin/ts-policy-pull",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-policy-validate",
+   "destination": "/usr/local/sbin/ts-policy-validate",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-devices-list",
+   "destination": "/usr/local/sbin/ts-devices-list",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-device-delete-stale",
+   "destination": "/usr/local/sbin/ts-device-delete-stale",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/secret-authority/bin/ksa-static-site",
+   "destination": "/usr/local/sbin/ksa-static-site",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/secret-authority/bin/ksa-instance-key",
+   "destination": "/usr/local/sbin/ksa-instance-key",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/secret-authority/bin/ksa-air-git",
+   "destination": "/usr/local/sbin/ksa-air-git",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/secret-authority/bin/ksa-github-metadata",
+   "destination": "/usr/local/sbin/ksa-github-metadata",
+   "mode": "0755"
+  },
+  {
+   "source": "klokast-ops/tailscale/bin/ts-policy-mutate-internal",
+   "destination": "/usr/local/libexec/klokast/ts-policy-mutate-internal",
+   "mode": "0700"
+  },
+  {
+   "source": "klokast-ops/tailscale/policy.hujson.j2",
+   "destination": "/usr/local/share/klokast/tailscale/policy.hujson.j2",
+   "mode": "0644"
+  },
+  {
+   "source": "ansible/bin/platform-inventory",
+   "destination": "/usr/local/sbin/platform-inventory",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-registry",
+   "destination": "/usr/local/sbin/platform-registry",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-source",
+   "destination": "/usr/local/sbin/platform-source",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-maintenance",
+   "destination": "/usr/local/sbin/platform-maintenance",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/render-tailscale-policy",
+   "destination": "/usr/local/sbin/render-tailscale-policy",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-resources",
+   "destination": "/usr/local/sbin/platform-resources",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/klokast",
+   "destination": "/usr/local/bin/klokast",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-tailscale-ssh",
+   "destination": "/usr/local/bin/platform-tailscale-ssh",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/bin/platform-known-hosts",
+   "destination": "/usr/local/bin/platform-known-hosts",
+   "mode": "0755"
+  },
+  {
+   "source": "ansible/lib/ssh-crypto-policy.conf",
+   "destination": "/etc/ssh/ssh_config.d/10-klokast-crypto.conf",
+   "mode": "0644"
+  }
+ ],
+ "modules": [
+  {
+   "source": "ansible/lib",
+   "destination": "/usr/local/lib/klokast"
+  },
+  {
+   "source": "ansible/lib/app_support",
+   "destination": "/usr/local/lib/klokast/app_support"
+  }
+ ],
+ "boot_services": [
+  "klokast-controller-runtime"
+ ]
+}

@@ -122,6 +122,15 @@ finalizer reads it from the read-only disk `xvdf`:
   to the Instance commit. The rules of the update after boot apply: the same
   origin, no local changes, the `main` branch, no diverged history. A first
   replacement creates the checkout.
+- It installs the static controller files of the cloned public tree as
+  `root`: the files and Python module directories of
+  `ansible/roles/ops-controller/files/tree-files.json`, and it enables the
+  boot services that the list names. Each source must be a regular file of
+  the tree, with no symbolic link in its path, and each destination must be
+  under a fixed set of directories. The `ops-controller` role installs the
+  same list, so this list is the only declaration of these files; the
+  [configuration identity](platform-updates.md#configuration-identity) of
+  `ops` includes each listed source.
 
 Git runs as `smith` with no hooks and no user or system configuration. The
 retained state root is readable only by root, so the finalizer binds the

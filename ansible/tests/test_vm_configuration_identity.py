@@ -18,6 +18,10 @@ TASK_KEYS = ('import_tasks', 'include_tasks', 'ansible.builtin.import_tasks', 'a
 REFERENCE = re.compile(r"playbook_dir\s*(?:\}\}|~\s*')\s*(/(?:\{\{\s*item\s*\}\}|[^'\"\s{])*)(\{\{)?")
 
 
+TREE = 'ansible/roles/ops-controller/files/tree-files.json'
+TREE_LOOP = "lookup('ansible.builtin.file', playbook_dir ~ '/../roles/ops-controller/files/tree-files.json')"
+
+
 class Closure:
     """Follow role, task-file and playbook_dir references as Ansible would."""
 
@@ -66,8 +70,13 @@ class Closure:
                 if key in task:
                     value = task[key] if isinstance(task[key], str) else task[key]['file']
                     self.task_file((base / value).resolve())
+            loop = task.get('loop')
+            if isinstance(loop, str) and TREE_LOOP in loop:
+                # The one loop over a tree file list: it installs each listed source.
+                self.files.update(identity.tree_sources(TREE))
+                continue
             for text in self.strings(task):
-                self.reference(text, task.get('loop'))
+                self.reference(text, loop)
 
     def task_file(self, path):
         name = str(path.relative_to(ROOT))
@@ -116,7 +125,9 @@ class RecipeCompleteness(unittest.TestCase):
                 self.assertEqual(sorted(closure.roles), sorted(spec['roles']))
                 outside = {f for f in closure.files
                            if not any(f.startswith('ansible/roles/' + role + '/') for role in spec['roles'])}
-                listed = set(spec['files']) | {'ansible/playbooks/' + p for p in spec['playbooks']}
+                tree = {f for f in (identity.tree_sources(spec['tree']) if 'tree' in spec else ())
+                        if not any(f.startswith('ansible/roles/' + role + '/') for role in spec['roles'])}
+                listed = set(spec['files']) | {'ansible/playbooks/' + p for p in spec['playbooks']} | tree
                 self.assertEqual(sorted(outside), sorted(listed))
 
     def test_each_update_role_has_a_recipe(self):
