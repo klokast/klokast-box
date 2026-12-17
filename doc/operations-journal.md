@@ -87,7 +87,7 @@ Do not create a journal on a runner.
 
 During development, the loss of a box must not lose the journal. The
 development runner k002-air keeps a copy of the entries of each controller
-in the private development repository `klokast-mac/klokast-plan`, with the
+in the private development repository `klokast/klokast-plan`, with the
 development plan. This is not the public or the Instance repository.
 
 - After you write an entry, run `~/src/klokast/plans/bin/save` on k002-air.
