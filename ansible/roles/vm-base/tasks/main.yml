@@ -1,6 +1,6 @@
 #
 # Summary:
-# - Converges the common Alpine VM baseline: hostname, packages, admin user, SSH policy, doas, and package removals.
+# - Converges the common Alpine VM baseline: hostname, packages, admin user, doas, OpenSSH removal once Tailscale SSH runs, and package removals.
 #
 ---
 - name: Protect router assignments before legacy mutation
@@ -45,12 +45,9 @@
   when: not (vm_preserve_image_repositories | default(false))
 
 - name: Decide whether the VM can drop OpenSSH yet
+  # No VM runs an OpenSSH server: Tailscale SSH is the only remote path.
   ansible.builtin.set_fact:
-    vm_base_can_disable_sshd: >-
-      {{
-        (not (vm_manage_sshd | default(true)))
-        and (tailscale_client_status.BackendState | default('') == 'Running')
-      }}
+    vm_base_can_disable_sshd: "{{ tailscale_client_status.BackendState | default('') == 'Running' }}"
 
 - name: Select the effective VM package removal set
   ansible.builtin.set_fact:
@@ -58,7 +55,7 @@
       {{
         (
           vm_removed_packages | default([])
-          if ((vm_manage_sshd | default(true)) or vm_base_can_disable_sshd)
+          if vm_base_can_disable_sshd
           else []
         )
       }}
@@ -100,33 +97,6 @@
     - vm_base_root_shadow.stdout is not search('^root:[!*]')
   changed_when: true
 
-- name: Check whether the VM admin authorized key file exists on the controller
-  ansible.builtin.stat:
-    path: "{{ vm_admin_authorized_key_file }}"
-  delegate_to: localhost
-  become: false
-  vars:
-    ansible_remote_tmp: "{{ controller_remote_tmp | default(lookup('env', 'HOME') ~ '/.ansible/tmp') }}"
-  register: vm_base_admin_authorized_key_file
-
-- name: Require the VM admin authorized key when OpenSSH is managed
-  ansible.builtin.assert:
-    that:
-      - vm_base_admin_authorized_key_file.stat.exists
-    fail_msg: >-
-      Missing VM admin authorized key file on the controller:
-      {{ vm_admin_authorized_key_file }}.
-  when: vm_manage_sshd | default(true)
-
-- name: Ensure the VM admin authorized key is present
-  ansible.posix.authorized_key:
-    user: "{{ vm_admin_user_name }}"
-    key: "{{ lookup('file', vm_admin_authorized_key_file) }}"
-    state: present
-  when:
-    - vm_manage_sshd | default(true)
-    - vm_base_admin_authorized_key_file.stat.exists
-
 - name: Configure doas for the wheel group
   ansible.builtin.copy:
     dest: /etc/doas.d/doas.conf
@@ -138,38 +108,6 @@
   ansible.builtin.stat:
     path: /etc/init.d/sshd
   register: vm_base_sshd_init_script
-
-- name: Enforce key-only SSH for managed VM accounts
-  ansible.builtin.copy:
-    dest: /etc/ssh/sshd_config.d/10-klokast-key-only.conf
-    mode: "0644"
-    content: |
-      PasswordAuthentication no
-      KbdInteractiveAuthentication no
-      PubkeyAuthentication yes
-      PermitRootLogin prohibit-password
-      HostKey /etc/ssh/ssh_host_rsa_key
-      {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf') }}
-  register: vm_base_sshd_policy
-  when: vm_manage_sshd | default(true)
-
-- name: Restart OpenSSH when the SSH policy changes
-  ansible.builtin.service:
-    name: sshd
-    enabled: true
-    state: restarted
-  when:
-    - vm_manage_sshd | default(true)
-    - vm_base_sshd_policy.changed
-
-- name: Ensure OpenSSH is enabled and running
-  ansible.builtin.service:
-    name: sshd
-    enabled: true
-    state: started
-  when:
-    - vm_manage_sshd | default(true)
-    - not vm_base_sshd_policy.changed
 
 - name: Stop and disable OpenSSH when the VM should rely on Tailscale SSH only
   ansible.builtin.service:

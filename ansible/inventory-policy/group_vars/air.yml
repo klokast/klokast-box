@@ -14,7 +14,6 @@ vm_tailscale_authkey_advertise_tags: tag:airunner
 vm_tailscale_authkey_expected_tags: [tag:airunner]
 vm_tailscale_authkey_expected_tag: tag:airunner
 vm_preserve_image_repositories: true
-vm_manage_sshd: false
 tailscale_enable_ssh: true
 podman_vm_firewall_input_udp_rules:
   - interface: eth0

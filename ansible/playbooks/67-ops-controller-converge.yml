@@ -2,8 +2,6 @@
 - name: Converge an existing ops controller VM baseline
   hosts: ops
   gather_facts: false
-  vars:
-    vm_manage_sshd: false
   pre_tasks:
     - name: Advance the clean public checkout to the approved implementation
       ansible.builtin.import_tasks: ../roles/ops-controller/tasks/public-revision.yml

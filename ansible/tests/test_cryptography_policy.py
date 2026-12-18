@@ -22,9 +22,9 @@ DOC = ROOT / 'doc/cryptography.md'
 POLICY_LOOKUP = "playbook_dir ~ '/../lib/ssh-crypto-policy.conf'"
 
 # Each OpenSSH server configuration that the Platform writes.
-SSHD_WRITERS = (
-    'ansible/roles/vm-base/tasks/main.yml',
-)
+# No Ansible file writes an sshd configuration: no VM runs an OpenSSH server.
+# The router first contact writes its own through crypto_policy.
+SSHD_WRITERS = ()
 
 FORBIDDEN = {
     'TLS 1.2 or older': r'TLSv1\.[012]\b|TLSv1_[012]\b|tls1_[012]\b|--tlsv1\.[012]\b',
@@ -68,10 +68,7 @@ KNOWN_VIOLATIONS = {
         'ansible/roles/ops-controller/tasks/instance.yml', 'ansible/roles/ops-controller/tasks/main.yml',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
         'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
-        'klokast-ops/ansible/roles/source-repositories/tasks/main.yml',
-        'klokast-ops/ansible/roles/vultr-coder-guest/tasks/main.yml', 'klokast-ops/secret-authority/bin/ksa-air-git',
-        'klokast-ops/secret-authority/bin/ksa-instance-key', 'klokast-ops/terraform/vultr-ops/20-manual-credentials.md',
-        'klokast-ops/terraform/vultr-ops/tests/vultr_ops.tftest.hcl', 'klokast-ops/terraform/vultr-ops/variables.tf',
+        'klokast-ops/secret-authority/bin/ksa-air-git', 'klokast-ops/secret-authority/bin/ksa-instance-key',
     },
 }
 
@@ -143,6 +140,10 @@ class AlgorithmValues(unittest.TestCase):
 
 class PolicyInstallation(unittest.TestCase):
     def test_each_platform_sshd_configuration_includes_the_policy(self):
+        # A new writer must be listed here and include the policy.
+        found = {str(path.relative_to(ROOT)) for pattern in ('ansible/**/*.yml', 'ansible/**/*.j2', 'apps/**/*.yml', 'apps/**/*.j2')
+                 for path in ROOT.glob(pattern) if 'PasswordAuthentication' in path.read_text()}
+        self.assertEqual(found, set(SSHD_WRITERS))
         for name in SSHD_WRITERS:
             text = (ROOT / name).read_text()
             self.assertIn(POLICY_LOOKUP, text, name)
