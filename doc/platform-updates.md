@@ -663,7 +663,14 @@ the root. The controller probe reports them, and the guardian shows them as a
 warning of the replacement. To keep a new private file, add it to the
 allowlist (`vm_controller_state.PRESERVE`). The data volume is mounted
 `nodev,nosuid`, in the finalizer and at boot, and each bind keeps both flags;
-the storage check fails without them. It is not `noexec`: an interpreter
+the storage check fails without them. The controller root is disposable
+(OPS-1): the domain boots it read-only under a tmpfs overlay (Alpine
+`overlaytmpfs`), so each boot starts from the accepted root, and a change
+outside the retained binds, for example by `converge-ops-controller`, lasts
+only until the next restart. After a restart the public checkout is at the
+frozen commit until the next `controller-checkout-update`. The guardian
+refuses a replacement controller whose root is not the overlay. The data
+volume is not `noexec`: an interpreter
 ignores that flag, and the frozen operation inputs run their own programs.
 Replacement restores no authority marker:
 authority comes from Instance only, under the

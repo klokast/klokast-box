@@ -125,7 +125,11 @@ for block in P('/lib/apk/db/installed').read_text().strip().split('\n\n'):
  packages[fields['P']]=fields['V']
 mounts=[v.split() for v in P('/proc/mounts').read_text().splitlines()]
 root=[v for v in mounts if v[1]=='/']
+# A disposable controller root (OPS-1) is a tmpfs overlay over the read-only root disk.
+disposable=len(root)==1 and root[0][2]=='overlay'
+if disposable:root=[v for v in mounts if v[1]=='/media/root-ro']
 if len(root)!=1 or root[0][0] not in ('/dev/xvda','/dev/xvda3'):raise RuntimeError('unsupported infrastructure root')
+if disposable and 'ro' not in root[0][3].split(','):raise RuntimeError('the disposable root disk is not mounted read-only')
 data=[v for v in mounts if v[1]=='/srv/retained']
 retained=None
 if data:
@@ -194,11 +198,12 @@ for name in names:
      len([g for g in grp.getgrall() if g.gr_gid==accounts[name][1]])!=1 or
      grp.getgrgid(accounts[name][1]).gr_name!=name):raise RuntimeError('ambiguous infrastructure account')
 allowed={'/','/boot','/srv/retained','/var/lib/klokast/download-sources'}
+if disposable:allowed.add('/media/root-ro')
 if role=='air':allowed.add('/home/agent/.codex-archives')
 if storage:allowed.update(json.loads(marker.read_text())['bindings'])
 if any(v[0].startswith('/dev/') and v[1] not in allowed for v in mounts):raise RuntimeError('unrecorded infrastructure persistent mount')
 run(['nft','-c','-f','/etc/nftables.nft'])
-result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][0].endswith('3') else '',
+result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][0].endswith('3') else '','disposable_root':disposable,
  'retained_uuid':retained,'persistent_storage':storage,'busy_pids':sorted(busy),
  'bootstrap_dns':json.loads(P('/etc/klokast-infrastructure.json').read_text())['configuration'].get('bootstrap_dns',['1.1.1.1','8.8.8.8']) if P('/etc/klokast-infrastructure.json').is_file() else None,
  'source_files':{n:sha('/'+n) for n in ('etc/passwd','etc/group')},
@@ -244,6 +249,8 @@ def verify(before, after, state, *, unfinished=True):
         raise RuntimeError('controller authority changed during replacement: '+state['box']+'-ops names another guardian')
     if state['role']=='ops' and 'credentials' in before and after.get('credentials')!=before['credentials']:
         raise RuntimeError('same-controller credential content, ownership or permissions changed')
+    if state['role']=='ops' and not after.get('disposable_root'):
+        raise RuntimeError('the replacement controller root is not disposable: / is not a tmpfs overlay (OPS-1)')
     if state['role']=='ops' and 'controller_source' in config:
         verify_controller(after['controller'],config,before['accounts'])
     image=config['image_evidence']

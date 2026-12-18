@@ -78,13 +78,26 @@ class Comparison(unittest.TestCase):
                  'persistent_storage': {'kind': 'klokast.infrastructure-storage.v1', 'box': 'boxa', 'role': 'ops',
                                         'filesystem_uuid': 'u', 'accounts': accounts},
                  'guard': {'guardians': {'boxa': 'boxb'}}, 'kernel': 'k', 'packages_sha512': 'p',
-                 'kernel_modules': True, 'online': True, 'firewall': True, 'service': True, 'controller': report()}
+                 'kernel_modules': True, 'online': True, 'firewall': True, 'service': True, 'controller': report(),
+                 'disposable_root': True}
         self.assertTrue(probe.verify(before, after, state)['service'])
+        # OPS-1: a replacement controller root must be the tmpfs overlay.
+        with self.assertRaisesRegex(RuntimeError, 'replacement controller root is not disposable'):
+            probe.verify(before, dict(after, disposable_root=False), state)
         after['controller']['checks']['tree'] = 'RuntimeError: tree-files.json is absent'
         with self.assertRaisesRegex(RuntimeError, 'controller checks failed: tree: RuntimeError: tree-files.json is absent'):
             probe.verify(before, after, state)
         del frozen['controller_source'], after['controller']
         self.assertTrue(probe.verify(before, after, state)['service'])
+
+class DisposableRoot(unittest.TestCase):
+    def test_only_the_controller_domain_boots_under_a_tmpfs_overlay(self):
+        engine = (ROOT / 'ansible/roles/vm-service-update/files/vm_service_engine.py').read_text()
+        self.assertIn("        if role == 'ops':\n", engine)
+        self.assertIn("new['extra'] = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4,overlay "
+                      "overlaytmpfs=yes rw'", engine)
+        self.assertEqual(engine.count('overlaytmpfs=yes'), 1)
+
 
 def probe_functions(controller):
     """The function definitions of the remote probe, with the injected controller paths."""

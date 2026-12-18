@@ -240,6 +240,11 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         new = dict(old, uuid=state['new_uuid'], on_reboot='restart', on_poweroff='destroy', on_crash='destroy', kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'),
                    disk=['phy:' + path + ',xvd' + letter + ',w' for path, letter in zip(disk_order(state)[1], 'ab')],
                    extra='console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw')
+        if role == 'ops':
+            # OPS-1: the controller root is read-only under a tmpfs overlay, so each
+            # boot starts from the accepted root; state is on the retained binds
+            # (doc/platform-updates.md#retained-controller-and-runner-state).
+            new['extra'] = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4,overlay overlaytmpfs=yes rw'
         if 'vpn_creation' in config:
             public = config['vpn_creation']
             mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))  # SHA-256 label
