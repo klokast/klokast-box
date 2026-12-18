@@ -107,7 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('converge', 'verify'))
     args = parser.parse_args()
-    if os.geteuid() != 0: raise RuntimeError('controller network changes require root through controller convergence')
+    if os.geteuid() != 0: raise RuntimeError('controller network changes require root')
     if not MARKER.exists(): raise RuntimeError(str(MARKER) + ' is absent; the controller root was not personalized')
     value = json.loads(MARKER.read_text())
     print(json.dumps(converge(value) if args.action == 'converge' else verify(value), sort_keys=True))

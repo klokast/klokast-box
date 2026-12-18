@@ -57,19 +57,12 @@ Controller records are under `/var/lib/klokast`. Reusable artifacts are under
 `/var/cache/klokast`. Temporary files use private directories and are removed
 by their owner. The repository and `.run/` are not operational state stores.
 
-To converge an existing development controller, use
-[`converge-ops-controller`](../ansible/bin/converge-ops-controller). The
+The
 [controller setup playbook](../ansible/playbooks/68-ops-development-model.yml)
 checks pending operations, preserves recovery records, and installs the
 supported development tools. Resolve pending dom0 operations before setup.
 Production release admission follows the Platform lifecycle contract.
 
-For local tool installation, run
-`ansible/bin/converge-ops-controller --box BOX --tools-only -- -e ops_controller_deployment_lifecycle=development`
-as `smith` on a controller. The target must be a declared controller. Both
-public checkouts must be clean and at the same commit.
-Tools-only setup reuses the controller package and tool installers. It
-rejects package drift and does not allow package pruning.
 
 Tools-only setup does not configure credentials or run network or service
 convergence. It removes the retired controller HA files. Use `klokast check`,
@@ -93,7 +86,7 @@ Register that public key with the development agent's GitHub account. A
 repository administrator must give that account Write access to the Instance
 repository. The `configure` tag verifies Git access and a dry-run push before
 it selects the key and push URL in the existing checkout. It does not commit
-or push desired-state changes. Controller convergence preserves this Git
+or push desired-state changes. The `ops-controller` role preserves this Git
 transport when the installed development controller identity checks succeed.
 Supported Instance publishing requires the platform owner.
 

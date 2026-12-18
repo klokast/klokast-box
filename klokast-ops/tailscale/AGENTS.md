@@ -28,8 +28,8 @@ Source is under `klokast-ops/tailscale/bin/`. The controller Ansible role
 installs root-owned copies under `/usr/local/sbin/` and manages narrow privilege
 rules. Do not execute repository source with root privileges.
 
-After a reviewed wrapper change, use the supported
-[controller convergence](../../doc/platform-deploy.md) workflow. For OAuth
+After a reviewed wrapper change, replace the controller with the supported
+[controller replacement](../../doc/platform-deploy.md) workflow. For OAuth
 setup or rotation, read the [credential setup runbook](../runbooks/40-tailscale-wrapper-setup-policy.md).
 Credentials stay root-only under `/etc/klokast/`. Do not copy them to cloud
 runners, application workloads, or public inventory.

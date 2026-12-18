@@ -88,7 +88,7 @@ app.run_playbook('/selected/playbook.yml', sys.argv[3], '/private/vars.yml',
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, '')
                 self.assertIn(app + 'ctl:', result.stderr)
-                self.assertIn('converge the controller toolchain', result.stderr)
+                self.assertIn('replace the controller to install it', result.stderr)
 
 
 class ControllerDeliveryTest(unittest.TestCase):

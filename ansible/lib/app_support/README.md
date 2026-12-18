@@ -95,7 +95,8 @@ subprocess.run(app_playbook_command, env=env, check=True)
 The controller role's `development-tools.yml` tasks install the executable
 as root-owned mode `0755` and Python modules under
 `/usr/local/lib/klokast/app_support` as mode `0644`, in a mode `0755` directory.
-Controller convergence and development setup use these tasks. Controller
+Controller creation and development setup use these tasks; a replacement
+installs the same files from `tree-files.json`. Controller
 verification checks the installed command and module without a connection.
 Source identity follows the repository commit and Platform release; there is
 no independent helper version. Converge controller tooling before using updated

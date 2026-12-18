@@ -16,7 +16,7 @@ and the DNS of all VMs of the box go through the gateway, whatever the
 settings of the program. Their local and Tailnet paths stay available. The gateway has no TUN device, subnet
 advertisement, exit-node role or packet-forwarding role.
 
-Before the first deployment, converge the controller tools and run
+Before the first deployment, replace the controller so that it has the current tools, and run
 `doas /usr/local/sbin/platform-maintenance network` to install the gateway tag
 ownership through the normal Tailnet policy workflow. Gateway deployment
 reconciles its compiled rules through the existing resource includes.
@@ -104,8 +104,8 @@ or replace an existing subscription cache. It downloads and validates a new subs
 list on the controller; the gateway receives the subscription only when its
 cache is missing. Use it after changing Platform implementation.
 It preserves the installed routing profile. Profile edits apply only at guest
-creation or replacement. Converge the controller CLI before using new Instance
-fields. During migration, configure can record an existing profile only when
+creation or replacement. Replace the controller before using new Instance
+fields, so that its CLI knows them. During migration, configure can record an existing profile only when
 the live values equal Instance and the guest UUID matches its protected assignment.
 
 Mihomo's HTTP proxy provider `relays` has no download timer: it downloads the
@@ -365,8 +365,8 @@ then checks name resolution and public HTTPS from the controller once, then
 checks system resolution and Tailscale DNS health.
 The network startup hook registers a persistent OpenResolv source on each boot.
 Guest creation and replacement record the selected bootstrap policy.
-Controller convergence restores its declared client DNS after a gateway
-readiness check. Live convergence briefly releases Tailscale DNS management while updating that
+The `vm-dns` role restores the declared client DNS after a gateway
+readiness check. A live run briefly releases Tailscale DNS management while updating that
 source, then restores the previous DNS preference. It does not restart the VM.
 Generated `resolv.conf` and `/run/resolvconf` are not replacement inputs.
 Before a normal service replacement, converge DNS so the operation can record

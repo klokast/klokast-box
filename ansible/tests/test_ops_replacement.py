@@ -66,18 +66,6 @@ class ControllerRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'no recorded boot configuration'):
             self.m.require_boot(old_record)
 
-    def test_convergence_is_recorded_once_on_a_ready_assignment(self):
-        configuration = self.root / 'convergence.json'
-        value = {'engine_commit': 'e' * 40, 'instance_commit': 'f' * 40}
-        configuration.write_text(json.dumps(value))
-        self.assertTrue(self.m.record_convergence('boxa', configuration)['changed'])
-        self.assertEqual(self.m.read(self.m.BASE / 'assignment.json')['convergence'], value)
-        self.assertFalse(self.m.record_convergence('boxa', configuration)['changed'])
-        self.m.write(self.m.BASE / 'assignment.json', dict(self.old, stage='allocated'))
-        with self.assertRaisesRegex(RuntimeError, 'not ready'):
-            self.m.record_convergence('boxa', configuration)
-
-
 class ControllerRecordBoundaryTests(unittest.TestCase):
     def test_only_the_guardian_replaces_and_only_as_smith(self):
         import ops_replacement as wrapper
@@ -110,10 +98,10 @@ class ControllerRecordBoundaryTests(unittest.TestCase):
             module.IMAGES = base / 'candidates'
             for path in (base / 'build.lock', module.BASE / 'operation.lock'):
                 with self.subTest(lock=path.name), path.open('a+') as lock, \
-                        patch.object(module, 'record_convergence') as record:
+                        patch.object(module, 'require_legacy_owner') as owner:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    with self.assertRaises(BlockingIOError): self.main(module, 'converged')
-                    record.assert_not_called()
+                    with self.assertRaises(BlockingIOError): self.main(module, 'data-attach')
+                    owner.assert_not_called()
 
     def test_data_setup_requires_the_record_of_a_controller_outside_the_common_lifecycle(self):
         module = load('controller_record_data_fixture', ROOT / 'ansible/roles/infrastructure-guest/files/ops-controller-replacement')

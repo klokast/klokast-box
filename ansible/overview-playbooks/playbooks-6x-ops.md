@@ -43,7 +43,7 @@ First-run Instance gate:
 
 - setup generates `/home/smith/.ssh/github-klokast-instance` on the target;
 - register the public key as read-only in the private Instance repository;
-- set `KLOKAST_INSTANCE_ORIGIN` and rerun controller convergence to clone it;
+- replace the controller from its guardian; the replacement creates the checkout;
 - install separate OAuth credentials from the operator workstation.
 
 See [independent controller setup](../../doc/platform-deploy.md#independent-controller-setup).
@@ -61,35 +61,17 @@ Trust boundary:
 - AI runners provide a remote terminal to the controller. They hold no
   Platform private state or controller credentials.
 
-## `67-ops-controller-converge.yml`
-
-Purpose:
-
-- converge an existing `<box>-ops` controller without VM clone, stop,
-  reinstall, router, or enrollment phases;
-- refresh controller packages, root-owned wrapper executables, sudoers,
-  approved-state directories, and the `smith` checkout;
-- keep this as the safe baseline refresh before app installation from the
-  controller.
-
-Run through:
-
-```sh
-ansible/bin/converge-ops-controller --box boxb
-```
+## Controller package policy
 
 The controller APK world is an exact allowlist. Unexpected world entries stop
-normal convergence so their origin can be reviewed. Add justified packages to
-the allowlist, or rerun with `--prune-package-drift` to remove the reviewed
-drift and orphaned dependencies.
+the role; investigate their origin, add justified packages to the allowlist,
+and replace the controller.
 
 Controllers from `ops-alpine-v1` also retain that image profile's package list.
 This keeps the matching kernel modules, initramfs tools, and ext4 recovery tools
-installed. Convergence and verification share this policy. Verification checks
+installed. Creation and verification share this policy. Verification checks
 that modules for the running Xen kernel and `fsck.ext4` are present before
-replacement acceptance. Legacy controllers without the image marker keep the
-existing controller package list.
+replacement acceptance.
 
-Use `65-vm-ops.yml` only for creating or rebuilding the ops VM. Use this
-playbook when the controller already exists and should stay live.
-
+A configuration change of an existing controller is a replacement; use
+`65-vm-ops.yml` only to create the ops VM.

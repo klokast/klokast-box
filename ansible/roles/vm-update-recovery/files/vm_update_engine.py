@@ -817,27 +817,6 @@ def assignment_report(tx):
     return result
 
 
-def record_convergence(role, configuration):
-    """Record verified configuration without changing the immutable boot request."""
-    if role != 'ops': raise Refused('controller convergence requires the ops assignment')
-    value = read(Path(configuration))
-    if (not isinstance(value, dict) or set(value) != {'engine_commit', 'instance_commit'} or
-            any(not isinstance(v, str) or not re.fullmatch('[0-9a-f]{40}', v) for v in value.values())):
-        raise Refused('controller convergence revisions are invalid')
-    with current_assignment(role) as tx:
-        if tx is None or tx.journal['stage'] != 'complete':
-            raise Refused('finish common controller replacement before explicit convergence')
-        report = assignment_report(tx)
-        if report['configuration_drift'] or report['autostart_drift'] or report['runtime'] != 'running':
-            raise Refused('controller assignment differs before convergence publication')
-        path = tx.work / 'service.json'; state = read(path)
-        if state.get('reboot_verification', {}).get('status') != 'complete':
-            raise Refused('finish controller reboot verification before convergence')
-        changed = state.get('convergence') != value
-        if changed: store(path, dict(state, convergence=value))
-        return {'changed':changed, 'convergence':value}
-
-
 def assignment_status(role, native=None):
     """Read the protected selection and drift; never approve observed settings."""
     with current_assignment(role, native) as tx:

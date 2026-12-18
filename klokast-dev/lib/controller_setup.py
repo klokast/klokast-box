@@ -225,9 +225,8 @@ def repair(host, entry, value):
     elif entry['id'] == 'instance-read' and state == 'failed':
         register(entry, host, repository)
     else:
-        say('\n%s has no Instance read key. Controller convergence creates it. On the active' % host)
-        say('controller, run: ansible/bin/converge-ops-controller --box ' + host[:-4])
-        say('Then run this command again.')
+        say('\n%s has no Instance read key. provision-ops-vm creates it on a new controller,' % host)
+        say('and each replacement keeps it in the retained ~/.ssh: inspect that directory on ' + host + '.')
 
 
 def main(argv=None):

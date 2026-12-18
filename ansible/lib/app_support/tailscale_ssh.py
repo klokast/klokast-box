@@ -17,7 +17,7 @@ def ansible_environment(base_env, *, executable=None):
     if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
         raise OSError(
             f"Tailscale SSH adapter is missing or not executable at {path}; "
-            "converge the controller toolchain before running application playbooks"
+            "replace the controller to install it before running application playbooks"
         )
     env = dict(base_env)
     env.update(

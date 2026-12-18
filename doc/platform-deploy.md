@@ -117,12 +117,10 @@ its own Instance read key at `/home/smith/.ssh/github-klokast-instance` and
 shows the public key. Register that public key as a read-only deploy key in
 the private GitHub Instance repository. Keep the private key on its controller.
 
-On each controller, set `KLOKAST_INSTANCE_ORIGIN` to the Instance SSH
-origin, for example `git@github.com:OWNER/klokast-instance.git`, then run
-`converge-ops-controller --box BOX`. Convergence clones or fast-forwards
-`~/private/klokast/instance` and validates it with offline `klokast check`.
-It refuses local edits, a different origin, or a branch other than `main`.
-Use convergence after key registration; do not repeat VM cloning.
+After key registration, replace the new controller from its guardian with
+`platform-update update --box BOX --role ops`. The replacement creates
+`~/private/klokast/instance` from the Instance of the guardian, and the
+guardian checks its origin and commit. Do not repeat VM cloning.
 
 The operator creates two separate Tailscale OAuth clients for each controller
 and installs them from the workstation during initial controller setup. See
@@ -171,9 +169,9 @@ controller replacement.
 First migration and routine replacement share image qualification, frozen inputs,
 retained data, reboot checks, recovery and generation retirement with other VMs.
 Use `--retire-older` on the common update command to inspect or apply cleanup.
-Use `converge-ops-controller --box BOX` on the controller of the box for
-explicit configuration changes; verified convergence updates the current common
-assignment without changing its boot request.
+A configuration change of a controller is a replacement: its root is
+read-only under a tmpfs overlay, so a change on the live root lasts only until
+its next restart.
 
 Common operations keep their input snapshots under
 `~/private/klokast/vm-replacement-inputs/` and report their resume command
@@ -270,11 +268,8 @@ Review the list against the controller before replacement. Common migration copi
 links as links and refuses symbolic-link parents of retained mappings. Historical
 root-copy operations retain their stricter link and special-file checks.
 
-For a legacy controller without an Instance read key, run
-`converge-ops-controller --box BOX -- --tags ops-controller-instance` with
-`KLOKAST_INSTANCE_ORIGIN` set as described above. Register the displayed public
-key once, then repeat convergence to create the independent checkout. A legacy
-read key already held by that same controller can be preserved during replacement.
+Each replacement keeps the Instance read key of the controller in its retained
+`~/.ssh`.
 
 ## Guest creation without OpenSSH
 

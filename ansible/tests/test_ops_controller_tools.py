@@ -16,63 +16,6 @@ import platform_source as source
 TASKS = ROOT / 'ansible/roles/ops-controller/tasks'
 
 
-class ToolsWrapperTests(unittest.TestCase):
-    def invoke(self, *options, local=False):
-        with tempfile.TemporaryDirectory(prefix='controller-tools-test-') as directory:
-            work = Path(directory)
-            commands = work / 'bin'
-            commands.mkdir()
-            for name in ('ansible-playbook', 'ansible-inventory'):
-                command = commands / name
-                command.write_text('#!/bin/sh\nexit 0\n')
-                command.chmod(0o755)
-            if local:
-                command = commands / 'hostname'
-                command.write_text('#!/bin/sh\nprintf "%s\\n" boxa-ops\n')
-                command.chmod(0o755)
-                command = commands / 'ansible-inventory'
-                command.write_text('#!/usr/bin/env python3\nimport sys,yaml,json\n'
-                    'paths=[sys.argv[i+1] for i,a in enumerate(sys.argv[:-1]) if a=="-i"]\n'
-                    'v=yaml.safe_load(open(paths[-1]))\n'
-                    'print(json.dumps(v["all"].get("hosts",{})),file=sys.stderr)\n')
-            env = dict(os.environ, PATH=str(commands) + ':' + os.environ['PATH'],
-                       HOME=str(work), KLOKAST_MAGICDNS_SUFFIX='example.ts.net')
-            return subprocess.run(
-                ['bash', str(ROOT / 'ansible/bin/converge-ops-controller'),
-                 '--box', 'boxa', '--connection-user', 'smith', '--dry-run-plan', *options],
-                env=env, text=True, capture_output=True)
-
-    def test_tools_only_selects_narrow_playbook_and_one_host(self):
-        result = self.invoke('--tools-only')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('67-ops-controller-tools.yml', result.stdout)
-        self.assertNotIn('67-ops-controller-converge.yml', result.stdout)
-        self.assertIn('--limit boxa-ops', result.stdout)
-        self.assertIn('ControlMaster=auto', result.stdout)
-        self.assertIn('ControlPersist=60s', result.stdout)
-
-    def test_default_keeps_full_controller_convergence(self):
-        result = self.invoke()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('67-ops-controller-converge.yml', result.stdout)
-        self.assertNotIn('67-ops-controller-tools.yml', result.stdout)
-        self.assertIn('ControlMaster=auto', result.stdout)
-
-    def test_local_transport_is_scoped_to_controller_inventory(self):
-        result = self.invoke(local=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        hosts = json.loads(result.stderr)
-        self.assertEqual(list(hosts), ['boxa-ops'])
-        self.assertEqual(hosts['boxa-ops']['ansible_connection'], 'local')
-        self.assertNotIn('ansible_connection', result.stdout)
-
-    def test_tools_only_rejects_package_pruning(self):
-        result = self.invoke('--tools-only', '--prune-package-drift')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('does not allow package pruning', result.stderr)
-        self.assertNotIn('Command:', result.stdout)
-
-
 class InstallationBoundaryTests(unittest.TestCase):
     def test_batch_module_install_is_atomic_idempotent_and_does_not_follow_links(self):
         task = yaml.safe_load((TASKS / 'development-modules.yml').read_text())[0]
@@ -104,20 +47,6 @@ class InstallationBoundaryTests(unittest.TestCase):
                     install(source, target, owner)
             self.assertEqual((target / 'core.py').read_text(), 'approved source')
             self.assertEqual(list(target.glob('.module-*')), [])
-
-    def test_tools_playbook_uses_only_shared_local_installers(self):
-        play = yaml.safe_load((ROOT / 'ansible/playbooks/67-ops-controller-tools.yml').read_text())[0]
-        imports = [task['ansible.builtin.import_tasks'] for task in play['tasks']
-                   if 'ansible.builtin.import_tasks' in task]
-        self.assertEqual(imports, ['../roles/ops-controller/tasks/package-policy.yml',
-                                  '../roles/ops-controller/tasks/packages.yml',
-                                  '../roles/ops-controller/tasks/ansible-toolchain.yml',
-                                  '../roles/ops-controller/tasks/development-tools.yml'])
-        tasks = yaml.safe_load((TASKS / 'development-tools.yml').read_text())
-        self.assertFalse(any('ansible.builtin.blockinfile' in task for task in tasks))
-        activation = yaml.safe_load((TASKS / 'development-activation.yml').read_text())
-        self.assertEqual(activation[0]['ansible.builtin.import_tasks'],
-                         '../../platform-update-discovery/tasks/main.yml')
 
     def test_collection_tools_read_only_the_private_collection_path(self):
         # Alpine's ansible package can bundle the same community.general

@@ -29,7 +29,6 @@ ansible
 │   └── decommission-box              # Decommission one box and wipe its SSD
 │   └── nanokvm-virtual-media         # Manage NanoKVM media/service operations over root SSH
 │   └── provision-ops-vm              # Clone, enroll, and converge one in-Platform ops controller VM
-│   └── converge-ops-controller       # Converge an existing in-Platform ops controller VM
 │   ├── converge-ops-airunner         # Converge a legacy AI runner container during migration
 │   └── airunner                      # Provision, verify, migrate and retire native Alpine runners
 │   └── vm-image-update               # Start or read one bounded VM image update job, list the latest job of each target, or list the job history (kk update, kk status, air-update)
@@ -129,7 +128,7 @@ Check that `ansible-doc -t become community.general.doas` resolves to
 `/usr/local/share/klokast/ansible/current/`. Keep the verbose qualification log on
 the controller: each remote module must show `Pipelining is enabled`, root UID
 `0`, and no module upload. Run the native async tests with the resolved collection
-selected. Controller convergence uses the same installation tasks.
+selected. The `ops-controller` role uses the same installation tasks.
 
 # Log retention
 
@@ -240,7 +239,7 @@ Dependencies point from runtime to compiler, from compiler to guests, and from
 all three to model. Pass the repository root explicitly when a function reads
 repository inputs or runs repository tools. Import helpers from their owning
 module; do not load the command as a library. The installed command uses the
-controller checkout's modules. Controller convergence checks these imports
+controller checkout's modules. The `ops-controller` role checks these imports
 before it installs the command.
 
 The authority contract remains in [Resource compiler](../doc/architecture.md#resource-compiler).

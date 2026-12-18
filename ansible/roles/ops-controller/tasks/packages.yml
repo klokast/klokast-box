@@ -36,17 +36,15 @@
       {{ ops_controller_apk_world_drift | join(', ') }}
   when: ops_controller_apk_world_drift | length > 0
 
-- name: Require explicit approval before pruning APK world drift
+- name: Refuse unauthorized APK world entries
   ansible.builtin.assert:
     that:
-      - >-
-        (ops_controller_apk_world_drift | length == 0)
-        or (ops_controller_prune_package_drift | default(false) | bool)
+      - ops_controller_apk_world_drift | length == 0
     fail_msg: >-
-      Refusing to remove unauthorized APK world entries on {{ inventory_hostname }}:
+      Unauthorized APK world entries on {{ inventory_hostname }}:
       {{ ops_controller_apk_world_drift | join(', ') }}.
       Investigate their origin, add justified packages to ops_controller_packages,
-      or rerun converge-ops-controller with --prune-package-drift.
+      and replace the controller.
 
 # Image replacement is the only package update path of an image root.
 - name: Read the installed controller packages
@@ -71,31 +69,6 @@
   community.general.apk:
     name: "{{ ops_controller_packages }}"
     state: present
-
-- name: Simulate removal of reviewed unauthorized APK world entries
-  ansible.builtin.command:
-    argv: "{{ ['/sbin/apk', 'del', '--simulate'] + ops_controller_apk_world_drift }}"
-  register: ops_controller_apk_prune_simulation
-  changed_when: false
-  when:
-    - ops_controller_prune_package_drift | default(false) | bool
-    - ops_controller_apk_world_drift | length > 0
-
-- name: Show the reviewed APK world prune transaction
-  ansible.builtin.debug:
-    var: ops_controller_apk_prune_simulation.stdout_lines
-  when:
-    - ops_controller_prune_package_drift | default(false) | bool
-    - ops_controller_apk_world_drift | length > 0
-
-- name: Remove reviewed unauthorized APK world entries
-  ansible.builtin.command:
-    argv: "{{ ['/sbin/apk', 'del'] + ops_controller_apk_world_drift }}"
-  register: ops_controller_apk_prune
-  changed_when: true
-  when:
-    - ops_controller_prune_package_drift | default(false) | bool
-    - ops_controller_apk_world_drift | length > 0
 
 - name: Read the converged ops controller APK world
   ansible.builtin.slurp:

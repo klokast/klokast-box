@@ -75,7 +75,7 @@ or keeps the same primary, the build fails with both causes. Apply a new
 primary to the other hosts of the box with `ansible/playbooks/66-alpine-mirrors.yml`. Image
 input resolution publishes inputs only after APK verification succeeds. A
 resumed image build uses its frozen bytes. Other host and container recipes use
-the primary at provisioning or explicit convergence; they do not run probes or
+the primary at provisioning; they do not run probes or
 silently change package branches. OCI base-image pulls keep their own policy.
 
 Controller replacement reattaches the same data LV. It does not copy its files.
@@ -396,7 +396,7 @@ refuses while a dom0 update is pending, and while a boot file, a Xen guest, a
 loop device or a mount uses a store.
 
 `74-platform-update-discovery.yml` prepares the private build directories.
-Controller convergence runs the same setup tasks. Controller installation
+The `ops-controller` role runs the same setup tasks. Controller installation
 checks pending operations and preserves accepted records and boot hooks; see
 [controller operations](platform-syscalls.md).
 
@@ -431,7 +431,7 @@ owns the package and enrollment rules. The builder removes APK payloads after
 installation and initramfs generation. Package metadata remains inventory
 evidence; it does not mean APK can run in the guest. Python, doas and Tailscale
 SSH remain. The controller uses its APK only in a separate resolver root.
-Controller convergence refuses a package change on an image root; the
+The `ops-controller` role refuses a package change on an image root; the
 [replacement checks](#common-vm-replacement) compare the installed packages
 with the qualified image. Native APK audits are unavailable without APK and
 must not report success. Package inventory and normal replacement checks read
@@ -667,8 +667,8 @@ allowlist (`vm_controller_state.PRESERVE`). The data volume is mounted
 the storage check fails without them. The controller root is disposable
 (OPS-1): the domain boots it read-only under a tmpfs overlay (Alpine
 `overlaytmpfs`, in its [kernel arguments](#configuration-identity)), so each boot starts from the accepted root, and a change
-outside the retained binds, for example by `converge-ops-controller`, lasts
-only until the next restart. After a restart the public checkout is at the
+outside the retained binds lasts only until the next restart; a configuration
+change is a replacement. After a restart the public checkout is at the
 frozen commit until the next `controller-checkout-update`. The guardian
 refuses a replacement controller whose root is not the overlay. The data
 volume is not `noexec`: an interpreter

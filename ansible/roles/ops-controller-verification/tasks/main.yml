@@ -27,8 +27,8 @@
     fail_msg: >-
       {{ node_name }} Alpine mirrors were measured for country
       '{{ (ops_controller_check_alpine_mirrors.content | b64decode | from_json).country }}', but Instance declares
-      '{{ platform_download_sources.country | default('') }}'. Run converge-ops-controller --box {{ node_name }}
-      to measure them again, then apply them with 66-alpine-mirrors.yml.
+      '{{ platform_download_sources.country | default('') }}'. Measure them again as smith:
+      python3 /usr/local/libexec/alpine_mirrors.py --box {{ node_name }} --country {{ platform_download_sources.country | default('') }} --initialize
     quiet: true
 
 - name: Select the complete controller package policy for verification
@@ -193,7 +193,7 @@
       - (item.split(' ', 1)[0] | lower) ~ ' ' ~ item.split(' ', 1)[1] in ops_controller_check_ssh_client.stdout_lines
     fail_msg: >-
       The controller SSH client does not apply '{{ item }}' from doc/cryptography.md.
-      Converge the controller with ansible/playbooks/67-ops-controller-converge.yml.
+      Replace the controller with platform-update from its guardian.
     quiet: true
   loop: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../lib/ssh-crypto-policy.conf').splitlines()
             | reject('match', '^(#|$)') | list }}"

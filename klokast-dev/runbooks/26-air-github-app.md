@@ -44,7 +44,7 @@ The installer sends credentials through SSH stdin. The broker verifies the
 App's permissions, selected repository and deploy-key API access before it
 atomically writes its root-only credential file. It does not use a runner's
 GitHub CLI login, copy a private deploy key, or store a personal access token.
-Ordinary controller convergence also installs the broker.
+Each controller replacement also installs the broker.
 
 ## Provision or repair a runner
 

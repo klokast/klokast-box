@@ -2,8 +2,7 @@
 """Keep the dom0 record of a controller before its first common VM update.
 
 A new controller has this record until platform-update migrates it; the common
-VM lifecycle then owns it. This command attaches its retained data and records
-its convergence.
+VM lifecycle then owns it. This command attaches its retained data.
 """
 import argparse
 import ast
@@ -123,30 +122,10 @@ def install_boot(work):
     infra.commit()
 
 
-def record_convergence(box, configuration):
-    if common_owner():
-        return json.loads(run(['/usr/local/sbin/vm-update-transaction','converged','--role','ops',
-                              '--configuration',str(configuration)]).stdout)
-    path = BASE / 'assignment.json'
-    if not path.exists(): return {'changed': False, 'reason': 'no managed assignment'}
-    current = read(path)
-    if current.get('box') != box or current.get('stage') != 'ready':
-        raise RuntimeError('the controller assignment is not ready; convergence is not recorded')
-    require_disk(current); require_boot(current)
-    if not require_live(current): raise RuntimeError('converged controller is not running')
-    value = read(configuration)
-    if set(value) != {'engine_commit', 'instance_commit'} or any(not re.fullmatch('[0-9a-f]{40}', v) for v in value.values()):
-        raise RuntimeError('convergence revisions are invalid')
-    changed = current.get('convergence') != value
-    current['convergence'] = value
-    if changed: write(path, current)
-    return {'changed': changed, 'convergence': value}
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--box', required=True)
-    parser.add_argument('--action', choices=('converged', 'data-attach', 'data-ready'), required=True)
+    parser.add_argument('--action', choices=('data-attach', 'data-ready'), required=True)
     parser.add_argument('--dry-run-plan', action='store_true')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--data-gib', type=int, default=1)
@@ -158,9 +137,6 @@ def main():
     with (IMAGES.parent / 'build.lock').open('a+') as build, (BASE / 'operation.lock').open('a+') as lock:
         fcntl.flock(build, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.action == 'converged':
-            print(json.dumps(record_convergence(args.box, args.config)))
-            return
         require_legacy_owner()
         if not (BASE / 'assignment.json').exists():
             raise RuntimeError('the controller has no recorded assignment; create it with provision-ops-vm before data setup')

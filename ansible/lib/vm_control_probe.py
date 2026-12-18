@@ -288,5 +288,5 @@ def verify_controller(report, config, accounts):
     if 'download_country' in config and report['alpine_country'] != config['download_country']:
         raise RuntimeError('the Alpine mirrors were measured for country ' + repr(report['alpine_country']) +
                            ', but the Instance declares ' + repr(config['download_country']) +
-                           '; measure them again with converge-ops-controller --box ' + config['box'] +
-                           ', then apply them with ansible/playbooks/66-alpine-mirrors.yml')
+                           '; measure them again as smith on '+config['box']+'-ops: python3 /usr/local/libexec/alpine_mirrors.py --box ' +
+                           config['box']+' --country '+config['download_country']+' --initialize')

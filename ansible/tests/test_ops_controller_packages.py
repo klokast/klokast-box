@@ -14,7 +14,6 @@ except ModuleNotFoundError:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OPS_VARS = REPO_ROOT / "ansible" / "inventory-policy" / "group_vars" / "ops.yml"
-CONVERGE_PLAYBOOK = REPO_ROOT / "ansible" / "playbooks" / "67-ops-controller-converge.yml"
 CONTROLLER_TASKS = REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" / "main.yml"
 VERIFY_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "ops-controller-verification" / "tasks" / "main.yml"
@@ -22,7 +21,6 @@ VERIFY_TASKS = (
 DEVELOPMENT_TOOLS_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" / "development-tools.yml"
 )
-WRAPPER = REPO_ROOT / "ansible" / "bin" / "converge-ops-controller"
 
 
 AUTHORIZED_PACKAGES = [
@@ -75,9 +73,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         main = yaml.safe_load(CONTROLLER_TASKS.read_text())
         imports = [t.get('ansible.builtin.import_tasks') for t in main]
         self.assertLess(imports.index('package-policy.yml'), imports.index('packages.yml'))
-        tools = yaml.safe_load((REPO_ROOT / 'ansible/playbooks/67-ops-controller-tools.yml').read_text())[0]
-        imports = [Path(t['ansible.builtin.import_tasks']).name for t in tools['tasks'] if 'ansible.builtin.import_tasks' in t]
-        self.assertLess(imports.index('package-policy.yml'), imports.index('packages.yml'))
 
     def test_health_checks_reject_missing_running_kernel_modules(self):
         checks = yaml.safe_load(VERIFY_TASKS.read_text())
@@ -128,20 +123,12 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertEqual(variables["ops_controller_packages"], AUTHORIZED_PACKAGES)
         self.assertNotIn("ops_controller_removed_packages", variables)
 
-    def test_existing_controller_playbook_does_not_override_package_policy(self):
-        plays = yaml.safe_load(CONVERGE_PLAYBOOK.read_text(encoding="utf-8"))
-        self.assertNotIn("ops_controller_packages", plays[0].get("vars", {}))
-
-    def test_controller_role_audits_before_install_and_prunes_only_with_approval(self):
+    def test_controller_role_audits_before_install_and_never_prunes(self):
         tasks = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/packages.yml").read_text(encoding="utf-8"))
         names = [task.get("name") for task in tasks]
         self.assertLess(
-            names.index("Require explicit approval before pruning APK world drift"),
+            names.index("Refuse unauthorized APK world entries"),
             names.index("Ensure ops controller packages are installed"),
-        )
-        self.assertLess(
-            names.index("Ensure ops controller packages are installed"),
-            names.index("Remove reviewed unauthorized APK world entries"),
         )
         package_tasks = [
             task
@@ -155,9 +142,8 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
             "{{ ops_controller_packages }}",
         )
         text = (REPO_ROOT / "ansible/roles/ops-controller/tasks/packages.yml").read_text(encoding="utf-8")
-        self.assertIn("ops_controller_prune_package_drift", text)
-        self.assertIn("['/sbin/apk', 'del', '--simulate']", text)
-        self.assertIn("['/sbin/apk', 'del'] + ops_controller_apk_world_drift", text)
+        self.assertNotIn("prune_package_drift", text)
+        self.assertNotIn("'del'", text)
         self.assertIn("ops_controller_apk_world_after_packages", text)
         self.assertIn("[@<>=~].*$", text)
         absent_package_tasks = [
@@ -179,7 +165,7 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
     def test_tailscale_archives_are_verified_by_a_module_and_the_compiled_verifier_is_retired(self):
         self.assertFalse((REPO_ROOT / "ansible/roles/ops-controller/tasks/tailscale-distsign.yml").exists())
         self.assertFalse((REPO_ROOT / "tools/tailscale-distsign").exists())
-        for path in (CONTROLLER_TASKS, REPO_ROOT / "ansible/playbooks/67-ops-controller-tools.yml", VERIFY_TASKS):
+        for path in (CONTROLLER_TASKS, VERIFY_TASKS):
             self.assertNotIn("tailscale-distsign", path.read_text(encoding="utf-8"))
         # No controller has the compiled verifier or its build account (checked 2026-12-15).
         tools = DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8")
@@ -210,13 +196,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
                         names.index("Publish the verified public artifact atomically"))
         cleanup = [t.get("name") for t in block["always"]]
         self.assertEqual(cleanup, ["Remove any incomplete public download", "Remove the unprivileged download staging"])
-
-    def test_wrapper_exposes_explicit_prune_flag(self):
-        text = WRAPPER.read_text(encoding="utf-8")
-        self.assertIn("--prune-package-drift", text)
-        self.assertIn('PRUNE_PACKAGE_DRIFT=0', text)
-        self.assertIn('"ops_controller_prune_package_drift"', text)
-
 
 class VmBasePackagesTest(unittest.TestCase):
     def test_vm_base_requests_only_controller_policy_packages(self):

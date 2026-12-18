@@ -1564,8 +1564,9 @@ than two current mirrors pass, the previous choice stays, and the error names
 the result of each sampled mirror.
 
 The saved choice records the country that it was measured for. When Instance
-`country` differs, the choice is stale: controller convergence measures again,
-and controller verification fails until it does. After a new primary, apply it
+`country` differs, the choice is stale: run the selector again as `smith`
+(`/usr/local/libexec/alpine_mirrors.py --initialize`); controller verification
+fails until it does. After a new primary, apply it
 to the other hosts of the box with `ansible/playbooks/66-alpine-mirrors.yml`.
 A location change does not change the VPN egress gateway or its routing
 profile.

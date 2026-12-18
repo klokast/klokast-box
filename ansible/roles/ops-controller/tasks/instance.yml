@@ -24,7 +24,7 @@
     msg:
       - 'Register this public key as read-only in the private Instance GitHub repository.'
       - '{{ ops_instance_public_key.content | b64decode | trim }}'
-      - 'Set KLOKAST_INSTANCE_ORIGIN to git@github.com:OWNER/klokast-instance.git and rerun converge-ops-controller.'
+      - 'Then replace this controller from its guardian with platform-update; the replacement creates the Instance checkout.'
   when: ops_instance_key.changed or ops_instance_repo_url | default('') | length == 0
 
 - name: Clone or fast-forward the independent Instance

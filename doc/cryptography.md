@@ -287,7 +287,8 @@ reach a dom0 only while both agree on the host key.
    old client policy here.
 3. `ansible/bin/platform-known-hosts --check` on each controller named no
    peer.
-4. `ansible/bin/converge-ops-controller --box BOX` on each controller.
+4. `ansible/bin/converge-ops-controller --box BOX` on each controller (a tool
+   that was removed later; a replacement now applies such a change).
 5. The images follow through the normal image process. The configuration
    identity of the `air` and `ops` roles contains the policy file, so their
    next update replaces them.

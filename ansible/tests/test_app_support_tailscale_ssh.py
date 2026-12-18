@@ -139,7 +139,7 @@ class EnvironmentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             missing = Path(directory) / 'missing'
             with patch.object(tailscale_ssh, 'DEFAULT_EXECUTABLE', missing):
-                with self.assertRaisesRegex(OSError, 'converge the controller toolchain'):
+                with self.assertRaisesRegex(OSError, 'replace the controller to install it'):
                     tailscale_ssh.ansible_environment({})
 
     def test_non_executable_directory_and_relative_paths_are_rejected(self):
