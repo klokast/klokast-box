@@ -15,6 +15,7 @@ import subprocess
 
 import platform_resource_model as model
 import platform_source
+import vm_lifecycle_roles as roles
 from platform_updates import digest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -69,6 +70,7 @@ def tree_sources(name, *, repo=REPO):
     """The public sources that a tree file list installs."""
     return [entry['source'] for entry in json.loads((repo / name).read_text())['files']]
 
+FORMER_KERNEL_ARGUMENTS = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw'
 
 def recipe(role, *, repo=REPO):
     """Hash the public files that configure a root of this role after boot."""
@@ -163,6 +165,11 @@ def describe(box, role, *, repo=REPO):
              'recipe': recipe(role, repo=repo),
              'inventory': host_inventory(box + '-' + role, instance_inventory(), repo=repo),
              'declared': declared(box, role, repo=repo)}
+    # The dom0 engine boots the new root with these arguments; they are in neither the image nor
+    # the recipe. Each root of before this field was booted with FORMER_KERNEL_ARGUMENTS, so
+    # only other arguments enter the identity: equal arguments keep the identity of that root.
+    if roles.kernel_arguments(role) != FORMER_KERNEL_ARGUMENTS:
+        value['kernel_arguments'] = roles.kernel_arguments(role)
     groups = {}
     for name, checksum in value['recipe'].items():
         inside = name.startswith(ROLE_DIRECTORY)
@@ -171,6 +178,7 @@ def describe(box, role, *, repo=REPO):
     components.update({'group policy ' + name: checksum for name, checksum in value['inventory']['group_vars'].items()})
     components['Instance values'] = digest({key: value['inventory'][key] for key in ('hostvars', 'groups')})
     components['declared role values'] = digest(value['declared'])
+    components['domain kernel arguments'] = digest(value.get('kernel_arguments', FORMER_KERNEL_ARGUMENTS))
     return digest(value), components
 
 

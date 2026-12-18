@@ -92,11 +92,14 @@ class Comparison(unittest.TestCase):
 
 class DisposableRoot(unittest.TestCase):
     def test_only_the_controller_domain_boots_under_a_tmpfs_overlay(self):
+        import vm_lifecycle_roles as roles
+        self.assertIn('overlaytmpfs=yes', roles.kernel_arguments('ops').split())
+        self.assertIn('modules=ext4,overlay', roles.kernel_arguments('ops').split())
+        for role in ('air', 'router', 'vpn-egress'):
+            self.assertNotIn('overlaytmpfs=yes', roles.kernel_arguments(role))
         engine = (ROOT / 'ansible/roles/vm-service-update/files/vm_service_engine.py').read_text()
-        self.assertIn("        if role == 'ops':\n", engine)
-        self.assertIn("new['extra'] = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4,overlay "
-                      "overlaytmpfs=yes rw'", engine)
-        self.assertEqual(engine.count('overlaytmpfs=yes'), 1)
+        self.assertIn('extra=roles.kernel_arguments(role))', engine)
+        self.assertNotIn('overlaytmpfs', engine)
 
 
 def probe_functions(controller):

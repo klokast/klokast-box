@@ -236,6 +236,18 @@ class Compute(unittest.TestCase):
                 'recipe': identity.recipe('vpn-egress'),
                 'inventory': identity.host_inventory('boxa-vpn-egress', HostInventory.GRAPH), 'declared': {'runtime': 'a'}}))
 
+    def test_other_domain_kernel_arguments_change_the_identity(self):
+        # OPS-1: the controller boots under a tmpfs overlay; a root of before must be replaced.
+        with patch.object(identity, 'instance_inventory', return_value=HostInventory.GRAPH), \
+                patch.object(identity, 'declared', return_value={'runtime': 'a'}):
+            sha, first = identity.describe('boxa', 'vpn-egress')
+            with patch.object(identity.roles, 'kernel_arguments', return_value='console=hvc0 other'):
+                changed, second = identity.describe('boxa', 'vpn-egress')
+        self.assertNotEqual(changed, sha)
+        self.assertEqual([name for name in first if first[name] != second[name]], ['domain kernel arguments'])
+        self.assertNotEqual(identity.roles.kernel_arguments('ops'), identity.FORMER_KERNEL_ARGUMENTS)
+        self.assertEqual(identity.roles.kernel_arguments('air'), identity.FORMER_KERNEL_ARGUMENTS)
+
     def test_vpn_gateway_uses_its_existing_intent_signature(self):
         with patch.object(identity.platform_source, 'snapshot', return_value={'rendered': {'projection': {'registry': {}}}}), \
                 patch.object(identity.model, 'load_topology', return_value={}), \

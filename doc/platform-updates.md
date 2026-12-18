@@ -546,7 +546,10 @@ files that configure the root, which are the playbooks that render its files
 before boot or configure it after boot, their roles and the files that these
 roles copy, and of the declared inputs of
 that root: its Instance inventory values, its group policy and the role values
-that the replacement freezes. `RECIPES` in `ansible/lib/vm_configuration_identity.py`
+that the replacement freezes. It also holds the domain kernel arguments
+(`kernel_arguments` in `ansible/lib/vm_lifecycle_roles.py`), which the dom0
+engine gives the new root, when they differ from the arguments that each root
+had before this field; equal arguments keep the identity of such a root. `RECIPES` in `ansible/lib/vm_configuration_identity.py`
 is the exact list; a repository test compares it with the playbooks. An update,
 also a nightly one, replaces the root when either identity differs, and uses
 the same image when only the configuration changed. Otherwise it runs health
@@ -646,9 +649,7 @@ again at the frozen Instance commit before the first boot
 checkouts from the old root. The provider credentials
 live in `/etc/klokast/secret-authority`, which the boot binds from the data
 LV, so an update survives a restart and atomic replacement works; no managed
-`/etc` tree is restored. A root of before this move held them on the root
-(the Tailscale OAuth files in `/etc/klokast`): the finalizer copies them once
-from the stopped root into the data LV, and stops when a retained copy differs. Retain Git
+`/etc` tree is restored. Retain Git
 keys with the other SSH keys. Do not retain the pinned GitHub host key: the
 finalizer writes it in `/etc/ssh/ssh_known_hosts` of the new root, and
 `/etc/ssh/ssh_config.d/10-klokast-github.conf` makes SSH read only that file
@@ -665,7 +666,7 @@ allowlist (`vm_controller_state.PRESERVE`). The data volume is mounted
 `nodev,nosuid`, in the finalizer and at boot, and each bind keeps both flags;
 the storage check fails without them. The controller root is disposable
 (OPS-1): the domain boots it read-only under a tmpfs overlay (Alpine
-`overlaytmpfs`), so each boot starts from the accepted root, and a change
+`overlaytmpfs`, in its [kernel arguments](#configuration-identity)), so each boot starts from the accepted root, and a change
 outside the retained binds, for example by `converge-ops-controller`, lasts
 only until the next restart. After a restart the public checkout is at the
 frozen commit until the next `controller-checkout-update`. The guardian
