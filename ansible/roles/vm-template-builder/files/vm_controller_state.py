@@ -13,7 +13,6 @@ PRESERVE = (
     'home/smith/private/klokast/dom0-console.yml',
     'home/smith/private/klokast/platform-resources.yml',
     'home/smith/private/klokast/air-maintenance',
-    'home/smith/private/klokast/air-workspace',
     'home/smith/private/klokast/openclaw-vpn.yml',
     'home/smith/private/klokast/platform-map-overrides.yml',
     'home/smith/private/klokast/vpn-egress',

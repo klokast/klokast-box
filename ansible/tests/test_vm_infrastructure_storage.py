@@ -106,11 +106,11 @@ class StorageTests(unittest.TestCase):
         self.assertIn('home/smith/private/klokast',bindings)
         self.assertTrue(all(kind=='directory' for kind in bindings.values()))
 
-    def test_controller_workspace_record_survives_migration_without_later_reseed(self):
+    def test_controller_maintenance_record_survives_migration_without_later_reseed(self):
         value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[2001,2002],'minion':[2003,2004]})
         (self.data/'platform-ops-data.json').write_text(json.dumps(
             {'box':value['box'],'filesystem_uuid':value['filesystem_uuid']}))
-        relative='home/smith/private/klokast/air-workspace/'+value['operation']+'/operation.json'
+        relative='home/smith/private/klokast/air-maintenance/'+value['operation']+'/progress.json'
         source=self.old/relative;source.parent.mkdir(parents=True)
         source.write_text('{"phase":"complete"}\n')
         storage.seed(self.old,value)
