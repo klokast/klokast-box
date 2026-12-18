@@ -248,7 +248,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         new['vif'] = t.network_interfaces(role, box, new.get('vif'))
         t.atomic(work / 'new.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in new.items()) + '\n').encode())
         request = {'kind': t.RETAINED_KIND, 'operation_id': operation, 'box': box, 'role': role,
-                   'engine_commit': state['requested_configuration']['engine_commit'], 'policy_sha512': state['inputs_sha512'],
+                   'engine_commit': state['requested_configuration']['engine_commit'],
                    'old_uuid': state['old_uuid'], 'new_uuid': state['new_uuid'], 'autostart': True,
                    'old_disks': state['old_disks'], 'new_disks': state['new_disks'],
                    'image': state['image'],
@@ -257,7 +257,6 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
                    # unaccepted gateway candidate at this deadline; see doc/vpn-egress.md.
                    'replacement_seconds': 1200 if vpn else 3600, 'recovery_seconds': 300}
         for side, cfg in (('old', old), ('new', new)):
-            request[side + '_config_sha512'] = checksum(work / (side + '.cfg'))
             request[side + '_artifacts'] = {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
         request['retained_disks'] = {state['data_lv']: state['new_disks'][state['data_lv']]}
         if router:

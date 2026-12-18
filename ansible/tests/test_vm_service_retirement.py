@@ -175,7 +175,12 @@ class Retirement(unittest.TestCase):
             if path.name=='retired.json':raise RuntimeError('lost publication reply')
         with patch.object(self.t,'store',side_effect=publish),self.assertRaisesRegex(RuntimeError,'publication'):
             retirement.retire(self.m,'boxa')
-        self.assertEqual(retirement.retire(self.m,'boxa')['plan_sha512'],proposed['plan_sha512'])
+        # The resumed run completes the same saved plan in its directory.
+        self.assertTrue(retirement.retire(self.m,'boxa')['complete'])
+        plans=list((self.base/'retirement').glob('*/plan.json'))
+        self.assertEqual(len(plans),1)
+        self.assertEqual(self.m.read(plans[0])['items'],proposed['items'])
+        self.assertNotIn('plan_sha512',self.m.read(plans[0]))
 
     def original_infrastructure(self, role='ops', *, untagged=False):
         work,record=self.records[0]
@@ -417,7 +422,7 @@ class Retirement(unittest.TestCase):
     def test_recovery_record_change_stops_saved_controller_cleanup(self):
         work,record,_,data,_=self.abandoned_infrastructure()
         proposal=retirement.retire(self.m,'boxa',True,role='ops')
-        saved=self.base/'retirement-ops'/proposal['plan_sha512'];saved.mkdir()
+        saved=self.base/'retirement-ops'/('a'*24);saved.mkdir()
         self.t.store(saved/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
         self.t.store(work/'journal.json',{'stage':'booted'})
         with self.assertRaisesRegex(RuntimeError,'audit record changed'):
@@ -482,7 +487,7 @@ class Retirement(unittest.TestCase):
 
     def test_current_assignment_change_stops_saved_plan_replay(self):
         proposal=retirement.retire(self.m,'boxa',True)
-        work=self.base/'retirement'/proposal['plan_sha512'];work.mkdir();self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
+        work=self.base/'retirement'/('a'*24);work.mkdir();self.t.store(work/'plan.json',{k:v for k,v in proposal.items() if k!='state'})
         self.assignment['operation_id']='different'
         with self.assertRaisesRegex(RuntimeError,'assignment changed'):retirement.retire(self.m,'boxa')
 

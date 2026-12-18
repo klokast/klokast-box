@@ -128,7 +128,7 @@ class InfrastructureAuthority(unittest.TestCase):
         disks={'/dev/vg0/old-root':{'uuid':'root-id','bytes':8192}}
         tx=SimpleNamespace(journal={'stage':'recovered'},
             request={'old_uuid':'old','old_disks':disks,'new_uuid':'candidate','new_disks':{}},
-            assignment_content=lambda side: b'old boot' if side=='old' else b'new boot')
+            assigned=lambda side, content: content==(b'old boot' if side=='old' else b'new boot'))
         tx.published=lambda: (tx,'old') if tx.journal['stage'] in ('recovered','failed') else None
         engine=SimpleNamespace(t=SimpleNamespace(current_assignment=lambda *a,**k: contextlib.nullcontext(tx)))
         boot=b'old boot'

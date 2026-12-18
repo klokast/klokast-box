@@ -80,7 +80,7 @@ def require(engine, box, role, config, old_uuid, disks, boot):
             holder, side = (tx.published() or (tx, None)) if stage in ('complete', 'recovered', 'failed') else (tx, None)
             if (side is None or holder.request[side + '_uuid'] != old_uuid or
                     holder.request[side + '_disks'] != disks or
-                    holder.assignment_content(side) != boot):
+                    not holder.assigned(side, boot)):
                 raise RuntimeError('infrastructure replacement requires its complete, recovered or failed common assignment')
     if len(disks) == 2 and config['before']['retained_uuid'] is None:
         raise RuntimeError('infrastructure data attachment has no verified filesystem identity')

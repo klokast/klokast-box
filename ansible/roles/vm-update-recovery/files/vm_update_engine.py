@@ -96,7 +96,7 @@ def pointer_operation(value):
     return value['operation_id']
 
 
-# The request still carries these from older controllers; no reader checks them.
+# A request of an older controller carries these; no reader checks them.
 CONFIG_DIGESTS = frozenset({'policy_sha512', 'old_config_sha512', 'new_config_sha512'})
 RELEASE = {'image': OP, 'release_sha512': HEX}
 
@@ -332,21 +332,29 @@ class Transaction:
                 raise Refused('another Xen guest holds a transaction disk')
         return found
 
-    def assignment_content(self, side):
+    def assignment_content(self, side, *, digests=False):
         config = dict(self.configs[side], uuid=self.request[side + '_uuid'])
         release = self.release_identity(side)
         provenance = {'kind': 'klokast.vm-boot-provenance.v1',
-                      'operation_id': self.request['operation_id'], 'request_sha512': digest(self.request),
+                      'operation_id': self.request['operation_id'],
                       'engine_commit': self.request['engine_commit'],
                       'profile': release['profile'],
                       'selection': self.selection(side),
-                      **release,
-                      'source_config_sha512': self.request.get(side + '_config_sha512')}
+                      **release}
+        if digests:
+            # An older engine also wrote these two digests. A live assignment keeps
+            # them until the next replacement of its role (doc/cryptography.md#digest-removal).
+            provenance.update(request_sha512=digest(self.request),
+                              source_config_sha512=self.request.get(side + '_config_sha512'))
         # Alpine xendomains extracts double-quoted names with sed. Render
         # name explicitly so autostart recognizes an already recovered guest.
         return ('# klokast-provenance: ' + canonical(provenance) + '\n' +
                 '\n'.join(key + ' = ' + (json.dumps(value) if key == 'name' else repr(value))
                           for key, value in config.items()) + '\n').encode()
+
+    def assigned(self, side, content):
+        """True when CONTENT is the assignment of SIDE, as this engine or an older one wrote it."""
+        return content in (self.assignment_content(side), self.assignment_content(side, digests=True))
 
     def fenced(self):
         """The side whose failure ended a failed operation, or None.
@@ -485,7 +493,7 @@ class Transaction:
                 if (self.request['old_uuid'] != holder.request[side + '_uuid'] or
                         self.request['old_disks'] != holder.request[side + '_disks'] or
                         self.request['old_artifacts'] != holder.request[side + '_artifacts'] or
-                        self.staged('old') != holder.assignment_content(side) or
+                        not holder.assigned(side, self.staged('old')) or
                         (not fenced and self.request['autostart'] != (older.runtime_intent()['runtime_state'] == 'running'))):
                     raise Refused('old generation differs from the protected previous assignment')
                 if self.request['role'] == 'router' and holder.request['router_state'] != self.request['router_state'] and side == 'new':
@@ -801,9 +809,9 @@ def assignment_report(tx):
     if side:
         holder.artifacts(side)
         guest = holder.guest((side,))
-        expected = holder.assignment_content(side)
         path = XEN / (role + '.cfg')
         current = secure(path).read_bytes() if path.exists() or path.is_symlink() else None
+        expected = current if current is not None and holder.assigned(side, current) else holder.assignment_content(side)
         link = XEN / 'auto' / (role + '.cfg')
         autostart = not tx.fenced() and tx.runtime_intent()['runtime_state'] == 'running'
         valid_link = link.is_symlink() and os.readlink(link) in {'../' + link.name, str(XEN / link.name)}
@@ -838,7 +846,7 @@ def router_owner(native=None):
             link = XEN / 'auto/router.cfg'
             enabled = tx.runtime_intent()['runtime_state'] == 'running'
             correct_link = (link.is_symlink() and os.readlink(link) in ('../router.cfg', str(XEN / 'router.cfg')))
-            ready = (secure(XEN / 'router.cfg').read_bytes() == tx.assignment_content(side) and
+            ready = (tx.assigned(side, secure(XEN / 'router.cfg').read_bytes()) and
                      (correct_link if enabled else not (link.exists() or link.is_symlink())))
         return {'owner': 'common-vm', 'managed': True, 'operation_id': tx.work.name,
                 'stage': stage, 'selection': side, 'boot_ready': ready}

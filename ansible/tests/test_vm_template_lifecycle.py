@@ -386,7 +386,7 @@ class TemplateReuseTests(unittest.TestCase):
 
 
 class ControllerCleanupTests(unittest.TestCase):
-    def test_plan_and_apply_bind_exact_build_and_checksum(self):
+    def test_plan_and_apply_bind_exact_build(self):
         cli = load_cli()
         operation = 'a' * 24
         with tempfile.TemporaryDirectory() as temporary:
@@ -398,10 +398,10 @@ class ControllerCleanupTests(unittest.TestCase):
                 action = args['cleanup_action']
                 if action == 'plan':
                     value = {'box': 'boxa', 'current': operation, 'removals': [], 'references': ['b' * 24]}
-                    value['plan_sha512'] = digest(value)
                 else:
-                    value = {'complete': True, 'current': operation,
-                             'plan_sha512': args['cleanup_plan_sha512'], 'retired_candidates': []}
+                    # The dom0 helper computes the plan again; no plan digest travels.
+                    self.assertNotIn('cleanup_plan_sha512', args)
+                    value = {'complete': True, 'current': operation, 'retired_candidates': []}
                 (root / ('cleanup-' + action + '.json')).write_text(json.dumps(value))
             with patch.object(cli, 'command', side_effect=command):
                 result = cli.cleanup_template('boxa', operation, root)
@@ -417,7 +417,6 @@ class ControllerCleanupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             value = {'box': 'boxa', 'current': 'b' * 24, 'removals': []}
-            value['plan_sha512'] = digest(value)
             (root / 'cleanup-plan.json').write_text(json.dumps(value))
             with patch.object(cli, 'command') as command:
                 result = cli.cleanup_template('boxa', operation, root)

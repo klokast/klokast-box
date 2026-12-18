@@ -421,7 +421,7 @@ def failed_builds(box, referenced):
             files = [checked_file(work / name, expected) for name, expected in build_inputs(request).items()
                      if (work / name).exists() or (work / name).is_symlink()]
             if files:
-                removals.append({'operation_id': operation, 'request_sha512': digest(request), 'files': files})
+                removals.append({'operation_id': operation, 'request': request, 'files': files})
         except (Refused, OSError, ValueError, KeyError, TypeError) as error:
             unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
     return removals, unknown
@@ -520,7 +520,7 @@ def plan(box, current, referenced, preserve_qualified=False):
                 if path.exists() or path.is_symlink():
                     files.append(checked_file(path, expected))
             if files:
-                removals.append({'operation_id': operation, 'candidate_sha512': digest(record),
+                removals.append({'operation_id': operation, 'candidate': record,
                                  'retire_candidate': operation not in kept, 'files': files})
         except (Refused, OSError, ValueError, KeyError, TypeError) as error:
             unknown.append({'operation_id': operation, 'reason': str(error)[:240]})
@@ -531,7 +531,6 @@ def plan(box, current, referenced, preserve_qualified=False):
               'kept_candidates': sorted(kept & known), 'references': sorted(referenced),
               'unknown_unchanged': unknown, 'removals': removals, 'failed_builds': failed,
               'allocated_bytes': sum(v['allocated_bytes'] for op in removals + failed for v in op['files'])}
-    result['plan_sha512'] = digest(result)
     return result
 
 
@@ -543,6 +542,7 @@ def save_once(path, value):
 
 
 def pending_plan(box, current):
+    """The directory and the plan of an interrupted cleanup, or None."""
     pending = [path for path in (BASE / 'cleanup').glob('*/plan.json')
                if not (path.parent / 'complete.json').exists()]
     if len(pending) > 1: raise Refused('multiple incomplete image cleanup plans require inspection')
@@ -550,7 +550,13 @@ def pending_plan(box, current):
     proposal = read(pending[0])
     if proposal.get('box') != box or proposal.get('current') != current:
         raise Refused('resume image cleanup with its recorded box and --keep-image')
-    return proposal
+    return pending[0].parent, proposal
+
+
+def unchanged(item, name, value):
+    """True when VALUE is the record that the plan holds. A plan of an older
+    helper holds its digest instead (doc/cryptography.md#digest-removal)."""
+    return item[name] == value if name in item else item[name + '_sha512'] == digest(value)
 
 
 def remove_files(item):
@@ -564,17 +570,16 @@ def remove_files(item):
             path.unlink(); syncdir(path.parent)
 
 
-def apply(proposal):
+def apply(proposal, directory=None):
     # main() computes the plan under the build lock; this step checks the live
-    # references and the kept image again. The controller's plan_sha512 is
-    # ignored (doc/cryptography.md#digest-removal).
-    expected = proposal['plan_sha512']
+    # references and the kept image again. DIRECTORY is the one of an
+    # interrupted plan; a new plan gets a new random ID.
     referenced = references()
     if any(item['operation_id'] in referenced for item in proposal['removals'] + proposal['failed_builds']):
         raise Refused('planned image acquired a live or protected reference')
     if not verify(proposal['box'], proposal['current'])['verified']:
         raise Refused('retained qualified image is no longer intact')
-    directory = BASE / 'cleanup' / expected
+    directory = directory or BASE / 'cleanup' / uuid.uuid4().hex[:24]
     directory.mkdir(mode=0o700, exist_ok=True); safe(directory, True)
     save_once(directory / 'plan.json', proposal)
     for item in proposal['removals']:
@@ -582,7 +587,7 @@ def apply(proposal):
         candidate = BASE / 'candidates' / operation
         saved = directory / (operation + '-candidate.json')
         record = read(candidate / 'candidate.json') if (candidate / 'candidate.json').exists() else read(saved)
-        if digest(record) != item['candidate_sha512']:
+        if not unchanged(item, 'candidate', record):
             raise Refused('candidate metadata changed before removal')
         save_once(saved, record)
         remove_files(item)
@@ -594,10 +599,10 @@ def apply(proposal):
     for item in proposal['failed_builds']:
         candidate = BASE / 'candidates' / item['operation_id']
         if (candidate.exists() or candidate.is_symlink() or
-                digest(read(BASE / 'staging' / item['operation_id'] / 'request.json')) != item['request_sha512']):
+                not unchanged(item, 'request', read(BASE / 'staging' / item['operation_id'] / 'request.json'))):
             raise Refused('failed build changed before removal: ' + item['operation_id'])
         remove_files(item)
-    result = {'complete': not proposal['unknown_unchanged'], 'plan_sha512': expected,
+    result = {'complete': not proposal['unknown_unchanged'],
               'current': proposal['current'], 'kept_candidates': proposal['kept_candidates'],
               'unknown_unchanged': proposal['unknown_unchanged'],
               'retired_candidates': [v['operation_id'] for v in proposal['removals'] if v['retire_candidate']],
@@ -627,7 +632,6 @@ def main():
     parser.add_argument('action', choices=('plan', 'apply', 'verify', 'preflight'))
     parser.add_argument('--box', required=True)
     parser.add_argument('--current', required=True)
-    parser.add_argument('--plan-sha512')
     parser.add_argument('--preserve-qualified', action='store_true')
     args = parser.parse_args()
     if (os.geteuid() != 0 or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box) or
@@ -653,12 +657,13 @@ def main():
             print(canonical(verify(args.box, args.current)).decode())
         else:
             referenced = references()
-            proposal = pending_plan(args.box, args.current) or plan(args.box, args.current, referenced, args.preserve_qualified)
+            directory, proposal = (pending_plan(args.box, args.current) or
+                                   (None, plan(args.box, args.current, referenced, args.preserve_qualified)))
             if args.action == 'plan':
                 print(canonical(proposal).decode())
             else:
                 (BASE / 'cleanup').mkdir(mode=0o700, exist_ok=True); safe(BASE / 'cleanup', True)
-                print(canonical(apply(proposal)).decode())
+                print(canonical(apply(proposal, directory)).decode())
     finally:
         os.close(descriptor)
 

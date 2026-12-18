@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import uuid
 from types import SimpleNamespace
 
 import ops_retirement
@@ -169,8 +170,7 @@ def resource(m, work, record, request=None, *, boot_config=None, unused=False, a
     # Recovery reads both staged configurations even after an unused candidate
     # disk is retired. Keep the small checked configuration as audit evidence.
     audit = {'new.cfg':files.pop('new.cfg')} if unused else {}
-    return dict(state, bytes=actual['bytes'], files=files, audit_files=audit,
-                record_sha512=m.t.digest(record), request_sha512=m.t.digest(request) if request else None)
+    return dict(state, bytes=actual['bytes'], files=files, audit_files=audit)
 
 
 def plan(m, box, role='vpn-egress'):
@@ -300,8 +300,8 @@ def apply(m, proposal):
             (work/name).unlink(missing_ok=True);m.t.syncdir(work)
     ops_retirement.persist(adapter(m))
     for item in proposal['items']:
-        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'),plan_sha512=proposal['plan_sha512']))
-    return {'state':'complete','complete':True,'plan_sha512':proposal['plan_sha512'],
+        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1')))
+    return {'state':'complete','complete':True,
             'removed_disks':[path for v in proposal['items'] for path in (v['root_lv'],v.get('data_lv')) if path],
             'unknown_unchanged':proposal['unknown_unchanged']}
 
@@ -334,11 +334,11 @@ def retire(m, box, dry_run=False, *, role='vpn-egress'):
     pending=[p for p in directory.glob('*/plan.json') if not (p.parent/'complete.json').exists()]
     if len(pending)>1:raise RuntimeError('multiple interrupted service retirement plans require inspection')
     proposal=m.read(pending[0]) if pending else plan(m,box,role)
-    if 'plan_sha512' not in proposal:proposal['plan_sha512']=m.t.digest(proposal)
     if proposal['box']!=box or proposal.get('role','vpn-egress')!=role:
         raise RuntimeError('saved service deletion plan belongs to another box or role')
     if dry_run:return dict(proposal,state='planned')
-    work=directory/proposal['plan_sha512'];work.mkdir(mode=0o700,exist_ok=True)
+    # An interrupted plan keeps its directory; a new plan gets a new random ID.
+    work=pending[0].parent if pending else directory/uuid.uuid4().hex[:24];work.mkdir(mode=0o700,exist_ok=True)
     if (work/'complete.json').exists():result=m.read(work/'complete.json')
     else:
         if not (work/'plan.json').exists():m.t.store(work/'plan.json',proposal)

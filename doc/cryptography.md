@@ -381,9 +381,22 @@ Done on 2026-12-15: phase 2 of the operation identity. The VM update engine
 writes no `request_sha512` in its journal, active pointer and previous
 assignment, no `checks_sha512`, and no `request_sha512` or `intent_sha512` in
 the runtime intent. The service step writes no `request_sha512` in its
-evidence, and `reconcile-assignment` takes no digest. Open: the provenance
-comment of each Xen assignment keeps `request_sha512`, because a change of
-the comment changes the file content of each live assignment.
+evidence, and `reconcile-assignment` takes no digest.
+
+Done on 2026-12-18: the provenance comment of a new Xen assignment holds no
+`request_sha512` and no `source_config_sha512`. The engine accepts an
+assignment with or without these two digests, so a live assignment from an
+older engine stays valid until the next replacement of its role. The service
+step installs this engine on the dom0 and saves it with `lbu` before its
+transaction, so a dom0 return keeps a reader that accepts both forms. A new
+VM update request holds no `policy_sha512`, `old_config_sha512` or
+`new_config_sha512`; each engine since 2026-12-09 accepts a request without
+them. The image cleanup and the generation retirement name a new plan by a
+random 24-character ID, not by its digest. Their plans hold the candidate
+record and the failed build request, not their digests, and the retirement
+proofs hold no `record_sha512` or `request_sha512`. An interrupted plan of
+the older helper completes in its directory with its digests. The
+controller copies this code to dom0 for each run.
 
 Done on 2026-12-15: the release identity. A VM update request names its
 release by `image`, the 24-character build operation of the image. The VM

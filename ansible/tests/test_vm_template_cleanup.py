@@ -390,7 +390,7 @@ class Cleanup(unittest.TestCase):
         self.assertEqual(result['retired_candidates'], self.ids[:-1])
         for operation in self.ids:
             self.assertTrue((self.base / 'staging' / operation / 'request.json').exists())
-            self.assertTrue((self.base / 'cleanup' / plan['plan_sha512'] / (operation + '-candidate.json')).exists())
+            self.assertTrue(next((self.base / 'cleanup').glob('*/' + operation + '-candidate.json'), None))
             self.assertFalse((self.base / 'staging' / operation / 'capsule.tar').exists())
 
     def test_unknown_or_corrupt_artifacts_remain(self):
@@ -471,7 +471,22 @@ class Cleanup(unittest.TestCase):
         root.write_bytes(b'changed')
         with self.assertRaises(c.Refused): c.apply(plan)
         self.assertTrue(root.exists())
-        self.assertTrue((self.base / 'cleanup' / plan['plan_sha512'] / 'plan.json').exists())
+        self.assertTrue(next((self.base / 'cleanup').glob('*/plan.json'), None))
+
+    def test_an_interrupted_plan_of_an_older_helper_completes_in_its_directory(self):
+        plan = c.plan('a', self.ids[-1], set())
+        # The older helper named the plan by its digest and held record digests.
+        for item in plan['removals']:
+            item['candidate_sha512'] = c.digest(item.pop('candidate'))
+        plan['plan_sha512'] = c.digest(plan)
+        old = self.base / 'cleanup' / plan['plan_sha512']
+        old.mkdir(parents=True)
+        c.store(old / 'plan.json', plan)
+        directory, saved = c.pending_plan('a', self.ids[-1])
+        self.assertEqual(directory, old)
+        self.assertTrue(c.apply(saved, directory)['complete'])
+        self.assertEqual(list((self.base / 'cleanup').iterdir()), [old])
+        self.assertEqual(sorted(p.name for p in (self.base / 'candidates').iterdir()), self.ids[-1:])
 
     def test_bad_or_missing_replacement_does_not_retire_good_images(self):
         stage = self.base / 'staging' / self.ids[-1]
@@ -509,10 +524,11 @@ class Cleanup(unittest.TestCase):
         next_plan = c.plan('a', self.ids[-1], set())
         self.assertIn(self.ids[0], {v['operation_id'] for v in next_plan['unknown_unchanged']})
         self.assertTrue((self.base / 'candidates' / self.ids[-1] / 'root').exists())
-        saved = c.pending_plan('a', self.ids[-1])
+        directory, saved = c.pending_plan('a', self.ids[-1])
         self.assertEqual(saved, plan)
-        self.assertTrue(c.apply(saved)['complete'])
-        self.assertTrue(c.apply(saved)['complete'])
+        self.assertTrue(c.apply(saved, directory)['complete'])
+        self.assertTrue(c.apply(saved, directory)['complete'])
+        self.assertEqual(len(list((self.base / 'cleanup').iterdir())), 1)
 
     def test_new_reference_blocks_partial_plan_replay(self):
         plan = c.plan('a', self.ids[-1], set())

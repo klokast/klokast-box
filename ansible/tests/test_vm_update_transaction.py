@@ -227,9 +227,18 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.backend.calls, before)
         line = (self.xen / 'vpn-egress.cfg').read_text().splitlines()[0]
         provenance = json.loads(line.removeprefix('# klokast-provenance: '))
-        self.assertEqual(provenance['request_sha512'], t.digest(self.request))
+        self.assertNotIn('request_sha512', provenance)
+        self.assertNotIn('source_config_sha512', provenance)
         self.assertEqual(provenance['release_sha512'], value['release_sha512'])
         self.assertEqual(provenance['profile'], 'vpn-egress-alpine-v1')
+        # An assignment that an older engine wrote, with the two digests, is not drift
+        # (doc/cryptography.md#digest-removal).
+        path = self.xen / 'vpn-egress.cfg'
+        path.write_bytes(tx.assignment_content('new', digests=True))
+        self.assertIn('"request_sha512":"' + t.digest(self.request) + '"', path.read_text().splitlines()[0])
+        value = self.assignment_status()
+        self.assertFalse(value['configuration_drift'])
+        self.assertEqual(path.read_bytes(), tx.assignment_content('new', digests=True))
 
     def test_assignment_reports_local_edits_without_promoting_or_repairing_them(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
