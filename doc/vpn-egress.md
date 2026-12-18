@@ -24,8 +24,10 @@ reconciles its compiled rules through the existing resource includes.
 <a id="private-record"></a>Instance `vpn-egress.subscription-ref` selects the
 private controller record `~/private/klokast/REF.yml`; the default is
 `openclaw-vpn`. It holds exactly `schema_version: 2`, `enabled: true`,
-`subscription_url` and `controller.secret`, the API secret of Mihomo (at least
-24 characters). The reader refuses any other key or value. No secret belongs
+`subscription_url` and `controller.secret`, the API secret of Mihomo (24 to 128
+letters, digits, `-` or `_`). The URL is printable ASCII without spaces or
+braces: both values go to Ansible variables, and Ansible renders a template in
+them. The reader refuses any other key or value. No secret belongs
 in Instance or public Git. The public tree pins the Mihomo release archive
 (`MIHOMO` in `ansible/lib/platform_vpn_egress.py`: version, URL and SHA-512),
 because a retained private file must not select code

@@ -79,12 +79,16 @@ def private_record(path):
                            '. The public tree pins Mihomo; see doc/vpn-egress.md#private-record')
     if value['enabled'] is not True:
         raise RuntimeError('existing VPN subscription is not enabled: ' + str(path))
+    # Both values go to Ansible variables, and Ansible renders a template in
+    # them: no value may hold a brace (doc/vpn-egress.md#private-record).
     controller = value['controller']
     if (not isinstance(controller, dict) or set(controller) != {'secret'} or not isinstance(controller['secret'], str)
-            or len(controller['secret']) < 24):
-        raise RuntimeError('VPN subscription record ' + str(path) + ': controller must hold only a secret of at least 24 characters')
-    if not isinstance(value['subscription_url'], str):
-        raise RuntimeError('VPN subscription record ' + str(path) + ': subscription_url is not text')
+            or not re.fullmatch('[A-Za-z0-9_-]{24,128}', controller['secret'])):
+        raise RuntimeError('VPN subscription record ' + str(path) + ': controller must hold only a secret of 24 to 128 '
+                           'letters, digits, - or _')
+    if not isinstance(value['subscription_url'], str) or not re.fullmatch('[\x21-\x7a|~]+', value['subscription_url']):
+        raise RuntimeError('VPN subscription record ' + str(path) + ': subscription_url must be printable ASCII text '
+                           'without spaces or braces')
     try:
         vpn.relay_provider(value['subscription_url'])
     except ValueError as error:

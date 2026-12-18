@@ -155,10 +155,13 @@ class VPNEgressTests(ResourceTestCase):
             for value, message in ((old, 'must hold exactly schema_version: 2'),
                                    (dict(good, mihomo=old['mihomo']), "it holds \\['controller', 'enabled', 'mihomo'"),
                                    (dict(good, enabled=False), 'not enabled'),
-                                   (dict(good, controller={'secret': 'short'}), 'at least 24 characters'),
+                                   (dict(good, controller={'secret': 'short'}), '24 to 128 letters'),
                                    (dict(good, controller={'secret': 'x' * 30, 'other': 1}), 'only a secret'),
+                                   (dict(good, controller={'secret': "{{ lookup('pipe', 'id') }}" + 'x' * 20}), '24 to 128 letters'),
                                    (dict(good, subscription_url='http://private.invalid/token'), 'public HTTPS URL'),
-                                   (dict(good, subscription_url=['x']), 'not text'),
+                                   (dict(good, subscription_url=url + "{{ lookup('pipe', 'id') }}"), 'without spaces or braces'),
+                                   (dict(good, subscription_url=url + '{%raw%}'), 'without spaces or braces'),
+                                   (dict(good, subscription_url=['x']), 'printable ASCII'),
                                    ('[1, 2]', 'it holds list'),
                                    ('subscription_url: "' + url + '\n  bad: [', 'invalid YAML at line')):
                 with self.subTest(value=value):
