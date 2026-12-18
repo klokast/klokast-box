@@ -33,8 +33,6 @@
     - /var/lib/klokast/updates/discovery
     - /var/lib/klokast/updates/discovery/qualifications
     - /var/lib/klokast/updates/discovery/router
-    - /var/cache/klokast/updates
-    - /var/cache/klokast/updates/router
 
 - name: Remove retired automatic VM update jobs
   ansible.builtin.cron:

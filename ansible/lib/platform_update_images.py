@@ -23,7 +23,6 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
     """Retire only checked unused images after controller qualification."""
     log_path = result / 'cleanup.log'
     try:
-        plan_hash = None
         proposal = None
         for action in (('plan',) if dry_run else ('plan', 'apply')):
             arguments = result / ('cleanup-' + action + '-args.json')
@@ -31,8 +30,6 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
                       'cleanup_action': action, 'cleanup_result_dir': str(result)}
             if preserve_qualified:
                 values['cleanup_preserve_qualified'] = True
-            if plan_hash:
-                values['cleanup_plan_sha512'] = plan_hash
             write(arguments, values)
             with log_path.open('a') as log:
                 command(['ansible-playbook', '-vv', '-i', inventory or result / 'inventory/hosts.json',
@@ -44,7 +41,6 @@ def cleanup_template(box, operation, result, dry_run=False, inventory=None, pres
             if action == 'plan':
                 if record.get('box') != box or record.get('current') != operation:
                     raise UpdateError('template cleanup plan differs from the qualified build')
-                plan_hash = record['plan_sha512']
                 proposal = record
             elif (record.get('current') != operation or
                   type(record.get('complete')) is not bool or
@@ -243,6 +239,7 @@ def image_preflight(box, operation, result):
     for name in ('/sbin/apk', 'cpio', 'ansible-playbook', 'tailscale'):
         if not shutil.which(name):
             raise UpdateError('local image preparation requires installed tool: ' + name)
+    CACHE.mkdir(mode=0o700, exist_ok=True)
     if shutil.disk_usage(CACHE).free < 6 * 1024**3:
         raise UpdateError('local image input cache requires at least 6 GiB free')
     status = json.loads(command(['tailscale', 'status', '--json']), object_pairs_hook=unique_object)
@@ -292,8 +289,9 @@ def prepare(box, profile_name, inputs_only=False):
         raise UpdateError('unsupported infrastructure image profile')
     if not HOST.fullmatch(box) or len(box) > 31:
         raise UpdateError("template construction requires a valid box identifier")
-    if not STATE.is_dir() or not CACHE.is_dir():
+    if not STATE.is_dir():
         raise UpdateError("install discovery directories before preparing templates")
+    CACHE.mkdir(mode=0o700, exist_ok=True)
     commit = command(["git", "-C", REPO, "rev-parse", "HEAD"]).strip()
     with (STATE / "build.lock").open("a") as lock:
         try:

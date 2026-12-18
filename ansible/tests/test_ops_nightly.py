@@ -487,7 +487,7 @@ class LocalImageTests(unittest.TestCase):
         with patch.object(images.subprocess, 'run', return_value=SimpleNamespace(
                 returncode=0, stdout='{}', stderr='')) as remote:
             images.local_action('boxa', images.PROFILES[0], 'a'*40, 'prepare')
-            script=remote.call_args.kwargs['input'].split('work=$(mktemp',1)[0]
+            script=remote.call_args.kwargs['input'].split('mkdir -p -m 0700 /var/lib/klokast/updates/discovery/cache',1)[0]
         for condition in ('behind','dirty','diverged','unreachable'):
             with self.subTest(condition=condition), tempfile.TemporaryDirectory() as d:
                 root=Path(d); origin=root/'origin'; source=root/'source'

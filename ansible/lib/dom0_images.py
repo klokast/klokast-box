@@ -101,6 +101,7 @@ def prepare(box, inputs_only=False):
         operation = secrets.token_hex(12)
         work = CACHE / ('dom0-build-' + operation)
         result = STATE / 'dom0-builds' / operation
+        CACHE.mkdir(mode=0o700, exist_ok=True)
         work.mkdir(mode=0o700)
         result.mkdir(mode=0o700, parents=True)
         inventory = vm_local_images.inventory(REPO, result / 'inventory', box,

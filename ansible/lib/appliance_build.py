@@ -16,12 +16,19 @@ import router_tailscale
 import vm_template_inputs
 import vm_local_images
 from platform_update_metadata import mirror_stable_branch
+from platform_update_runtime import CACHE
 
 REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
 # Closed set: each kind has one image profile, one tag and one key wrapper.
 KINDS=('print','exit')
+
+
+def cache():
+    """The image input cache on the retained data volume (platform_update_runtime.CACHE)."""
+    CACHE.mkdir(mode=0o700, exist_ok=True)
+    return CACHE
 
 
 def root(kind):
@@ -79,7 +86,7 @@ def retire(kind,box,hostname,tag):
     directory,operation,evidence=operation_context(kind)
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with tempfile.TemporaryDirectory(prefix=kind+'-',dir='/var/cache/klokast/updates') as temporary:
+        with tempfile.TemporaryDirectory(prefix=kind+'-',dir=cache()) as temporary:
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
@@ -106,7 +113,7 @@ def power(kind,box,action,reason=None):
     directory,operation,evidence=operation_context(kind)
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with tempfile.TemporaryDirectory(prefix=kind+'-',dir='/var/cache/klokast/updates') as temporary:
+        with tempfile.TemporaryDirectory(prefix=kind+'-',dir=cache()) as temporary:
             work=Path(temporary);work.chmod(0o700)
             if reason is not None:(work/'health-stop.json').write_text(json.dumps(reason)+'\n')
             playbook(kind,box,operation,work,evidence,action,REPO/'ansible/execution-inventory/hosts')
@@ -134,14 +141,14 @@ def build(kind,box,config,spec,tag,files):
     branch,_=mirror_stable_branch(profile['architecture'])
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with tempfile.TemporaryDirectory(prefix=kind+'-',dir='/var/cache/klokast/updates') as temporary:
+        with tempfile.TemporaryDirectory(prefix=kind+'-',dir=cache()) as temporary:
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
             playbook(kind,box,operation,work,evidence,'retire',inventory)
             revoke(config['hostname'],tag)
             inputs=vm_template_inputs.freeze_local(work/'inputs',profile,branch,implementation['commit'],expected_profile=profile_name,
-                                                   apk_network_timeout=10,cache_root=Path('/var/cache/klokast/updates'),
+                                                   apk_network_timeout=10,cache_root=cache(),
                                                    component_resolver=lambda directory:router_tailscale.freeze(directory,REPO,openrc=router_tailscale.COMMON_OPENRC))
             (evidence/'inputs.json').write_text(json.dumps(inputs,indent=2)+'\n')
             base=REPO/'ansible/roles/vm-template-builder/files/vm-template-build-guest'

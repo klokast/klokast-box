@@ -9,7 +9,7 @@
           - dom0_build_box is match('^[a-z0-9][a-z0-9-]{0,30}$')
           - inventory_hostname == dom0_build_box ~ '-dom0'
           - dom0_build_operation is match('^[0-9a-f]{24}$')
-          - dom0_build_inputs == '/var/cache/klokast/updates/dom0-build-' ~ dom0_build_operation
+          - dom0_build_inputs == '/var/lib/klokast/updates/discovery/cache/dom0-build-' ~ dom0_build_operation
           - dom0_build_results == '/var/lib/klokast/updates/discovery/dom0-builds/' ~ dom0_build_operation
     - name: Verify the local image authority
       ansible.builtin.command:

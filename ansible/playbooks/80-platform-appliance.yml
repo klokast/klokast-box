@@ -14,7 +14,7 @@
           - appliance_action | default('build') in ['build', 'retire', 'stop', 'start']
           - inventory_hostname == appliance_box ~ '-dom0'
           - appliance_operation is match('^[0-9a-f]{24}$')
-          - appliance_input_dir is match('^/var/cache/klokast/updates/' ~ appliance_kind ~ '-[A-Za-z0-9_-]+$')
+          - appliance_input_dir is match('^/var/lib/klokast/updates/discovery/cache/' ~ appliance_kind ~ '-[A-Za-z0-9_-]+$')
     - name: Verify the owner of the box
       ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ node_name }}
       delegate_to: localhost

@@ -5,7 +5,7 @@
       - template_box is match('^[a-z0-9][a-z0-9-]{0,30}$')
       - template_operation_id is match('^[0-9a-f]{24}$')
       - inventory_hostname == template_box ~ '-dom0'
-      - template_input_dir is match('^/var/cache/klokast/updates/build-[0-9a-f]{24}$')
+      - template_input_dir is match('^/var/lib/klokast/updates/discovery/cache/build-[0-9a-f]{24}$')
       - template_result_dir is match('^/var/lib/klokast/updates/discovery/builds/[0-9a-f]{24}$')
 
 - name: Check same-box controller authority before building

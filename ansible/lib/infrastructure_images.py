@@ -175,7 +175,8 @@ if ! git -C "$source" merge-base --is-ancestor "$revision" HEAD 2>/dev/null; the
     exit 1
   fi
 fi
-work=$(mktemp -d /var/cache/klokast/updates/nightly-public.XXXXXXXX)
+mkdir -p -m 0700 /var/lib/klokast/updates/discovery/cache
+work=$(mktemp -d /var/lib/klokast/updates/discovery/cache/nightly-public.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 git clone --quiet --no-hardlinks --no-checkout "$source" "$work/public"
 git -C "$work/public" checkout --quiet --detach "$revision"

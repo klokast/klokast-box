@@ -15,7 +15,10 @@ import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 STATE = Path("/var/lib/klokast/updates/discovery")
-CACHE = Path("/var/cache/klokast/updates")
+# The controller root is a RAM overlay (OPS-1), too small for image inputs. The
+# cache is on the retained data volume; a later build reuses a package only after
+# native APK checks it against its signed index (vm_template_inputs).
+CACHE = STATE / "cache"
 GUARD = Path("/usr/local/sbin/klokast-controller-guard")
 HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 

@@ -345,18 +345,6 @@
    "mode": "0755"
   },
   {
-   "path": "/var/cache/klokast/updates",
-   "owner": "smith",
-   "group": "smith",
-   "mode": "0700"
-  },
-  {
-   "path": "/var/cache/klokast/updates/router",
-   "owner": "smith",
-   "group": "smith",
-   "mode": "0700"
-  },
-  {
    "path": "/var/lib/klokast",
    "owner": "root",
    "group": "root",

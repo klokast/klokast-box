@@ -25,7 +25,7 @@ Firmware packages must be selected for the target hardware; the preparation
 profile does not include the complete firmware collection.
 
 Results are under `discovery/dom0-builds/ID`. Failed public inputs remain under
-`/var/cache/klokast/updates/dom0-build-ID`, and the opaque bundle remains under
+`/var/lib/klokast/updates/discovery/cache/dom0-build-ID`, and the opaque bundle remains under
 `/mnt/dom0_data/klokast-dom0-builds/ID/bundle.tar` on the same box. Failed
 builds retain diagnostics. The dom0 builder deletes its staged inputs when it
 has released its build resources, also after a failure. Preparation keeps the
