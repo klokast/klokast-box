@@ -837,8 +837,9 @@ name; the checked retirement accepts the two forms.
 
 The existing dom0 transaction records hold disk identities, frozen inputs and
 reboot status. Controller snapshots are under
-`~/private/klokast/vm-replacement-inputs/`. Do not remove an unfinished snapshot
-or an old disk. Keep historical service disks and their referenced images until
+`~/private/klokast/vm-replacement-inputs/`; an accepted replacement deletes
+those of its box and role ([frozen inputs](controller.md#frozen-inputs-and-recovery-repair)).
+Do not remove an unfinished snapshot or an old disk. Keep historical service disks and their referenced images until
 a separate checked retirement operation removes them. Capacity exhaustion stops
 an update before shutdown.
 

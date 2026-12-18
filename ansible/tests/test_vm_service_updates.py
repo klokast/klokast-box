@@ -53,11 +53,40 @@ class InfrastructureAuthority(unittest.TestCase):
                                            ('router', 'deferred', False), ('vpn-egress', 'complete', True)):
             with self.subTest(role=role, retirement=retirement), \
                     patch.object(updates,'retire_older',return_value={'state':retirement}), \
-                    patch.object(updates,'superseded_images',return_value={'state':'complete'}) as images:
+                    patch.object(updates,'superseded_images',return_value={'state':'complete'}) as images, \
+                    patch.object(updates,'superseded_snapshots',return_value={'state':'complete','removed':[]}) as snapshots:
                 result={}
                 updates.after_replacement('boxa',role,result)
                 self.assertEqual(result['retirement'],{'state':retirement})
                 self.assertEqual(images.called,expected); self.assertEqual('images' in result,expected)
+                # The frozen inputs are dead once the replacement is accepted, whatever the retirement.
+                snapshots.assert_called_once_with('boxa',role); self.assertEqual(result['snapshots']['state'],'complete')
+
+    def test_an_accepted_replacement_deletes_the_frozen_inputs_of_its_box_and_role(self):
+        import tempfile
+        root=Path(tempfile.mkdtemp()); self.addCleanup(__import__('shutil').rmtree,root)
+        def snapshot(token, box, role):
+            work=root/token; (work/'public/ansible').mkdir(parents=True); (work/'inventory').mkdir()
+            (work/'inventory/group_vars').symlink_to(work/'public/ansible')
+            (work/'manifest.json').write_text('{}'); (work/'execution.log').write_text('native output\n')
+            (work/'operation.json').write_text(json.dumps({'box':box,'role':role,'operation_id':'f'*24,'inputs_sha512':'0'*128}))
+            return work
+        old=snapshot('a'*24,'boxa','router'); failed=snapshot('b'*24,'boxa','router')
+        other_role=snapshot('c'*24,'boxa','ops'); other_box=snapshot('d'*24,'boxb','router')
+        (root/'notes').mkdir(); (root/('e'*24)).symlink_to(other_role)
+        result=updates.superseded_snapshots('boxa','router',root)
+        self.assertEqual(result,{'state':'complete','removed':['a'*24,'b'*24]})
+        for work in (old,failed):
+            self.assertEqual(sorted(p.name for p in work.iterdir()),['execution.log'])
+        for work in (other_role,other_box):
+            self.assertEqual(sorted(p.name for p in work.iterdir()),['execution.log','inventory','manifest.json','operation.json','public'])
+        # A second run finds no operation file and removes nothing more.
+        self.assertEqual(updates.superseded_snapshots('boxa','router',root),{'state':'complete','removed':[]})
+        (other_box/'operation.json').write_text('{not json')
+        with patch('sys.stderr') as stderr:
+            result=updates.superseded_snapshots('boxb','router',root)
+        self.assertEqual(result['state'],'deferred'); self.assertIn('Expecting property name',result['error'])
+        self.assertIn('the next accepted replacement of boxb-router deletes them',''.join(c.args[0] for c in stderr.write.call_args_list))
 
     def test_the_guardian_replaces_ops_and_the_owner_replaces_the_other_vms(self):
         import authority_fixture

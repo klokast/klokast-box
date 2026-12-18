@@ -225,7 +225,11 @@ checks through the existing frozen native actions. This does not authorize a
 policy change or rollback. Record the verifier commit in the existing private
 operation log. Production cannot use this development repair.
 
-After acceptance, these inputs are historical evidence. Explicit configuration
+Only a pending operation resumes from its snapshot. When a replacement of
+BOX-ROLE is accepted, the controller deletes the snapshots of every operation of
+BOX-ROLE, also of failed and abandoned ones, and keeps only their logs for the
+[log retention](../ansible/ansible.md#log-retention). The dom0 update history
+keeps the record of each operation. Explicit configuration
 updates use `converge-ops-controller` and record verified convergence in the
 protected assignment. A source change alone does not replace a controller disk.
 

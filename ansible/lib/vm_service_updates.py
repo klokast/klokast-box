@@ -4,7 +4,9 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import secrets
+import shutil
 import subprocess
 
 import infrastructure_images as images
@@ -377,10 +379,48 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
 
 
 def after_replacement(box, role, result):
-    """Delete what an accepted replacement supersedes: the older roots and their images."""
+    """Delete what an accepted replacement supersedes: the older roots, their images and the frozen inputs."""
     result['retirement'] = retire_older(box, role)
     if result['retirement']['state'] == 'complete':
         result['images'] = superseded_images(box, role)
+    result['snapshots'] = superseded_snapshots(box, role)
+
+
+def superseded_snapshots(box, role, root=ROOT):
+    """Delete the frozen inputs of every operation of BOX-ROLE on this controller.
+
+    Only a pending operation resumes from its snapshot, and an accepted
+    replacement leaves none: a new update refuses while one is pending. The
+    caller holds the VM update installation lock, so no other operation of
+    BOX-ROLE freezes inputs now. The logs stay for the log retention
+    (ansible/ansible.md#log-retention). A failed deletion does not undo the
+    accepted replacement; the next accepted replacement deletes them again.
+    """
+    removed = []
+    try:
+        for work in sorted(root.iterdir()) if root.is_dir() else ():
+            if work.is_symlink() or not work.is_dir() or not re.fullmatch('[0-9a-f]{24}', work.name):
+                continue
+            owner = work/'operation.json'
+            if owner.is_symlink() or not owner.is_file():
+                continue
+            value = json.loads(owner.read_text())
+            if (value.get('box'), value.get('role')) != (box, role):
+                continue
+            for item in sorted(work.iterdir()):
+                if item.name.endswith('.log') and item.is_file() and not item.is_symlink():
+                    continue
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
+            removed.append(work.name)
+    except (OSError, ValueError) as error:
+        print('VM update: the frozen inputs of the older '+box+'-'+role+' operations in '+str(root)+
+              ' were not all deleted: '+str(error)+'; the next accepted replacement of '+box+'-'+role+
+              ' deletes them', file=sys.stderr)
+        return {'state': 'deferred', 'error': str(error), 'removed': removed}
+    return {'state': 'complete', 'removed': removed}
 
 
 def failed_images(box, role, operation):
