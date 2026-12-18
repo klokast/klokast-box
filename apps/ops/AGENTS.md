@@ -7,11 +7,8 @@ that runner is not the controller or the private-state custodian.
 
 - OpenAI Codex may run on one or more approved cloud or in-Platform runners
   after each runner passes live connectivity and boundary checks.
-- `<box>-ops` is for TCB automation and private state. A
-  runner container on the same VM must not mount `/home/smith`, `/etc/klokast`,
-  `/var/lib/klokast`, deploy keys, private registries, OAuth files, and broker
-  state. It remains a persistent Control TCB authority. The
-  `<box>-ops-airunner` container is a supported steady-state placement.
+- `<box>-ops` is for TCB automation and private state. No runner runs on
+  it; the runners are `<box>-air` VMs.
 
 # Deployment model
 
@@ -30,16 +27,8 @@ that runner is not the controller or the private-state custodian.
 # Implementation
 
 - `ansible/bin/provision-ops-vm --box <box>`
-- `ansible/bin/converge-ops-airunner --box <box> --instance candidate` stages
-  a blue-green runner without replacing the canonical instance
-- `ansible/bin/converge-ops-airunner --box <box> --instance canonical
-  --require-candidate-ready` runs only after candidate Mosh verification
-- `ansible/bin/retire-ops-airunner-candidate --box <box>` runs only after
-  canonical Mosh verification
 - `ansible/playbooks/65-vm-ops.yml`
-- `ansible/playbooks/68-ops-airunner.yml`
 - `ansible/roles/ops-controller`
-- `ansible/roles/ops-airunner`
 - `ops-controller` clones the public `klokast/klokast-box` repository over
   HTTPS into `/home/smith/src/klokast/klokast-box`. It does not give `smith`
   a write credential for that public repository.

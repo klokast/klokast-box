@@ -105,35 +105,25 @@ class RunnerTests(unittest.TestCase):
 
     def test_retirement_revokes_after_stop_and_before_success(self):
         events = []
-        args = SimpleNamespace(action='retire', box='boxa', test_only=False, agent_uid=1004, agent_gid=1004)
+        args = SimpleNamespace(action='retire', box='boxa', agent_uid=1004, agent_gid=1004)
         with patch.object(self.cli, 'ansible', side_effect=lambda *a, **kw: events.append('stop')), \
                 patch.object(self.cli, 'command', side_effect=lambda *a, **kw: events.append('revoke')), \
                 patch.object(self.cli, 'network', side_effect=lambda *a: events.append('network')):
             self.cli.retire(args, self.view)
         self.assertEqual(events, ['stop', 'revoke', 'network'])
 
-    def test_working_cutover_detaches_before_acquiring_the_child_lock(self):
-        with patch.object(self.cli, 'desired', return_value=self.view), \
-                patch.object(self.cli.runtime, 'require_box_owner'), \
-                patch.object(self.cli.runtime, 'vm_update_installation_lock') as lock, \
-                patch.object(self.cli, 'detach_cutover') as detach:
-            self.assertEqual(self.cli.main(['migrate','--box','boxa','--phase','cutover']), 0)
-        detach.assert_called_once(); lock.assert_not_called()
-
-    def test_competing_operation_lock_prevents_migration(self):
+    def test_competing_operation_lock_prevents_retirement(self):
         with patch.object(self.cli, 'desired', return_value=self.view), \
                 patch.object(self.cli.runtime, 'require_box_owner'), \
                 patch.object(self.cli.runtime, 'vm_update_installation_lock', side_effect=RuntimeError('operation busy')), \
-                patch.object(self.cli, 'migrate') as migrate, contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.cli.main(['migrate','--box','boxa']), 1)
-        migrate.assert_not_called()
+                patch.object(self.cli, 'retire') as retire, contextlib.redirect_stderr(io.StringIO()):
+            self.view['registry']['airunners'].remove('boxa-air')
+            self.assertEqual(self.cli.main(['retire','--box','boxa']), 1)
+        retire.assert_not_called()
 
     def test_retirement_requires_updated_desired_state(self):
         with self.assertRaisesRegex(RuntimeError, 'remove'):
             self.cli.plan('retire', 'boxa', self.view)
-        self.view['registry']['airunners'].append('boxa-ops-airunner')
-        with self.assertRaisesRegex(RuntimeError, 'remove the legacy'):
-            self.cli.plan('retire-legacy', 'boxa', self.view)
 
 
 if __name__ == '__main__': unittest.main()

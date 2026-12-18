@@ -102,22 +102,6 @@ def provision(box, role, operation, config_path):
         state = json.loads(assignment.read_text()) if assignment.exists() else None
         info = lv_info(lv)
         current = domain(role)
-        if state and role == 'air' and state.get('stage') == 'retired-test-only':
-            # A completed synthetic retirement has no data left to resume.
-            # Keep its evidence, under the same lock, before a new declaration
-            # allocates a different guest. Never reuse a retained retirement.
-            if (state.get('kind') != 'klokast.infrastructure-assignment.v1' or
-                    state.get('box') != box or state.get('role') != role or
-                    info is not None or current is not None or domain('finalize-air') or
-                    any(p.exists() or p.is_symlink() for p in
-                        (XEN / 'air.cfg', XEN / 'auto/air.cfg', work / 'air.cfg'))):
-                raise RuntimeError('completed runner retirement has live resources; preserve and reconcile')
-            retired = work / ('retired-' + state['uuid'] + '.json')
-            if retired.exists() and retired.read_bytes() != assignment.read_bytes():
-                raise RuntimeError('retired runner evidence changed; preserve and reconcile')
-            write(retired, state)
-            assignment.unlink()
-            state = None
         if state:
             if state.get('stage', '').startswith(('retir', 'erasing')):
                 raise RuntimeError('runner retirement is recorded; preserve the retained assignment and reconcile')
@@ -267,46 +251,8 @@ def archive_failed(box):
         return {'changed': True, 'archive': str(archive), 'state': state}
 
 
-def retire_failed(box):
-    """Remove only recorded failed allocations after test-only runner retirement."""
-    changed = False
-    for work in sorted(BASE.glob('failed-air-*')):
-        safe_directory(work)
-        with (work / 'operation.lock').open('a+') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            assignment = work / 'assignment.json'
-            safe_file(assignment, MIB)
-            state = json.loads(assignment.read_text())
-            identity = uuid.UUID(state['uuid']).hex
-            lv = Path('/dev/vg0/lv_air_failed_' + identity)
-            if (state.get('kind') != 'klokast.infrastructure-assignment.v1' or
-                    state.get('box') != box or state.get('role') != 'air' or
-                    state.get('stage') not in ('archived-failed', 'erasing-failed', 'retired-failed') or
-                    work.name != 'failed-air-' + identity or state.get('archived_lv') != str(lv) or
-                    (work / 'air.cfg').exists() or (work / 'air.cfg').is_symlink()):
-                raise RuntimeError('failed runner archive ownership differs; preserve its disk')
-            safe_file(work / 'result.slot', MIB)
-            result = read_slot(work / 'result.slot')
-            if (result.get('kind') != 'klokast.infrastructure-finalize.v1' or result.get('success') is not False or
-                    result.get('operation_id') != state['operation_id'] or
-                    result.get('inputs_sha512') != state['config_sha512']):
-                raise RuntimeError('failed runner archive lacks matching failure evidence; preserve its disk')
-            info = lv_info(lv)
-            if info is None and state['stage'] in ('erasing-failed', 'retired-failed'):
-                state['stage'] = 'retired-failed'; write(assignment, state)
-                continue
-            if (info is None or state['stage'] == 'retired-failed' or
-                    info['lv_uuid'] != state.get('lv_uuid') or state['lv_tag'] not in info['lv_tags'].split(',')):
-                raise RuntimeError('failed runner archive LV identity differs; preserve its disk')
-            state['stage'] = 'erasing-failed'; write(assignment, state)
-            run(['lvremove', '--yes', lv])
-            state['stage'] = 'retired-failed'; write(assignment, state)
-            changed = True
-    return changed
-
-
-def retire(box, proof=None):
-    """Stop an owned runner; erase only a fenced, verified synthetic pilot."""
+def retire(box):
+    """Stop an owned runner and keep its disk."""
     if socket.gethostname().split('.')[0] != box + '-dom0' or os.geteuid() != 0:
         raise RuntimeError('runner retirement must run as root on its selected dom0')
     if (BASE.parent/'klokast-vm-updates/active/air.json').exists():
@@ -323,24 +269,10 @@ def retire(box, proof=None):
         current = domain('air')
         if current: require_identity(current, state['uuid'])
         if domain('finalize-air'): raise RuntimeError('runner finalization is still active')
-        lv = Path('/dev/vg0/lv_air')
-        info = lv_info(lv)
-        if state['stage'] == 'retired-test-only' and not current and info is None:
-            if not proof or proof.get('uuid') != state['uuid'] or proof.get('config_sha512') != state['config_sha512'] or proof.get('test_only') is not True:
-                raise RuntimeError('test-only retirement requires its recorded proof')
-            return {'changed': retire_failed(box), 'state': state}
-        erased = info is None and state['stage'] == 'erasing-test-only' and not current
-        if not erased and (info is None or state.get('lv_uuid') != info['lv_uuid'] or state['lv_tag'] not in info['lv_tags'].split(',')):
+        info = lv_info(Path('/dev/vg0/lv_air'))
+        if info is None or state.get('lv_uuid') != info['lv_uuid'] or state['lv_tag'] not in info['lv_tags'].split(','):
             raise RuntimeError('runner LV identity differs; preserve all resources')
-        if proof:
-            if (proof.get('uuid') != state['uuid'] or proof.get('config_sha512') != state['config_sha512'] or
-                    proof.get('test_only') is not True or (current and proof.get('fresh') is not True)):
-                raise RuntimeError('test-only retirement proof differs from the assigned VM')
-            if not current and state['stage'] not in ('retiring-test-only', 'erasing-test-only', 'retired-test-only'):
-                raise RuntimeError('offline guest has no verified retirement in progress')
-        elif erased:
-            raise RuntimeError('test-only retirement must resume with its recorded proof')
-        state['stage'] = 'erasing-test-only' if erased else ('retiring-test-only' if proof else 'retiring-retain')
+        state['stage'] = 'retiring-retain'
         write(assignment, state)
         auto = XEN / 'auto/air.cfg'
         if auto.exists() and not auto.is_symlink():
@@ -362,21 +294,8 @@ def retire(box, proof=None):
         if state.get('enrollment_attempt'):
             import infrastructure_enrollment
             infrastructure_enrollment.cleanup(state)
-        if proof:
-            # Re-read LVM identity immediately before the only destructive step.
-            if not erased:
-                info = lv_info(lv)
-                if info is None or info['lv_uuid'] != state['lv_uuid'] or state['lv_tag'] not in info['lv_tags'].split(','):
-                    raise RuntimeError('runner LV identity changed before removal')
-                state['stage'] = 'erasing-test-only'; write(assignment, state)
-                run(['lvremove', '--yes', lv])
-            for path in (XEN / 'air.cfg', work / 'air.cfg', work / 'kernel', work / 'initramfs'):
-                path.unlink(missing_ok=True)
-            commit()
-        state['stage'] = 'retired-test-only' if proof else 'retired-retained'
+        state['stage'] = 'retired-retained'
         write(assignment, state)
-        if proof:
-            retire_failed(box)
         return {'changed': True, 'state': state}
 
 
@@ -491,7 +410,6 @@ def main():
     parser.add_argument('--retire', action='store_true')
     parser.add_argument('--erase-lv-uuid', help='vpn-egress retirement only: the exact root LV UUID to erase')
     parser.add_argument('--archive-failed', action='store_true')
-    parser.add_argument('--test-proof', type=Path)
     enrollment_mode = parser.add_mutually_exclusive_group()
     enrollment_mode.add_argument('--enrollment-status', action='store_true')
     enrollment_mode.add_argument('--enroll', action='store_true')
@@ -499,22 +417,18 @@ def main():
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box):
         parser.error('invalid box')
     enrolling = args.enrollment_status or args.enroll
-    if enrolling and (args.retire or args.archive_failed or args.test_proof or args.image or args.config):
+    if enrolling and (args.retire or args.archive_failed or args.image or args.config):
         parser.error('enrollment accepts only the box and the role')
     if args.retire and args.role not in ('air', 'vpn-egress'):
         parser.error('only the optional runner and the VPN gateway can be retired with this command')
-    if (args.role == 'vpn-egress' and args.retire) != bool(args.erase_lv_uuid) or (args.erase_lv_uuid and args.test_proof):
-        parser.error('VPN gateway retirement requires --erase-lv-uuid and accepts no test proof')
-    if args.archive_failed and (args.role != 'air' or args.retire or args.test_proof):
+    if (args.role == 'vpn-egress' and args.retire) != bool(args.erase_lv_uuid):
+        parser.error('VPN gateway retirement requires --erase-lv-uuid')
+    if args.archive_failed and (args.role != 'air' or args.retire):
         parser.error('failed archival requires only the air role and cannot retire a guest')
     if not enrolling and not args.retire and not args.archive_failed and (not args.config or not re.fullmatch('[0-9a-f]{24}', args.image or '')):
         parser.error('invalid box or image operation')
     with (IMAGES.parent / 'build.lock').open('a+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        proof = None
-        if args.test_proof:
-            safe_file(args.test_proof, 65536)
-            proof = json.loads(args.test_proof.read_text())
         if enrolling:
             key = sys.stdin.read(1025).strip() if args.enroll else ''
             if len(key) > 512:
@@ -525,7 +439,7 @@ def main():
             result = retire_gateway(args.box, args.erase_lv_uuid)
         else:
             result = (archive_failed(args.box) if args.archive_failed else
-                      (retire(args.box, proof) if args.retire else provision(args.box, args.role, args.image, args.config)))
+                      (retire(args.box) if args.retire else provision(args.box, args.role, args.image, args.config)))
         print(json.dumps(result, sort_keys=True))
 
 

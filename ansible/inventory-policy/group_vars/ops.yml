@@ -32,21 +32,7 @@ vm_tailscale_authkey_expected_tag: tag:ops
 vm_tailscale_authkey_expected_tags:
   - tag:ops
 
-podman_vm_firewall_input_tcp_rules: "{{ ops_airunner_dns_tcp_rules if ops_airunner_enabled | default(false) | bool else [] }}"
-ops_airunner_dns_tcp_rules:
-  - interface: airunner0
-    source: 10.89.0.0/29
-    destination: 10.89.0.1
-    port: 53
-    comment: airunner-podman-dns-tcp
-
-podman_vm_firewall_input_udp_rules: "{{ ops_control_udp_rules + (ops_airunner_dns_udp_rules if ops_airunner_enabled | default(false) | bool else []) }}"
-ops_airunner_dns_udp_rules:
-  - interface: airunner0
-    source: 10.89.0.0/29
-    destination: 10.89.0.1
-    port: 53
-    comment: airunner-podman-dns-udp
+podman_vm_firewall_input_udp_rules: "{{ ops_control_udp_rules }}"
 ops_control_udp_rules:
   - interface: eth0
     source: "{{ platform_control_zones.ops.dom0_ipv4_address }}"
@@ -54,7 +40,6 @@ ops_control_udp_rules:
     port: 41641
     comment: dom0-ops-tailscale-underlay-input
 
-podman_vm_firewall_forward_egress_interfaces: "{{ ['airunner0'] if ops_airunner_enabled | default(false) | bool else [] }}"
 
 vm_admin_user_name: smith
 vm_local_users:
@@ -158,53 +143,3 @@ ops_controller_tailscale_wrappers:
 ops_controller_secret_authority_wrappers: >-
   {{ ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'] }}
 
-
-ops_airunner_enabled: false
-ops_airunner_user: agent
-ops_airunner_home: "/home/{{ ops_airunner_user }}"
-ops_airunner_repo_parent: "{{ ops_airunner_home }}/src/klokast"
-ops_airunner_repo_dest: "{{ ops_airunner_repo_parent }}/klokast-box"
-ops_airunner_repo_url: git@github.com:klokast/klokast-box.git
-ops_airunner_repo_version: main
-ops_airunner_git_ssh_key_path: "{{ ops_airunner_home }}/.ssh/github-klokast-box"
-ops_airunner_git_user_name: Klokast Agent
-ops_airunner_git_user_email: "agent@{{ node_name }}-ops-airunner"
-ops_airunner_codex_archive_root: "{{ ops_infra_private_root }}/codex-archives"
-ops_airunner_codex_archive_mount: "{{ ops_airunner_home }}/.codex-archives"
-ops_airunner_instance: canonical
-ops_airunner_instances:
-  canonical:
-    name: "{{ node_name }}-ops-airunner"
-    service_name: airunner
-    service_path: /etc/init.d/airunner
-    state_root: /var/lib/klokast/airunner
-    image: localhost/klokast/airunner:current
-    shell_wrapper: /usr/local/bin/airunner-shell
-    sudoers_path: "/etc/sudoers.d/30-{{ ops_airunner_user }}-airunner"
-    manage_legacy_service: true
-    tailscale_udp_port: 41642
-  candidate:
-    name: "{{ node_name }}-ops-airunner-candidate"
-    service_name: airunner-candidate
-    service_path: /etc/init.d/airunner-candidate
-    state_root: /var/lib/klokast/airunner-candidate
-    image: localhost/klokast/airunner:candidate
-    shell_wrapper: /usr/local/bin/airunner-candidate-shell
-    sudoers_path: "/etc/sudoers.d/30-{{ ops_airunner_user }}-airunner-candidate"
-    manage_legacy_service: false
-    tailscale_udp_port: 41643
-ops_airunner_network_name: airunner
-ops_airunner_network_interface: airunner0
-ops_airunner_network_subnet: 10.89.0.0/29
-ops_airunner_network_gateway: 10.89.0.1
-ops_airunner_netavark_firewall_driver: nftables
-ops_airunner_dns_servers:
-  - 1.1.1.1
-  - 1.0.0.1
-ops_airunner_legacy_service_name: klokast-airunner
-ops_airunner_legacy_service_path: /etc/init.d/klokast-airunner
-ops_airunner_tailscale_authkey_wrapper: /usr/local/sbin/ts-authkey-airunner
-ops_airunner_tailscale_advertise_tags: tag:airunner
-ops_airunner_tailscale_expected_tag: tag:airunner
-ops_airunner_neo_uid: 1001
-ops_airunner_neo_gid: 1001

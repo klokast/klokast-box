@@ -141,24 +141,7 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
             "--purpose",
             "airunner",
             "--hostname",
-            "boxb-ops-airunner",
-            "--tags",
-            "tag:airunner",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:airunner"],
-        )
-
-    def test_candidate_airunner_enrollment_uses_only_airunner_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "airunner",
-            "--hostname",
-            "boxb-ops-airunner-candidate",
+            "boxb-air",
             "--tags",
             "tag:airunner",
             "--dry-run",
@@ -175,14 +158,14 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
             "--purpose",
             "airunner",
             "--hostname",
-            "boxb-airunner",
+            "boxb-ops-airunner",
             "--tags",
             "tag:airunner",
             "--dry-run",
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "airunner hostname must end in -air, -ops-airunner or -ops-airunner-candidate",
+            "airunner hostname must end in -air",
             result.stderr,
         )
 
@@ -191,7 +174,7 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
             "--purpose",
             "airunner",
             "--hostname",
-            "boxb-ops-airunner",
+            "boxb-air",
             "--tags",
             "tag:airunner,tag:infra",
             "--dry-run",

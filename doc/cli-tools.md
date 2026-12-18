@@ -58,8 +58,7 @@ Source: `ansible/bin/`.
 | `bootstrap-live-iso` | controller | Converges the bootstrap ISO builder, builds the generic Debian live ISO, transfers it to NanoKVM, and cleans up. |
 | `bootstrap-live-iso-release` | controller/laptop | Validates and publishes a secret-free bootstrap ISO and Alpine seed bundle as GitHub Release assets. |
 | `controller-checkout-update` | controller | Fast-forwards the public checkout of this controller. A declared VPN client fetches through its same-box gateway only. See [checkout update](../apps/ops/README.md#update-the-public-checkout). |
-| `converge-ops-airunner` | controller | Converges the canonical or blue-green candidate AI runner on an existing `<box>-ops`. |
-| `airunner` | owner of the box | Provisions, verifies, migrates and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
+| `airunner` | owner of the box | Provisions, verifies and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
 | `decommission-box` | guardian of the box | Stops guests, deletes stale Tailnet identities, wipes dom0 SSD state, and powers off or reboots one box. It refuses on any other controller. |
 | `nanokvm-virtual-media` | controller/deployment server | Operates NanoKVM media, HID paste, token/password recovery, reboot, service restart, and USB reset over root SSH/API. |
 | `controller-credentials` | controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
@@ -81,7 +80,6 @@ Source: `ansible/bin/`.
 | `provision-ops-vm` | guardian of the box | Creates an in-Platform `<box>-ops` controller VM, and resumes historical controller replacements. |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
-| `retire-ops-airunner-candidate` | owner of the box | Removes an offline candidate after canonical Mosh acceptance. |
 | `secret-authority` | controller | Invokes installed credential brokers on a controller. |
 
 ## Tailscale Root Wrappers
@@ -182,8 +180,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `reconcile-app-resources.py` | target router/VM, staged for each run | Applies or verifies keyed nftables snippets produced by `platform-resources`. Each apply or verification copies it to a root-owned directory under `/run` and removes it after the run. It is not installed, so a replaced VM root does not need it. Earlier releases installed it as `/usr/local/libexec/klokast-app-resources-reconcile`; no step runs that copy. |
 | `bootstrap-live-builder-build` | builder target | Builds the bootstrap live ISO and optional Alpine seed inside the builder workload. |
 | `bootstrap-live-builder-deploy` | builder target | Deploys or refreshes the bootstrap-live-builder runtime service/container. |
-| `airunner-shell` | ops target | Enters the optional AI runner container as the `agent` user. |
-| `airunner-candidate-shell` | ops target | Enters the temporary blue-green candidate as the `agent` user. |
 | `household-vpn-render` | household-vpn target | Renders Mihomo config from private VPN config and subscription data. |
 | `household-vpn-refresh` | household-vpn target | Refreshes VPN subscription/config and restarts Mihomo when needed. |
 | `torrent-vpn-render` | torrent target | Renders Mihomo config for the torrent VPN isolation path. |

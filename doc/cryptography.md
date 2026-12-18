@@ -326,22 +326,20 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    servers (router first contact, VM bootstrap, out-of-band upload) change to
    `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
    violation.
-3. **Legacy runner container.** `ops-airunner` uses Debian 12 (OpenSSH 9.2)
-   and cannot apply the client policy. Retire it.
-4. **MacBook.** `kk` gives the policy options on each SSH command that it
+3. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
    Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are
    ECDSA P-256 only.
-5. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
+4. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
    Python), find out whether it obeys the system OpenSSL configuration. Then
    test each external destination with the policy values. Install one system
    configuration where the tools obey it. Add each destination that refuses
    to the exceptions, or remove it.
-6. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
+5. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
    mobile apps of the household with `X25519MLKEM768`, AES-256-GCM and a
    P-384 certificate. A client that does not support them cannot connect
    (rule 2). Issue the certificate with a P-384 key on a P-384 chain.
-7. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
+6. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
    uses the policy algorithms.
 
 ### Digest removal

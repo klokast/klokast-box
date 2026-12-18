@@ -168,8 +168,7 @@ case "$purpose" in
     require_exact_tags tag:infra-agent
     ;;
   airunner)
-    [[ "$hostname" == *-air || "$hostname" == *-ops-airunner || "$hostname" == *-ops-airunner-candidate ]] \
-      || die "airunner hostname must end in -air, -ops-airunner or -ops-airunner-candidate"
+    [[ "$hostname" == *-air ]] || die "airunner hostname must end in -air"
     require_exact_tags tag:airunner
     ;;
   back)

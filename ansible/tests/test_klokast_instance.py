@@ -148,15 +148,14 @@ class CheckTests(Case):
                                     'connectivity': ['overlay'],
                                     'routing-profile': value['boxes']['boxa']['routing-profile']}
         cases = (
-            ({'preferred': 'boxa-ops-airunner'}, None, 'schema.invalid'),
+            ({'preferred': 'boxa-air'}, None, 'schema.invalid'),
             ([], None, 'schema.invalid'),
-            (['boxa-ops-airunner', 'boxa-ops-airunner'], None, 'schema.invalid'),
             (['digitalocean-ops'], None, 'reference.cloud-provider'),
             (['unknown-air'], None, 'reference.box'),
             (['boxa-air', 'boxa-air'], None, 'schema.invalid'),
             (['vultr-runner'], None, 'identity.airunner'),
             (['boxa-airunner'], None, 'identity.airunner'),
-            (['k003-ops-airunner'], 'k003', 'reference.controller'),
+            (['boxa-ops-airunner'], None, 'identity.airunner'),
             (['vultr-ops'], 'vultr', 'identity.cloud-collision'))
         for runners, extra, code in cases:
             with self.subTest(runners=runners):
@@ -428,9 +427,9 @@ class ProjectionTests(Case):
         self.assertEqual([c['hostname'] for c in projection['control_plane']['controllers']], ['boxa-ops', 'boxb-ops'])
         self.assertEqual([(s['id'], s['country']) for s in projection['sites']], [('site-a', 'XA'), ('site-b', 'XB')])
         self.assertEqual(projection['control_plane']['airunners'],
-                         ['boxa-ops-airunner', 'boxb-ops-airunner', 'hetzner-ops', 'vultr-ops'])
-        swapped = instance.plan(self.prepare('two', text=('"boxb-ops-airunner",\n    "boxa-ops-airunner"',
-                                                          '"boxa-ops-airunner",\n    "boxb-ops-airunner"')))
+                         ['boxa-air', 'boxb-air', 'hetzner-ops', 'vultr-ops'])
+        swapped = instance.plan(self.prepare('two', text=('"boxb-air",\n    "boxa-air"',
+                                                          '"boxa-air",\n    "boxb-air"')))
         self.assertEqual(swapped['projection_sha512'], result['projection_sha512'])
         self.assertEqual(result['projection_sha512'], instance.digest(projection))
         invalid = instance.plan(self.prepare(text=('"apps": {}', '"apps": []')))
@@ -505,7 +504,7 @@ class ProjectionTests(Case):
 
     def test_inventory_hosts_and_runner_selection(self):
         def change(value):
-            value['airunners'] = ['vultr-ops', 'boxb-ops-airunner']
+            value['airunners'] = ['vultr-ops', 'boxb-air']
             value['boxes']['boxa']['substrate'] = {'bridge-ports': {'lan': ['eth2']}}
         result = instance.inventory(self.prepare('two', registry_fixture(change)))
         self.assertTrue(result['valid'], result)
@@ -513,15 +512,14 @@ class ProjectionTests(Case):
         inventory, hosts = projection['inventory'], projection['inventory']['_meta']['hostvars']
         self.assertNotIn('usr', inventory)
         for group in ('podman_vms', 'backend', 'dmz', 'iot'): self.assertNotIn(group, inventory)
-        self.assertEqual((projection['airunners'], projection['boxes']), (['boxb-ops-airunner', 'vultr-ops'], ['boxa', 'boxb']))
-        self.assertEqual(len(hosts), 8)
+        self.assertEqual((projection['airunners'], projection['boxes']), (['boxb-air', 'vultr-ops'], ['boxa', 'boxb']))
+        self.assertEqual(len(hosts), 9)
         for box in ('boxa', 'boxb'):
             for role in ('bootstrap', 'dom0', 'router', 'ops'):
                 self.assertEqual(hosts[box + '-' + role]['node_name'], box)
                 self.assertEqual(hosts[box + '-' + role]['platform_download_sources'],
                                  {'country': {'boxa': 'XA', 'boxb': 'XB'}[box]})
                 self.assertEqual(hosts[box + '-' + role]['platform_bootstrap_dns'], ['1.1.1.1', '8.8.8.8'])
-            self.assertEqual(hosts[box + '-ops']['ops_airunner_enabled'], box == 'boxb')
             self.assertEqual(hosts[box + '-ops']['ops_controller_nightly_time'], '03:00')
         self.assertNotIn('vultr-ops', hosts)
         self.assertEqual(hosts['boxa-bootstrap']['target_disk_device'], '/dev/nvme0n1')
@@ -530,7 +528,7 @@ class ProjectionTests(Case):
         self.assertEqual(inventory['all']['vars'], {'platform_magicdns_suffix': 'example.ts.net'})
         self.assertEqual(inventory['boxa_dom0'], {'hosts': ['boxa-dom0']})
         self.assertIn('boxa_dom0', inventory['vm_dom0']['children'])
-        self.assertEqual(projection['scopes'], ['deployment.control_plane.airunners.boxb-ops-airunner',
+        self.assertEqual(projection['scopes'], ['deployment.control_plane.airunners.boxb-air',
                                                 'deployment.control_plane.airunners.vultr-ops', 'execution_inventory'])
         self.assertEqual(projection['inventory_sha512'], instance.digest(inventory))
         self.assertEqual(result['kind'], 'klokast.inventory.v1')
@@ -539,11 +537,10 @@ class ProjectionTests(Case):
         def change(value):
             value['boxes']['boxc'] = {'site': 'site-c', 'country': 'XC', 'description': '', 'connectivity': ['overlay', 'vpn-wan-egress'],
                                       'routing-profile': value['boxes']['boxa']['routing-profile'], 'vpn-egress': {}}
-            value['airunners'] = ['boxc-air', 'boxb-air', 'boxb-ops-airunner', 'vultr-ops']
+            value['airunners'] = ['boxc-air', 'boxb-air', 'vultr-ops']
         hosts = instance.inventory(self.prepare('two', registry_fixture(change)))['projection']['inventory']['_meta']['hostvars']
         self.assertNotIn('boxa-air', hosts)
         self.assertEqual((hosts['boxb-air']['node_name'], hosts['boxc-air']['node_name']), ('boxb', 'boxc'))
-        self.assertTrue(hosts['boxb-ops']['ops_airunner_enabled'])
         self.assertTrue(hosts['boxc-dom0']['platform_air_declared'])
         self.assertIn('boxc-vpn-egress', hosts)
         self.assertNotIn('boxa-vpn-egress', hosts)
@@ -561,12 +558,12 @@ class ProjectionTests(Case):
 
 
 def observation(two=False):
-    guests = ['ops', 'router']
-    machines = [('boxa-ops-airunner', 'tag:airunner'), ('boxa-dom0', 'tag:dom0'), ('boxa-ops', 'tag:ops'),
+    guests = ['air', 'ops', 'router']
+    machines = [('boxa-air', 'tag:airunner'), ('boxa-dom0', 'tag:dom0'), ('boxa-ops', 'tag:ops'),
                 ('boxa-router', 'tag:vm')]
     boxes = ['boxa']
     if two:
-        machines += [('boxb-ops-airunner', 'tag:airunner'), ('vultr-ops', 'tag:infra'), ('hetzner-ops', 'tag:infra')]
+        machines += [('boxb-air', 'tag:airunner'), ('vultr-ops', 'tag:infra'), ('hetzner-ops', 'tag:infra')]
         machines += [('boxb-' + role, {'dom0': 'tag:dom0', 'ops': 'tag:ops'}.get(role, 'tag:vm'))
                      for role in ('dom0', 'ops', 'router')]
         boxes.append('boxb')
@@ -634,7 +631,7 @@ class DoctorTests(Case):
                 self.assertIn(code, {f['code'] for f in result['findings']})
                 self.assertNotIn('redacted-wrong-role', json.dumps(result))
         for name, code in (('hetzner-ops', 'tailnet.missing'), ('vultr-ops', 'tailnet.offline'),
-                           ('boxa-ops-airunner', 'tailnet.tag')):
+                           ('boxa-air', 'tailnet.tag')):
             value = observation(two=True)
             if code == 'tailnet.missing':
                 drop(name)(value)
@@ -741,7 +738,7 @@ class InitTests(Case):
             value['boxes']['builder'] = value['boxes']['boxa']
             value['controllers'] = ['builder']
             value['platform-owner'] = 'builder'
-            value['airunners'] = ['builder-ops-airunner']
+            value['airunners'] = ['builder-air']
         for change, code in ((lambda v: v.update(timezone='Europe/Paris'), 'schema.invalid'),
                              (lambda v: v['tailscale'].update(members={}), 'schema.invalid'),
                              (reserved, 'identity.box')):

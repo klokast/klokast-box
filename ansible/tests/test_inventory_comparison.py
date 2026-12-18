@@ -12,7 +12,7 @@ SPEC.loader.exec_module(MOD)
 class InventoryComparisonTests(unittest.TestCase):
     def graph(self):
         return {"all": {"children": ["ops"]}, "ops": {"hosts": ["boxa-ops"]},
-                "_meta": {"hostvars": {"boxa-ops": {"ansible_host": "boxa-ops.example.ts.net", "ops_airunner_enabled": True}}}}
+                "_meta": {"hostvars": {"boxa-ops": {"ansible_host": "boxa-ops.example.ts.net", "ops_controller_nightly_time": "03:00"}}}}
 
     def test_equal_inventory_excludes_only_unused_legacy_hosts(self):
         effective = self.graph()
@@ -37,7 +37,7 @@ class InventoryComparisonTests(unittest.TestCase):
                 old = self.graph()
                 effective = copy.deepcopy(old)
                 if change == "address": effective["_meta"]["hostvars"]["boxa-ops"]["ansible_host"] = "other.example.ts.net"
-                elif change == "runner": effective["_meta"]["hostvars"]["boxa-ops"]["ops_airunner_enabled"] = False
+                elif change == "runner": effective["_meta"]["hostvars"]["boxa-ops"]["ops_controller_nightly_time"] = "04:00"
                 elif change == "role": effective["ops"]["hosts"] = []
                 elif change == "missing": effective["_meta"]["hostvars"] = {}
                 else: effective["_meta"]["hostvars"]["other-ops"] = {}

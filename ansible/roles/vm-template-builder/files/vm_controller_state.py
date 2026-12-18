@@ -22,7 +22,6 @@ PRESERVE = (
     'home/smith/private/klokast/logs',
     'home/smith/private/klokast/nanokvm',
     'var/lib/klokast/operations-journal', 'var/lib/klokast/updates',
-    'var/lib/klokast/airunner-migration',
     'var/log/klokast',
 )
 # The root-held credentials live in one directory, which the boot binds from

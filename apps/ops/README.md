@@ -1,12 +1,8 @@
 # Ops Controller
 
 `<box>-ops` is the optional in-Platform infrastructure controller VM. It moves
-trusted infrastructure automation and private state into the Platform TCB. It
-supports a Codex/OpenAI runner container. Controller
-private state is not mounted into the container, but the runner remains a
-persistent Control TCB authority because it can connect as `smith`. The target
-architecture supports this `<box>-ops-airunner` container as a steady-state
-placement.
+trusted infrastructure automation and private state into the Platform TCB. No
+runner runs on it: the runners are `<box>-air` VMs.
 
 ## Provision
 
@@ -105,42 +101,4 @@ sandboxes.
 
 ## AI Runner
 
-Legacy `<box>-ops-airunner` containers are approved Codex/OpenAI runners
-during migration to `<box>-air`. Replace an in-Platform runner blue-green:
-
-```sh
-ansible/bin/converge-ops-airunner --box boxb --instance candidate
-# Verify Mosh from the Mac to boxb-ops-airunner-candidate.
-ansible/bin/converge-ops-airunner \
-  --box boxb --instance canonical --require-candidate-ready
-# Verify Mosh from the Mac to boxb-ops-airunner.
-ansible/bin/retire-ops-airunner-candidate --box boxb
-```
-
-The container and Tailnet names follow `<box>-<vm>-<container>`:
-`boxb-ops-airunner` and `boxb-ops-airunner-candidate`. Runtime services are
-`airunner` and `airunner-candidate`; Platform state and image namespaces remain
-under `/var/lib/klokast/` and `localhost/klokast/`.
-
-The Debian image includes Codex, Git, Mosh, tmux, Vim, jq, ShellCheck, ripgrep,
-and a basic native build toolchain. Interactive `agent` shells automatically
-attach tmux session `main` in `/home/agent/src/klokast/klokast-box`.
-The repository, GitHub deploy key, Codex authentication, configuration, and
-sessions live in the persistent `/home/agent` host bind mount, not in the
-image. Convergence creates the airunner-owned GitHub key and clones the
-repository when absent, but never updates, resets, or replaces an existing
-checkout. A new key must be registered as a write-enabled
-`klokast/klokast-box` deploy key before convergence can continue.
-
-The runner uses the `agent` account and must not mount `/home/smith`,
-`/etc/klokast`, `/var/lib/klokast`, controller deploy keys, private registries,
-OAuth files, or broker state. Approve it for routine use only after Codex auth,
-GitHub access, remote-terminal access to `smith@boxb-ops`, session archiving,
-and negative secret-read checks pass. Keep the approved runner set small because
-each runner is a persistent Control TCB authority. These checks verify secret
-custody and accidental path exposure; they do not make the container
-non-authoritative or provide a VM-strength compromise boundary. Candidate and
-canonical instances temporarily share `/home/agent`; do not run concurrent
-Codex or Git mutations during cutover.
-The `neo` account is ephemeral recovery access; only `agent` state is
-persistent. Tmux survives network interruption, not container replacement.
+The runners are native VMs `<box>-air`; see [the AI runner](../../doc/airunner.md).

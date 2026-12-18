@@ -1,101 +1,54 @@
 ---
-- name: Validate runner data before retirement
+- name: Require controller authority before runner retirement
   hosts: localhost
   connection: local
   gather_facts: false
-  become: true
-  become_method: community.general.doas
-  become_flags: -n
-  vars:
-    ansible_doas_allow_pipelining: true
   tasks:
     - name: Require controller authority
       ansible.builtin.command:
         argv: [/usr/local/sbin/klokast-controller-guard, --require-controller]
       changed_when: false
-    - name: Verify synthetic data or retain the stopped legacy service
-      ansible.builtin.include_role:
-        name: airunner-migration
-      when: airunner_retire_action == 'retire-legacy' or airunner_test_only | bool
-    - name: Remove unused untagged build images after legacy retirement
-      ansible.builtin.command:
-        argv: [/usr/bin/podman, image, prune, --force]
-      register: airunner_image_prune
-      changed_when: airunner_image_prune.stdout | trim | length > 0
-      when: airunner_retire_action == 'retire-legacy'
 
 - name: Retire only the selected owned runner VM
   hosts: dom0
   gather_facts: false
   tasks:
-    - name: Stop and optionally remove the verified pilot
-      when: airunner_retire_action == 'retire'
-      block:
-        - name: Stage the infrastructure resource helper
-          ansible.builtin.copy:
-            src: '{{ playbook_dir }}/../roles/infrastructure-guest/files/infrastructure-guest-dom0'
-            dest: /mnt/dom0_data/klokast-infrastructure/staging/infrastructure-guest-dom0
-            owner: root
-            group: root
-            mode: '0600'
-        - name: Stage cleanup for pending enrollment devices
-          ansible.builtin.copy:
-            src: '{{ playbook_dir }}/../roles/infrastructure-guest/files/infrastructure_enrollment.py'
-            dest: /mnt/dom0_data/klokast-infrastructure/staging/infrastructure_enrollment.py
-            owner: root
-            group: root
-            mode: '0600'
-        - name: Stage the existing Xen transport
-          ansible.builtin.copy:
-            src: '{{ playbook_dir }}/../lib/xen_build_runtime.py'
-            dest: /mnt/dom0_data/klokast-infrastructure/staging/xen_build_runtime.py
-            owner: root
-            group: root
-            mode: '0600'
-        - name: Stage the verified pilot identity
-          ansible.builtin.copy:
-            dest: /mnt/dom0_data/klokast-infrastructure/staging/retirement-proof.json
-            content: '{{ hostvars.localhost.airunner_migration_result.stdout }}'
-            owner: root
-            group: root
-            mode: '0600'
-          when: airunner_test_only | bool
-        - name: Retire the assigned VM while holding its existing locks
-          ansible.builtin.command:
-            argv: >-
-              {{ ['/usr/bin/python3', '/mnt/dom0_data/klokast-infrastructure/staging/infrastructure-guest-dom0',
-                  '--box', airunner_box, '--role', 'air', '--retire']
-                 + (['--test-proof', '/mnt/dom0_data/klokast-infrastructure/staging/retirement-proof.json']
-                    if airunner_test_only | bool else []) }}
-          register: airunner_retirement
-          environment:
-            PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-          changed_when: (airunner_retirement.stdout | from_json).changed
-
-- name: Remove legacy runner controller firewall rules
-  hosts: ops
-  gather_facts: false
-  pre_tasks:
-    - name: Select local transport on the source controller
-      ansible.builtin.set_fact:
-        ansible_connection: local
-      when: inventory_hostname == airunner_box ~ '-ops'
-  tasks:
-    - name: Require the legacy declaration to be absent
-      ansible.builtin.assert:
-        that: [not ops_airunner_enabled | default(false) | bool]
-      when: airunner_retire_action == 'retire-legacy'
-    - name: Converge the declared controller firewall
-      ansible.builtin.include_role:
-        name: podman-vm-firewall
-      when: airunner_retire_action == 'retire-legacy'
+    - name: Stage the infrastructure resource helper
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/../roles/infrastructure-guest/files/infrastructure-guest-dom0'
+        dest: /mnt/dom0_data/klokast-infrastructure/staging/infrastructure-guest-dom0
+        owner: root
+        group: root
+        mode: '0600'
+    - name: Stage cleanup for pending enrollment devices
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/../roles/infrastructure-guest/files/infrastructure_enrollment.py'
+        dest: /mnt/dom0_data/klokast-infrastructure/staging/infrastructure_enrollment.py
+        owner: root
+        group: root
+        mode: '0600'
+    - name: Stage the existing Xen transport
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/../lib/xen_build_runtime.py'
+        dest: /mnt/dom0_data/klokast-infrastructure/staging/xen_build_runtime.py
+        owner: root
+        group: root
+        mode: '0600'
+    - name: Stop the assigned runner and keep its disk, while holding its existing locks
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, /mnt/dom0_data/klokast-infrastructure/staging/infrastructure-guest-dom0,
+               --box, '{{ airunner_box }}', --role, air, --retire]
+      register: airunner_retirement
+      environment:
+        PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      changed_when: (airunner_retirement.stdout | from_json).changed
 
 - name: Retire the exact offline runner Tailnet identity
   hosts: localhost
   connection: local
   gather_facts: false
   vars:
-    tailscale_device_expected_hostname: "{{ airunner_box ~ ('-air' if airunner_retire_action == 'retire' else '-ops-airunner') }}"
+    tailscale_device_expected_hostname: "{{ airunner_box }}-air"
     tailscale_device_expected_tag: tag:airunner
     tailscale_device_privilege_command: [doas, -n]
     tailscale_device_apply: true

@@ -255,8 +255,6 @@ class CloneTests(unittest.TestCase):
     def runner(self):
         result = self.provision()
         self.current = {'domid': 5, 'config': {'c_info': {'uuid': result['state']['uuid']}}}
-        return {'uuid':result['state']['uuid'], 'config_sha512':result['state']['config_sha512'],
-                'test_only':True, 'fresh':True}
 
     def test_retirement_stops_the_assigned_guest_before_enrollment_cleanup(self):
         self.runner()
@@ -277,22 +275,6 @@ class CloneTests(unittest.TestCase):
         self.assertIsNotNone(self.info)
         self.assertIsNone(self.current)
 
-    def test_test_only_retirement_erases_only_the_recorded_disk(self):
-        proof = self.runner()
-        result = self.module.retire('boxa', proof)
-        self.assertEqual(result['state']['stage'], 'retired-test-only')
-        self.assertEqual(self.removals, 1)
-        self.assertFalse(self.module.retire('boxa', proof)['changed'])
-
-    def test_completed_test_retirement_allows_new_guest_and_preserves_evidence(self):
-        proof = self.runner()
-        self.module.retire('boxa', proof)
-        result = self.provision()
-        self.assertNotEqual(result['state']['uuid'], proof['uuid'])
-        self.assertEqual(result['state']['stage'], 'prepared')
-        evidence = self.module.BASE / 'air' / ('retired-' + proof['uuid'] + '.json')
-        self.assertEqual(json.loads(evidence.read_text())['stage'], 'retired-test-only')
-
     def test_retirement_with_retained_data_still_blocks_new_guest(self):
         self.runner()
         self.module.retire('boxa')
@@ -300,75 +282,12 @@ class CloneTests(unittest.TestCase):
             self.provision()
         self.assertEqual(self.copies, 1)
 
-    def test_completed_test_retirement_refuses_an_unexpected_disk(self):
-        self.module.retire('boxa', self.runner())
-        self.info = {'lv_uuid': 'unrelated', 'lv_tags': ''}
-        with self.assertRaisesRegex(RuntimeError, 'live resources'):
-            self.provision()
-        self.assertEqual(self.copies, 1)
-
-    def test_stale_proof_cannot_erase_a_running_vm(self):
-        proof = self.runner(); proof['fresh'] = False
-        with self.assertRaisesRegex(RuntimeError, 'proof differs'):
-            self.module.retire('boxa', proof)
-        self.assertEqual(self.removals, 0)
-        self.assertIsNotNone(self.current)
-
     def test_changed_lv_identity_blocks_retirement(self):
-        proof = self.runner(); self.info['lv_uuid'] = 'another-disk'
+        self.runner(); self.info['lv_uuid'] = 'another-disk'
         with self.assertRaisesRegex(RuntimeError, 'LV identity differs'):
-            self.module.retire('boxa', proof)
+            self.module.retire('boxa')
         self.assertEqual(self.removals, 0)
         self.assertIsNotNone(self.current)
-
-    def archived_failure(self):
-        self.failed_clone()
-        return Path(self.module.archive_failed('boxa')['archive'])
-
-    def test_test_only_retirement_removes_recorded_failed_allocations_and_keeps_evidence(self):
-        archive = self.archived_failure()
-        proof = self.runner()
-        self.module.retire('boxa', proof)
-        self.assertEqual(self.removals, 2)
-        self.assertIsNone(self.archived_info)
-        self.assertTrue((archive / 'result.slot').exists())
-        self.assertEqual(json.loads((archive / 'assignment.json').read_text())['stage'], 'retired-failed')
-        self.assertFalse(self.module.retire('boxa', proof)['changed'])
-
-    def test_failed_allocation_cleanup_resumes_after_removal_disconnect(self):
-        archive = self.archived_failure()
-        proof = self.runner()
-        original_run = self.module.run
-        def interrupt(argv, **kwargs):
-            original_run(argv, **kwargs)
-            if argv[0] == 'lvremove' and '_failed_' in str(argv[-1]):
-                raise RuntimeError('disconnected after removal')
-        with patch.object(self.module, 'run', side_effect=interrupt):
-            with self.assertRaisesRegex(RuntimeError, 'disconnected'): self.module.retire('boxa', proof)
-        self.module.retire('boxa', proof)
-        self.assertEqual(self.removals, 2)
-        self.assertEqual(json.loads((archive / 'assignment.json').read_text())['stage'], 'retired-failed')
-
-    def test_changed_failed_allocation_is_preserved(self):
-        self.archived_failure()
-        proof = self.runner()
-        self.archived_info['lv_uuid'] = 'unrelated-disk'
-        with self.assertRaisesRegex(RuntimeError, 'archive LV identity differs'):
-            self.module.retire('boxa', proof)
-        self.assertIsNotNone(self.archived_info)
-        self.assertEqual(self.removals, 1)
-
-    def test_failed_allocation_without_failure_proof_is_preserved(self):
-        archive = self.archived_failure()
-        proof = self.runner()
-        p = archive / 'result.slot'
-        result = json.loads(p.read_text()); result['success'] = True
-        p.write_text(json.dumps(result))
-        with self.assertRaisesRegex(RuntimeError, 'matching failure evidence'):
-            self.module.retire('boxa', proof)
-        self.assertIsNotNone(self.archived_info)
-        self.assertEqual(self.removals, 1)
-
 
 if __name__ == '__main__':
     unittest.main()

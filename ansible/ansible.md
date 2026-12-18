@@ -29,8 +29,7 @@ ansible
 │   └── decommission-box              # Decommission one box and wipe its SSD
 │   └── nanokvm-virtual-media         # Manage NanoKVM media/service operations over root SSH
 │   └── provision-ops-vm              # Clone, enroll, and converge one in-Platform ops controller VM
-│   ├── converge-ops-airunner         # Converge a legacy AI runner container during migration
-│   └── airunner                      # Provision, verify, migrate and retire native Alpine runners
+│   └── airunner                      # Provision, verify and retire native Alpine runners
 │   └── vm-image-update               # Start or read one bounded VM image update job, list the latest job of each target, or list the job history (kk update, kk status, air-update)
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
 │   └── boot-history                  # Record or show the boots of the declared machines (kk boots)

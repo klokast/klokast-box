@@ -178,7 +178,6 @@ class InventoryTransportTests(unittest.TestCase):
 
     def test_steady_state_wrappers_do_not_trust_on_first_use(self):
         for name in ('ansible/inventory-policy/group_vars/all.yml', 'ansible/inventory-policy/group_vars/vpn_egress.yml',
-                     'ansible/bin/converge-ops-airunner',
                      'ansible/bin/archive-codex-sessions', 'ansible/lib/platform_resource_runtime.py'):
             with self.subTest(name=name):
                 self.assertNotIn('accept-new', (ROOT / name).read_text())

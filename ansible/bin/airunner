@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
@@ -46,12 +45,10 @@ def plan(action, box, view):
     if box not in registry['boxes']:
         raise RuntimeError('runner target is not a declared box: ' + box)
     declared = box + '-air' in registry.get('airunners', [])
-    if action in ('provision', 'verify', 'migrate', 'retire-legacy', 'maintenance') and not declared:
+    if action in ('provision', 'verify', 'maintenance') and not declared:
         raise RuntimeError('declare ' + box + '-air in Instance airunners before this operation')
     if action == 'retire' and declared:
         raise RuntimeError('remove ' + box + '-air from Instance airunners before retirement')
-    if action == 'retire-legacy' and box + '-ops-airunner' in registry.get('airunners', []):
-        raise RuntimeError('remove the legacy container from Instance airunners before retirement')
     return {'action': action, 'box': box, 'hostname': box + '-air', 'declared': declared,
             'profile': 'air-alpine-v1', 'memory_mib': 4096, 'vcpus': 2, 'root_gib': 50,
             'address': model.load_topology(repo_root=REPO)['air']['ipv4_address'],
@@ -108,61 +105,21 @@ def verify(box, uid, gid):
     ansible('69-air-verify.yml', box, {'infrastructure_agent_uid': uid, 'infrastructure_agent_gid': gid}, hosts=box + '-air')
 
 
-def migrate(args):
-    ansible('69-air-migrate.yml', args.box, {
-        'airunner_box': args.box, 'airunner_phase': args.phase,
-        'airunner_synthetic': args.synthetic, 'airunner_interrupt': args.simulate_interruption,
-        'infrastructure_agent_uid': args.agent_uid, 'infrastructure_agent_gid': args.agent_gid,
-    }, hosts='localhost')
-
-
 def retire(args, view):
-    if args.action == 'retire-legacy': verify(args.box, args.agent_uid, args.agent_gid)
-    ansible('69-air-retire.yml', args.box, {
-        'airunner_box': args.box, 'airunner_retire_action': args.action,
-        'airunner_test_only': args.test_only,
-        'airunner_phase': 'retire-test-check' if args.action == 'retire' else 'retire-legacy',
-        'infrastructure_agent_uid': args.agent_uid, 'infrastructure_agent_gid': args.agent_gid,
-    }, hosts='localhost,' + args.box + '-dom0,' + args.box + '-ops')
-    if args.action == 'retire':
-        if not args.test_only:
-            command(['/usr/bin/doas', '/usr/local/sbin/ksa-air-git', 'revoke', '--box', args.box], capture=False)
-        network(args.box, view)
-
-
-def detach_cutover(args):
-    # The controller child owns the existing operation lock for the whole job.
-    # It survives the SSH disconnect and the stop of the source container.
-    directory = Path('/var/lib/klokast/operations-journal/cases/airunner-vm')
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=time.strftime('%Y%m%dT%H%M%SZ-', time.gmtime()),
-                                suffix='-cutover.log', dir=directory)
-    with os.fdopen(fd, 'w') as log:
-        process = subprocess.Popen([
-            sys.executable, str(Path(__file__).resolve()), 'migrate', '--box', args.box,
-            '--phase', 'cutover', '--controller-job',
-            '--agent-uid', str(args.agent_uid), '--agent-gid', str(args.agent_gid),
-        ], cwd=REPO, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-           start_new_session=True, close_fds=True)
-    print(json.dumps({'state': 'controller-job-started', 'pid': process.pid, 'log': name,
-                      'reconnect': 'tailscale ssh agent@' + args.box + '-air',
-                      'recovery': 'Read the controller job log before restarting the old runner.'}))
+    ansible('69-air-retire.yml', args.box, {'airunner_box': args.box}, hosts='localhost,' + args.box + '-dom0')
+    command(['/usr/bin/doas', '/usr/local/sbin/ksa-air-git', 'revoke', '--box', args.box], capture=False)
+    network(args.box, view)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('provision', 'verify', 'migrate', 'retire-legacy', 'retire', 'maintenance', 'health'))
+    parser.add_argument('action', choices=('provision', 'verify', 'retire', 'maintenance', 'health'))
     parser.add_argument('maintenance_action', nargs='?', choices=('status',))
     parser.add_argument('--box', required=True)
     parser.add_argument('--dry-run-plan', action='store_true')
     parser.add_argument('--agent-uid', type=int, default=1004)
     parser.add_argument('--agent-gid', type=int, default=1004)
-    parser.add_argument('--phase', choices=('precopy', 'cutover', 'verify', 'status'), default='precopy')
-    parser.add_argument('--synthetic', action='store_true')
-    parser.add_argument('--simulate-interruption', action='store_true')
-    parser.add_argument('--test-only', action='store_true', help='erase only a verified synthetic pilot during retirement')
     parser.add_argument('--archive-failed', action='store_true', help='retain a failed runner disk that has not reached normal boot before retrying provisioning')
-    parser.add_argument('--controller-job', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if (args.action == 'maintenance') != bool(args.maintenance_action):
         parser.error('use maintenance status; it shows the runner closure and activity')
@@ -170,14 +127,8 @@ def main(argv=None):
         parser.error('--box must select one box DNS label')
     if any(not 1001 <= v <= 60000 for v in (args.agent_uid, args.agent_gid)):
         parser.error('runner UID and GID must be between 1001 and 60000')
-    if args.simulate_interruption and not args.synthetic:
-        parser.error('--simulate-interruption requires --synthetic')
-    if args.test_only and args.action != 'retire':
-        parser.error('--test-only is valid only with retire')
     if args.archive_failed and args.action != 'provision':
         parser.error('--archive-failed is valid only with provision')
-    if args.controller_job and (args.action != 'migrate' or args.phase != 'cutover' or args.synthetic):
-        parser.error('the detached controller job is only for working cutover')
     try:
         os.environ['ANSIBLE_CONFIG'] = str(REPO / 'ansible/ansible.cfg')
         view = desired()
@@ -190,27 +141,19 @@ def main(argv=None):
         selected = plan(args.action, args.box, view)
         if args.archive_failed:
             selected['existing_disk'] = 'archive-only-recorded-unfinalized-failure'
-        if args.action == 'migrate':
-            selected.update(phase=args.phase, synthetic=args.synthetic,
-                            detached=args.phase == 'cutover' and not args.synthetic)
         if args.action == 'retire':
-            selected['disk_action'] = 'erase-verified-synthetic-pilot' if args.test_only else 'retain-offline'
+            selected['disk_action'] = 'retain-offline'
         if args.dry_run_plan:
             print(json.dumps(selected, indent=2)); return 0
         if args.action == 'verify':
             verify(args.box, args.agent_uid, args.agent_gid)
         else:
             runtime.require_box_owner(args.box)
-            if args.action == 'migrate' and args.phase == 'cutover' and not args.synthetic and not args.controller_job:
-                detach_cutover(args)
-                return 0
             with runtime.vm_update_installation_lock():
                 if args.action == 'maintenance':
                     print(json.dumps(air_maintenance.remote(args.box, 'status'), sort_keys=True))
                 elif args.action == 'provision':
                     provision(args.box, view, args.agent_uid, args.agent_gid, archive_failed=args.archive_failed)
-                elif args.action == 'migrate':
-                    migrate(args)
                 else:
                     retire(args, view)
         return 0

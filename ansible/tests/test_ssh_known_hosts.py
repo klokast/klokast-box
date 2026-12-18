@@ -6,8 +6,8 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-# The runner accounts keep a known_hosts file; a controller keeps none (see below).
-ROLES = {'air-user-bootstrap': 'main.yml', 'ops-airunner': 'main.yml'}
+# The runner account keeps a known_hosts file; a controller keeps none (see below).
+ROLES = {'air-user-bootstrap': 'main.yml'}
 
 
 def task(role, file, name):

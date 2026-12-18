@@ -51,7 +51,7 @@ SECRET_TOKENS = (re.compile(r'tskey-[A-Za-z0-9_-]{8,}'), re.compile(r'gh[pousr]_
                  re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----'))
 RESERVED_SUFFIXES = ('bootstrap', 'dom0', 'router', 'bak', 'dmz', 'iot', 'usr', 'ops', 'air', 'airunner',
                      'builder', 'vpn-egress')
-RUNTIME_SUFFIXES = ('dom0', 'router', 'ops', 'air', 'ops-airunner')
+RUNTIME_SUFFIXES = ('dom0', 'router', 'ops', 'air')
 OBSOLETE = {'klokast.yml', 'klokast.lock.yml', 'ops/deployment.yml', 'ops/platform-resources.yml'}
 FORBIDDEN_PARTS = {'.klokast', '.generated', 'generated', 'state', 'runtime', 'secrets'}
 FORBIDDEN_SUFFIXES = ('.tfstate', '.tfstate.backup', '.key', '.pem', '.p12')
@@ -596,9 +596,6 @@ class _Checker:
             if runner.endswith('-air') and runner != '-air':
                 if runner[:-4] not in boxes:
                     self.add(path, 'reference.box', 'airunner VM references an unknown box')
-            elif runner.endswith('-ops-airunner') and runner != '-ops-airunner':
-                if runner[:-13] not in controllers:
-                    self.add(path, 'reference.controller', 'airunner container must run in a declared controller VM')
             elif runner.endswith('-ops') and runner != '-ops':
                 if runner[:-4] in boxes:
                     self.add(path, 'identity.cloud-collision',
@@ -608,7 +605,7 @@ class _Checker:
                              'cloud airunner references an unsupported cloud provider')
             else:
                 self.add(path, 'identity.airunner',
-                         'airunner ID must be <box>-air, legacy <box>-ops-airunner, or <cloud>-ops')
+                         'airunner ID must be <box>-air or <cloud>-ops')
         for app_id, app in (instance.get('apps') or {}).items():
             self.application(at + 'apps.' + app_id, app, catalog.get(app_id), boxes)
 
@@ -1055,8 +1052,7 @@ def resolve_inventory(snapshot):
                 if bridges:
                     variables['dom0_bridge_physical_ports'] = bridges
             elif group == 'ops':
-                variables.update({'ops_airunner_enabled': box + '-ops-airunner' in runners,
-                                  'ops_controller_nightly_time': instance.get('nightly-update-time') or '03:00'})
+                variables.update({'ops_controller_nightly_time': instance.get('nightly-update-time') or '03:00'})
             hostvars[host] = variables
     inventory = {name: {'children': sorted(values)} for name, values in children.items()}
     inventory.update({name: {'hosts': values} for name, values in hosts.items()})
@@ -1311,8 +1307,7 @@ def _findings(projection, observation):
         online(controller['hostname'], 'tag:ops')
         running(prefixes.get(controller['box_id'], ''), 'ops')
     for runner in projection['control_plane']['airunners']:
-        local = runner.endswith('-ops-airunner') or runner.endswith('-air')
-        online(runner, 'tag:airunner' if local else 'tag:infra')
+        online(runner, 'tag:airunner' if runner.endswith('-air') else 'tag:infra')
         if runner.endswith('-air'):
             running(runner[:-4], 'air')
     findings.sort(key=lambda finding: (finding['path'], finding['code']))

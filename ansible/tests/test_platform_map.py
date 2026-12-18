@@ -412,21 +412,6 @@ class PlatformMapTest(unittest.TestCase):
         ]
         self.assertEqual(findings, [])
 
-    def test_airunner_runtime_names_are_not_unexpected(self):
-        summary = self.summarize(
-            include_app_vm=False,
-            extra_peers=[
-                self.peer("boxa-ops-airunner", ["tag:airunner"]),
-                self.peer("boxa-ops-airunner-candidate", ["tag:airunner"]),
-            ],
-        )
-        findings = [
-            item
-            for item in summary["findings"]
-            if item["code"] == "unexpected_tailscale_machine"
-        ]
-        self.assertEqual(findings, [])
-
     def test_declared_air_vm_is_required_and_exactly_tagged(self):
         declared = {'node': 'boxa', 'hostname': 'boxa-air', 'guest_name': 'air', 'memory_mb': 4096, 'vcpus': 2}
         missing = self.summary.summarize_box('boxa', tailnet_index={}, remote_facts={}, overrides={}, expected_air=declared)
@@ -441,10 +426,11 @@ class PlatformMapTest(unittest.TestCase):
                  {'box_configs': {'boxa': {}}, 'platform_map': {'airunners': []}}]
         self.assertEqual(self.summary.expected_air_by_box_from_plans(plans), {})
 
-    def test_airunner_name_with_wrong_tag_is_unexpected(self):
+    def test_retired_runner_container_names_are_unexpected(self):
         summary = self.summarize(
             include_app_vm=False,
             extra_peers=[
+                self.peer("boxa-ops-airunner", ["tag:airunner"]),
                 self.peer("boxa-ops-airunner-candidate", ["tag:infra"]),
             ],
         )
@@ -453,7 +439,7 @@ class PlatformMapTest(unittest.TestCase):
             for item in summary["findings"]
             if item["code"] == "unexpected_tailscale_machine"
         ]
-        self.assertEqual(len(findings), 1)
+        self.assertEqual(len(findings), 2)
 
     def test_expected_tailnet_hosts_load_from_platform_resource_plan(self):
         plan = {

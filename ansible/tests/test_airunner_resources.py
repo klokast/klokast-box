@@ -41,7 +41,7 @@ class RunnerResourcesTests(ResourceTestCase):
     def test_placement_and_exclusive_network_rules(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         registry = {'boxes': {'boxa': {}, 'boxb': {}},
-                    'airunners': ['boxb-air', 'boxa-ops-airunner', 'vultr-ops']}
+                    'airunners': ['boxb-air', 'vultr-ops']}
         guests, rules = compiler.compile_airunners(registry, topology)
         self.assertEqual([v['hostname'] for v in guests], ['boxb-air'])
         self.assertTrue(all(v['app'] == 'platform' and v['exclusive'] for v in rules))

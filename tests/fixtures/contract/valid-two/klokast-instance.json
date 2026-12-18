@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/klokast/klokast-box/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/schemas/klokast-instance-v1.schema.json",
   "airunners": [
-    "boxb-ops-airunner",
-    "boxa-ops-airunner",
+    "boxb-air",
+    "boxa-air",
     "vultr-ops",
     "hetzner-ops"
   ],

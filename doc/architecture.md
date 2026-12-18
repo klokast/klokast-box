@@ -652,8 +652,7 @@ On infrastructure machines it may have privilege escalation appropriate to the m
 #### `agent`
 
 Runs the [development agent](threat-model.md#development-agent) on
-`<box>-air` or an approved `<cloud>-ops` runner. Legacy `<box>-ops-airunner`
-containers are accepted during migration. A production deployment has no
+`<box>-air` or an approved `<cloud>-ops` runner. A production deployment has no
 `agent` account.
 
 It owns the AI runtime, its sessions, tools, public source checkout, and credentials needed for those purposes.

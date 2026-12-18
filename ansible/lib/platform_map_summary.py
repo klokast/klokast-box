@@ -16,7 +16,6 @@ from typing import Any
 ROLE_SUFFIXES = ("bootstrap", "dom0", "router", "ops", "air")
 MANAGED_SUFFIXES = ("dom0", "router")
 OPTIONAL_MANAGED_SUFFIXES = ("ops",)
-AIRUNNER_SUFFIXES = ("ops-airunner", "ops-airunner-candidate")
 EXPECTED_GUEST_BY_SUFFIX = {
     "router": "router",
 }
@@ -469,8 +468,6 @@ def check_unexpected_peers(
         elif short in expected_tailnet_hostnames:
             continue
         elif suffix == 'air' and expected_air:
-            continue
-        elif suffix in AIRUNNER_SUFFIXES and peer.get("tags") == ["tag:airunner"]:
             continue
         elif suffix not in ROLE_SUFFIXES:
             findings.append(finding("warning", "unexpected_tailscale_machine", short, "Tailscale machine uses the box prefix but is not an expected role"))

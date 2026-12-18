@@ -89,8 +89,7 @@ only. A production Instance must declare no runner.
 `airunners` is a nonempty list of unique runtime names. It is the only
 runner placement registry. `<box>-air` declares an optional Platform Xen guest
 on a known box, including a box without a controller. Supported `<cloud>-ops`
-runner names remain valid. During migration, `<box>-ops-airunner` is also valid
-on a declared controller. The legacy and VM names can coexist.
+runner names remain valid.
 Inventory and resource projections sort membership names. All declared
 runners are required for checks. The list order selects nothing; `kk air`
 selects the [preferred runner](airunner.md#preferred-runner).

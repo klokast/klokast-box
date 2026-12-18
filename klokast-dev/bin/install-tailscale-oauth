@@ -141,9 +141,7 @@ doas install -d -m 0700 -o root -g root /etc/klokast/secret-authority
 doas install -m 0600 -o root -g root "$remote_dir/tailscale-policy.env" /etc/klokast/secret-authority/tailscale-policy.env
 doas install -m 0600 -o root -g root "$remote_dir/tailscale-devices.env" /etc/klokast/secret-authority/tailscale-devices.env
 doas /usr/local/sbin/ts-authkey-ops --check-config --hostname "$(hostname)" --tags tag:ops >/dev/null
-for airunner in "$(hostname)-airunner" "$(hostname)-airunner-candidate"; do
-  doas /usr/local/sbin/ts-authkey-airunner --check-config --hostname "$airunner" --tags tag:airunner >/dev/null
-done
+doas /usr/local/sbin/ts-authkey-airunner --check-config --hostname "$controller_box-air" --tags tag:airunner >/dev/null
 doas /usr/local/sbin/ts-devices-list >/dev/null
 SH
 
