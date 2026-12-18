@@ -162,17 +162,22 @@ class StorageTests(unittest.TestCase):
                 'etc/klokast/secret-authority/tailscale-policy.env','etc/klokast/secret-authority/github-metadata.json',
                 'etc/klokast/secret-authority/apps/static-site/cloudflared-token',
                 'var/lib/klokast/updates/discovery/run.log','var/lib/klokast/ops-nightly/events.log',
-                'var/log/klokast/air-git.log')
+                'var/log/klokast/air-git.log','home/smith/private/klokast/logs/provision-box/run/a.log')
         planted=('etc/klokast/secret-authority/human-approval-mode','etc/klokast/secret-authority/apps/other-token','home/smith/.ssh/config','home/smith/.ssh/known_hosts','home/smith/.ssh/github-klokast-codex',
                  'home/smith/.ssh/github-klokast-instance-write.pub','home/neo/.ssh/rc',
                  'home/smith/private/klokast/tailscale-policy.hujson','home/smith/private/klokast/hooks/post-merge',
-                 'var/lib/klokast/freebox-ipv6/state.json','var/log/messages')
+                 'var/lib/klokast/freebox-ipv6/state.json','var/log/messages',
+                 'home/smith/private/klokast/logs/converge-ops-controller/run/a.log',
+                 'home/smith/private/klokast/logs/country-go-tools.XXab')
         for relative in (*listed,*planted):
             path=state/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('x')
         removed=storage.reset_ops(state,record)
         self.assertEqual(removed,['home/neo/.ssh/rc','home/smith/.ssh/config','home/smith/.ssh/github-klokast-codex',
                                   'home/smith/.ssh/github-klokast-instance-write.pub','home/smith/.ssh/known_hosts',
-                                  'home/smith/private/klokast/hooks','home/smith/private/klokast/tailscale-policy.hujson',
+                                  'home/smith/private/klokast/hooks',
+                                  'home/smith/private/klokast/logs/converge-ops-controller',
+                                  'home/smith/private/klokast/logs/country-go-tools.XXab',
+                                  'home/smith/private/klokast/tailscale-policy.hujson',
                                   'etc/klokast/secret-authority/apps/other-token','etc/klokast/secret-authority/human-approval-mode',
                                   'var/lib/klokast/freebox-ipv6','var/log/messages'])
         for relative in listed:self.assertTrue((state/relative).exists(),relative)

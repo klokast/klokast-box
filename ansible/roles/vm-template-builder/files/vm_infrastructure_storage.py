@@ -26,7 +26,8 @@ EXTRA_OPS = ('home/smith/private/klokast/vm-replacement-inputs',
 DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith(('var/lib/', 'var/log/'))),
     *('home/smith/private/klokast/' + p for p in
-      ('vpn-egress', 'codex-archives', 'apps', 'evidence', 'logs', 'nanokvm', 'air-maintenance', 'air-workspace'))}
+      ('vpn-egress', 'codex-archives', 'apps', 'evidence', 'nanokvm', 'air-maintenance', 'air-workspace')),
+    *(p for p in PRESERVE if p.startswith('home/smith/private/klokast/logs/'))}
 
 
 # The runner home keeps only work, discussions, logins and its own Git key. The
@@ -255,7 +256,8 @@ def seed(source, value):
             os.chown(target, uid, gid); target.chmod(0o700)
             if relative == 'var/lib/klokast/air':
                 os.chown(target, 0, 0); target.chmod(0o755)
-    for relative in ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast') if value['role']=='ops' else ():
+    for relative in ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast',
+                     'home/smith/private/klokast/logs') if value['role']=='ops' else ():
         target=safe_path(DATA/'state',relative); target.mkdir(parents=True,exist_ok=True)
         os.chown(target,*value['accounts']['neo' if relative.startswith('home/neo/') else 'smith'])
         target.chmod(0o700)
