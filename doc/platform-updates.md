@@ -650,7 +650,15 @@ atomic credential updates without restoring managed `/etc` trees. Retain Git
 keys with the other SSH keys. Do not retain the pinned GitHub host key: the
 finalizer writes it in `/etc/ssh/ssh_known_hosts` of the new root, and
 `/etc/ssh/ssh_config.d/10-klokast-github.conf` makes SSH read only that file
-for GitHub, never a retained `known_hosts` file of `smith`. Replacement restores no authority marker:
+for GitHub, never a retained `known_hosts` file of `smith`. Each boot keeps in
+the bound `/home/neo/.ssh`, `/home/smith/.ssh` and `/home/smith/private/klokast`
+only the entries of this allowlist, the provider files, the frozen operation
+inputs and the Instance checkout, before Tailscale or cron starts. It removes
+every other entry, for example a `~/.ssh/config` that an earlier root wrote,
+and appends the removed paths to `/var/lib/klokast/retained-removed.jsonl` on
+the root. The controller probe reports them, and the guardian shows them as a
+warning of the replacement. To keep a new private file, add it to the
+allowlist (`vm_controller_state.PRESERVE`). Replacement restores no authority marker:
 authority comes from Instance only, under the
 [controller model](architecture.md#controller).
 

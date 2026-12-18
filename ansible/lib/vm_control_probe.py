@@ -164,6 +164,11 @@ else:
  if not guard.get('configured') or guard.get('schema_version')!=2:raise RuntimeError('controller target is not a configured controller: '+str(guard.get('error','')))
  controller=controller_state(accounts['smith'])
  identity['instance_read_key']=sha('/home/smith/.ssh/github-klokast-instance.pub')
+ # The entries that the boots of this root removed from the bound retained directories.
+ removed_record=P('/var/lib/klokast/retained-removed.jsonl')
+ removed_text=removed_record.read_text() if removed_record.is_file() and not removed_record.is_symlink() else ''
+ if len(removed_text)>65536:raise RuntimeError('the retained removal record is larger than 64 KiB: '+str(removed_record))
+ retained_removed=sorted({n for v in removed_text.splitlines() for n in json.loads(v)['removed']})
  # Only a controller that was created with an OpenSSH server has this file.
  identity['recovery_keys']=sha('/home/smith/.ssh/authorized_keys') if P('/home/smith/.ssh/authorized_keys').exists() else None
  cron=subprocess.run(['crontab','-u','smith','-l'],capture_output=True,text=True,timeout=30)
@@ -200,7 +205,7 @@ result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][
  'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),'online':tail['BackendState']=='Running',
  'firewall':bool(run(['nft','list','ruleset']).strip()),'service':True,
  'workloads':{'running':[],'containers':[],'images':[],'volumes':[]}}
-if role=='ops':result.update(guard=guard,nightly=nightly,credentials=credentials,controller=controller)
+if role=='ops':result.update(guard=guard,nightly=nightly,credentials=credentials,controller=controller,retained_removed=retained_removed)
 else:result['activity']=activity
 print(json.dumps(result,sort_keys=True))
 '''

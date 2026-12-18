@@ -30,6 +30,40 @@ AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.loc
             '.config/gh/hosts.yml', '.bash_history', '.terminfo')
 
 
+# The boot binds these controller directories whole (bind_mappings), so that
+# atomic file replacement works. Each boot keeps in them only the listed
+# entries: a file that an earlier root wrote there, such as ~/.ssh/config, is
+# removed before Tailscale or cron starts. The finalizer makes the Instance
+# checkout again at each replacement. See
+# doc/platform-updates.md#retained-controller-and-runner-state.
+OPS_BOUND = ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast')
+OPS_REMADE = ('home/smith/private/klokast/instance',)
+# The root record of the removed entries; a new root starts without it.
+OPS_REMOVED = Path('/var/lib/klokast/retained-removed.jsonl')
+
+
+def ops_listed():
+    return {p for p in (*PRESERVE, *EXTRA_OPS, *PROVIDER_FILES, *OPS_REMADE)
+            if any(p.startswith(d + '/') for d in OPS_BOUND)}
+
+
+def reset_ops(state, record=OPS_REMOVED):
+    """Remove each entry of OPS_BOUND that no list names; append the removed paths to RECORD."""
+    listed = ops_listed()
+    removed = []
+    for directory in OPS_BOUND:
+        keep = {p[len(directory) + 1:] for p in listed if p.startswith(directory + '/')}
+        removed += [directory + '/' + r for r in reset_home(safe_path(state, directory), keep)]
+    if removed:
+        if record.is_symlink(): raise RuntimeError('retained removal record is a symbolic link: ' + str(record))
+        fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'a') as stream:
+            stream.write(json.dumps({'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                                     'removed': removed}, sort_keys=True) + '\n')
+            stream.flush(); os.fsync(stream.fileno())
+    return removed
+
+
 def mappings(role):
     if role == 'air':
         return {'home/agent': 'directory', 'var/lib/klokast/runner-archives': 'directory',
@@ -242,7 +276,8 @@ def configure(value):
     base.put('etc/fstab', '\n'.join(entries) + '\n')
     base.put('etc/klokast-' + value['role'] + '-storage.json', json.dumps(dict(identity, bindings=bindings), sort_keys=True) + '\n', 0o644)
     service = 'klokast-infrastructure-storage'
-    # Probes use the read-only --verify; only the boot resets the runner home.
+    # Probes use the read-only --verify; only the boot resets the runner home
+    # and the bound controller directories.
     base.put('etc/init.d/' + service, '#!/sbin/openrc-run\ndepend() { need localmount; before tailscale crond; }\n'
              'start() { /usr/bin/python3 /usr/local/libexec/vm_infrastructure_storage.py --boot; }\n', 0o755)
     base.put('etc/conf.d/tailscale', 'no_logs_no_support=yes\nrc_need="localmount nftables ' + service + '"\n')
@@ -316,7 +351,7 @@ def reset_home(home, keep=AIR_HOME):
             removed.append(relative)
     try: prune(home, '')
     except OSError as error:
-        raise RuntimeError('cannot remove non-retained runner home entries; inspect ' + str(home) +
+        raise RuntimeError('cannot remove non-retained entries; inspect ' + str(home) +
                            ' on the console: ' + str(error)) from error
     return removed
 
@@ -341,4 +376,6 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--boot'] and value['role'] == 'air':
         value = dict(value, removed_from_home=reset_home(safe_path(DATA / 'state', 'home/agent')),
                      workspace_lock_created=workspace_lock())
+    if sys.argv[1:] == ['--boot'] and value['role'] == 'ops':
+        value = dict(value, removed_from_retained=reset_ops(DATA / 'state'))
     print(json.dumps(value, sort_keys=True))

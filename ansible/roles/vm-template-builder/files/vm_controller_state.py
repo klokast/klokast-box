@@ -16,6 +16,7 @@ PRESERVE = (
     'home/smith/private/klokast/air-maintenance',
     'home/smith/private/klokast/air-workspace',
     'home/smith/private/klokast/openclaw-vpn.yml',
+    'home/smith/private/klokast/platform-map-overrides.yml',
     'home/smith/private/klokast/vpn-egress',
     'home/smith/private/klokast/archive', 'home/smith/private/klokast/codex-archives',
     'home/smith/private/klokast/apps', 'home/smith/private/klokast/evidence',

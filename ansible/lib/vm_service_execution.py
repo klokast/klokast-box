@@ -193,6 +193,10 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             vm_control_updates.configure(box,role,work,variables)
         progress('running health checks on the replacement '+name)
         after=service.wait_probe(box,role)
+        if after.get('retained_removed'):
+            # The boot removes what no list names (doc/platform-updates.md#retained-controller-and-runner-state).
+            progress('warning: the boot of '+name+' removed retained entries that no list names: '+
+                     ', '.join(after['retained_removed'])[:2000])
         vm_service_probe.verify(config['before'],after,state)
         verification=state['reboot_verification']
         if verification['status']=='required':

@@ -154,6 +154,28 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(storage.reset_home(home),['.ssh'])
         self.assertEqual(sorted(p.name for p in outside.iterdir()),['keep'])
 
+    def test_controller_boot_keeps_only_listed_entries_in_the_bound_directories(self):
+        state=self.root/'state';record=self.root/'retained-removed.jsonl'
+        listed=('home/neo/.ssh/authorized_keys','home/smith/.ssh/authorized_keys','home/smith/.ssh/github-klokast-instance',
+                'home/smith/.ssh/github-klokast-instance-write','home/smith/private/klokast/openclaw-vpn.yml',
+                'home/smith/private/klokast/evidence/run.log','home/smith/private/klokast/instance/.git/config',
+                'home/smith/private/klokast/vm-replacement-inputs/a/manifest.json')
+        planted=('home/smith/.ssh/config','home/smith/.ssh/known_hosts','home/smith/.ssh/github-klokast-codex',
+                 'home/smith/.ssh/github-klokast-instance-write.pub','home/neo/.ssh/rc',
+                 'home/smith/private/klokast/tailscale-policy.hujson','home/smith/private/klokast/hooks/post-merge')
+        for relative in (*listed,*planted):
+            path=state/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('x')
+        removed=storage.reset_ops(state,record)
+        self.assertEqual(removed,['home/neo/.ssh/rc','home/smith/.ssh/config','home/smith/.ssh/github-klokast-codex',
+                                  'home/smith/.ssh/github-klokast-instance-write.pub','home/smith/.ssh/known_hosts',
+                                  'home/smith/private/klokast/hooks','home/smith/private/klokast/tailscale-policy.hujson'])
+        for relative in listed:self.assertTrue((state/relative).exists(),relative)
+        self.assertEqual([json.loads(v)['removed'] for v in record.read_text().splitlines()],[removed])
+        self.assertEqual(record.stat().st_mode&0o777,0o600)
+        # A boot that removes nothing writes no line.
+        self.assertEqual(storage.reset_ops(state,record),[])
+        self.assertEqual(len(record.read_text().splitlines()),1)
+
     def test_boot_creates_the_workspace_lock_once_and_never_replaces_it(self):
         state=self.root/'air';state.mkdir()
         with patch.object(storage.os,'fchown') as owner:
@@ -172,7 +194,7 @@ class StorageTests(unittest.TestCase):
     def test_boot_reset_names_the_home_when_a_removal_fails(self):
         home=self.root/'home';(home/'.bashrc').parent.mkdir(parents=True);(home/'.bashrc').write_text('x')
         with patch.object(storage.os,'unlink',side_effect=PermissionError('denied')):
-            with self.assertRaisesRegex(RuntimeError,'cannot remove non-retained runner home entries; inspect '):
+            with self.assertRaisesRegex(RuntimeError,'cannot remove non-retained entries; inspect '):
                 storage.reset_home(home)
 
     def test_filesystem_check_stops_before_growth_or_mount_on_unresolved_errors(self):
