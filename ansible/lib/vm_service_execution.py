@@ -195,8 +195,11 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         after=service.wait_probe(box,role)
         if after.get('retained_removed'):
             # The boot removes what no list names (doc/platform-updates.md#retained-controller-and-runner-state).
-            progress('warning: the boot of '+name+' removed retained entries that no list names: '+
-                     ', '.join(after['retained_removed'])[:2000])
+            # A warning goes to the run log also when no kk client or nightly run follows the progress.
+            warning=('warning: the boot of '+name+' removed retained entries that no list names: '+
+                     ', '.join(after['retained_removed']))[:2000]
+            print(warning,file=sys.stderr,flush=True)
+            progress(warning)
         vm_service_probe.verify(config['before'],after,state)
         verification=state['reboot_verification']
         if verification['status']=='required':

@@ -550,6 +550,25 @@ class ServiceDecisions(unittest.TestCase):
             self.assertTrue(reboot.call_args.kwargs['capture_output'])
         self.assertEqual([call.args[2] for call in self.step.call_args_list], ['status', 'prepare', 'advance'])
 
+    def test_retained_removals_of_the_first_boot_are_a_warning_in_the_run_log(self):
+        import contextlib, io
+        from types import SimpleNamespace
+        record = dict(self.record, inputs_sha512='e' * 128)
+        after = dict(self.after, boot_id='original-boot',
+                     retained_removed=['home/smith/.ssh/config', 'home/smith/.ssh/known_hosts'])
+        state = dict(record, journal={'stage': 'booted'}, reboot_verification={
+            'status': 'pending', 'before': {'boot_id': 'original-boot'}})
+        self.step.side_effect = [{'pending': [record], 'installed': None}, state, state]
+        stderr = io.StringIO()
+        with patch.object(updates.inputs, 'recover', return_value=(Path('/frozen'), {'service_configuration': record['requested_configuration'], 'service_receipt': {}})), \
+             patch.object(service, 'wait_probe', return_value=after), \
+             patch.object(updates.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='stop here')), \
+             contextlib.redirect_stderr(stderr):
+            with self.assertRaisesRegex(RuntimeError, 'stop here'):
+                updates.execute('boxa', 'vpn-egress', resume=record['operation_id'])
+        self.assertIn('warning: the boot of boxa-vpn-egress removed retained entries that no list names: '
+                      'home/smith/.ssh/config, home/smith/.ssh/known_hosts\n', stderr.getvalue())
+
     def test_ssh_disconnect_is_not_reboot_completion(self):
         from types import SimpleNamespace
         record = dict(self.record, inputs_sha512='e' * 128)
