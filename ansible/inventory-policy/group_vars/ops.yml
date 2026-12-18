@@ -148,4 +148,4 @@ ops_controller_secret_authority_wrappers: >-
 # change replaces each controller at the next run of its guardian.
 ops_controller_nightly_enabled: true
 ops_controller_nightly_service_roles: [vpn-egress, air]
-ops_controller_nightly_dom0: false
+ops_controller_nightly_dom0: true

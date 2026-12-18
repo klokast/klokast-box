@@ -90,7 +90,7 @@ class ControllerRender(unittest.TestCase):
                          '# Managed by the ops-controller role. See doc/platform-deploy.md#nightly-schedule.\n'
                          '0 ' + str((3 + hours['k001']['owner']) % 24) + job +
                          '--box k001 --service-role vpn-egress --service-role air' + log +
-                         '0 ' + str((3 + hours['k002']['guardian']) % 24) + job + '--guardian --box k002' + log)
+                         '0 ' + str((3 + hours['k002']['guardian']) % 24) + job + '--guardian --box k002 --dom0' + log)
 
     def test_a_disabled_schedule_keeps_its_jobs_as_comments_and_the_guardian_can_update_dom0(self):
         files = self.render({'ops_controller_nightly_service_roles': [], 'ops_controller_nightly_enabled': False,
