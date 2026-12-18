@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'roles/vm-template-builder/files'))
-from vm_controller_state import LEGACY_CREDENTIALS, PROVIDER_FILES
+from vm_controller_state import PROVIDER_FILES
 import vm_control_personalize as finalizer
 
 # The controller paths that the probe reads on an ops root. The finalizer
@@ -157,9 +157,6 @@ else:
  credentials={}
  for relative in PROVIDER_FILES:
   path=P('/'+relative)
-  # A root of before the move to the retained credential directory holds the file at its old path.
-  old=[P('/'+k) for k,v in LEGACY_CREDENTIALS.items() if v==relative]
-  if not os.path.lexists(path) and old and os.path.lexists(old[0]):path=old[0]
   if not os.path.lexists(path):continue
   info=path.lstat()
   expected=accounts['smith'] if relative.startswith('home/smith/') else [0,0]
@@ -224,7 +221,7 @@ def probe(box, role, *, repair=False):
         raise RuntimeError('invalid infrastructure probe target')
     user='smith' if role=='ops' else 'neo'
     result=subprocess.run(['tailscale','ssh',user+'@'+box+'-'+role,'doas','-n','python3','-'],
-                          input='PROVIDER_FILES = '+repr(PROVIDER_FILES)+'\nLEGACY_CREDENTIALS = '+repr(LEGACY_CREDENTIALS)+'\nCONTROLLER = '+repr(CONTROLLER)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
+                          input='PROVIDER_FILES = '+repr(PROVIDER_FILES)+'\nCONTROLLER = '+repr(CONTROLLER)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
     if result.returncode or len(result.stdout)>1024*1024:
         raise RuntimeError('infrastructure health probe failed for '+box+'-'+role+': '+result.stderr[-1000:])
     value=json.loads(result.stdout)

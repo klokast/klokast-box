@@ -100,7 +100,7 @@ class StorageTests(unittest.TestCase):
         self.assertNotIn('home/smith/private/klokast/instance',mappings)
         self.assertNotIn('home/smith/src',mappings)
         self.assertNotIn('etc/klokast/controller-ha.json',mappings)
-        self.assertFalse(set(mappings)&set(storage.ROOT_CREDENTIALS))
+        self.assertIn('etc/klokast/secret-authority/tailscale-policy.env',mappings)
         self.assertIn("home/smith/.ssh/github-klokast-instance-write", mappings)
         bindings=storage.bind_mappings('ops')
         self.assertIn('home/smith/private/klokast',bindings)
@@ -124,9 +124,8 @@ class StorageTests(unittest.TestCase):
         import vm_controller_state as state
         relative = 'etc/klokast/secret-authority/github-metadata.json'
         self.assertIn(relative, state.PRESERVE)
-        self.assertIn(relative, state.ROOT_CREDENTIALS)
         self.assertNotIn(relative, state.PROVIDER_FILES)
-        self.assertNotIn(relative, storage.mappings('ops'))
+        self.assertIn('etc/klokast/secret-authority', storage.bind_mappings('ops'))
 
     def test_boot_reset_keeps_only_retained_runner_state_and_never_follows_links(self):
         home=self.root/'home';outside=self.root/'outside';outside.mkdir();(outside/'keep').write_text('root data')

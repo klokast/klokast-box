@@ -9,7 +9,7 @@ import subprocess
 import uuid
 
 import vm_infrastructure_personalize as base
-from vm_controller_state import CREDENTIALS, PRESERVE, PROVIDER_FILES, ROOT_CREDENTIALS, preserve_credentials
+from vm_controller_state import CREDENTIALS, PRESERVE, PROVIDER_FILES
 from vm_guest_identity import IDENTITY, preserve_identity
 
 DATA = Path('/srv/retained')
@@ -91,7 +91,7 @@ def mappings(role):
         raise RuntimeError('infrastructure retained storage requires ops or air')
     return {p: 'directory' if p in DIRECTORIES else 'file'
             for p in (*PRESERVE, *EXTRA_OPS)
-            if (p not in IDENTITY or p == 'var/lib/tailscale') and p not in ROOT_CREDENTIALS}
+            if p not in IDENTITY or p == 'var/lib/tailscale'}
 
 
 def bind_mappings(role):
@@ -325,7 +325,6 @@ def finalize(value, source, retained=None):
             credentials = safe_path(DATA / 'state', CREDENTIALS)
             credentials.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chown(credentials, 0, 0); credentials.chmod(0o700)
-            preserve_credentials(source, DATA / 'state')
         preserve_identity(source, Path('/'), tailscale_source=DATA / 'state/var/lib/tailscale/tailscaled.state', require_ssh=value['role'] == 'ops')
         configure(value)
         if retained: retained(DATA / 'state')
