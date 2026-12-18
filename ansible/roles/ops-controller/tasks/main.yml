@@ -14,7 +14,6 @@
       - ops_infra_user != ops_app_user
       - ops_infra_private_root | default('') is match('^/')
       - ops_approved_state_root | default('') is match('^/')
-      - ops_vm_admin_ssh_key_path | default('') is match('^/home/')
       - ops_github_ssh_host | default('') | length > 0
       - ops_github_ssh_hostname | default('') | length > 0
       - ops_github_ssh_port | int > 0
@@ -134,33 +133,6 @@
   ansible.builtin.import_tasks: development-activation.yml
   when: (development_controller_role.stdout | from_json).configured | bool
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
-
-- name: Generate the infra VM admin SSH key on the ops controller when missing
-  ansible.builtin.command:
-    argv:
-      - /bin/su
-      - -s
-      - /bin/sh
-      - -c
-      - >-
-        cd {{ ('/home/' ~ ops_infra_user) | quote }} &&
-        ssh-keygen -t ed25519 -N '' -C
-        {{ (ops_infra_user ~ '@' ~ node_hostname ~ ' klokast VM admin key') | quote }}
-        -f {{ ops_vm_admin_ssh_key_path | quote }}
-      - "{{ ops_infra_user }}"
-    creates: "{{ ops_vm_admin_ssh_key_path }}"
-
-- name: Ensure the infra VM admin SSH key permissions are strict
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    owner: "{{ ops_infra_user }}"
-    group: "{{ ops_infra_user }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - path: "{{ ops_vm_admin_ssh_key_path }}"
-      mode: "0600"
-    - path: "{{ ops_vm_admin_ssh_key_path }}.pub"
-      mode: "0644"
 
 - name: Clone missing public infra repositories
   ansible.builtin.command:

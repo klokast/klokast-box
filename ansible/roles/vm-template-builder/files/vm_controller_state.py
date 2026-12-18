@@ -9,7 +9,6 @@ PRESERVE = (
     'etc/ssh/ssh_host_rsa_key', 'etc/ssh/ssh_host_rsa_key.pub',
     'etc/ssh/ssh_host_ecdsa_key', 'etc/ssh/ssh_host_ecdsa_key.pub',
     'home/neo/.ssh/authorized_keys', 'home/smith/.ssh/authorized_keys',
-    'home/smith/.ssh/github-klokast-codex', 'home/smith/.ssh/github-klokast-codex.pub',
     'home/smith/.ssh/github-klokast-instance', 'home/smith/.ssh/github-klokast-instance.pub',
     'home/smith/private/klokast/dom0-console.yml',
     'home/smith/private/klokast/platform-resources.yml',
