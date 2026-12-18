@@ -165,8 +165,8 @@ class OfflineReplacementInputs(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'domain list copy .* is invalid'):
                 vpn.domain_list(self.profile, offline=True)
             private = self.cache / 'openclaw-vpn.yml'
-            private.write_text('schema_version: 1\nenabled: true\nsubscription_url: https://subscription.example/token\n'
-                               'mihomo: {download_url: https://example.org/mihomo.gz, sha512: "' + 'a' * 128 + '"}\n')
+            private.write_text('schema_version: 2\nenabled: true\nsubscription_url: https://subscription.example/token\n'
+                               'controller: {secret: private-test-value-0123456789}\n')
             private.chmod(0o600)
             with patch.object(vpn, 'PRIVATE', private), \
                     self.assertRaisesRegex(RuntimeError, 'pinned Mihomo archive is not cached in .*mihomo.gz'):

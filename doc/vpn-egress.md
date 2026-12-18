@@ -21,11 +21,16 @@ Before the first deployment, converge the controller tools and run
 ownership through the normal Tailnet policy workflow. Gateway deployment
 reconciles its compiled rules through the existing resource includes.
 
-Instance `vpn-egress.subscription-ref` selects the private controller record
-that supplies the pinned Mihomo archive, subscription URL and API secret. The
-compatibility default is `~/private/klokast/openclaw-vpn.yml`. No secret belongs
-in Instance or public Git. The controller verifies the pinned Mihomo archive
-checksum. Preparation downloads use its IPv4 web path, with size limits and a
+<a id="private-record"></a>Instance `vpn-egress.subscription-ref` selects the
+private controller record `~/private/klokast/REF.yml`; the default is
+`openclaw-vpn`. It holds exactly `schema_version: 2`, `enabled: true`,
+`subscription_url` and `controller.secret`, the API secret of Mihomo (at least
+24 characters). The reader refuses any other key or value. No secret belongs
+in Instance or public Git. The public tree pins the Mihomo release archive
+(`MIHOMO` in `ansible/lib/platform_vpn_egress.py`: version, URL and SHA-512),
+because a retained private file must not select code
+([controller compromise](threat-model.md#controller-compromise)). The
+controller verifies the archive checksum. Preparation downloads use its IPv4 web path, with size limits and a
 90-second total timeout; private URLs pass to curl through stdin. It retains the protected source record for reconstruction and installs
 the subscription URL in `/etc/vpn-egress/config.yml`, readable by the proxy account.
 Subscription credentials and downloads do not pass through a runner.
@@ -494,8 +499,8 @@ path and host key rules.
 
 If the proxy fails, repair it over Tailscale from the owner of the box. Client
 requests to the proxy fail; VPN-routed requests have no automatic direct fallback. Do not alter default
-routes to recover the proxy. Restore the pinned private artifacts and rerun
-`deploy` to reconstruct the service. Keep operation results and unresolved
+routes to recover the proxy. Restore the [private record](#private-record)
+and the cached Mihomo archive, then rerun `deploy` to reconstruct the service. Keep operation results and unresolved
 problems in the private operations journal. Stopping the gateway does not
 affect its maintenance path.
 

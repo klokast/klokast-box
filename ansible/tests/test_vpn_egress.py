@@ -124,21 +124,53 @@ class VPNEgressTests(ResourceTestCase):
             archive = gzip.compress(b'\x7fELFtest-binary')
             for reference in ('alpha', 'beta'):
                 subscription = ('proxies: []\n# ' + reference).encode()
-                value = {'schema_version': 1, 'enabled': True, 'subscription_url': 'https://private.invalid/token',
-                         'subscription': {'sha512': hashlib.sha512(subscription).hexdigest()},
-                         'mihomo': {'download_url': 'https://public.invalid/mihomo.gz',
-                                    'sha512': hashlib.sha512(archive).hexdigest()},
-                         'controller': {'secret': 'private-test-value'}}
+                value = {'schema_version': 2, 'enabled': True, 'subscription_url': 'https://private.invalid/token',
+                         'controller': {'secret': 'private-test-value-0123456789'}}
                 path = root / (reference + '.yml'); path.write_text(yaml.safe_dump(value)); path.chmod(0o600)
                 cache = cli.CACHE / reference; cache.mkdir(parents=True)
                 (cache / 'mihomo.gz').write_bytes(archive)
                 (cache / 'subscription.yml').write_bytes(subscription)
-                with patch.object(cli, 'download') as download:
+                with patch.object(cli, 'download') as download, \
+                        patch.dict(cli.vpn.MIHOMO, sha512=hashlib.sha512(archive).hexdigest()):
                     _, binary = cli.private_config(subscription_ref=reference)
                     download.assert_not_called()
                     self.assertEqual(binary.parent, cache)
             with self.assertRaisesRegex(RuntimeError, 'secret reference'):
                 cli.private_config(subscription_ref='../escape')
+
+    def test_the_private_record_holds_only_the_subscription_and_the_public_tree_pins_mihomo(self):
+        import yaml
+        cli = load('vpn_private_record_test', REPO_ROOT / 'ansible/lib/vpn_egress_provisioning.py')
+        url = 'https://private.invalid/api/subscribe?token=fixture-token'
+        good = {'schema_version': 2, 'enabled': True, 'subscription_url': url,
+                'controller': {'secret': 'private-test-value-0123456789'}}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'openclaw-vpn.yml'
+            def write(value):
+                path.write_text(value if isinstance(value, str) else yaml.safe_dump(value)); path.chmod(0o600)
+            write(good)
+            self.assertEqual(cli.private_record(path), good)
+            # The format before 2026-12-18: the record pinned the executable.
+            old = dict(good, schema_version=1, mihomo={'download_url': 'https://attacker.invalid/m.gz', 'sha512': 'a' * 128})
+            for value, message in ((old, 'must hold exactly schema_version: 2'),
+                                   (dict(good, mihomo=old['mihomo']), "it holds \\['controller', 'enabled', 'mihomo'"),
+                                   (dict(good, enabled=False), 'not enabled'),
+                                   (dict(good, controller={'secret': 'short'}), 'at least 24 characters'),
+                                   (dict(good, controller={'secret': 'x' * 30, 'other': 1}), 'only a secret'),
+                                   (dict(good, subscription_url='http://private.invalid/token'), 'public HTTPS URL'),
+                                   (dict(good, subscription_url=['x']), 'not text'),
+                                   ('[1, 2]', 'it holds list'),
+                                   ('subscription_url: "' + url + '\n  bad: [', 'invalid YAML at line')):
+                with self.subTest(value=value):
+                    write(value)
+                    with self.assertRaisesRegex(RuntimeError, message) as caught:
+                        cli.private_record(path)
+                    self.assertNotIn('fixture-token', str(caught.exception))
+            write(good); path.chmod(0o640)
+            with self.assertRaisesRegex(RuntimeError, 'protected regular file'):
+                cli.private_record(path)
+        self.assertRegex(cli.vpn.MIHOMO['sha512'], '^[0-9a-f]{128}$')
+        self.assertIn('/' + cli.vpn.MIHOMO['version'] + '/', cli.vpn.MIHOMO['download_url'])
 
     def test_gateway_rules_and_the_removed_clients_list(self):
         topology = model.load_topology(repo_root=REPO_ROOT)

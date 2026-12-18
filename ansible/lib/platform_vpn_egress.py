@@ -22,6 +22,12 @@ PRIVATE6 = ['::/128', '::1/128', '::ffff:0:0/96', 'fc00::/7', 'fe80::/10', 'ff00
 # The retained data LV of the gateway holds this record; see
 # doc/vpn-egress.md#clean-reconstruction-and-retention.
 RECORD_KIND = 'klokast.vpn-egress-record.v1'
+# The gateway executable. The public tree pins it: a retained private file
+# must not select code (doc/threat-model.md#controller-compromise).
+MIHOMO = {'version': 'v1.19.25',
+          'download_url': 'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.25/mihomo-linux-amd64-v1-v1.19.25.gz',
+          'sha512': 'e0fc0c1056b496b55d674ab348e9351b0236d57a791551c24bd22903841f02e1'
+                    '3e8ce96f6cf7fa54fe82d135a8a5bd75c6354fb8f23efce9a0b8fd29f660154a'}
 
 
 def valid_subscription_ref(value):

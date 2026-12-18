@@ -56,29 +56,60 @@ OFFLINE_HINT = ('a gateway replacement does not download; run platform-vpn-egres
                 'on the owner of the box while the gateway works')
 
 
+PRIVATE_KEYS = {'schema_version', 'enabled', 'subscription_url', 'controller'}
+
+
+def private_record(path):
+    """Read a private subscription record and check each value before use.
+
+    The record is retained data of the controller: it holds only the
+    subscription URL and the controller secret of Mihomo. The public tree pins
+    the executable (platform_vpn_egress.MIHOMO). See doc/vpn-egress.md#private-record.
+    """
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+        raise RuntimeError('VPN subscription record must be a protected regular file: ' + str(path))
+    try:
+        value = yaml.safe_load(path.read_text())
+    except yaml.YAMLError as error:
+        raise RuntimeError('VPN subscription record ' + str(path) + ': ' + yaml_problem(error)) from None
+    if not isinstance(value, dict) or value.get('schema_version') != 2 or set(value) != PRIVATE_KEYS:
+        found = sorted(value) if isinstance(value, dict) else type(value).__name__
+        raise RuntimeError('VPN subscription record ' + str(path) + ' must hold exactly schema_version: 2, enabled, '
+                           'subscription_url and controller.secret; it holds ' + str(found) +
+                           '. The public tree pins Mihomo; see doc/vpn-egress.md#private-record')
+    if value['enabled'] is not True:
+        raise RuntimeError('existing VPN subscription is not enabled: ' + str(path))
+    controller = value['controller']
+    if (not isinstance(controller, dict) or set(controller) != {'secret'} or not isinstance(controller['secret'], str)
+            or len(controller['secret']) < 24):
+        raise RuntimeError('VPN subscription record ' + str(path) + ': controller must hold only a secret of at least 24 characters')
+    if not isinstance(value['subscription_url'], str):
+        raise RuntimeError('VPN subscription record ' + str(path) + ': subscription_url is not text')
+    try:
+        vpn.relay_provider(value['subscription_url'])
+    except ValueError as error:
+        raise RuntimeError('VPN subscription record ' + str(path) + ': ' + str(error)) from None
+    return value
+
+
 def private_config(subscription_ref='openclaw-vpn', *, offline=False):
     """Read reconstruction credentials and prepare the pinned executable only."""
     if not vpn.valid_subscription_ref(subscription_ref):
         raise RuntimeError('invalid VPN subscription secret reference')
     private = PRIVATE.with_name(subscription_ref + '.yml')
     cache = CACHE if subscription_ref == 'openclaw-vpn' else CACHE / subscription_ref
-    if private.is_symlink() or not private.is_file() or private.stat().st_mode & 0o077:
-        raise RuntimeError('VPN subscription record must be a protected regular file')
-    value = yaml.safe_load(private.read_text())
-    if value.get('schema_version') != 1 or value.get('enabled') is not True:
-        raise RuntimeError('existing VPN subscription is not enabled')
-    vpn.relay_provider(value['subscription_url'])
+    value = private_record(private)
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     archive = cache / 'mihomo.gz'
     if not archive.exists() and offline:
         raise RuntimeError('the pinned Mihomo archive is not cached in ' + str(archive) + '; ' + OFFLINE_HINT)
     if not archive.exists():
-        data = download(value['mihomo']['download_url'], 64 * 1024 * 1024)
-        if hashlib.sha512(data).hexdigest() != value['mihomo']['sha512']:
-            raise RuntimeError('VPN binary checksum differs from the pinned private artifact')
+        data = download(vpn.MIHOMO['download_url'], 64 * 1024 * 1024)
+        if hashlib.sha512(data).hexdigest() != vpn.MIHOMO['sha512']:
+            raise RuntimeError('the downloaded Mihomo ' + vpn.MIHOMO['version'] + ' archive differs from its pinned SHA-512')
         atomic_artifact(archive, data)
-    if hashlib.sha512(archive.read_bytes()).hexdigest() != value['mihomo']['sha512']:
-        raise RuntimeError('VPN binary cache failed checksum verification')
+    if hashlib.sha512(archive.read_bytes()).hexdigest() != vpn.MIHOMO['sha512']:
+        raise RuntimeError('the cached Mihomo archive ' + str(archive) + ' differs from the pinned ' + vpn.MIHOMO['version'])
     with gzip.open(archive, 'rb') as stream:
         binary = stream.read(128 * 1024 * 1024 + 1)
     if len(binary) > 128 * 1024 * 1024 or not binary.startswith(b'\x7fELF'):
