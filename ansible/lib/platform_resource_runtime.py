@@ -54,6 +54,23 @@ def authority_boxes(compiled, scope_apps=None):
     return sorted(boxes)
 
 
+def lock_holder(info, locks=Path('/proc/locks'), proc=Path('/proc')):
+    """Name the process that holds an flock on the file of INFO, from /proc/locks."""
+    try:
+        for line in locks.read_text().splitlines():
+            fields = line.split()
+            if len(fields) < 6 or fields[1] != 'FLOCK':
+                continue
+            device, inode = fields[5].rsplit(':', 1)
+            major, minor = (int(v, 16) for v in device.split(':'))
+            if int(inode) == info.st_ino and os.makedev(major, minor) == info.st_dev:
+                command = (proc / fields[4] / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+                return 'process ' + fields[4] + ' (' + ' '.join(command.split())[:300] + ')'
+    except (OSError, ValueError) as error:
+        return 'cannot name the holder from ' + str(locks) + ': ' + str(error)
+    return 'no holder is listed in ' + str(locks)
+
+
 @contextmanager
 def vm_update_installation_lock(*, wait=False, waiting=None):
     """Hold the same fixed lock as signed updates through shared VM Apply.
@@ -77,7 +94,8 @@ def vm_update_installation_lock(*, wait=False, waiting=None):
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             if not wait:
-                model.die('another VM update or provisioning operation holds the installation lock')
+                model.die('another VM update or provisioning operation holds the installation lock: ' +
+                          lock_holder(info))
             if waiting is None:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
             else:
