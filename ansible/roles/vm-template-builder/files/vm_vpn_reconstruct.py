@@ -165,6 +165,28 @@ def migrate(source, data, uid, gid):
     return record
 
 
+def prune_caches(state, config):
+    """Delete each provider cache file that the new configuration does not name.
+
+    A changed subscription or list URL leaves the cache of the old URL; each
+    update removes it. See doc/vpn-egress.md#clean-reconstruction-and-retention.
+    """
+    named = {provider['path'] for section in ('proxy-providers', 'rule-providers')
+             for provider in (config.get(section) or {}).values() if provider.get('path')}
+    for name in CACHES:
+        directory = state / name
+        if not directory.exists() and not directory.is_symlink():
+            continue
+        if directory.resolve() != directory or not directory.is_dir():
+            raise RuntimeError('VPN cache is not a directory: ' + name)
+        for item in sorted(directory.iterdir()):
+            if './' + name + '/' + item.name in named:
+                continue
+            if item.is_symlink() or not item.is_file():
+                raise RuntimeError('VPN cache entry is not a regular file: ' + name + '/' + item.name)
+            item.unlink()
+
+
 def filesystem_uuid(device):
     with open(device, 'rb') as stream:
         stream.seek(1024); block = stream.read(1024)
@@ -209,6 +231,7 @@ def install_service(source, value, *, root=Path('/'), device=DEVICE):
         if config_digest(config) != service['config_sha512']:
             raise RuntimeError('the gateway record differs from the controller record; converge the running gateway '
                                'with: ansible/bin/platform-vpn-egress configure --box ' + value['box'])
+        prune_caches(state, config)
     finally:
         personalize.run(['umount', str(data)])
     binary = regular(source / 'usr/local/bin/mihomo', MIHOMO_LIMIT)

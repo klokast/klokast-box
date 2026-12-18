@@ -581,7 +581,11 @@ has its data LV. The first replacement of a gateway without a data LV creates
 it: the finalizer takes the record from the checksum-verified
 `/etc/vpn-egress/config.yml` of the old root, and the `proxies` and `rules`
 caches from its `/var/lib/vpn-egress`. Later replacements attach the same
-LV. Dom0 never reads the record.
+LV. Dom0 never reads the record. At each replacement, the finalizer deletes
+each file in `proxies` and `rules` that the new configuration does not name,
+for example the cache of an old subscription or list URL. Mihomo's own
+`cache.db` stays. The logs are on the root, so each replacement starts new
+logs; no daemon or scheduled job removes old files.
 
 An update with an unchanged image and configuration identity performs health
 checks only. A rebuild prepares the current image, or uses the image that

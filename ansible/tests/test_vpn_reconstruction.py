@@ -347,8 +347,10 @@ class GatewayService(unittest.TestCase):
         import yaml
         self.assertEqual(yaml.safe_load((self.new / 'etc/vpn-egress/config.yml').read_text()), self.config)
         state = self.new / 'srv/retained/vpn-egress'
+        # The rule cache of the old root is not named by this configuration: the update deletes it.
+        self.assertNotIn('rule-providers', [k for k, v in self.config.items() if v])
         self.assertEqual(sorted(str(p.relative_to(state)) for p in state.rglob('*') if p.is_file()),
-                         ['proxies/' + hashlib.sha256(URL.encode()).hexdigest() + '.yaml', 'rules/selected.yaml'])
+                         ['proxies/' + hashlib.sha256(URL.encode()).hexdigest() + '.yaml'])
         self.assertEqual((self.new / 'usr/local/bin/mihomo').read_bytes(), b'\x7fELF pinned fixture')
         for name, mode in guest.SERVICE_FILES.items():
             self.assertEqual(((self.new / name).read_text(), (self.new / name).stat().st_mode & 0o777),
@@ -367,6 +369,27 @@ class GatewayService(unittest.TestCase):
         (data / 'vpn-egress-record.json').write_text(json.dumps(self.record))
         self.install()
         self.assertTrue((self.new / 'etc/vpn-egress/config.yml').exists())
+
+    def test_each_update_deletes_only_the_caches_that_the_configuration_does_not_name(self):
+        profile = dict(FR, **{'domain-list-url': 'https://example.org/domains.yaml'})
+        self.values['vpn_egress_config'] = self.public.render_config(URL, '192.168.200.41', ['192.168.200.1'], SECRET,
+                                                                     profile=profile)
+        self.value['vpn_service'] = vpn.replacement_service(self.values, repo=ROOT)
+        self.value['accounts']['vpn-egress'] = [os.getuid(), os.getgid()]
+        self.value['vpn_storage']['initialize'] = False
+        state = self.new / 'srv/retained/vpn-egress'
+        current = 'proxies/' + hashlib.sha256(URL.encode()).hexdigest() + '.yaml'
+        [rules] = [provider['path'][2:] for provider in self.values['vpn_egress_config']['rule-providers'].values()]
+        for name in (current, 'proxies/ordered.yaml', rules, 'proxies/' + 'b' * 64 + '.yaml', 'rules/' + 'c' * 64 + '.yaml'):
+            (state / name).parent.mkdir(parents=True, exist_ok=True); (state / name).write_text('x\n')
+        (state / 'cache.db').write_text('mihomo state\n')
+        (self.new / 'srv/retained/vpn-egress-record.json').write_text(json.dumps(self.record))
+        self.install()
+        # The old subscription and list caches are gone; the current ones and Mihomo's own state stay.
+        self.assertEqual(sorted(str(p.relative_to(state)) for p in state.rglob('*') if p.is_file()),
+                         sorted(['cache.db', current, 'proxies/ordered.yaml', rules]))
+        (state / 'rules/link').symlink_to(self.directory)
+        with self.assertRaisesRegex(RuntimeError, 'not a regular file: rules/link'): self.install()
 
     def test_another_mihomo_build_or_a_linked_cache_is_refused(self):
         (self.old / 'usr/local/bin/mihomo').write_bytes(b'\x7fELF other build')
