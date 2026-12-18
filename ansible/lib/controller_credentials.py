@@ -40,8 +40,8 @@ for path in sys.argv[1:]:
     result[path] = value
 print(json.dumps(result))
 '''
-POLICY = '/etc/klokast/tailscale-policy.env'
-DEVICES = '/etc/klokast/tailscale-devices.env'
+POLICY = '/etc/klokast/secret-authority/tailscale-policy.env'
+DEVICES = '/etc/klokast/secret-authority/tailscale-devices.env'
 
 
 def run(argv, *, stdin=None, timeout=60, env=None):

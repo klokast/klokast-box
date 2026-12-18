@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SECRET_FILE="${TS_AUTHKEY_SECRET_FILE:-/etc/klokast/tailscale-policy.env}"
+SECRET_FILE="${TS_AUTHKEY_SECRET_FILE:-/etc/klokast/secret-authority/tailscale-policy.env}"
 API_BASE="${TS_AUTHKEY_API_BASE:-https://api.tailscale.com/api/v2}"
 EXPIRY_SECONDS="${TS_AUTHKEY_EXPIRY_SECONDS:-600}"
 

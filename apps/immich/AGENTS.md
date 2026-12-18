@@ -83,6 +83,6 @@ Required install environment:
 
 The deployment server must also expose `/usr/local/sbin/ts-authkey-immich` for
 `tag:immich`. It uses OAuth-backed one-use key minting from
-`/etc/klokast/tailscale-policy.env`.
+`/etc/klokast/secret-authority/tailscale-policy.env`.
 
 Secrets must not be committed.

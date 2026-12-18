@@ -643,15 +643,18 @@ Reconstruct the generated controller tools from approved sources. The
 finalizer clones the frozen public commit and makes the Instance checkout
 again at the frozen Instance commit before the first boot
 ([controller source](controller.md#controller-source)); do not seed source
-checkouts from the old root. Preserve
-explicitly allowlisted provider files directly from the stopped same-controller
-root into its new root. This preserves file ownership, permissions and normal
-atomic credential updates without restoring managed `/etc` trees. Retain Git
+checkouts from the old root. The provider credentials
+live in `/etc/klokast/secret-authority`, which the boot binds from the data
+LV, so an update survives a restart and atomic replacement works; no managed
+`/etc` tree is restored. A root of before this move held them on the root
+(the Tailscale OAuth files in `/etc/klokast`): the finalizer copies them once
+from the stopped root into the data LV, and stops when a retained copy differs. Retain Git
 keys with the other SSH keys. Do not retain the pinned GitHub host key: the
 finalizer writes it in `/etc/ssh/ssh_known_hosts` of the new root, and
 `/etc/ssh/ssh_config.d/10-klokast-github.conf` makes SSH read only that file
 for GitHub, never a retained `known_hosts` file of `smith`. Each boot keeps in
-the bound `/home/neo/.ssh`, `/home/smith/.ssh` and `/home/smith/private/klokast`
+the bound `/home/neo/.ssh`, `/home/smith/.ssh`, `/home/smith/private/klokast`
+and `/etc/klokast/secret-authority`
 only the entries of this allowlist, the provider files, the frozen operation
 inputs and the Instance checkout, before Tailscale or cron starts. It removes
 every other entry, for example a `~/.ssh/config` that an earlier root wrote,

@@ -45,7 +45,7 @@ doas python3 - <<'PYCODE'
 from pathlib import Path
 import stat
 for name in ('tailscale-policy.env', 'tailscale-devices.env'):
-    info = (Path('/etc/klokast') / name).lstat()
+    info = (Path('/etc/klokast/secret-authority') / name).lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
         raise SystemExit('Controller OAuth file must be a root-owned regular file with mode 0600: ' + name)
 PYCODE

@@ -13,7 +13,7 @@ if [ ! -f "$POLICY_FILE" ]; then
   exit 2
 fi
 
-source /etc/klokast/tailscale-policy.env
+source /etc/klokast/secret-authority/tailscale-policy.env
 
 TOKEN="$(
   curl -fsS \

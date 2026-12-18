@@ -86,8 +86,8 @@ ops_infra_repo_dest: "{{ ops_infra_repo_parent }}/klokast-box"
 ops_app_workspace_root: /home/minion/src
 ops_approved_state_root: /var/lib/klokast/approved-state
 ops_controller_root_secret_files:
-  - /etc/klokast/tailscale-policy.env
-  - /etc/klokast/tailscale-devices.env
+  - /etc/klokast/secret-authority/tailscale-policy.env
+  - /etc/klokast/secret-authority/tailscale-devices.env
 ops_secret_authority_root: /etc/klokast/secret-authority
 ops_secret_authority_state_root: /var/lib/klokast/secret-authority
 ops_secret_authority_audit_log: /var/log/klokast/secret-authority.jsonl

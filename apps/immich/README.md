@@ -38,7 +38,7 @@ export IMMICH_POSTGRES_PASSWORD='...'
 
 The ops server also needs a root-owned auth-key wrapper for the private Immich
 identity. It uses OAuth-backed one-use key minting from
-`/etc/klokast/tailscale-policy.env`.
+`/etc/klokast/secret-authority/tailscale-policy.env`.
 
 Apply Platform resources from the validated Instance first. Declare the
 application present with its active/passive placement in Instance; see

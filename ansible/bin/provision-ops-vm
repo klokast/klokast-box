@@ -37,7 +37,7 @@ Options:
   -h, --help               Show this help
 
 The current controller must already have root-only Tailscale OAuth material in
-`/etc/klokast/tailscale-policy.env`; `65-vm-ops.yml` installs the checked-in
+`/etc/klokast/secret-authority/tailscale-policy.env`; `65-vm-ops.yml` installs the checked-in
 wrapper code locally before it mints a one-use `tag:ops` enrollment key.
 EOF
 }

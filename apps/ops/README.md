@@ -14,8 +14,8 @@ Prerequisites:
 
 - the selected box already has dom0, router, and the Alpine VM template;
 - the current controller has root-only OAuth material in
-  `/etc/klokast/tailscale-policy.env` and
-  `/etc/klokast/tailscale-devices.env`;
+  `/etc/klokast/secret-authority/tailscale-policy.env` and
+  `/etc/klokast/secret-authority/tailscale-devices.env`;
 - Tailnet policy allows `tag:ops` to reach `tag:ops` as `smith`.
 
 Run from the current controller:

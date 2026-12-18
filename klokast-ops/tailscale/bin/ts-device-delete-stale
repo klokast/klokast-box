@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SECRET_FILE="${TS_DEVICES_SECRET_FILE:-/etc/klokast/tailscale-devices.env}"
+SECRET_FILE="${TS_DEVICES_SECRET_FILE:-/etc/klokast/secret-authority/tailscale-devices.env}"
 device_id=""
 expected_hostname=""
 expected_tag=""

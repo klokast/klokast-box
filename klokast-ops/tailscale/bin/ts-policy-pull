@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SECRET_FILE="/etc/klokast/tailscale-policy.env"
+SECRET_FILE="/etc/klokast/secret-authority/tailscale-policy.env"
 PRIVATE_POLICY="${KLOKAST_TAILSCALE_POLICY_FILE:-/home/smith/private/klokast/tailscale-policy.hujson}"
 
 if [ "$PRIVATE_POLICY" != /home/smith/private/klokast/tailscale-policy.hujson ]; then

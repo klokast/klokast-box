@@ -9,7 +9,7 @@ import subprocess
 import uuid
 
 import vm_infrastructure_personalize as base
-from vm_controller_state import PRESERVE, PROVIDER_FILES, ROOT_CREDENTIALS, preserve_credentials
+from vm_controller_state import CREDENTIALS, PRESERVE, PROVIDER_FILES, ROOT_CREDENTIALS, preserve_credentials
 from vm_guest_identity import IDENTITY, preserve_identity
 
 DATA = Path('/srv/retained')
@@ -43,7 +43,7 @@ AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.loc
 # removed before Tailscale or cron starts. The finalizer makes the Instance
 # checkout again at each replacement. See
 # doc/platform-updates.md#retained-controller-and-runner-state.
-OPS_BOUND = ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast')
+OPS_BOUND = ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast', CREDENTIALS)
 OPS_REMADE = ('home/smith/private/klokast/instance',)
 # The root record of the removed entries; a new root starts without it.
 OPS_REMOVED = Path('/var/lib/klokast/retained-removed.jsonl')
@@ -59,8 +59,10 @@ def reset_ops(state, record=OPS_REMOVED):
     listed = ops_listed()
     removed = []
     for directory in OPS_BOUND:
+        path = safe_path(state, directory)
+        if not path.exists(): continue  # configure() binds only an existing directory
         keep = {p[len(directory) + 1:] for p in listed if p.startswith(directory + '/')}
-        removed += [directory + '/' + r for r in reset_home(safe_path(state, directory), keep)]
+        removed += [directory + '/' + r for r in reset_home(path, keep)]
     if removed:
         if record.is_symlink(): raise RuntimeError('retained removal record is a symbolic link: ' + str(record))
         fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
@@ -96,7 +98,7 @@ def bind_mappings(role):
     """Bind writable directories so native atomic file replacement still works."""
     if role == 'air': return mappings(role)
     return {p: 'directory' for p in ('home/neo/.ssh', 'home/smith/.ssh',
-        'home/smith/private/klokast', *(p for p in mappings(role) if p.startswith('var/')))}
+        'home/smith/private/klokast', CREDENTIALS, *(p for p in mappings(role) if p.startswith('var/')))}
 
 
 def safe_path(root, relative):
@@ -316,10 +318,14 @@ def finalize(value, source, retained=None):
         guardian = value.get('guardian')
         if not isinstance(guardian, str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', guardian) or guardian == value['box']:
             raise RuntimeError('only the guardian controller of another box may migrate controller state')
-        preserve_credentials(source, Path('/'))
     mount(value, initialize=value['initialize'])
     try:
         seed(source, value)
+        if value['role'] == 'ops':
+            credentials = safe_path(DATA / 'state', CREDENTIALS)
+            credentials.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chown(credentials, 0, 0); credentials.chmod(0o700)
+            preserve_credentials(source, DATA / 'state')
         preserve_identity(source, Path('/'), tailscale_source=DATA / 'state/var/lib/tailscale/tailscaled.state', require_ssh=value['role'] == 'ops')
         configure(value)
         if retained: retained(DATA / 'state')

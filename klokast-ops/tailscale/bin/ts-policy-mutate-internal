@@ -33,7 +33,7 @@ fi
   exit 2
 }
 
-secret_file=/etc/klokast/tailscale-policy.env
+secret_file=/etc/klokast/secret-authority/tailscale-policy.env
 if [ -L "$secret_file" ] || [ ! -f "$secret_file" ] || [ "$(stat -c '%u:%a' "$secret_file")" != "0:600" ]; then
   echo "ts-policy-mutate-internal: policy credential file is unsafe" >&2
   exit 2
