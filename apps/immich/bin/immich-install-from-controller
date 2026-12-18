@@ -92,10 +92,23 @@ write_secret_file() {
     mv "$tmp_secret" "$secrets_path"
 }
 
+# The file is retained controller data, so a replaced root could have written it:
+# read it as data, never as shell code (doc/threat-model.md#rules-of-the-target-design).
 load_secret_file() {
-    # shellcheck source=/dev/null
-    source "$secrets_path"
-    [[ -n "${IMMICH_POSTGRES_PASSWORD:-}" ]] || die "IMMICH_POSTGRES_PASSWORD is missing from $secrets_path"
+    local line value number=0
+    IMMICH_POSTGRES_PASSWORD=
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        number=$((number + 1))
+        case "$line" in
+            IMMICH_POSTGRES_PASSWORD=*)
+                value=${line#*=}
+                [[ "$value" =~ ^[A-Za-z0-9]{48}$ ]] ||
+                    die "IMMICH_POSTGRES_PASSWORD in $secrets_path line $number is not 48 letters and digits"
+                IMMICH_POSTGRES_PASSWORD=$value ;;
+            *) die "unexpected line $number in $secrets_path: only IMMICH_POSTGRES_PASSWORD=VALUE lines are read" ;;
+        esac
+    done <"$secrets_path"
+    [[ -n "$IMMICH_POSTGRES_PASSWORD" ]] || die "IMMICH_POSTGRES_PASSWORD is missing from $secrets_path"
 }
 
 enable_immich_registry_entry() {
