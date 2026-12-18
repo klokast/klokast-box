@@ -165,9 +165,12 @@ class PreparationBoundaryTests(unittest.TestCase):
                 (result / 'cleanup-preflight.json').write_text('{"box":"boxa","ready":true}')
                 return ''
             with patch.object(cli.shutil, 'which', side_effect=which), \
+                    patch.object(cli, 'CACHE', result / 'cache'), \
                     patch.object(cli.shutil, 'disk_usage', return_value=SimpleNamespace(free=20 * 1024**3)), \
                     patch.object(cli, 'command', side_effect=command):
                 cli.image_preflight('boxa', 'a' * 24, result)
+            # The cache is made on the retained data volume, not on the RAM root.
+            self.assertTrue((result / 'cache').is_dir())
 
     def test_authority_failure_before_download_or_inventory(self):
         cli = load_cli('platform_update_images')
