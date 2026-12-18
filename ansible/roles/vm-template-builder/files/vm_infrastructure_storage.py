@@ -19,7 +19,7 @@ EXTRA_OPS = ('home/smith/private/klokast/vm-replacement-inputs',
 DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith(('var/lib/', 'var/log/'))),
     *('home/smith/private/klokast/' + p for p in
-      ('vpn-egress', 'archive', 'codex-archives', 'apps', 'evidence', 'logs', 'nanokvm', 'air-maintenance', 'air-workspace'))}
+      ('vpn-egress', 'codex-archives', 'apps', 'evidence', 'logs', 'nanokvm', 'air-maintenance', 'air-workspace'))}
 
 
 # The runner home keeps only work, discussions, logins and its own Git key. The
