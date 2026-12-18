@@ -28,22 +28,17 @@ def guest_config(box, role, uid=1004, gid=1004, *, view=None):
 
 
 
-def ops_files(box, nightly, *, repo=REPO, inventory=None):
+def ops_files(box, *, repo=REPO, inventory=None):
     """Render the controller files that depend on inventory values.
 
     The finalizer writes them before the first boot; see
-    doc/controller.md#controller-source. NIGHTLY is the schedule selection that
-    the guardian read on the current root (vm_control_probe). The render runs on
-    the guardian and does not connect to a controller.
+    doc/controller.md#controller-source. The render runs on the guardian and
+    does not connect to a controller.
     """
     with tempfile.TemporaryDirectory(prefix='ops-candidate-') as directory:
         work = Path(directory)
         arguments, result = work / 'arguments.json', work / 'ops-files.json'
-        arguments.write_text(json.dumps({'ops_candidate_result': str(result),
-                                         'ops_controller_nightly_service_roles': nightly['roles'],
-                                         'ops_controller_nightly_services': nightly['all'],
-                                         'ops_controller_nightly_enabled': nightly['enabled'],
-                                         'ops_controller_nightly_dom0': nightly.get('dom0', False)}))
+        arguments.write_text(json.dumps({'ops_candidate_result': str(result)}))
         # The playbook output goes to the operation log, not to the JSON result.
         completed = subprocess.run(
             ['ansible-playbook', '-i', str(inventory or repo / 'ansible/execution-inventory/hosts'),

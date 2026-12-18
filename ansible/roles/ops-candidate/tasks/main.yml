@@ -12,24 +12,11 @@
       - ops_candidate_result is match('^/[^\0]+/ops-files[.]json$')
     fail_msg: the controller render request is invalid; start a new update
 
-# The guardian reads the schedule selection of the current root
-# (vm_control_probe); this render does not read a crontab.
-- name: Require the nightly schedule selection of the current root
-  ansible.builtin.assert:
-    that:
-      - ops_controller_nightly_service_roles is defined
-      - ops_controller_nightly_services is defined
-      - ops_controller_nightly_enabled is defined
-      - ops_controller_nightly_dom0 is defined
-    fail_msg: the controller render request has no nightly schedule selection; start a new update
-
 - name: Render the controller files through the common declaration
   ansible.builtin.import_tasks: ../../ops-controller/tasks/rendered-files.yml
 
 - name: Render the nightly schedule through the common declaration
   ansible.builtin.import_tasks: ../../ops-controller/tasks/nightly-schedule.yml
-  vars:
-    ops_controller_saved_nightly: []
 
 - name: Write the bounded controller files on the controller
   ansible.builtin.copy:

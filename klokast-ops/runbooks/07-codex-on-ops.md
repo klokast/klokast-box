@@ -220,11 +220,8 @@ The existing 03:00 UTC coordinator skips busy runners until the next night.
 An idle runner can be updated without a healthy spare. That runner is briefly
 unavailable during replacement; other boxes and their routers are not update
 prerequisites. The target must still pass its own health and recovery checks.
-A new schedule selects `air` by default. An installed schedule keeps its saved
-[role selection](../../doc/platform-deploy.md#routine-controller-replacement);
-add `air` there with the existing schedule playbook, preserving all other
-selected roles. Do not enable a runner until same-machine checkpoint,
-replacement, reboot and restore have passed on that runner. Interrupted restoration keeps the runner closed.
+The [nightly schedule](../../doc/platform-deploy.md#nightly-schedule) selects
+`air`. Interrupted restoration keeps the runner closed.
 Use SSH recovery access and the reported VM resume command. Do not delete the
 runner closure or start another discussion copy to bypass recovery.
 

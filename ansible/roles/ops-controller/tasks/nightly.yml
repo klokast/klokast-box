@@ -6,15 +6,11 @@
     owner: smith
     group: smith
     mode: '0700'
-  tags: ops-nightly-tools
 - name: Read the installed nightly schedule
   ansible.builtin.command: crontab -u smith -l
   register: ops_controller_existing_cron
   changed_when: false
   failed_when: ops_controller_existing_cron.rc not in [0, 1]
-- name: Preserve the installed nightly role selection unless explicitly changed
-  ansible.builtin.set_fact:
-    ops_controller_saved_nightly: "{{ ops_controller_existing_cron.stdout_lines | select('search', '/usr/local/sbin/ops-controller-nightly') | list }}"
 - name: Render the nightly schedule
   ansible.builtin.import_tasks: nightly-schedule.yml
 - name: Install the controller nightly entrypoint
@@ -25,7 +21,6 @@
     group: root
     mode: '0755'
     validate: /bin/sh -n %s
-  tags: ops-nightly-tools
 # BusyBox crontab replaces the file and tells crond to read it again.
 - name: Install the nightly schedule
   ansible.builtin.command:
@@ -33,11 +28,6 @@
     stdin: "{{ ops_controller_nightly_files['/etc/crontabs/smith'].content }}"
     stdin_add_newline: false
   when: ops_controller_existing_cron.stdout ~ '\n' != ops_controller_nightly_files['/etc/crontabs/smith'].content
-- name: Remove the retired run records of the controller-wide runs
-  ansible.builtin.file:
-    path: /var/lib/klokast/ops-nightly/{{ item }}
-    state: absent
-  loop: [current.json, guardian.json]
 - name: Keep the existing cron service enabled
   ansible.builtin.service:
     name: crond

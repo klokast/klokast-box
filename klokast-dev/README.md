@@ -507,7 +507,8 @@ MacBook, because the secrets pass through it.
 
 ## Nightly time
 
-Use `kk setup --update-time 04:30` to save and apply the daily UTC time.
+Use `kk setup --update-time 04:30` to save the daily UTC time. The next run of
+each guardian replaces its controller with the new schedule.
 Use `kk status --update-time` to show the saved time. Both require an existing
 Instance selection. See [the Instance contract](../doc/klokast-instance-specification.md#nightly-update-time).
 This setup option does not install MacBook software or accept a repository URL.

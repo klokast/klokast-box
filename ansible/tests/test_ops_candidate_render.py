@@ -29,7 +29,8 @@ def reply():
 
 @unittest.skipUnless(shutil.which('ansible-playbook'), 'ansible-playbook is required')
 class ControllerRender(unittest.TestCase):
-    def render(self, nightly):
+    def render(self, nightly=None):
+        nightly = nightly or {}
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             for role in ('ops-candidate', 'ops-controller'):
@@ -51,13 +52,12 @@ class ControllerRender(unittest.TestCase):
                     'ops_controller_tailscale_wrappers': GROUP['ops_controller_tailscale_wrappers'],
                     'ops_github_known_hosts': GROUP['ops_github_known_hosts'],
                     'ops_controller_secret_authority_wrappers': ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'],
-                    'ops_controller_nightly_time': '03:00'}
+                    'ops_controller_nightly_time': '03:00',
+                    **{key: GROUP[key] for key in ('ops_controller_nightly_enabled', 'ops_controller_nightly_service_roles',
+                                                   'ops_controller_nightly_dom0')}, **nightly}
             (work / 'hosts.json').write_text(json.dumps({'all': {'children': {'ops': {'hosts': {'k001-ops': host}}}}}))
             result = work / 'out/ops-files.json'; result.parent.mkdir()
-            (work / 'args.json').write_text(json.dumps({
-                'ops_candidate_result': str(result), 'ops_controller_nightly_service_roles': nightly['roles'],
-                'ops_controller_nightly_services': nightly['all'], 'ops_controller_nightly_enabled': nightly['enabled'],
-                'ops_controller_nightly_dom0': nightly['dom0']}))
+            (work / 'args.json').write_text(json.dumps({'ops_candidate_result': str(result)}))
             run = subprocess.run(['ansible-playbook', '-i', str(work / 'hosts.json'),
                                   str(work / 'playbooks/74-ops-candidate-render.yml'),
                                   '--limit', 'k001-ops', '-e', '@' + str(work / 'args.json')],
@@ -67,7 +67,7 @@ class ControllerRender(unittest.TestCase):
             return json.loads(result.read_text())
 
     def test_the_render_gives_exactly_the_files_that_the_finalizer_accepts(self):
-        files = self.render({'roles': ['vpn-egress', 'air'], 'all': False, 'enabled': True, 'dom0': False})
+        files = self.render()
         guest.validate_ops_files({'infrastructure_creation': {'ops_files': files}})
         self.assertEqual(files['/home/smith/.gitconfig']['content'],
                          '[user]\n\tname = Klokast Infra\n\temail = smith@k001-ops\n'
@@ -93,35 +93,18 @@ class ControllerRender(unittest.TestCase):
                          '0 ' + str((3 + hours['k002']['guardian']) % 24) + job + '--guardian --box k002' + log)
 
     def test_a_disabled_schedule_keeps_its_jobs_as_comments_and_the_guardian_can_update_dom0(self):
-        files = self.render({'roles': [], 'all': True, 'enabled': False, 'dom0': True})
+        files = self.render({'ops_controller_nightly_service_roles': [], 'ops_controller_nightly_enabled': False,
+                             'ops_controller_nightly_dom0': True})
         lines = files['/etc/crontabs/smith']['content'].splitlines()
         self.assertEqual(len(lines), 3)
         self.assertTrue(all(line.startswith('#0 ') for line in lines[1:]), lines)
-        self.assertIn('--box k001 --services >', lines[1])
+        self.assertIn('--box k001 >', lines[1])
         self.assertIn('--guardian --box k002 --dom0 >', lines[2])
 
-    def test_the_guardian_probe_reads_the_rendered_selection_again(self):
-        import shlex
-        import textwrap
-        import types
-        import vm_control_probe
-        # The nightly part of the remote probe, run on the rendered schedule.
-        start = vm_control_probe.PROBE.index(' cron=subprocess.run(')
-        end = vm_control_probe.PROBE.index("'dom0':any(", start)
-        end = vm_control_probe.PROBE.index('\n', end)
-        code = textwrap.dedent(vm_control_probe.PROBE[start:end])
-        for nightly in ({'roles': ['air'], 'all': False, 'enabled': True, 'dom0': True},
-                        {'roles': ['vpn-egress', 'air'], 'all': False, 'enabled': False, 'dom0': False}):
-            content = self.render(nightly)['/etc/crontabs/smith']['content']
-            fake = types.SimpleNamespace(run=lambda *_a, **_k: types.SimpleNamespace(returncode=0, stdout=content))
-            scope = {'subprocess': fake, 'shlex': shlex}
-            exec(code, scope)
-            self.assertEqual(scope['nightly'], nightly)
 
 class ControllerFreeze(unittest.TestCase):
-    def test_the_render_receives_the_schedule_selection_of_the_current_root(self):
+    def test_the_render_reads_no_selection_from_a_controller(self):
         import vm_control_configuration
-        nightly = {'roles': ['air'], 'all': False, 'enabled': True, 'dom0': True}
         written = {}
 
         def playbook(argv, **_kwargs):
@@ -130,10 +113,8 @@ class ControllerFreeze(unittest.TestCase):
             Path(arguments['ops_candidate_result']).write_text('{}')
             return subprocess.CompletedProcess(argv, 0)
         with patch.object(vm_control_configuration.subprocess, 'run', side_effect=playbook):
-            self.assertEqual(vm_control_configuration.ops_files('k001', nightly), {})
-        self.assertEqual({k: v for k, v in written.items() if k != 'ops_candidate_result'},
-                         {'ops_controller_nightly_service_roles': ['air'], 'ops_controller_nightly_services': False,
-                          'ops_controller_nightly_enabled': True, 'ops_controller_nightly_dom0': True})
+            self.assertEqual(vm_control_configuration.ops_files('k001'), {})
+        self.assertEqual(list(written), ['ops_candidate_result'])
 
 
 if __name__ == '__main__':

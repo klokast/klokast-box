@@ -365,8 +365,8 @@ This procedure does not reboot the host or close runner sessions.
 
 ## Nightly enablement
 
-Enable `ops_controller_nightly_dom0: true` through the existing nightly
-playbook after hardware qualification. It adds `--dom0` and preserves VM role
-selection and the Instance UTC schedule. It applies to the guardian job: the
+Set `ops_controller_nightly_dom0: true` in the
+[nightly schedule](platform-deploy.md#nightly-schedule) after hardware
+qualification. It adds `--dom0` to the guardian job: the
 dom0 of each guarded box updates in the guardian run of its maintenance window,
 after the ops VM of that box. Unqualified boxes skip scheduled activation.

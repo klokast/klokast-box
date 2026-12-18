@@ -910,10 +910,10 @@ For `k001` and `k002` with the update time `19:00`:
 | 04:00 | `k001-ops` replaces `k002-router` and `k002-ops`. |
 
 Each controller has one cron job for each box that it owns and one for each box
-that it guards. The platform owner installs them with
-`ansible/bin/platform-apply nightly`; run it again after a change to Instance
-`boxes`, `controllers` or the update time. There is no other stored schedule
-state. Each run records its window. `kk status` gives a warning when a run
+that it guards. Its root holds them from its replacement; a change to Instance
+`boxes`, `controllers` or the update time replaces each controller at the next
+run of its guardian ([nightly schedule](platform-deploy.md#nightly-schedule)).
+There is no other stored schedule state. Each run records its window. `kk status` gives a warning when a run
 starts outside its window, which shows a stale schedule or a manual run, and
 when a run ends after its window. A window is not a lock: a run that ends late
 can overlap the window of the next box.

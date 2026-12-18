@@ -191,14 +191,18 @@ the [nightly coordinator](controller.md#nightly-coordinator) gives their steps.
   middle of its window. With `ops_controller_nightly_dom0: true`, it adds
   `--dom0`. A controller that guards no box has no guardian job.
 
-A disabled schedule keeps its jobs as comments. A controller replacement keeps
-the role selection, the enablement and `--dom0` of the current schedule: the
-guardian reads them on the current root and renders the new file before the
-freeze ([controller source](controller.md#controller-source)). The file has no
-job for a box that the controller does not own or guard.
-
-The platform owner installs the schedules of all controllers with
-`ansible/bin/platform-apply nightly`. `ops-controller-nightly --box BOX --dry-run-plan`
+The ops group policy (`ansible/inventory-policy/group_vars/ops.yml`) declares
+the selection: `ops_controller_nightly_enabled`,
+`ops_controller_nightly_service_roles` and `ops_controller_nightly_dom0`. A
+disabled schedule keeps its jobs as comments. The file has no job for a box
+that the controller does not own or guard. The guardian renders the file before
+the freeze, and the finalizer writes it in the new root
+([controller source](controller.md#controller-source)); no step reads a
+selection from a running controller. The selection, the Instance update time
+and the Instance `boxes` and `controllers` are in the
+[configuration identity](platform-updates.md#configuration-identity) of each
+controller, so a change replaces each controller at the next run of its
+guardian. `ops-controller-nightly --box BOX --dry-run-plan`
 and `ops-controller-nightly --box BOX --guardian --dry-run-plan` report the decisions
 without building, converging, or replacing. The coordinator checks approved
 source state, authority, pending operations, recovery and capacity, cleans
@@ -212,17 +216,10 @@ health and cleanup checks only. After the updates, the owner run runs the
 
 The owner run accepts repeatable `--service-role ROLE` selection. This option
 cannot accompany `--services`, which selects all supported service roles.
-For a new schedule, the Ansible-managed default selects `--service-role vpn-egress`
-and `--service-role air`. Installed role selections are preserved unless
-explicitly changed; the guardian run updates the router. Select `air`
-only after its supervised retained-data qualification. Busy runners are skipped
-before image preparation. Before deploying this schedule to an installed
-box, complete its [retained-state migration qualification](platform-updates.md#router-lifecycle-integration).
-`ops_controller_nightly_service_roles` sets the role list; an
-empty list selects no service update. The existing
-`ops_controller_nightly_services: true` selects all supported services when no
-role list is set. An explicit nonempty role list cannot accompany that option.
-Each selected
+The schedule gives one `--service-role` for each role of
+`ops_controller_nightly_service_roles` (`vpn-egress`, `air`); an empty list
+selects no service update. The guardian run updates the router. Busy runners
+are skipped before image preparation. Each selected
 role checks authority and pending work, retires eligible generations, prepares
 its image and replaces the root only when the build ID or the configuration
 identity changes. An unchanged root gets health and cleanup checks. After acceptance, generation

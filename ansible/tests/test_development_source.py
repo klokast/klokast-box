@@ -135,11 +135,9 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(prepare(other, 'network', 'site-b'),
                          [[base[0], '--box', 'site-b', *base[3:], 'apply-box-access']])
         with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'network')
-        with self.assertRaisesRegex(source.SourceError, 'platform-owner site-a-ops'):prepare(other, 'nightly')
-        self.assertIn('ansible/playbooks/67-ops-nightly.yml', prepare(owner, 'nightly')[0])
         with self.assertRaisesRegex(source.SourceError, 'belongs to site-a-ops'):prepare(other, 'network', 'site-a')
         with self.assertRaisesRegex(source.SourceError, 'not declared'):prepare(owner, 'network', 'foreign')
-        with self.assertRaisesRegex(source.SourceError, 'supported operations'):prepare(owner, 'app')
+        with self.assertRaisesRegex(source.SourceError, 'supported operation is network'):prepare(owner, 'app')
 
     def test_controllers_projection_is_the_calculated_authority(self):
         import authority_fixture

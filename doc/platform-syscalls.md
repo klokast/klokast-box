@@ -15,8 +15,6 @@ Production release admission is a separate workflow.
   of the box; on the platform owner it applies the Tailnet policy first.
   Tailnet changes use conditional writes and retain a private preimage for
   recovery.
-- `platform-apply nightly` installs the nightly schedules of all controllers,
-  on the platform owner.
 
 Apply accepts `--dry-run --json` to show its commands without mutation. It
 validates selectors and rechecks desired state before each command. Partial
@@ -104,6 +102,7 @@ or to runners. Existing read-only deploy keys remain
 available for reconstruction. Production uses its separate admission and
 Instance authorization rules.
 
-`platform-apply nightly` reconciles the saved daily update time on all declared
-controllers. `platform-instance update-time [HH:MM]` reads the time, or saves,
-commits, pushes and applies it through the existing development authority.
+`platform-instance update-time [HH:MM]` reads the daily update time, or saves,
+commits and pushes it through the existing development authority. The next run
+of each guardian replaces its controller with the
+[new schedule](platform-deploy.md#nightly-schedule).

@@ -21,7 +21,7 @@ CONTROLLER = {'public': str(finalizer.PUBLIC), 'instance': '/home/smith/private/
                          '/home/smith/.ssh/github-klokast-box', '/home/smith/.ssh/github-klokast-box.pub']}
 
 PROBE = r'''
-import fcntl,grp,hashlib,json,os,pathlib,pwd,shlex,subprocess
+import fcntl,grp,hashlib,json,os,pathlib,pwd,subprocess
 P=pathlib.Path
 def run(argv):
  p=subprocess.run(argv,capture_output=True,text=True,timeout=45)
@@ -175,21 +175,6 @@ else:
  retained_removed=sorted({n for v in removed_text.splitlines() for n in json.loads(v)['removed']})
  # Only a controller that was created with an OpenSSH server has this file.
  identity['recovery_keys']=sha('/home/smith/.ssh/authorized_keys') if P('/home/smith/.ssh/authorized_keys').exists() else None
- cron=subprocess.run(['crontab','-u','smith','-l'],capture_output=True,text=True,timeout=30)
- if cron.returncode not in (0,1):raise RuntimeError('cannot inspect the controller nightly schedule')
- lines=[v for v in cron.stdout.splitlines() if '/usr/local/sbin/ops-controller-nightly' in v]
- # One owner job per owned box and one guardian job per guarded box; see doc/architecture.md#schedule-and-locks.
- jobs=[v for v in lines if '--guardian' not in v]
- def selection(line):
-  words=shlex.split(line.lstrip().lstrip('#'))[5:]  # Each box has its own start time.
-  return tuple(w for i,w in enumerate(words) if w!='--box' and (i==0 or words[i-1]!='--box'))
- if len({selection(v) for v in jobs})>1 or len({v.lstrip().startswith('#') for v in lines})>1:
-  raise RuntimeError('the nightly jobs of this controller differ in role selection or enablement')
- words=shlex.split(jobs[0]) if jobs else []
- roles=[words[i+1] for i,v in enumerate(words) if v=='--service-role' and i+1<len(words)]
- if any(v not in ('vpn-egress','air') for v in roles):raise RuntimeError('nightly role selection differs')
- nightly={'roles':roles,'all':'--services' in words,'enabled':bool(jobs) and not jobs[0].lstrip().startswith('#'),
-          'dom0':any('--dom0' in shlex.split(v) for v in lines)}
 for name in names:
  if (len([u for u in pwd.getpwall() if u.pw_uid==accounts[name][0]])!=1 or
      len([g for g in grp.getgrall() if g.gr_gid==accounts[name][1]])!=1 or
@@ -210,7 +195,7 @@ result={'identity':identity,'accounts':accounts,'root_partition':'3' if root[0][
  'xen_uuid':P('/sys/hypervisor/uuid').read_text().strip(),'online':tail['BackendState']=='Running',
  'firewall':bool(run(['nft','list','ruleset']).strip()),'service':True,
  'workloads':{'running':[],'containers':[],'images':[],'volumes':[]}}
-if role=='ops':result.update(guard=guard,nightly=nightly,credentials=credentials,controller=controller,retained_removed=retained_removed)
+if role=='ops':result.update(guard=guard,credentials=credentials,controller=controller,retained_removed=retained_removed)
 else:result['activity']=activity
 print(json.dumps(result,sort_keys=True))
 '''

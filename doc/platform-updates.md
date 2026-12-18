@@ -769,8 +769,8 @@ root. An old root is not a data backup.
 After migration, ordinary `update --role ops` and `update --role air` use the
 same transaction as other VMs. `--rebuild` forces a root replacement even when the
 image and the configuration are unchanged. Nightly execution never grants first-migration or maintenance consent.
-Select `air` in the existing nightly role list only after qualification. Existing
-role selections are preserved during controller reconstruction. Initial bootstrap
+The [nightly schedule](platform-deploy.md#nightly-schedule) declares the role
+list. Initial bootstrap
 still uses `provision-ops-vm` or `airunner provision`; complete this explicit
 migration before enabling routine updates for that new guest.
 

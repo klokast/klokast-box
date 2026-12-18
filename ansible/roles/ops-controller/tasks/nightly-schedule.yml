@@ -1,9 +1,9 @@
 ---
 # The nightly schedule of the controller and its entry point. The guardian
 # renders them before the freeze (ops-candidate), the finalizer writes them
-# before the first boot, and nightly.yml installs the same values. Input: the
-# saved schedule lines in ops_controller_saved_nightly, or the explicit
-# selection variables. See doc/platform-deploy.md#nightly-schedule.
+# before the first boot, and nightly.yml installs the same values on a new
+# controller. The ops group policy declares the selection; no step reads it
+# from a controller. See doc/platform-deploy.md#nightly-schedule.
 # Each box has its own maintenance window; the Instance boxes and nightly time select it.
 # See doc/architecture.md#schedule-and-locks.
 - name: Read the maintenance windows of the boxes
@@ -17,37 +17,27 @@
 - name: Select the boxes and the windows of this controller
   ansible.builtin.set_fact:
     ops_controller_authority: "{{ (ops_controller_nightly_authority.stdout | from_json).controllers }}"
-    ops_controller_nightly_disabled: "{{ not (ops_controller_nightly_enabled | default(not (ops_controller_saved_nightly | join('') is match('^#'))) | bool) }}"
+    ops_controller_nightly_disabled: "{{ not (ops_controller_nightly_enabled | bool) }}"
     ops_controller_nightly_hour: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[0] | int }}"
     ops_controller_nightly_minute: "{{ (ops_controller_nightly_time | default('03:00')).split(':')[1] | int }}"
-    ops_controller_nightly_guardian_dom0: "{{ ops_controller_nightly_dom0 | default('--dom0' in (ops_controller_saved_nightly | join(' '))) | bool }}"
+    ops_controller_nightly_guardian_dom0: "{{ ops_controller_nightly_dom0 | bool }}"
+    ops_controller_nightly_selected_roles: "{{ ops_controller_nightly_service_roles }}"
 
 - name: Select the owned and the guarded boxes of this controller
   ansible.builtin.set_fact:
     ops_controller_owned_boxes: "{{ ops_controller_authority.owners | dict2items | selectattr('value', 'equalto', inventory_hostname[:-4]) | map(attribute='key') | sort }}"
     ops_controller_guarded_boxes: "{{ ops_controller_authority.guardians | dict2items | selectattr('value', 'equalto', inventory_hostname[:-4]) | map(attribute='key') | sort }}"
 
-- name: Select the existing all-services setting
-  ansible.builtin.set_fact:
-    ops_controller_nightly_all: "{{ ops_controller_nightly_services | default(ops_controller_nightly_service_roles is not defined and (ops_controller_saved_nightly | join(' ') is search('--services'))) }}"
-
-# A saved schedule can name the router, which the guardian run now updates, or the
-# removed shared zone VMs; the selection drops these roles.
-- name: Select the qualified service roles for nightly updates
-  ansible.builtin.set_fact:
-    ops_controller_nightly_selected_roles: "{{ ops_controller_nightly_service_roles | default([] if ops_controller_nightly_all | bool else (ops_controller_saved_nightly | join(' ') | regex_findall('--service-role ([a-z-]+)') | unique | difference(['router', 'bak', 'dmz', 'iot']) if ops_controller_saved_nightly | length else ['vpn-egress', 'air'])) }}"
-
-- name: Require valid and exclusive nightly service selection
+- name: Require a valid nightly service selection
   ansible.builtin.assert:
     that:
       - ops_controller_nightly_selected_roles is sequence
       - ops_controller_nightly_selected_roles is not string
       - ops_controller_nightly_selected_roles is not mapping
       - ops_controller_nightly_selected_roles | difference(['vpn-egress', 'air']) | length == 0
-      - not (ops_controller_nightly_all | bool and ops_controller_nightly_selected_roles | length > 0)
       - ops_controller_nightly_hour | int in range(24)
       - ops_controller_nightly_minute | int in range(60)
-    fail_msg: Use supported service roles, or all-services selection with an empty role list.
+    fail_msg: Select only supported service roles (vpn-egress, air) and a valid nightly time.
 
 # The owner run of each owned box starts at the start of its window; the
 # guardian run of each guarded box starts in the middle of its window. The
@@ -63,7 +53,7 @@
         content: |
           # Managed by the ops-controller role. See doc/platform-deploy.md#nightly-schedule.
           {% for box in ops_controller_owned_boxes %}
-          {{ '#' if ops_controller_nightly_disabled | bool else '' }}{{ ops_controller_nightly_minute }} {{ (ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[box].owner) % 24 }} * * * /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --box {{ box }}{{ ' --services' if ops_controller_nightly_all | bool else ops_controller_nightly_selected_roles | map('regex_replace', '^', ' --service-role ') | join('') }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
+          {{ '#' if ops_controller_nightly_disabled | bool else '' }}{{ ops_controller_nightly_minute }} {{ (ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[box].owner) % 24 }} * * * /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --box {{ box }}{{ ops_controller_nightly_selected_roles | map('regex_replace', '^', ' --service-role ') | join('') }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log
           {% endfor %}
           {% for box in ops_controller_guarded_boxes %}
           {{ '#' if ops_controller_nightly_disabled | bool else '' }}{{ ops_controller_nightly_minute }} {{ (ops_controller_nightly_hour | int + ops_controller_authority.maintenance_hours[box].guardian) % 24 }} * * * /usr/bin/timeout 43200 /usr/local/sbin/ops-controller-nightly --guardian --box {{ box }}{{ ' --dom0' if ops_controller_nightly_guardian_dom0 | bool else '' }} >/dev/null 2>>/var/lib/klokast/ops-nightly/cron.log

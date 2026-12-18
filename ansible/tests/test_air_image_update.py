@@ -499,8 +499,8 @@ class MacCommands(unittest.TestCase):
                 '  - boxa-ops uses another Instance than your checkout.',
                 '  - boxa-air is unreachable.',
                 # A run outside its window can overlap the maintenance of another box.
-                '- Warning: The nightly guardian run of boxb on boxa-ops started outside its maintenance window. '
-                'If cron started it, run `ansible/bin/platform-apply nightly` on the platform owner.',
+                '- Warning: The nightly guardian run of boxb on boxa-ops started outside its maintenance window: '
+                'a manual run, or a controller that its guardian has not yet replaced after a schedule change.',
                 '- Warning: The nightly guardian run of boxb on boxa-ops ended after its maintenance window '
                 '(2026-11-14 15:00 UTC). It can overlap the maintenance of the next box.'],output)
             # A controller whose guard reads another Instance needs attention.

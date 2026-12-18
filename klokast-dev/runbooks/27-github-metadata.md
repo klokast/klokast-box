@@ -1,22 +1,13 @@
 # Public GitHub metadata
 
 The [upstream metadata authority model](../../doc/controller.md#public-upstream-metadata-credentials)
-owns token scope, custody and recovery. This procedure installs the existing
-controller capability. It does not change VPN routing or grant private Git access.
+owns token scope, custody and recovery. This procedure installs the token of the
+existing controller capability. It does not change VPN routing or grant private Git access.
 
-## Install the command
+## The command
 
-Run on each controller as `smith`, from the clean, current public checkout:
-
-```sh
-cd ~/src/klokast/klokast-box
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv \
-  -i ansible/execution-inventory/hosts \
-  ansible/playbooks/67-ops-github-metadata.yml --limit BOX-ops
-```
-
-Normal controller tool convergence also installs the capability. Each target
-must have a clean development checkout and an existing controller identity.
+Each controller root has the capability: the finalizer installs the broker
+and its directories from the [controller source](../../doc/controller.md#controller-source).
 
 ## Create and install one token per controller
 

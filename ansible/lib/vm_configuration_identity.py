@@ -136,6 +136,10 @@ def declared(box, role, *, repo=REPO):
             import vm_control_toolchains
             value['toolchains'] = vm_control_toolchains.resolve()
             value['instance_repository'] = inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])
+            # The nightly jobs of the controller follow the owners, the guardians and their windows
+            # (doc/platform-deploy.md#nightly-schedule): a change replaces the controller.
+            authority = platform_source.snapshot()['controllers']
+            value['schedule'] = {key: authority[key] for key in ('owners', 'guardians', 'maintenance_hours')}
         return value
     if role == 'vpn-egress':
         import vpn_egress_provisioning

@@ -196,7 +196,7 @@ Access authority is defined in [RG LAN printing](architecture.md#rg-lan-printing
 the first box in sorted order starts at this time. The windows of the other
 boxes follow; see [schedule and locks](architecture.md#schedule-and-locks).
 
-Use `kk setup --update-time 04:30` to save, commit, push and apply the time.
+Use `kk setup --update-time 04:30` to save, commit and push the time.
 Use `kk status --update-time` to read the saved time. These commands select
 the local Instance with `KLOKAST_INSTANCE` or global `--instance PATH` and
 contact the platform owner. The setter does not run MacBook installation.

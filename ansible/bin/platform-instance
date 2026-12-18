@@ -43,8 +43,8 @@ def main(argv=None):
                     except Exception:
                         path.write_bytes(original);raise
                     git('add','--','klokast-instance.json');git('commit','-m','Set nightly update time to '+args.time+' UTC');git('push')
-                result=subprocess.run([str(source.REPO/'ansible/bin/platform-apply'),'nightly'],cwd=source.REPO,stdout=sys.stderr)
-                if result.returncode:raise source.SourceError('Time saved, but application failed; retry kk setup --update-time '+args.time)
+                # The time is in the configuration identity of each controller, so the next
+                # run of its guardian replaces it with the new schedule (doc/platform-deploy.md#nightly-schedule).
             print(json.dumps({'time':view['instance'].get('nightly-update-time','03:00'),'default':'nightly-update-time' not in view['instance']}))
             return 0
         if args.action == 'init':

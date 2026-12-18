@@ -185,8 +185,8 @@ def nightly_issues(box,kind,target,run):
     # Each box has its own maintenance window; see doc/architecture.md#schedule-and-locks.
     window=run.get('window') if isinstance(run.get('window'),dict) else {}
     if window.get('on_schedule') is False:
-        warnings.append(name+' started outside its maintenance window. If cron started it, run '
-                        '`ansible/bin/platform-apply nightly` on the platform owner.')
+        warnings.append(name+' started outside its maintenance window: a manual run, or a controller '
+                        'that its guardian has not yet replaced after a schedule change.')
     if window.get('overran'):
         warnings.append(name+' ended after its maintenance window ('+when(window.get('end'))+' UTC). '
                         'It can overlap the maintenance of the next box.')

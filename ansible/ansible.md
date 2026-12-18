@@ -110,14 +110,12 @@ python3 -m unittest discover -s ansible/tests -p 'test_async_cleanup.py' -v
 See the Ansible documentation for [async cleanup](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_async.html)
 and [doas pipelining](https://docs.ansible.com/projects/ansible/latest/collections/community/general/doas_become.html).
 
-The controller role installs the resolved collection in a root-owned versioned
-directory. It preserves Alpine's packaged collection. To install and verify
-the current verified toolchain, run these checks on the active development controller from the
-clean source checkout:
+The controller finalizer installs the frozen collection in a root-owned
+versioned directory of each new controller root. It preserves Alpine's
+packaged collection. To verify privileged pipelining, run this check on a
+controller from the clean source checkout:
 
 ```sh
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i localhost, \
-  ansible/playbooks/66-ops-ansible-toolchain.yml
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vvv \
   -i ansible/execution-inventory/hosts \
   ansible/playbooks/66-ops-ansible-pipelining-verify.yml --limit HOSTS
@@ -127,7 +125,7 @@ Check that `ansible-doc -t become community.general.doas` resolves to
 `/usr/local/share/klokast/ansible/current/`. Keep the verbose qualification log on
 the controller: each remote module must show `Pipelining is enabled`, root UID
 `0`, and no module upload. Run the native async tests with the resolved collection
-selected. The `ops-controller` role uses the same installation tasks.
+selected.
 
 # Log retention
 

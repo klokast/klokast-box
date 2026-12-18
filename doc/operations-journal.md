@@ -10,11 +10,9 @@ repository holds desired state, not
 case history. Do not put journal content or Platform private state on a
 runner (`<box>-air`), except the [copy of the journal](#copy-of-the-journal).
 
-Create the directories with
-`ansible/playbooks/67-ops-operations-journal.yml`. The `ops-controller` role
-also keeps their ownership and modes correct. The setup playbook requires a
-declared controller by default. Its explicit local-image mode checks the
-matching box instead: pass `-e local_image_box=BOX`.
+The controller finalizer creates the directories with their owner and modes
+in each new controller root
+([controller source](controller.md#controller-source)).
 
 Use a short, lowercase case ID with letters, digits, and hyphens. Put case
 notes in `cases/<case-id>/` and coordination messages in `forum/<case-id>/`.
