@@ -57,15 +57,11 @@ Controller records are under `/var/lib/klokast`. Reusable artifacts are under
 `/var/cache/klokast`. Temporary files use private directories and are removed
 by their owner. The repository and `.run/` are not operational state stores.
 
-The
-[controller setup playbook](../ansible/playbooks/68-ops-development-model.yml)
-checks pending operations, preserves recovery records, and installs the
-supported development tools. Resolve pending dom0 operations before setup.
+A controller gets its tools from its image and the
+[controller source](controller.md#controller-source) at each replacement.
 Production release admission follows the Platform lifecycle contract.
 
-
-Tools-only setup does not configure credentials or run network or service
-convergence. It removes the retired controller HA files. Use `klokast check`,
+Use `klokast check`,
 `inventory`, and `registry` with an explicit public test fixture for offline
 checks. Installed Platform source readers require a declared controller. Local
 image preparation uses the matching-box guard and does not read Instance.

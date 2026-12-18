@@ -41,9 +41,12 @@ AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.loc
 # atomic file replacement works. Each boot keeps in them only the listed
 # entries: a file that an earlier root wrote there, such as ~/.ssh/config, is
 # removed before Tailscale or cron starts. The finalizer makes the Instance
-# checkout again at each replacement. See
+# checkout again at each replacement. The boot binds each listed var/ directory
+# alone; the same reset removes the var/ entries that the list no longer names,
+# so a removed entry leaves no data on the volume. See
 # doc/platform-updates.md#retained-controller-and-runner-state.
-OPS_BOUND = ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast', CREDENTIALS)
+OPS_BOUND = ('home/neo/.ssh', 'home/smith/.ssh', 'home/smith/private/klokast', CREDENTIALS,
+             'var/lib/klokast', 'var/log')
 OPS_REMADE = ('home/smith/private/klokast/instance',)
 # The root record of the removed entries; a new root starts without it.
 OPS_REMOVED = Path('/var/lib/klokast/retained-removed.jsonl')

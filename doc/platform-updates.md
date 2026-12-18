@@ -655,10 +655,12 @@ finalizer writes it in `/etc/ssh/ssh_known_hosts` of the new root, and
 `/etc/ssh/ssh_config.d/10-klokast-github.conf` makes SSH read only that file
 for GitHub, never a retained `known_hosts` file of `smith`. Each boot keeps in
 the bound `/home/neo/.ssh`, `/home/smith/.ssh`, `/home/smith/private/klokast`
-and `/etc/klokast/secret-authority`
+and `/etc/klokast/secret-authority`, and in the retained `/var/lib/klokast` and
+`/var/log` trees,
 only the entries of this allowlist, the provider files, the frozen operation
 inputs and the Instance checkout, before Tailscale or cron starts. It removes
-every other entry, for example a `~/.ssh/config` that an earlier root wrote,
+every other entry, for example a `~/.ssh/config` that an earlier root wrote or
+the data of an entry that the allowlist no longer names,
 and appends the removed paths to `/var/lib/klokast/retained-removed.jsonl` on
 the root. The controller probe reports them, and the guardian shows them as a
 warning of the replacement. To keep a new private file, add it to the

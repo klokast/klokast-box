@@ -113,10 +113,6 @@
     mode: "2770"
   loop: "{{ ops_controller_approved_app_grant_dirs.files }}"
 
-# doc/architecture.md#controller-ipv6: ops IPv6 needs no ISP gateway setting,
-# so the delegation helpers, the Freebox broker, its credential and its records go.
-# /var/lib/klokast/freebox-ipv6 is a retained bind mount until the next ops
-# replacement, which no longer retains it; its records were removed on 2026-12-15.
 - name: Install development controller tools
   ansible.builtin.import_tasks: development-tools.yml
   tags: [ops-controller-apply, ops-controller-secret-authority-wrappers]
