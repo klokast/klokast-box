@@ -132,11 +132,13 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
         library = self.ansible / "lib"
         library.mkdir()
         (library / "platform-installation-lock.sh").write_text(source)
+        shutil.copy2(REPO / "ansible" / "lib" / "dom0_console.py", library / "dom0_console.py")
 
     def console_file(self, root):
         root.mkdir(parents=True, exist_ok=True)
         path = root / "dom0-console.yml"
         path.write_text("dom0_console_password_hashes: {}\n")
+        path.chmod(0o600)
         return path
 
     def test_dom0_phase_installs_vm_boot_recovery_before_guests(self):
@@ -330,6 +332,16 @@ class Dom0ProvisioningCliTests(unittest.TestCase):
             result = self.run_cli(name, ["--to", "22"], input="wipe\n")
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("missing private dom0 console vars", result.stderr)
+            self.assertEqual(self.plays(), [])
+
+    def test_console_vars_that_can_hold_a_template_fail_before_first_phase(self):
+        (self.private / "dom0-console.yml").write_text(
+            "dom0_console_password_hashes:\n  k001: \"{{ lookup('pipe', 'id') }}\"\n")
+        for name in ("bootstrap-dom0", "provision-box"):
+            result = self.run_cli(name, ["--to", "22"], input="wipe\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("the console hash of k001 is not SHA-512 crypt", result.stderr)
+            self.assertNotIn("lookup", result.stderr)
             self.assertEqual(self.plays(), [])
 
     def test_ansible_failure_stops_phases_preserves_status_and_logs(self):

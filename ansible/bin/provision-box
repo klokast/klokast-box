@@ -545,6 +545,9 @@ print_plan() {
 preflight
 if selected_phases_use_dom0_console_vars && [ "$DRY_RUN" -eq 0 ]; then
   [ -f "$DOM0_CONSOLE_VARS" ] || die "missing private dom0 console vars: $DOM0_CONSOLE_VARS"
+  # Ansible renders templates in an -e @ file: accept only box names and $6$ hashes.
+  python3 -I "$ANSIBLE_DIR/lib/dom0_console.py" "$DOM0_CONSOLE_VARS" ||
+    die "the private dom0 console vars are not valid; see the error above"
 fi
 print_plan
 
