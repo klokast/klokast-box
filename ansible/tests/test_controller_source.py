@@ -201,40 +201,73 @@ class GuestTests(unittest.TestCase):
             guest.install_public(OWNER, self.bundles, self.public[0])
 
     def test_first_replacement_creates_the_instance_checkout(self):
-        guest.update_instance(OWNER, self.bundles, self.source, self.private())
+        guest.make_instance(OWNER, self.bundles, self.source, self.private(), '/home/smith/.ssh/github-klokast-instance')
         self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), self.instance[-1])
+        self.assertEqual(git('-C', self.checkout(), 'symbolic-ref', '--short', 'HEAD'), 'main')
         self.assertEqual(git('-C', self.checkout(), 'remote', 'get-url', 'origin'), ORIGIN)
+        self.assertEqual(git('-C', self.checkout(), 'config', 'remote.origin.fetch'), '+refs/heads/main:refs/remotes/origin/main')
+        self.assertEqual(git('-C', self.checkout(), 'config', 'branch.main.merge'), 'refs/heads/main')
+        self.assertEqual(git('-C', self.checkout(), 'config', 'core.sshCommand'),
+                         guest.INSTANCE_SSH.format('/home/smith/.ssh/github-klokast-instance'))
+        self.assertEqual(git('-C', self.checkout(), 'status', '--porcelain'), '')
 
-    def test_retained_instance_moves_forward_or_back_to_the_frozen_commit(self):
-        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
-        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
-        for start in (self.instance[0], self.instance[-1]):
-            git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', start)
-            for frozen in self.instance:
-                guest.update_instance(OWNER, self.bundles_at(frozen), dict(self.source, instance_commit=frozen), self.private())
-                self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), frozen)
+    def test_the_retained_checkout_is_made_again_and_none_of_its_git_configuration_runs(self):
+        marker = self.root / 'planted-command-ran'
+        for change in ('hook', 'fsmonitor', 'filter', 'local', 'branch', 'origin', 'diverged'):
+            with self.subTest(change=change):
+                if self.checkout().exists(): __import__('shutil').rmtree(self.checkout())
+                git('clone', '-q', self.root / 'upstream-instance', self.checkout())
+                git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
+                git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', self.instance[0])
+                command = 'touch ' + str(marker)
+                if change == 'hook':
+                    hook = self.checkout() / '.git/hooks/post-checkout'
+                    hook.write_text('#!/bin/sh\n' + command + '\n'); hook.chmod(0o755)
+                if change == 'fsmonitor':
+                    git('-C', self.checkout(), 'config', 'core.fsmonitor', command + '; false #')
+                if change == 'filter':
+                    (self.checkout() / '.git/info').mkdir(exist_ok=True)
+                    (self.checkout() / '.git/info/attributes').write_text('* filter=planted\n')
+                    git('-C', self.checkout(), 'config', 'filter.planted.clean', command + '; cat')
+                if change == 'local': (self.checkout() / 'file').write_text('local\n')
+                if change == 'branch': git('-C', self.checkout(), 'checkout', '-q', '-b', 'topic')
+                if change == 'origin': git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN.replace('example', 'other'))
+                if change == 'diverged':
+                    (self.checkout() / 'file').write_text('diverged\n')
+                    git('-C', self.checkout(), '-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-q', '-am', 'local')
+                (self.checkout() / 'planted.py').write_text('raise SystemExit(1)\n')
+                guest.make_instance(OWNER, self.bundles, self.source, self.private(),
+                                    '/home/smith/.ssh/github-klokast-instance-write')
+                self.assertFalse(marker.exists())
+                self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), self.instance[-1])
+                self.assertEqual(git('-C', self.checkout(), 'symbolic-ref', '--short', 'HEAD'), 'main')
+                self.assertEqual(git('-C', self.checkout(), 'remote', 'get-url', 'origin'), ORIGIN)
+                self.assertFalse((self.checkout() / 'planted.py').exists())
+                self.assertFalse((self.checkout() / '.git/info/attributes').exists())
+                self.assertEqual(sorted(p.name for p in (self.checkout() / '.git/hooks').iterdir() if not p.name.endswith('.sample')), [])
+                self.assertEqual(git('-C', self.checkout(), 'config', 'core.sshCommand'),
+                                 guest.INSTANCE_SSH.format('/home/smith/.ssh/github-klokast-instance-write'))
 
-    def test_retained_instance_refusals_keep_the_checkout(self):
-        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
-        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
-        with self.assertRaisesRegex(RuntimeError, 'origin'):
-            guest.update_instance(OWNER, self.bundles, dict(self.source, instance_origin=ORIGIN.replace('example', 'other')),
-                                  self.private())
-        (self.checkout() / 'file').write_text('local\n')
-        with self.assertRaisesRegex(RuntimeError, 'local changes'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.private())
-        git('-C', self.checkout(), 'checkout', '-q', 'file')
-        git('-C', self.checkout(), 'checkout', '-q', '-b', 'topic')
-        with self.assertRaisesRegex(RuntimeError, 'main branch'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.private())
-        git('-C', self.checkout(), 'checkout', '-q', 'main')
-        git('-C', self.checkout(), 'reset', '-q', '--hard', self.instance[0])
-        (self.checkout() / 'file').write_text('diverged\n')
-        git('-C', self.checkout(), '-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-q', '-am', 'local')
-        head = git('-C', self.checkout(), 'rev-parse', 'HEAD')
-        with self.assertRaisesRegex(RuntimeError, 'diverged'):
-            guest.update_instance(OWNER, self.bundles, self.source, self.private())
-        self.assertEqual(git('-C', self.checkout(), 'rev-parse', 'HEAD'), head)
+    def test_the_checkout_uses_the_retained_write_key_only_when_it_is_present(self):
+        ssh = self.state / 'home/smith/.ssh'; ssh.mkdir(parents=True)
+        self.assertEqual(guest.instance_key(self.state), '/home/smith/.ssh/github-klokast-instance')
+        (ssh / 'github-klokast-instance-write').write_text('')
+        self.assertEqual(guest.instance_key(self.state), '/home/smith/.ssh/github-klokast-instance')
+        (ssh / 'github-klokast-instance-write').write_text('key\n')
+        self.assertEqual(guest.instance_key(self.state), '/home/smith/.ssh/github-klokast-instance-write')
+
+    def test_an_ops_replacement_refuses_local_instance_changes_on_the_old_root(self):
+        import vm_control_updates
+        clean = {'controller': {'instance': {'head': 'a' * 40, 'origin': ORIGIN, 'clean': True}, 'checks': {'instance': None}}}
+        vm_control_updates.require_clean_instance('boxa', clean)
+        dirty = {'controller': {'instance': {'head': 'a' * 40, 'origin': ORIGIN, 'clean': False}, 'checks': {'instance': None}}}
+        with self.assertRaisesRegex(RuntimeError, 'boxa-ops has local changes in /home/smith/private/klokast/instance.*No disks'):
+            vm_control_updates.require_clean_instance('boxa', dirty)
+        # A broken root that cannot report its checkout is still replaced; the progress names the error.
+        broken = {'controller': {'instance': None, 'checks': {'instance': 'RuntimeError: git rev-parse HEAD failed'}}}
+        with patch('platform_maintenance.progress') as progress:
+            vm_control_updates.require_clean_instance('boxa', broken)
+        self.assertIn('git rev-parse HEAD failed', progress.call_args.args[0])
 
     def test_smith_reaches_the_retained_checkout_through_a_bind_at_its_boot_path(self):
         # The retained state root is root-only; Git as smith works only through the bind.
@@ -248,16 +281,6 @@ class GuestTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'failed'), guest.retained_private(self.state):
                 raise RuntimeError('failed')
             self.assertEqual(calls[-1], ['umount', '/home/smith/private/klokast'])
-
-    def test_git_runs_without_hooks(self):
-        git('clone', '-q', self.root / 'upstream-instance', self.checkout())
-        git('-C', self.checkout(), 'remote', 'set-url', 'origin', ORIGIN)
-        git('-C', self.checkout(), 'checkout', '-q', '-B', 'main', self.instance[0])
-        marker = self.root / 'hook-ran'
-        hook = self.checkout() / '.git/hooks/post-checkout'
-        hook.write_text('#!/bin/sh\ntouch ' + str(marker) + '\n'); hook.chmod(0o755)
-        guest.update_instance(OWNER, self.bundles, self.source, self.private())
-        self.assertFalse(marker.exists())
 
     def test_errors_name_the_git_command_and_its_native_text(self):
         with self.assertRaisesRegex(RuntimeError, r'git -C .* rev-parse HEAD failed with exit status \d+: fatal'):

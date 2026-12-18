@@ -151,17 +151,12 @@ def freeze(repo, variables, *, configuration_key, root):
     token = uuid.uuid4().hex[:24]
     work = root / token; work.mkdir(mode=0o700)
     config['input_snapshot'] = token
-    for source, name, field in ((repo, 'public', 'engine_commit'), (INSTANCE, 'instance', 'instance_commit')):
-        run(['git', 'clone', '--quiet', '--no-hardlinks', '--no-checkout', source, work / name])
-        run(['git', '-C', work / name, 'checkout', '--quiet', '--detach', config[field]])
+    clone_trees(work, config, repo)
     # Render once from the recorded Instance and bind all host/group values.
     value = json.loads(run(['/usr/local/bin/klokast', 'inventory', '--instance', work / 'instance', '--json']))
     if value.get('valid') is not True: raise RuntimeError('frozen Instance inventory is invalid')
     inventory = static_inventory(value['projection']['inventory'])
-    # Inventory policy remains part of the pinned public tree.
-    directory = work / 'inventory'; directory.mkdir(mode=0o700)
-    (directory / 'group_vars').symlink_to(work / 'public/ansible/inventory-policy/group_vars')
-    save(directory / 'hosts.json', inventory)
+    write_inventory(work, inventory)
     artifacts = {}
     vpn = variables.get('vpn_runtime')
     if vpn:
@@ -181,7 +176,55 @@ def freeze(repo, variables, *, configuration_key, root):
     return work, checksum(manifest)
 
 
-def recover(record, *, configuration_key, image_key, root):
+def clone_trees(work, config, repo):
+    """Check out the recorded public and Instance commits in WORK, from local checkouts only."""
+    for source, name, field in ((repo, 'public', 'engine_commit'), (INSTANCE, 'instance', 'instance_commit')):
+        run(['git', 'clone', '--quiet', '--no-hardlinks', '--no-checkout', source, work / name])
+        try:
+            run(['git', '-C', work / name, 'checkout', '--quiet', '--detach', config[field]])
+        except RuntimeError as error:
+            raise RuntimeError('the recorded ' + name + ' commit ' + config[field] + ' is not in ' + str(source) +
+                               ': ' + str(error)) from error
+
+
+def write_inventory(work, inventory):
+    # Inventory policy remains part of the pinned public tree.
+    directory = work / 'inventory'; directory.mkdir(mode=0o700)
+    (directory / 'group_vars').symlink_to(work / 'public/ansible/inventory-policy/group_vars')
+    save(directory / 'hosts.json', inventory)
+
+
+# The code trees of a snapshot; a resume makes them again (rebuild).
+TREES = ('public', 'instance', 'inventory')
+
+
+def rebuild(work, config, inventory, source):
+    """Make the code trees of a snapshot again from the recorded commits, offline.
+
+    A snapshot is retained data: it outlives the controller root that froze it,
+    and a tree in it can hold code or Git configuration that a later command
+    runs. A resume reads only the manifest, which the protected dom0 record
+    binds, and the checksummed artifacts. The trees come again from the public
+    checkout of this root (SOURCE) and the Instance checkout. A gateway
+    replacement resumes without network, so this never fetches.
+    """
+    for name in TREES:
+        path = work / name
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.exists():
+            shutil.rmtree(path)
+    clone_trees(work, config, source)
+    write_inventory(work, inventory)
+
+
+def recover(record, *, configuration_key, image_key, root, source=None):
+    """Return the verified snapshot of an unfinished operation and its variables.
+
+    The controller process that resumes passes SOURCE, the public checkout of
+    its root: the trees are then made again (rebuild). The frozen process that
+    it starts passes none and only verifies the trees.
+    """
     config = record['requested_configuration']
     token = config.get('input_snapshot', '')
     if not re.fullmatch('[0-9a-f]{24}', token):
@@ -196,6 +239,8 @@ def recover(record, *, configuration_key, image_key, root):
     saved = manifest['variables'][configuration_key]
     if saved != config or manifest['variables'][image_key] != record['image']:
         raise RuntimeError('replacement snapshot selects different inputs')
+    if source is not None:
+        rebuild(work, config, manifest['inventory'], source)
     for name, field in (('public', 'engine_commit'), ('instance', 'instance_commit')):
         if revision(work / name) != config[field]:
             raise RuntimeError('replacement source snapshot differs from recorded revision')

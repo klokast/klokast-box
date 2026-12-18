@@ -425,7 +425,8 @@ def freeze_creation(box, image, values, view, public, *, repo):
     return work,dict(public,vpn_inputs={'input_snapshot':meta['input_snapshot'],'inputs_sha512':checksum})
 
 
-def recover_creation(public, *, image=None):
+def recover_creation(public, *, image=None, source=None):
+    # SOURCE: see ops_replacement_inputs.recover.
     import ops_replacement_inputs as inputs
     import vm_service_updates as updates
     import re
@@ -445,7 +446,7 @@ def recover_creation(public, *, image=None):
     if variables['infrastructure_config']!={k:v for k,v in public.items() if k!='vpn_inputs'}:
         raise RuntimeError('VPN creation configuration differs from its frozen inputs')
     record={'requested_configuration':variables['service_configuration'],'image':variables['service_image'],'inputs_sha512':checksum}
-    return inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=updates.ROOT)
+    return inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=updates.ROOT,source=source)
 
 
 def create_frozen(box, work, public):

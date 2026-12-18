@@ -340,9 +340,12 @@ and a replacement of the ops root does not remove the attacker:
 - The guardian ring moves a compromise from box to box. The guardian sends
   the source, the rendered files and the commands that configure the
   controller of the box that it guards. That controller guards the next box.
-- The ops VM keeps whole directories on its retained data LV. Some retained
-  files act as code, for example the Git configuration of the Instance
-  checkout.
+- The ops VM keeps whole directories on its retained data LV, so a file that
+  the old root writes there stays. The Instance checkout and the frozen inputs
+  of an operation are not such code: the finalizer makes the Instance checkout
+  again ([controller source](controller.md#controller-source)), and a resume
+  makes the trees of the frozen inputs again from the recorded commits
+  ([frozen inputs](controller.md#frozen-inputs-and-recovery-repair)).
 - The controller of a box builds and qualifies the images of its box, also
   its own next image. It uses the signing keys and the tools of its own root.
   The guardian accepts the receipt of that build.

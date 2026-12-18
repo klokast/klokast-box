@@ -95,6 +95,45 @@ class InputsTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'artifact checksum'):
             inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=self.snapshots)
 
+    def test_a_resume_makes_the_code_trees_again_and_never_runs_retained_git_configuration(self):
+        config = {'box':'boxa','engine_commit':inputs.revision(self.repos['public']),
+                  'instance_commit':inputs.revision(self.repos['instance'])}
+        variables = {'service_configuration':config,'service_image':'a'*24}
+        work, checksum = self.freeze(variables)
+        record = {'requested_configuration':config,'image':'a'*24,'inputs_sha512':checksum}
+        # The old root writes code into the retained snapshot (CONTAIN-1 findings).
+        marker = self.base/'fsmonitor-ran'
+        inputs.run(['git','-C',work/'public','config','core.fsmonitor','touch '+str(marker)+'; false #'])
+        inputs.run(['git','-C',work/'public','update-index','--skip-worktree','input'])
+        (work/'public/input').write_text('changed by the old root')
+        (work/'public/planted.py').write_text('raise SystemExit(1)')
+        (work/'public/.git/info').mkdir(exist_ok=True); (work/'public/.git/info/exclude').write_text('planted.py\n')
+        (work/'execution.log').write_text('native output\n')
+        # Verification alone runs the retained Git configuration and misses the edited and the ignored file.
+        self.recover(record)
+        self.assertTrue(marker.exists()); marker.unlink()
+        self.assertEqual((work/'public/input').read_text(), 'changed by the old root')
+        self.assertTrue((work/'public/planted.py').exists())
+        # The resuming controller passes its own checkout: the trees come again from the recorded commits.
+        recovered, saved = inputs.recover(record, configuration_key='service_configuration', image_key='service_image',
+                                          root=self.snapshots, source=self.repos['public'])
+        self.assertEqual((recovered, saved), (work, variables))
+        self.assertFalse(marker.exists())
+        self.assertEqual((work/'public/input').read_text(), 'first')
+        self.assertFalse((work/'public/planted.py').exists())
+        self.assertEqual(subprocess.run(['git','-C',str(work/'public'),'config','--local','core.fsmonitor'],
+                                        capture_output=True).returncode, 1)
+        self.assertEqual(json.loads((work/'inventory/hosts.json').read_text()), json.loads((work/'manifest.json').read_text())['inventory'])
+        self.assertEqual((work/'execution.log').read_text(), 'native output\n')
+        # A commit that the local checkout does not hold is named; nothing is fetched.
+        other = dict(config, engine_commit='0'*40)
+        manifest = json.loads((work/'manifest.json').read_text()); manifest['variables']['service_configuration'] = other
+        inputs.save(work/'manifest.json', manifest)
+        with self.assertRaisesRegex(RuntimeError, 'the recorded public commit 0{40} is not in '):
+            inputs.recover({'requested_configuration':other,'image':'a'*24,'inputs_sha512':inputs.checksum(manifest)},
+                           configuration_key='service_configuration', image_key='service_image', root=self.snapshots,
+                           source=self.repos['public'])
+
     def test_first_vpn_creation_reuses_the_bound_snapshot_without_current_private_cache(self):
         import vpn_egress_provisioning as vpn
         import vm_service_updates as updates

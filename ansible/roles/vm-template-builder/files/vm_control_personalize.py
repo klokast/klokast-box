@@ -370,31 +370,38 @@ def publish_mirror(root=Path('/')):
     raise RuntimeError('the image repositories name no HTTPS Alpine mirror: /etc/apk/repositories')
 
 
-def update_instance(owner, bundles, source, private):
-    """Move the retained Instance checkout in PRIVATE to the frozen commit; create it on the first replacement.
+# The Instance transport of a controller: the command of roles/ops-controller/tasks/instance.yml.
+INSTANCE_SSH = ('ssh -i {} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes '
+                '-p 443 -o Hostname=ssh.github.com -o HostKeyAlias=github.com')
+INSTANCE_WRITE_KEY = 'home/smith/.ssh/github-klokast-instance-write'
+INSTANCE_READ_KEY = 'home/smith/.ssh/github-klokast-instance'
 
-    The rules are those of the post-boot update that this replaces: the same
-    origin, no local changes, the main branch, and no diverged history.
+
+def instance_key(state):
+    """The retained key of the Instance checkout: the write key of a development controller, else the read key."""
+    write = storage.safe_path(state, INSTANCE_WRITE_KEY)
+    if not write.is_symlink() and write.is_file() and write.stat().st_size:
+        return '/' + INSTANCE_WRITE_KEY
+    return '/' + INSTANCE_READ_KEY
+
+
+def make_instance(owner, bundles, source, private, key):
+    """Make the Instance checkout in PRIVATE again, at the frozen commit, from the bundle.
+
+    The retained checkout is data of the old root. Its Git configuration can
+    start a command (core.fsmonitor, a filter driver), so no Git command runs in
+    it: it is deleted. The old root reported no local changes before the
+    replacement started (vm_control_updates.require_clean_instance).
     """
     checkout = private / 'instance'
-    commit = source['instance_commit']
-    if checkout.exists():
-        origin = git(owner, '-C', checkout, 'remote', 'get-url', 'origin').stdout.strip()
-        if origin != source['instance_origin']:
-            raise RuntimeError('the retained Instance origin ' + origin + ' differs from ' + source['instance_origin'])
-        if git(owner, '-C', checkout, 'status', '--porcelain').stdout.strip():
-            raise RuntimeError('the retained Instance checkout has local changes; commit and push them first')
-        if git(owner, '-C', checkout, 'symbolic-ref', '--short', 'HEAD').stdout.strip() != 'main':
-            raise RuntimeError('the retained Instance checkout is not on the main branch')
-        head = git(owner, '-C', checkout, 'rev-parse', 'HEAD').stdout.strip()
-        git(owner, '-C', checkout, 'fetch', '-q', bundles / 'instance.bundle', 'HEAD')
-        if not any(git(owner, '-C', checkout, 'merge-base', '--is-ancestor', a, b, accepted=(0, 1)).returncode == 0
-                   for a, b in ((head, commit), (commit, head))):
-            raise RuntimeError('the retained Instance at ' + head + ' and the frozen commit ' + commit + ' diverged')
-    else:
-        git(owner, 'init', '-q', '-b', 'main', checkout)
-        git(owner, '-C', checkout, 'remote', 'add', 'origin', source['instance_origin'])
-    select(owner, checkout, bundles / 'instance.bundle', commit)
+    if checkout.is_symlink() or checkout.is_file():
+        checkout.unlink()
+    elif checkout.exists():
+        shutil.rmtree(checkout)
+    git(owner, 'init', '-q', '-b', 'main', checkout)
+    git(owner, '-C', checkout, 'remote', 'add', '-t', 'main', 'origin', source['instance_origin'])
+    select(owner, checkout, bundles / 'instance.bundle', source['instance_commit'])
+    git(owner, '-C', checkout, 'config', 'core.sshCommand', INSTANCE_SSH.format(key))
 
 
 def validate(value):
@@ -466,8 +473,9 @@ def reconstruct(value, source):
             base.run(['addgroup', 'smith', 'minion'])  # smith publishes approved application grants.
         def retained(state):
             make_directories(tree_value()['directories'], value['accounts'], state, binds, retained=True)
+            key = instance_key(state)
             with retained_private(state) as private:
-                update_instance(owner, bundles, controller, private)
+                make_instance(owner, bundles, controller, private, key)
         identity=storage.finalize(data,source,retained=retained)
     finally:
         shutil.rmtree(bundles)

@@ -49,7 +49,8 @@ def repair(box, operation, repo):
         instance = inputs.revision(inputs.INSTANCE, True)
         observed = service.step(box, 'router', 'status', operation=operation)
         record = eligible(observed, box, operation, instance)
-        work, _ = inputs.recover(record, configuration_key='service_configuration', image_key='service_image', root=service.ROOT)
+        work, _ = inputs.recover(record, configuration_key='service_configuration', image_key='service_image', root=service.ROOT,
+                                 source=repo)
         request = dict(box=box, operation=operation, record=record, verification_commit=revision, repo=str(repo), work=str(work))
         log_path = work/'verification-repair.log'
         with log_path.open('a+b') as log:

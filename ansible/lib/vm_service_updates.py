@@ -237,7 +237,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                     import air_maintenance
                     air_maintenance.release(box, resume)
                 return {'state':'complete','box':box,'role':role,'image':record['image'],'replaced':False}
-            work, variables = inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=ROOT)
+            work, variables = inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=ROOT,source=REPO)
             operation = resume; image = record['image']; checksum = record['inputs_sha512']
         else:
             wanted,components=configuration_identity.describe(box,role)
@@ -280,6 +280,9 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             else:
                 progress('checking the current '+box+'-'+role)
                 before=vm_service_probe.probe(box,role, repair=rebuild)
+                if role == 'ops':
+                    import vm_control_updates
+                    vm_control_updates.require_clean_instance(box, before)
             if before['workloads'].get('running'):
                 raise RuntimeError('running applications require compatibility tests before replacement; no disks were allocated')
             config={k:before[k] for k in ('root_partition','accounts','source_files')}

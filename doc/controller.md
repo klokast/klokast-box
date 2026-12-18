@@ -118,10 +118,15 @@ finalizer reads it from the read-only disk `xvdf`:
 
 - It clones the public commit into `/home/smith/src/klokast/klokast-box` of the
   new root, with the GitHub origin, on `main`.
-- It moves the retained Instance checkout in `/home/smith/private/klokast/instance`
-  to the Instance commit. The rules of the update after boot apply: the same
-  origin, no local changes, the `main` branch, no diverged history. A first
-  replacement creates the checkout.
+- It makes the Instance checkout in `/home/smith/private/klokast/instance`
+  again: it deletes the retained checkout without a Git command in it, because
+  its Git configuration can start a command
+  ([controller compromise](threat-model.md#controller-compromise)). It clones
+  the Instance commit on `main` with the declared origin, and sets
+  `core.sshCommand` to the retained Instance write key, or to the read key when
+  the controller has no write key. Before the guardian allocates disks, the old
+  root reports its checkout: local changes stop the replacement. Commits that
+  are not on Instance `main` are not kept.
 - It installs the static controller files of the cloned public tree as
   `root`: the files and Python module directories of
   `ansible/roles/ops-controller/files/tree-files.json`. It creates the
@@ -224,6 +229,15 @@ public commit, then recheck the original exact configuration before submitting
 checks through the existing frozen native actions. This does not authorize a
 policy change or rollback. Record the verifier commit in the existing private
 operation log. Production cannot use this development repair.
+
+The snapshot is retained data and can outlive the root that froze it
+([controller compromise](threat-model.md#controller-compromise)). A resume
+reads from it only the manifest, which the protected dom0 record binds, and the
+checksummed artifacts. It deletes the public, Instance and inventory trees and
+makes them again from the recorded commits, from the public checkout of the
+current root and the Instance checkout. It does not fetch: a gateway
+replacement resumes while the box has no Internet. The frozen process that the
+resume starts only verifies the trees.
 
 Only a pending operation resumes from its snapshot. When a replacement of
 BOX-ROLE is accepted, the controller deletes the snapshots of every operation of

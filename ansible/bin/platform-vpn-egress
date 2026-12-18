@@ -145,7 +145,7 @@ def main(argv=None):
             else:
                 creation=assignment.get('creation_configuration')
                 if args.action=='deploy' and creation and 'vpn_inputs' in creation:
-                    work,_=provisioning.recover_creation(creation,image=assignment['creation_image'])
+                    work,_=provisioning.recover_creation(creation,image=assignment['creation_image'],source=REPO)
                     print(json.dumps(provisioning.create_frozen(args.box,work,creation)))
                     return 0
                 if args.action=='deploy' and assignment['state'] in ('allocated','copied','prepared'):

@@ -99,6 +99,27 @@ def source_archive(work, public_commit, instance_commit, toolchain):
     return archive
 
 
+def require_clean_instance(box, before):
+    """Refuse an ops replacement while the old root has local changes in its Instance checkout.
+
+    The finalizer makes that checkout again from the frozen Instance commit and
+    never reads the retained one (doc/controller.md#controller-source), so the
+    changes would be lost. A failed check of a broken root does not stop the
+    replacement that repairs it; the error goes to the progress output.
+    """
+    controller = before.get('controller') or {}
+    instance = controller.get('instance')
+    if instance is None:
+        from platform_maintenance import progress
+        progress(box + '-ops did not report its Instance checkout (' + str(controller.get('checks', {}).get('instance')) +
+                 '); the replacement makes the checkout again')
+        return
+    if not instance.get('clean'):
+        raise RuntimeError(box + '-ops has local changes in /home/smith/private/klokast/instance. The replacement makes that '
+                           'checkout again from the frozen Instance commit: commit and push the changes first. '
+                           'No disks were allocated.')
+
+
 def grow_data(box, *, repo):
     """Explicit first-migration maintenance, before replacement inputs freeze."""
     playbook(box, '66-ops-data.yml', {'ops_data_size_gib': 50}, repo=repo)
