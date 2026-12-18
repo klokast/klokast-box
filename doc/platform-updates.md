@@ -658,7 +658,11 @@ every other entry, for example a `~/.ssh/config` that an earlier root wrote,
 and appends the removed paths to `/var/lib/klokast/retained-removed.jsonl` on
 the root. The controller probe reports them, and the guardian shows them as a
 warning of the replacement. To keep a new private file, add it to the
-allowlist (`vm_controller_state.PRESERVE`). Replacement restores no authority marker:
+allowlist (`vm_controller_state.PRESERVE`). The data volume is mounted
+`nodev,nosuid`, in the finalizer and at boot, and each bind keeps both flags;
+the storage check fails without them. It is not `noexec`: an interpreter
+ignores that flag, and the frozen operation inputs run their own programs.
+Replacement restores no authority marker:
 authority comes from Instance only, under the
 [controller model](architecture.md#controller).
 

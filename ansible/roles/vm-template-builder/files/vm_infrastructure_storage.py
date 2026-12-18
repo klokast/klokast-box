@@ -13,6 +13,13 @@ from vm_controller_state import PRESERVE, PROVIDER_FILES, ROOT_CREDENTIALS, pres
 from vm_guest_identity import IDENTITY, preserve_identity
 
 DATA = Path('/srv/retained')
+# The data volume holds files that an earlier root wrote: no device node or
+# set-user-ID file on it takes effect. Each bind copies these flags from the
+# data mount; verify() requires them. Not noexec: an interpreter ignores it, so
+# it would not stop `python3 FILE`, and the frozen operation inputs run their
+# own programs (doc/platform-updates.md#retained-controller-and-runner-state).
+RETAINED_OPTIONS = 'defaults,nodev,nosuid'
+RETAINED_FLAGS = ('nodev', 'nosuid')
 DEVICE = '/dev/xvde'
 EXTRA_OPS = ('home/smith/private/klokast/vm-replacement-inputs',
              'var/lib/klokast/ops-nightly')
@@ -62,6 +69,16 @@ def reset_ops(state, record=OPS_REMOVED):
                                      'removed': removed}, sort_keys=True) + '\n')
             stream.flush(); os.fsync(stream.fileno())
     return removed
+
+
+def require_flags(mounts, targets):
+    """Require RETAINED_FLAGS on each mount point of TARGETS in MOUNTS, the text of /proc/mounts."""
+    options = {v.split()[1]: v.split()[3].split(',') for v in mounts.splitlines() if len(v.split()) > 3}
+    for target in targets:
+        missing = [flag for flag in RETAINED_FLAGS if flag not in options.get(target, [])]
+        if missing:
+            raise RuntimeError('infrastructure retained mount ' + target + ' lacks ' + ','.join(missing) +
+                               ': its options are ' + ','.join(options.get(target, ['absent'])))
 
 
 def mappings(role):
@@ -167,7 +184,7 @@ def mount(value, *, initialize=False):
     if DATA.is_symlink(): raise RuntimeError('retained mount point is a symbolic link')
     DATA.mkdir(parents=True, exist_ok=True)
     if any(DATA.iterdir()): raise RuntimeError('retained mount would hide root files')
-    base.run(['mount', '-t', 'ext4', device, str(DATA)])
+    base.run(['mount', '-t', 'ext4', '-o', 'nodev,nosuid', device, str(DATA)])
     DATA.chmod(0o711)
 
 
@@ -247,7 +264,7 @@ def seed(source, value):
 def configure(value):
     identity = contract(value)
     entries = ['/dev/xvda / ext4 defaults 0 1',
-               'UUID=' + value['filesystem_uuid'] + ' /srv/retained ext4 defaults 0 2']
+               'UUID=' + value['filesystem_uuid'] + ' /srv/retained ext4 ' + RETAINED_OPTIONS + ' 0 2']
     bindings = {}
     for relative, kind in bind_mappings(value['role']).items():
         source = safe_path(DATA / 'state', relative)
@@ -326,6 +343,7 @@ def verify():
     for target, source in record['bindings'].items():
         if not os.path.ismount(target) or not os.path.samefile(target, source):
             raise RuntimeError('infrastructure retained bind is missing or wrong: ' + target)
+    require_flags(Path('/proc/mounts').read_text(), (str(DATA), *record['bindings']))
     if role == 'air' and not os.statvfs('/home/agent/.codex-archives').f_flag & os.ST_RDONLY:
         raise RuntimeError('runner archives must be mounted read-only')
     return expected

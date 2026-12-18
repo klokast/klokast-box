@@ -176,6 +176,17 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(storage.reset_ops(state,record),[])
         self.assertEqual(len(record.read_text().splitlines()),1)
 
+    def test_retained_mounts_must_carry_nodev_and_nosuid(self):
+        good=('/dev/xvdb /srv/retained ext4 rw,nosuid,nodev,relatime 0 0\n'
+              '/dev/xvdb /home/smith/.ssh ext4 rw,nosuid,nodev,relatime 0 0\n')
+        storage.require_flags(good,('/srv/retained','/home/smith/.ssh'))
+        with self.assertRaisesRegex(RuntimeError,'mount /home/smith/.ssh lacks nodev,nosuid: its options are rw,relatime'):
+            storage.require_flags(good+'/dev/xvdb /home/smith/.ssh ext4 rw,relatime 0 0\n',('/srv/retained','/home/smith/.ssh'))
+        with self.assertRaisesRegex(RuntimeError,'mount /var/log/klokast lacks nodev,nosuid: its options are absent'):
+            storage.require_flags(good,('/var/log/klokast',))
+        self.assertIn(' /srv/retained ext4 defaults,nodev,nosuid 0 2',
+                      'UUID=x /srv/retained ext4 '+storage.RETAINED_OPTIONS+' 0 2')
+
     def test_boot_creates_the_workspace_lock_once_and_never_replaces_it(self):
         state=self.root/'air';state.mkdir()
         with patch.object(storage.os,'fchown') as owner:
@@ -218,7 +229,7 @@ class StorageTests(unittest.TestCase):
                 storage.mount(self.value)
                 self.assertEqual(check.call_args.args[0],['e2fsck','-f','-p',storage.DEVICE])
                 self.assertEqual(calls,[['resize2fs',storage.DEVICE],['capacity',storage.DEVICE],
-                    ['mount','-t','ext4',storage.DEVICE,str(self.data)]])
+                    ['mount','-t','ext4','-o','nodev,nosuid',storage.DEVICE,str(self.data)]])
 
     def test_capacity_refuses_partial_growth_and_ambiguous_headers(self):
         with patch.object(storage.Path,'read_text',return_value='524288\n'):
