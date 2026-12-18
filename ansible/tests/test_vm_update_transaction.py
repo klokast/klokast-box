@@ -117,8 +117,8 @@ class Transactions(unittest.TestCase):
         p = patch.object(__import__('vm_update_native'), 'secure', side_effect=lambda path, directory=False, **kw: path)
         p.start(); self.addCleanup(p.stop)
         self.request = {'kind': SERVICE_KIND, 'operation_id': self.work.name,
-            'box': 'boxa', 'role': 'vpn-egress', 'engine_commit': 'a' * 40, 'policy_sha512': 'b' * 128,
-            'release_sha512': 'c' * 128, 'autostart': True, 'image_profile': 'vpn-egress-alpine-v1',
+            'box': 'boxa', 'role': 'vpn-egress', 'engine_commit': 'a' * 40,
+            'image': 'c' * 24, 'autostart': True, 'image_profile': 'vpn-egress-alpine-v1',
             'replacement_seconds': 1800, 'recovery_seconds': 1800,
             'old_uuid': '11111111-1111-4111-8111-111111111111',
             'new_uuid': '22222222-2222-4222-8222-222222222222'}
@@ -131,7 +131,6 @@ class Transactions(unittest.TestCase):
                       '\nkernel = "/mnt/dom0_data/' + side + '-kernel"\nramdisk = "/mnt/dom0_data/' + side + '-initramfs"\n' +
                       'disk = ' + repr(['phy:' + paths[0] + ',xvda,w', 'phy:' + paths[1] + ',xvdb,w']) + '\n')
             (self.work / (side + '.cfg')).write_text(config)
-            self.request[side + '_config_sha512'] = hashlib.sha512(config.encode()).hexdigest()
         (self.xen / 'vpn-egress.cfg').write_bytes((self.work / 'old.cfg').read_bytes())
         (self.work / 'request.json').write_text(json.dumps(self.request))
         self.backend = Xen(self.request)
@@ -152,7 +151,7 @@ class Transactions(unittest.TestCase):
         return t.Transaction(self.work, self.backend, lambda: self.now)
 
     def checks(self):
-        t.store(self.work / 'checks.json', {'request_sha512': t.digest(self.request),
+        t.store(self.work / 'checks.json', {
             'checks': dict.fromkeys(t.required_checks(self.request), True)})
 
     def boot(self):
@@ -167,7 +166,6 @@ class Transactions(unittest.TestCase):
         evidence = t.read(self.work / 'checks.json')
         t.store(self.work / 'checks.json', {'checks': dict(evidence['checks'], quarantine=False)})
         with self.assertRaisesRegex(t.Refused, 'evidence is incomplete'): self.tx().step('accept')
-        # A reader ignores request_sha512 (doc/cryptography.md#digest-removal).
         t.store(self.work / 'checks.json', {'checks': evidence['checks']})
         self.tx().step('accept')
         self.assertEqual(self.tx().journal['stage'], 'accepted')
@@ -221,7 +219,7 @@ class Transactions(unittest.TestCase):
         before = list(self.backend.calls)
         value = self.assignment_status()
         self.assertEqual(value['selection'], 'accepted')
-        self.assertEqual(value['release_sha512'], self.request['release_sha512'])
+        self.assertEqual(value['image'], self.request['image'])
         self.assertFalse(value['configuration_drift']); self.assertFalse(value['autostart_drift'])
         self.assertEqual(value['runtime'], 'running')
         self.assertEqual(self.backend.calls, before)
@@ -229,16 +227,15 @@ class Transactions(unittest.TestCase):
         provenance = json.loads(line.removeprefix('# klokast-provenance: '))
         self.assertNotIn('request_sha512', provenance)
         self.assertNotIn('source_config_sha512', provenance)
-        self.assertEqual(provenance['release_sha512'], value['release_sha512'])
+        self.assertEqual(provenance['image'], value['image'])
         self.assertEqual(provenance['profile'], 'vpn-egress-alpine-v1')
-        # An assignment that an older engine wrote, with the two digests, is not drift
+        # An assignment with the digests of an older engine is drift
         # (doc/cryptography.md#digest-removal).
         path = self.xen / 'vpn-egress.cfg'
-        path.write_bytes(tx.assignment_content('new', digests=True))
-        self.assertIn('"request_sha512":"' + t.digest(self.request) + '"', path.read_text().splitlines()[0])
-        value = self.assignment_status()
-        self.assertFalse(value['configuration_drift'])
-        self.assertEqual(path.read_bytes(), tx.assignment_content('new', digests=True))
+        rest = path.read_text().split('\n', 1)[1]
+        path.write_text('# klokast-provenance: ' + t.canonical(dict(provenance, request_sha512='0' * 128)) + '\n' + rest)
+        self.assertTrue(self.assignment_status()['configuration_drift'])
+        path.write_bytes(tx.assignment_content('new'))
 
     def test_assignment_reports_local_edits_without_promoting_or_repairing_them(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
@@ -278,7 +275,7 @@ class Transactions(unittest.TestCase):
         self.assertFalse(self.reconcile('stopped')['changed'])
         result = self.reconcile('running')
         self.assertTrue(result['autostart']); self.assertEqual(self.backend.running, 'new')
-        self.assertEqual(result['release_sha512'], self.request['release_sha512'])
+        self.assertEqual(result['image'], self.request['image'])
         self.assertEqual((self.work / 'request.json').read_bytes(), original)
         self.assertFalse(self.reconcile('running')['changed'])
 
@@ -312,12 +309,9 @@ class Transactions(unittest.TestCase):
         self.reconcile('stopped')
         path = self.work / 'runtime.json'
         original = t.read(path)
-        for fields in ({'kind': 'other'}, {'runtime_state': 'restart'}, {'extra': True}):
+        for fields in ({'kind': 'other'}, {'runtime_state': 'restart'}, {'extra': True}, {'intent_sha512': '0' * 128}):
             t.store(path, dict(original, **fields))
             with self.assertRaisesRegex(t.Refused, 'runtime intent'): self.tx().recover()
-        # A reader ignores request_sha512 and intent_sha512 (doc/cryptography.md#digest-removal).
-        t.store(path, {'kind': original['kind'], 'runtime_state': original['runtime_state']})
-        self.assertEqual(self.tx().runtime_intent()['runtime_state'], 'stopped')
         t.store(path, original)
         self.reconcile('running')
         self.assertEqual(self.backend.running, 'old')
@@ -325,13 +319,12 @@ class Transactions(unittest.TestCase):
     def next_generation(self):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
         work = self.base / 'operations' / ('b' * 24); work.mkdir()
-        request = dict(self.request, operation_id=work.name, release_sha512='f' * 128,
+        request = dict(self.request, operation_id=work.name, image='f' * 24,
                        old_uuid=self.request['new_uuid'], new_uuid='33333333-3333-4333-8333-333333333333')
         old = (self.xen / 'vpn-egress.cfg').read_bytes()
         new = old.decode().replace(self.request['new_uuid'], request['new_uuid']).replace('new-', 'next-').encode()
         for side, content in (('old', old), ('new', new)):
             (work / (side + '.cfg')).write_bytes(content)
-            request[side + '_config_sha512'] = hashlib.sha512(content).hexdigest()
             request[side + '_disks'] = {(k.replace('new-', 'next-') if side == 'new' else k): v
                                       for k, v in self.request['new_disks'].items()}
             request[side + '_artifacts'] = {(k.replace('new-', 'next-') if side == 'new' else k): v
@@ -346,24 +339,19 @@ class Transactions(unittest.TestCase):
         tx.arm(); tx.step('stop'); tx.step('start'); tx.recover()
         previous = tx.journal['previous_assignment']
         self.assertEqual(previous['operation_id'], self.work.name)
-        self.assertEqual(previous['release_sha512'], self.request['release_sha512'])
+        self.assertEqual(previous['image'], self.request['image'])
         result = t.assignment_report(tx)
         self.assertEqual(result['selection'], 'recorded-previous')
-        self.assertEqual(result['release_sha512'], self.request['release_sha512'])
+        self.assertEqual(result['image'], self.request['image'])
         self.assertEqual(result['vm_uuid'], request['old_uuid'])
         provenance = json.loads((self.xen / 'vpn-egress.cfg').read_text().splitlines()[0].split(': ', 1)[1])
-        self.assertEqual(provenance['release_sha512'], self.request['release_sha512'])
+        self.assertEqual(provenance['image'], self.request['image'])
 
-    def test_image_identity_follows_a_release_digest_generation(self):
-        # A newer controller names the release by its image build operation
-        # (doc/cryptography.md#digest-removal); the older generation keeps its key.
+    def test_release_identity_is_the_image_build_operation(self):
+        # doc/cryptography.md#digest-removal: no reader accepts the older release digest.
         work, request, backend = self.next_generation()
-        request.pop('release_sha512'); request['image'] = 'e' * 24
+        request['image'] = 'e' * 24
         t.store(work / 'request.json', request)
-        tx = t.Transaction(work, backend, lambda: self.now)
-        tx.arm(); tx.step('stop'); tx.step('start'); tx.recover()
-        self.assertEqual(tx.journal['previous_assignment']['release_sha512'], self.request['release_sha512'])
-        self.assertNotIn('image', tx.journal['previous_assignment'])
         tx = t.Transaction(work, backend, lambda: self.now)
         self.assertEqual(tx.release_identity('new'), {'image': 'e' * 24, 'profile': 'vpn-egress-alpine-v1'})
         provenance = json.loads(tx.assignment_content('new').decode().splitlines()[0].split(': ', 1)[1])
@@ -382,7 +370,6 @@ class Transactions(unittest.TestCase):
         content = (work / 'old.cfg').read_bytes().replace(b'new-kernel', b'obsolete-kernel')
         (work / 'old.cfg').write_bytes(content)
         (self.xen / 'vpn-egress.cfg').write_bytes(content)
-        request['old_config_sha512'] = hashlib.sha512(content).hexdigest()
         request['old_artifacts'] = {k.replace('new-kernel', 'obsolete-kernel'): v
                                     for k, v in request['old_artifacts'].items()}
         t.store(work / 'request.json', request)
@@ -395,12 +382,10 @@ class Transactions(unittest.TestCase):
         tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept')
         pointer = self.base / 'active/vpn-egress.json'
         original = t.read(pointer)
-        # A reader ignores request_sha512 (doc/cryptography.md#digest-removal).
-        for value in ({**original, 'request_sha512': '0' * 128}, {'operation_id': original['operation_id']}):
-            t.store(pointer, value)
-            self.assertEqual(self.assignment_status()['operation_id'], original['operation_id'])
-        t.store(pointer, {**original, 'extra': True})
-        with self.assertRaisesRegex(t.Refused, 'pointer is invalid'): self.assignment_status()
+        self.assertEqual(original, {'operation_id': original['operation_id']})
+        for extra in ({'extra': True}, {'request_sha512': '0' * 128}):
+            t.store(pointer, {**original, **extra})
+            with self.assertRaisesRegex(t.Refused, 'pointer is invalid'): self.assignment_status()
         t.store(pointer, original)
         with patch.object(t.socket, 'gethostname', return_value='other-dom0'), \
                 patch.object(t, 'operation_lock', return_value=nullcontext()):
@@ -560,10 +545,11 @@ class Transactions(unittest.TestCase):
         with self.assertRaises(t.Refused): self.tx()
         with self.assertRaises(t.Refused): t.configuration('import os\n', 'vpn-egress', self.request['old_uuid'])
 
-    def test_request_without_configuration_digests_arms(self):
-        # A reader ignores them (doc/cryptography.md#digest-removal).
+    def test_request_with_configuration_digests_is_refused(self):
+        # doc/cryptography.md#digest-removal: the staged files are the configuration.
         for key in ('policy_sha512', 'old_config_sha512', 'new_config_sha512'):
-            del self.request[key]
+            t.store(self.work / 'request.json', dict(self.request, **{key: 'b' * 128}))
+            with self.subTest(key=key), self.assertRaisesRegex(t.Refused, 'invalid or unsupported'): self.tx()
         t.store(self.work / 'request.json', self.request)
         self.tx().arm()
         self.assertEqual(self.tx().journal['stage'], 'armed')
@@ -575,7 +561,6 @@ class Transactions(unittest.TestCase):
         path = self.work / 'new.cfg'
         content = '\n'.join(line for line in path.read_text().splitlines() if not line.startswith('uuid =')) + '\n'
         path.write_text(content)
-        self.request['new_config_sha512'] = hashlib.sha512(content.encode()).hexdigest()
         t.store(self.work / 'request.json', self.request)
         with self.assertRaisesRegex(t.Refused, 'exact recorded UUID'):
             self.tx().arm()
@@ -726,7 +711,6 @@ class PersistentDataTransactions(unittest.TestCase):
             value=path.read_text().replace('"vpn-egress"',json.dumps(self.role)).replace('/dev/vg0/new-data','/dev/vg0/old-data')
             value+=controller_links(self.role,side)
             path.write_text(value)
-            self.request[side+'_config_sha512']=hashlib.sha512(value.encode()).hexdigest()
         (self.xen/'vpn-egress.cfg').unlink()
         (self.xen/(self.role+'.cfg')).write_bytes((self.work/'old.cfg').read_bytes())
         self.backend.overlay = self.backend.snapshot()
@@ -767,7 +751,6 @@ class PersistentDataTransactions(unittest.TestCase):
                         path=f.work/(side+'.cfg')
                         value=path.read_text().replace(json.dumps(f.role),json.dumps(role))+controller_links(role,side)
                         path.write_text(value)
-                        f.request[side+'_config_sha512']=hashlib.sha512(value.encode()).hexdigest()
                     (f.xen/(f.role+'.cfg')).unlink()
                     (f.xen/(role+'.cfg')).write_bytes((f.work/'old.cfg').read_bytes());f.save()
                     tx=f.tx();tx.arm();tx.step('stop');f.backend.crash='start'
@@ -887,7 +870,7 @@ class ReturnTransactions(unittest.TestCase):
 
     def test_an_accepted_candidate_or_another_role_cannot_return(self):
         tx = self.booted()
-        t.store(tx.work / 'checks.json', {'request_sha512': t.digest(tx.request), 'checks': {
+        t.store(tx.work / 'checks.json', {'checks': {
             k: True for k in t.required_checks(tx.request)}})
         tx.step('tested'); tx.step('accept')
         with self.assertRaisesRegex(t.Refused, 'cannot skip, repeat, or reverse'): self.tx().step('return')
@@ -941,7 +924,7 @@ class GatewayReturnTransactions(ReturnTransactions):
 
     def test_an_accepted_candidate_stays(self):
         tx = self.booted()
-        t.store(tx.work / 'checks.json', {'request_sha512': t.digest(tx.request), 'checks': {
+        t.store(tx.work / 'checks.json', {'checks': {
             k: True for k in t.required_checks(tx.request)}})
         tx.step('tested'); tx.step('accept')
         self.now += 7200
@@ -1071,9 +1054,7 @@ class FencedRunnerTransactions(unittest.TestCase):
         request = dict(self.request, operation_id=work.name,
                        new_uuid='33333333-3333-4333-8333-333333333333',
                        new_disks={'/dev/vg0/next-os': {'uuid': 'next-os-identity', 'bytes': 4096}, **data},
-                       new_artifacts={'/mnt/dom0_data/next-' + n: {'sha512': 'd' * 128, 'bytes': 4096} for n in ('kernel', 'initramfs')},
-                       old_config_sha512=hashlib.sha512(old).hexdigest(),
-                       new_config_sha512=hashlib.sha512(new.encode()).hexdigest())
+                       new_artifacts={'/mnt/dom0_data/next-' + n: {'sha512': 'd' * 128, 'bytes': 4096} for n in ('kernel', 'initramfs')})
         (work / 'request.json').write_text(json.dumps(request))
         backend = Xen(request); backend.running = None
         return work, request, backend
@@ -1116,9 +1097,7 @@ class FencedRunnerTransactions(unittest.TestCase):
                        new_uuid='33333333-3333-4333-8333-333333333333',
                        old_disks=self.request['new_disks'], old_artifacts=self.request['new_artifacts'],
                        new_disks={'/dev/vg0/next-os': {'uuid': 'next-os-identity', 'bytes': 4096}, **self.request['retained_disks']},
-                       new_artifacts={'/mnt/dom0_data/next-' + n: {'sha512': 'd' * 128, 'bytes': 4096} for n in ('kernel', 'initramfs')},
-                       old_config_sha512=hashlib.sha512(legacy).hexdigest(),
-                       new_config_sha512=hashlib.sha512(new.encode()).hexdigest())
+                       new_artifacts={'/mnt/dom0_data/next-' + n: {'sha512': 'd' * 128, 'bytes': 4096} for n in ('kernel', 'initramfs')})
         (work / 'request.json').write_text(json.dumps(request))
         backend = Xen(request); backend.running = None
         identities = {**self.request['old_disks'], **self.request['new_disks'], **request['new_disks']}

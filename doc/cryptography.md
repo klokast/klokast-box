@@ -368,45 +368,29 @@ has two phases:
 1. Readers stop the check and accept a record with or without the field.
    Writers do not change.
 2. When both dom0s run the phase 1 code, writers stop writing the field.
+3. When no live record has the field, readers refuse it.
 
-Done: phase 1 of the self-seals, of the operation identity and of the
-plan binding, and phase 1 of the Xen configuration digests in the VM
-update engine. The ops assignment (`boot_config`), the finalizer record,
-and the retirement plans and proofs hold the boot configuration content.
-The controller copies this code to dom0 for each run, thus it has no
-second phase. A retirement proof from before keeps its digest, and the
-readers check that digest.
+Done for the four families (2026-12-09 to 2026-12-19). No writer writes
+these fields, and no reader accepts them. The VM update engine refuses a
+request, journal, active pointer, runtime intent or check evidence that has
+one, and a Xen assignment with an operation digest in its provenance comment
+is configuration drift. The release identity of a VM update request and of a
+previous assignment is `image`, the 24-character build operation of the image.
+The release record, the build result and the image receipt have no self-seal,
+and the readers refuse a record that has one. The image cleanup and the
+generation retirement name each plan by a random 24-character ID; a plan holds
+the records, not their digests. The ops assignment (`boot_config`), the
+finalizer record, and the retirement plans and proofs hold the boot
+configuration content. The controller copies this code to dom0 for each run,
+and the service step saves the engine on dom0 with `lbu` before its
+transaction, so a dom0 return keeps the engine of its last service step.
 
-Done on 2026-12-15: phase 2 of the operation identity. The VM update engine
-writes no `request_sha512` in its journal, active pointer and previous
-assignment, no `checks_sha512`, and no `request_sha512` or `intent_sha512` in
-the runtime intent. The service step writes no `request_sha512` in its
-evidence, and `reconcile-assignment` takes no digest.
-
-Done on 2026-12-18: the provenance comment of a new Xen assignment holds no
-`request_sha512` and no `source_config_sha512`. The engine accepts an
-assignment with or without these two digests, so a live assignment from an
-older engine stays valid until the next replacement of its role. The service
-step installs this engine on the dom0 and saves it with `lbu` before its
-transaction, so a dom0 return keeps a reader that accepts both forms. A new
-VM update request holds no `policy_sha512`, `old_config_sha512` or
-`new_config_sha512`; each engine since 2026-12-09 accepts a request without
-them. The image cleanup and the generation retirement name a new plan by a
-random 24-character ID, not by its digest. Their plans hold the candidate
-record and the failed build request, not their digests, and the retirement
-proofs hold no `record_sha512` or `request_sha512`. An interrupted plan of
-the older helper completes in its directory with its digests. The
-controller copies this code to dom0 for each run.
-
-Done on 2026-12-15: the release identity. A VM update request names its
-release by `image`, the 24-character build operation of the image. The VM
-update engine reads `image` or the older `release_sha512` in a request and in
-a previous assignment, and renders and reports the key that the record
-holds, so the provenance comment of a live assignment does not change. The
-release record has no self-seal `release_sha512`, the build result has no
-`release_evidence_sha512`, and the image receipt that a controller exports
-has no `receipt_sha512`. Since 2026-12-16 no saved image on a box has these
-seals, and the readers refuse a release record or image receipt that has one.
+Kept: the retirement proofs from before 2026-12-18 keep their `plan_sha512`,
+`record_sha512` and `request_sha512`. They are the audit records of retired
+generations, and the readers ignore these three fields. A retirement proof from
+before 2026-12-09 holds the digest of its audit configuration, not its content,
+and the readers check that digest. The image cleanup keeps the SHA-512 of each
+image artifact that it plans to remove, to find a change before the removal.
 
 ### Encryption between kernels
 

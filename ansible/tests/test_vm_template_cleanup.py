@@ -123,10 +123,10 @@ class Cleanup(unittest.TestCase):
                'request_sha512':c.digest(request),'plan_sha512':'b'*128,'root_lv':root,
                'files':{},'audit_files':{'new.cfg':{'sha512':checksum,'bytes':config.stat().st_size}}}
         c.store(work/'request.json',request);c.store(work/'service.json',record)
-        c.store(work/'journal.json',{'stage':'recovered','request_sha512':c.digest(request),
-                'previous_assignment':{'profile':role+'-alpine-v1','release_sha512':'c'*128}})
+        c.store(work/'journal.json',{'stage':'recovered',
+                'previous_assignment':{'profile':role+'-alpine-v1','image':'c'*24}})
         c.store(work/'retired.json',proof)
-        c.store(updates/'active'/(role+'.json'),{'operation_id':work.name,'request_sha512':c.digest(request)})
+        c.store(updates/'active'/(role+'.json'),{'operation_id':work.name})
         return updates,work,record,request,proof
 
     def test_retired_candidate_of_each_role_keeps_checked_recovery_audit(self):
@@ -169,10 +169,10 @@ class Cleanup(unittest.TestCase):
                 source=updates/'operations'/('f'*24);source.mkdir()
                 previous={'kind':'klokast.vm-switch.v5','operation_id':source.name,'box':'a','role':role,
                           'new_uuid':request['old_uuid'],'new_disks':request['old_disks'],
-                          'new_artifacts':request['old_artifacts'],'release_sha512':'c'*128,
+                          'new_artifacts':request['old_artifacts'],'image':'c'*24,
                           'image_profile':role+'-alpine-v1'}
                 c.store(source/'request.json',previous)
-                c.store(source/'journal.json',{'stage':'complete','request_sha512':c.digest(previous)})
+                c.store(source/'journal.json',{'stage':'complete'})
                 c.store(source/'service.json',{'operation_id':source.name,'box':'a','role':role,
                         'image':self.ids[1],'reboot_verification':{'status':'complete'}})
                 with patch.object(c,'UPDATES',updates):
@@ -181,7 +181,7 @@ class Cleanup(unittest.TestCase):
                     self.assertNotIn(str(self.base/'candidates'/self.ids[0]),references)
                     previous['new_disks']={'another-source':{}}
                     (source/'request.json').write_bytes(c.canonical(previous))
-                    (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(previous)}))
+                    (source/'journal.json').write_bytes(c.canonical({'stage':'complete'}))
                     with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
 
     def test_retired_failed_chain_keeps_only_the_image_of_its_last_accepted_root(self):
@@ -189,16 +189,16 @@ class Cleanup(unittest.TestCase):
         source=updates/'operations'/('f'*24);source.mkdir()
         accepted={'kind':'klokast.vm-switch.v5','operation_id':source.name,'box':'a','role':'air',
                   'new_uuid':request['old_uuid'],'new_disks':request['old_disks'],
-                  'new_artifacts':request['old_artifacts'],'release_sha512':'c'*128,'image_profile':'air-alpine-v1'}
+                  'new_artifacts':request['old_artifacts'],'image':'c'*24,'image_profile':'air-alpine-v1'}
         c.store(source/'request.json',accepted)
-        (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(accepted)}))
+        (source/'journal.json').write_bytes(c.canonical({'stage':'complete'}))
         c.store(source/'service.json',{'operation_id':source.name,'box':'a','role':'air',
                 'image':self.ids[1],'reboot_verification':{'status':'complete'}})
         # The first failure started over the accepted root; a later one started over the stopped runner.
         record['stage']='finalized'
         (work/'service.json').write_bytes(c.canonical(record))
-        (work/'journal.json').write_bytes(c.canonical({'stage':'failed','fenced_side':'new','request_sha512':c.digest(request),
-                'previous_assignment':{'operation_id':source.name,'profile':'air-alpine-v1','release_sha512':'c'*128}}))
+        (work/'journal.json').write_bytes(c.canonical({'stage':'failed','fenced_side':'new',
+                'previous_assignment':{'operation_id':source.name,'profile':'air-alpine-v1','image':'c'*24}}))
         (work/'retired.json').write_bytes(c.canonical(dict(proof,record_sha512=c.digest(record))))
         later=updates/'operations'/('d'*24);later.mkdir()
         root='/dev/vg0/vmupd_'+later.name+'_root'
@@ -209,21 +209,21 @@ class Cleanup(unittest.TestCase):
         failed={'kind':'klokast.vm-service-update.v1','operation_id':later.name,'box':'a','role':'air',
                 'stage':'finalized','image':self.ids[2],'new_disks':{root:{}}}
         c.store(later/'request.json',second);c.store(later/'service.json',failed)
-        c.store(later/'journal.json',{'stage':'failed','fenced_side':'new','old_fenced':True,'request_sha512':c.digest(second),
-                'previous_assignment':{'operation_id':work.name,'request_sha512':c.digest(request)}})
+        c.store(later/'journal.json',{'stage':'failed','fenced_side':'new','old_fenced':True,
+                'previous_assignment':{'operation_id':work.name}})
         c.store(later/'retired.json',{'kind':'klokast.air-generation-retired.v1','record_sha512':c.digest(failed),
                 'request_sha512':c.digest(second),'plan_sha512':'b'*128,'root_lv':root,'files':{},
                 'audit_files':{'new.cfg':{'sha512':checksum,'bytes':config.stat().st_size}}})
-        (updates/'active/air.json').write_bytes(c.canonical({'operation_id':later.name,'request_sha512':c.digest(second)}))
+        (updates/'active/air.json').write_bytes(c.canonical({'operation_id':later.name}))
         with patch.object(c,'UPDATES',updates):
             references=c.recovery_references()
             self.assertIn(str(self.base/'candidates'/self.ids[1]),references)
             self.assertFalse(any(str(self.base/'candidates'/self.ids[i]) in references for i in (0,2)))
             # The accepted root must still be unretired history.
-            (source/'journal.json').write_bytes(c.canonical({'stage':'recovered','request_sha512':c.digest(accepted)}))
+            (source/'journal.json').write_bytes(c.canonical({'stage':'recovered'}))
             with self.assertRaisesRegex(c.Refused,'one accepted source'):c.recovery_references()
-            (source/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(accepted)}))
-            (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(request)}))
+            (source/'journal.json').write_bytes(c.canonical({'stage':'complete'}))
+            (work/'journal.json').write_bytes(c.canonical({'stage':'complete'}))
             with self.assertRaisesRegex(c.Refused,'predecessor that did not fail|audit configuration differs'):
                 c.recovery_references()
 
@@ -233,7 +233,7 @@ class Cleanup(unittest.TestCase):
         (work/'new.cfg').unlink()
         (work/'service.json').write_bytes(c.canonical(record))
         (work/'retired.json').write_bytes(c.canonical(proof))
-        (work/'journal.json').write_bytes(c.canonical({'stage':'complete','request_sha512':c.digest(request)}))
+        (work/'journal.json').write_bytes(c.canonical({'stage':'complete'}))
         with patch.object(c,'UPDATES',updates),self.assertRaisesRegex(c.Refused,'current VM assignment'):
             c.recovery_references()
 
@@ -473,21 +473,6 @@ class Cleanup(unittest.TestCase):
         self.assertTrue(root.exists())
         self.assertTrue(next((self.base / 'cleanup').glob('*/plan.json'), None))
 
-    def test_an_interrupted_plan_of_an_older_helper_completes_in_its_directory(self):
-        plan = c.plan('a', self.ids[-1], set())
-        # The older helper named the plan by its digest and held record digests.
-        for item in plan['removals']:
-            item['candidate_sha512'] = c.digest(item.pop('candidate'))
-        plan['plan_sha512'] = c.digest(plan)
-        old = self.base / 'cleanup' / plan['plan_sha512']
-        old.mkdir(parents=True)
-        c.store(old / 'plan.json', plan)
-        directory, saved = c.pending_plan('a', self.ids[-1])
-        self.assertEqual(directory, old)
-        self.assertTrue(c.apply(saved, directory)['complete'])
-        self.assertEqual(list((self.base / 'cleanup').iterdir()), [old])
-        self.assertEqual(sorted(p.name for p in (self.base / 'candidates').iterdir()), self.ids[-1:])
-
     def test_bad_or_missing_replacement_does_not_retire_good_images(self):
         stage = self.base / 'staging' / self.ids[-1]
         (stage / 'release-evidence.json').unlink()
@@ -563,8 +548,8 @@ class Cleanup(unittest.TestCase):
                    'new_artifacts': {str(self.base / 'candidates' / self.ids[1] / 'kernel'): {}}}
         c.store(work / 'request.json', request)
         c.store(work / 'service.json', {'operation_id': self.ids[0], 'box': 'a', 'role': 'vpn-egress', 'image': self.ids[1]})
-        c.store(work / 'journal.json', {'stage': 'complete', 'request_sha512': c.digest(request)})
-        c.store(updates / 'active/vpn-egress.json', {'operation_id': self.ids[0], 'request_sha512': c.digest(request)})
+        c.store(work / 'journal.json', {'stage': 'complete'})
+        c.store(updates / 'active/vpn-egress.json', {'operation_id': self.ids[0]})
         return updates, work
 
     def test_completed_recovery_keeps_referenced_candidate_and_records(self):
