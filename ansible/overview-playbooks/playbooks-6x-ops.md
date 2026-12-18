@@ -58,11 +58,8 @@ Trust boundary:
 
 - `<box>-ops` belongs to the Control TCB.
 - app manifests cannot place workloads in the `ops` control zone.
-- Cloud runners provide a remote terminal to the controller. They hold no
+- AI runners provide a remote terminal to the controller. They hold no
   Platform private state or controller credentials.
-- If the infra agent stays on Hetzner, give that machine `tag:infra`.
-  Keep `<box>-ops` as `tag:ops`; Tailnet policy grants only the SSH path from
-  `tag:infra` to `tag:ops` as `smith`.
 
 ## `67-ops-controller-converge.yml`
 

@@ -138,16 +138,6 @@ Source: `klokast-dev/bin/`.
 | `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the broker of the selected controller. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 
-## Retired Cloud Infra-Agent Provisioning
-
-Source: `klokast-ops/bin/`. The `vultr-ops` and `hetzner-ops` hosts are
-decommissioned. Do not use these tools for the current Platform.
-
-| Tool | Locus | What it does |
-| --- | --- | --- |
-| `provision-vultr-ops` | laptop/infra-admin workstation | Creates or updates the `vultr-ops` infra-agent host with Terraform, Ansible, Tailnet enrollment, GitHub deploy key, and repo checkout. |
-| `provision-vultr-coder-guest` | laptop/infra-admin workstation | Creates a locked guest coding account on `vultr-ops`, creates a private GitHub repo, registers its deploy key, and clones it. |
-
 ## App Lifecycle Wrappers
 
 Source: `apps/*/bin/`.
