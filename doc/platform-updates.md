@@ -9,16 +9,18 @@ deployment commands on the owner of the box, or on its guardian for `ops`; see
 [controller authority](architecture.md#authority). Template tests are explicit
 operations. They do not replace running VMs. Image builds write evidence under
 `/var/lib/klokast/updates/discovery`.
-Downloaded inputs and template artifacts use `/var/cache/klokast/updates`.
-This directory is on the root volume of the controller VM, not in RAM.
+Downloaded inputs and template artifacts use
+`/var/lib/klokast/updates/discovery/cache`, on the retained data volume of the
+controller: its root is a RAM overlay, too small for image inputs. A preparation
+needs 6 GiB free there.
 
 Each image preparation keeps one copy of each Alpine package in
-`/var/cache/klokast/updates/packages/<name>/`. A copy stays until a
+`/var/lib/klokast/updates/discovery/cache/packages/<name>/`. A copy stays until a
 preparation resolves another version of that package. A later preparation
 downloads the signed indexes again, lets `apk` check each copy against them,
-and downloads only the packages that are absent or changed. A replacement of
-the controller VM root volume removes these copies; the next preparation
-downloads them again.
+and downloads only the packages that are absent or changed. Thus a copy that
+an earlier root wrote is data, not trusted input. The image cleanup removes the
+inputs of each retired image.
 
 AIR input resolution and release freshness checks require the owning
 controller's [public GitHub metadata token](../klokast-dev/runbooks/27-github-metadata.md).
