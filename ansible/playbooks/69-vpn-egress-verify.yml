@@ -24,12 +24,14 @@
             assert config['rules'] == expected, 'Gateway routing rules differ from Platform rules'
             assert config['rule-providers'] == expected_providers, 'Rule provider differs from Platform configuration'
             assert config['proxy-groups'] == [expected_group], 'Relay selection differs from Platform configuration'
-            assert not config.get('proxies'), 'Direct proxy entries can enable periodic health checks'
+            # Only the two direct outbounds; a group with a proxies list would get a health check timer.
+            assert config.get('proxies') == json.loads(sys.argv[14]), 'Gateway outbounds differ from the Platform outbounds'
+            assert config['ipv6'] is True and config['dns']['ipv6'] is False, 'Only the outbounds choose IPv6; VMs get no IPv6 answers'
             assert set(config['proxy-providers']) == {'relays', 'ordered'}, 'Unexpected relay provider'
             # The VPN group reads the order that the relay check writes; see doc/vpn-egress.md#relay-order.
             assert config['proxy-providers']['ordered'] == json.loads(sys.argv[13]), 'Ordered relay provider differs'
             relays = config['proxy-providers']['relays']
-            assert relays['type'] == 'http' and relays['interval'] == 0 and relays['proxy'] == 'DIRECT', 'Native subscription provider differs'
+            assert relays['type'] == 'http' and relays['interval'] == 0 and relays['proxy'] == 'DIRECT-IPV4', 'Native subscription provider differs'
             assert relays['exclude-type'] == sys.argv[8], 'Relay protocol exclusions differ'
             assert relays['override'] == json.loads(sys.argv[9]), 'Relay transport overrides differ'
             assert relays['exclude-filter'] == sys.argv[10], 'Relay name exclusions differ from Platform policy'
@@ -63,7 +65,7 @@
             # Hysteria2 always reports UDP support, regardless of its udp override.
             assert live_group.get('udp') is False, 'VPN group must disable client UDP'
             live_rules = api('rules')['rules']
-            assert live_rules[-1]['type'] == 'Match' and live_rules[-1]['proxy'] == 'DIRECT', 'Live default must be direct'
+            assert live_rules[-1]['type'] == 'Match' and live_rules[-1]['proxy'] == 'DIRECT-IPV4', 'Live default must be direct over IPv4'
             # Only the Platform download hosts and the maintained list use the VPN.
             assert [(rule['type'], rule['payload']) for rule in live_rules if rule['proxy'] == 'VPN'] == [
                 ('Domain', rule.split(',')[1]) for rule in expected if rule.startswith('DOMAIN,') and rule.endswith(',VPN')] + [
@@ -86,6 +88,7 @@
           - '{{ vpn_egress_expected_relay_payload | to_json }}'
           - '{{ vpn_egress_expected_redirect | to_json }}'
           - '{{ vpn_egress_expected_ordered_provider | to_json }}'
+          - '{{ vpn_egress_expected_outbounds | to_json }}'
       changed_when: false
       register: vpn_egress_routing_check
       retries: 6

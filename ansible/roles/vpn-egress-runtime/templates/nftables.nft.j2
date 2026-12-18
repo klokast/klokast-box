@@ -37,6 +37,8 @@ table inet vpn_egress {
         # A compromised proxy cannot open a connection into a private network.
         ct state established,related accept
         meta skuid {{ vpn_egress_user.uid }} ip daddr { {{ vpn_egress_private4 | join(', ') }} } reject
+        # The proxy uses IPv6 only for the Tailscale TCP of the VMs; see doc/architecture.md#gateway-ipv6.
+        meta skuid {{ vpn_egress_user.uid }} ip6 daddr != { {{ vpn_egress_private6 | join(', ') }} } tcp dport 443 accept
         meta skuid {{ vpn_egress_user.uid }} meta nfproto ipv6 reject
     }
 }

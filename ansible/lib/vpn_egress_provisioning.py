@@ -236,7 +236,9 @@ def variables(box, config, topology, profile=None, mirrors=()):
             # The router forwards VM DNS and redirected public TCP from this address.
             'vpn_egress_router_address': topology['zones'][allocation['zone']]['router_ipv4_address'],
             'vpn_egress_private4': vpn.PRIVATE4,
+            'vpn_egress_private6': vpn.PRIVATE6,
             'vpn_egress_redirect_port': vpn.REDIRECT_PORT,
+            'vpn_egress_expected_outbounds': vpn.outbounds(),
             'vpn_egress_expected_redirect': {'listeners': [vpn.redirect_listener(allocation['ipv4_address'])], 'sniffer': vpn.sniffer()},
             'vpn_egress_expected_rules': vpn.routing_rules(profile, mirrors),
             'vpn_egress_expected_rule_providers': vpn.rule_providers(profile),
@@ -252,9 +254,12 @@ def variables(box, config, topology, profile=None, mirrors=()):
 def creation_config(box, topology, profile):
     """The public personalization request used for creation and reconstruction."""
     zone = topology['zones']['dmz']
+    ipv6 = vpn.gateway_ipv6(topology)
     return {'kind': 'klokast.infrastructure-config.v1', 'box': box, 'role': 'vpn-egress',
             'bridge': zone['bridge'], 'address': topology['vpn_egress']['ipv4_address'] + '/' + str(zone['router_ipv4_prefix']),
-            'gateway': zone['router_ipv4_address'], 'routing_profile': profile,
+            'gateway': zone['router_ipv4_address'],
+            'address6': ipv6['gateway6'] + '/' + ipv6['router6'].split('/')[1],
+            'gateway6': ipv6['router6'].split('/')[0], 'routing_profile': profile,
             'bootstrap_dns': profile['bootstrap-dns'],
             'agent_uid': 1004, 'agent_gid': 1004}
 

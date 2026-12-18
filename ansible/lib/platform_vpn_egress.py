@@ -69,7 +69,22 @@ def router_redirect(topology):
     return {'gateway': allocation['ipv4_address'],
             'sources': [zone['cidr'] for zone in zones],
             'interfaces': [zone['router_interface'] for zone in zones],
-            'bypass': list(PRIVATE4)}
+            'bypass': list(PRIVATE4), **gateway_ipv6(topology)}
+
+
+def gateway_ipv6(topology):
+    """The private IPv6 link of the gateway: it carries only Tailscale TCP 443.
+
+    The router translates the gateway address to its own WAN address; see
+    doc/architecture.md#gateway-ipv6.
+    """
+    allocation = topology['vpn_egress']
+    zone = topology['zones'][allocation['zone']]
+    router = ipaddress.IPv6Interface(zone['router_ipv6_address'] + '/' + str(zone['ipv6_prefix_length']))
+    gateway = ipaddress.IPv6Address(allocation['ipv6_address'])
+    if gateway not in router.network or gateway == router.ip or not router.network.subnet_of(ipaddress.ip_network('fc00::/7')):
+        raise ValueError('VPN egress IPv6 must be a unique local address in the router subnet of its zone')
+    return {'gateway6': str(gateway), 'router6': str(router)}
 
 
 def private(destination):
@@ -169,12 +184,27 @@ def routing_rules(profile, mirrors=()):
     if listed:
         rules += ['DOMAIN,' + host + ',VPN' for host in vpn_hosts(mirrors)]
     # Redirected VMs cannot choose a path: their Tailscale control and relay
-    # connections arrive here and keep the direct path. The sniffed name selects it.
-    rules += ['AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT']
+    # connections arrive here and keep the direct path. The sniffed name selects
+    # it, and the gateway dials that name over IPv6 first (doc/vpn-egress.md#tailscale-ipv6).
+    rules += ['AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),' + TAILSCALE_OUTBOUND]
     rules += ['DOMAIN-SUFFIX,tailscale.com,REJECT']
     if listed:
         rules += ['RULE-SET,selected,VPN']
-    return rules + ['MATCH,DIRECT']
+    return rules + ['MATCH,' + DIRECT_OUTBOUND]
+
+
+# The two direct outbounds of the gateway. Mihomo has IPv6 on, so each outbound
+# states its address family: only the Tailscale connections of the VMs use IPv6.
+TAILSCALE_OUTBOUND = 'TAILSCALE'
+DIRECT_OUTBOUND = 'DIRECT-IPV4'
+
+
+def outbounds():
+    # ipv6-prefer dials IPv6 first and IPv4 after a short delay; a box whose ISP
+    # gives no IPv6 keeps the IPv4 path. Top-level proxies get no health check
+    # timer; only a group with a proxies list does (see relay_group).
+    return [{'name': TAILSCALE_OUTBOUND, 'type': 'direct', 'ip-version': 'ipv6-prefer'},
+            {'name': DIRECT_OUTBOUND, 'type': 'direct', 'ip-version': 'ipv4'}]
 
 
 def rule_providers(profile):
@@ -203,7 +233,7 @@ def relay_group():
 RELAY_EXCLUDED_TYPES = ('ssr|socks5|http|snell|hysteria|wireguard|tuic|gost-relay|'
                         'direct|dns|reject|ssh|mieru|anytls|sudoku|masque|trusttunnel|openvpn|tailscale')
 # Region labels come from the subscription provider, not exit-IP geolocation.
-RELAY_EXCLUDED_NAMES = (r'(?i)^(DIRECT|REJECT|VPN|COMPATIBLE|GLOBAL)$|'
+RELAY_EXCLUDED_NAMES = (r'(?i)^(DIRECT|DIRECT-IPV4|TAILSCALE|REJECT|VPN|COMPATIBLE|GLOBAL)$|'
                         r'hong[\s_-]*kong|香港|🇭🇰|(^|[^a-z])hk([^a-z]|$)')
 SUBSCRIPTION_SIZE_LIMIT = 4 * 1024 * 1024
 SUBSCRIPTION_USER_AGENT = 'clash.meta'
@@ -222,11 +252,13 @@ def relay_provider(url):
     # check renews the list; see doc/vpn-egress.md#relay-check.
     return {'type': 'http', 'url': url,
             'path': './proxies/' + hashlib.sha256(url.encode()).hexdigest() + '.yaml',  # SHA-256 label
-            'interval': 0, 'proxy': 'DIRECT', 'size-limit': SUBSCRIPTION_SIZE_LIMIT,
+            'interval': 0, 'proxy': DIRECT_OUTBOUND, 'size-limit': SUBSCRIPTION_SIZE_LIMIT,
             'header': {'User-Agent': [SUBSCRIPTION_USER_AGENT]},
             'exclude-type': RELAY_EXCLUDED_TYPES,
             'exclude-filter': RELAY_EXCLUDED_NAMES,
-            'override': {'udp': False, 'dialer-proxy': '', 'interface-name': '', 'routing-mark': 0},
+            # Relays use IPv4 only: the router forwards no other IPv6 of the gateway.
+            'override': {'udp': False, 'dialer-proxy': '', 'interface-name': '', 'routing-mark': 0,
+                         'ip-version': 'ipv4'},
             # Prevent native COMPATIBLE/DIRECT fallback if startup cannot load a list.
             # The service firewall rejects this loopback target. Native data replaces it.
             'payload': [{'name': 'SUBSCRIPTION-UNAVAILABLE', 'type': 'ss',
@@ -270,10 +302,11 @@ def redirect_listener(address):
 
 def sniffer():
     # Redirected connections carry only an address. The sniffer reads the TLS
-    # server name or HTTP host so that domain rules apply. Mihomo still connects
-    # to the original address and does not resolve the name again.
+    # server name or HTTP host so that domain rules apply. Mihomo connects to the
+    # TLS server name, so that the Tailscale outbound can use IPv6; it still
+    # connects to the original address of plain HTTP. See doc/vpn-egress.md#router-redirection.
     return {'enable': True, 'parse-pure-ip': True, 'override-destination': False,
-            'sniff': {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}}}
+            'sniff': {'TLS': {'ports': [443], 'override-destination': True}, 'HTTP': {'ports': [80]}}}
 
 
 def dns_servers(profile, mirrors=()):
@@ -304,7 +337,8 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
     servers = dns_servers(profile, mirrors)
     return {'allow-lan': True, 'bind-address': address,
             'lan-allowed-ips': [value + '/32' for value in allowed_addresses] or ['192.0.2.1/32'],
-            'mode': 'rule', 'ipv6': False, 'log-level': 'warning', 'find-process-mode': 'off',
+            # IPv6 on: else Mihomo refuses each IPv6 dial. Each outbound states its family.
+            'mode': 'rule', 'ipv6': True, 'log-level': 'warning', 'find-process-mode': 'off',
             'external-controller': '127.0.0.1:19090', 'secret': secret,
             'tun': {'enable': False}, 'profile': {'store-selected': False},
             # Relay bootstrap is independent of the tunnel and cannot recurse
@@ -317,6 +351,7 @@ def render_config(subscription_url, address, allowed_addresses, secret, *, profi
                     'nameserver-policy': {urlsplit(subscription_url).hostname: resolvers,
                                           **servers['nameserver-policy']}},
             **({'listeners': [redirect_listener(address)], 'sniffer': sniffer()} if allowed_addresses else {}),
+            'proxies': outbounds(),
             'proxy-providers': {'relays': provider, ORDERED_PROVIDER: ordered_provider()},
             'proxy-groups': [relay_group()],
             'rule-providers': rule_providers(profile), 'rules': routing_rules(profile, mirrors)}

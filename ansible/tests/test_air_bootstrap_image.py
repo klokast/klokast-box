@@ -104,7 +104,8 @@ class RunnerImageTests(unittest.TestCase):
         module=load('service_personalization_test',ROOT/'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py')
         common={'kind':'klokast.infrastructure-config.v1','box':'boxa','agent_uid':1004,'agent_gid':1004,
                 'bootstrap_dns':['1.1.1.1','8.8.8.8']}
-        values={'vpn-egress':dict(common,role='vpn-egress',bridge='br-dmz',address='192.168.200.41/24',gateway='192.168.200.254'),
+        values={'vpn-egress':dict(common,role='vpn-egress',bridge='br-dmz',address='192.168.200.41/24',gateway='192.168.200.254',
+                                  address6='fd09:bc4e:6b1a:200::41/64',gateway6='fd09:bc4e:6b1a:200::1'),
                 'ops':dict(common,role='ops',bridge='br-ops',address='192.168.125.10/24',gateway='192.168.125.254',
                            bootstrap_source='192.168.125.1')}
         for role,value in values.items():
@@ -125,6 +126,16 @@ class RunnerImageTests(unittest.TestCase):
                 self.assertIn('policy drop',firewall)
                 self.assertNotIn(['rc-update','add','sshd','default'],commands)
                 self.assertIn(['rc-update','add','guest-enrollment','default'],commands)
+                if role=='vpn-egress':
+                    # Only the gateway has a private IPv6 link (doc/architecture.md#gateway-ipv6).
+                    self.assertTrue((root/'etc/network/interfaces').read_text().endswith(
+                        'iface eth0 inet6 static\n    address fd09:bc4e:6b1a:200::41/64\n    gateway fd09:bc4e:6b1a:200::1\n'))
+        for value in (dict(values['ops'],address6='fd09:bc4e:6b1a:125::10/64',gateway6='fd09:bc4e:6b1a:125::254'),
+                      dict(values['vpn-egress'],address6='2001:db8::41/64',gateway6='2001:db8::1'),
+                      dict(values['vpn-egress'],gateway6='fd09:bc4e:6b1a:201::1'),
+                      {k:v for k,v in values['vpn-egress'].items() if k!='gateway6'}):
+            with self.assertRaises((RuntimeError,ValueError)):
+                module.validate(value)
         for name in ('ops-alpine-v1','vpn-egress-alpine-v1','air-alpine-v1','router-alpine-v3'):
             packages=json.loads((ROOT/'ansible/update-profiles'/(name+'.json')).read_text())['packages']
             self.assertFalse({'openssh','openssh-server','openssh-openrc'}&set(packages),name)

@@ -49,7 +49,8 @@ def validate(value):
     except ValueError:
         raise RuntimeError('bootstrap DNS requires two distinct public IPv4 resolvers') from None
     base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'data_uuid', 'ops_data_uuid',
-                                                   'public_key', 'bootstrap_source', 'runner_files', 'ops_files')}
+                                                   'public_key', 'bootstrap_source', 'runner_files', 'ops_files',
+                                                   'address6', 'gateway6')}
     required = {'kind', 'box', 'role', 'address', 'gateway', 'bridge', 'agent_uid', 'agent_gid'}
     if (set(base) != required or
             value['kind'] != 'klokast.infrastructure-config.v1' or value['role'] not in ('air', 'ops', 'vpn-egress') or
@@ -60,6 +61,16 @@ def validate(value):
     address = ipaddress.IPv4Interface(value['address'])
     if ipaddress.IPv4Address(value['gateway']) not in address.network:
         raise RuntimeError('guest gateway is outside its assigned subnet')
+    # Only the gateway has a private IPv6 link, for Tailscale TCP; see doc/architecture.md#gateway-ipv6.
+    if ('address6' in value or 'gateway6' in value) and (value['role'] != 'vpn-egress' or
+                                                         not {'address6', 'gateway6'} <= set(value)):
+        raise RuntimeError('only the gateway has a private IPv6 address and router')
+    if 'address6' in value:
+        address6 = ipaddress.IPv6Interface(value['address6'])
+        gateway6 = ipaddress.IPv6Address(value['gateway6'])
+        if (not address6.network.subnet_of(ipaddress.ip_network('fc00::/7')) or gateway6 not in address6.network
+                or gateway6 == address6.ip):
+            raise RuntimeError('gateway IPv6 must be a unique local address with its router in the same subnet')
     # The controller records the dom0 address of its control link. Historical
     # requests also hold a first-contact key; no image installs it.
     if 'bootstrap_source' in value:
@@ -146,7 +157,9 @@ def finalize(value, digest):
     put('etc/hostname', name + '\n')
     put('etc/hosts', '127.0.0.1 localhost ' + name + '\n::1 localhost\n')
     put('etc/network/interfaces', 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet static\n'
-        '    address ' + value['address'] + '\n    gateway ' + value['gateway'] + '\n')
+        '    address ' + value['address'] + '\n    gateway ' + value['gateway'] + '\n' +
+        ('iface eth0 inet6 static\n    address ' + value['address6'] + '\n    gateway ' + value['gateway6'] + '\n'
+         if 'address6' in value else ''))
     resolvers = value.get('bootstrap_dns', ['1.1.1.1', '8.8.8.8'])
     dns = ''.join('nameserver ' + server + '\n' for server in resolvers)
     put('etc/resolv.conf', dns)

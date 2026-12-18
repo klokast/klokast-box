@@ -62,6 +62,11 @@ table inet filter {
         iifname "{{ router_ops_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} oifname "{{ router_wan_interface }}" udp sport 41641 accept comment "ops-tailscale-ipv6-egress"
         iifname "{{ router_ops_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} oifname "{{ router_wan_interface }}" udp dport 3478 accept comment "ops-tailscale-ipv6-stun-egress"
         iifname "{{ router_ops_interface }}" meta nfproto ipv6 reject with icmpx admin-prohibited comment "ops-other-ipv6"
+        {% if router_vpn_egress_redirect is defined %}
+        {# The gateway uses IPv6 only for Tailscale TCP 443; see doc/architecture.md#gateway-ipv6. #}
+        iifname "{{ router_dmz_interface }}" ip6 saddr {{ router_vpn_egress_redirect.gateway6 }} oifname "{{ router_wan_interface }}" tcp dport 443 accept comment "vpn-egress-tailscale-ipv6-egress"
+        iifname "{{ router_dmz_interface }}" meta nfproto ipv6 reject with icmpx admin-prohibited comment "dmz-other-ipv6"
+        {% endif %}
     }
 
     chain output {
@@ -93,11 +98,15 @@ table ip nat {
     }
 }
 
-{# The private IPv6 of ops leaves with the router WAN address; see doc/architecture.md#controller-ipv6. #}
+{# The private IPv6 of ops and of the gateway leaves with the router WAN address; see
+   doc/architecture.md#controller-ipv6 and doc/architecture.md#gateway-ipv6. #}
 table ip6 nat {
     chain postrouting {
         type nat hook postrouting priority 100; policy accept;
         oifname "{{ router_wan_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} udp sport 41641 masquerade to :{{ router_ops_tailscale_nat_port }} comment "ops-tailscale-fixed-port"
         oifname "{{ router_wan_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} masquerade comment "ops-ipv6-stun"
+{% if router_vpn_egress_redirect is defined %}
+        oifname "{{ router_wan_interface }}" ip6 saddr {{ router_vpn_egress_redirect.gateway6 }} masquerade comment "vpn-egress-ipv6"
+{% endif %}
     }
 }

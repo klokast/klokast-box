@@ -49,6 +49,11 @@ platform_zones:
     vm_interface: eth0
     reserved_ipv4_addresses: [192.168.200.41]
     cidr: 192.168.200.0/24
+    # Private (ULA) IPv6 of the gateway zone, from the prefix of the ops link. The
+    # router translates the gateway address to its own WAN address; the gateway
+    # uses it only for Tailscale TCP 443. See doc/architecture.md#gateway-ipv6.
+    router_ipv6_address: fd09:bc4e:6b1a:200::1
+    ipv6_prefix_length: 64
   iot:
     role: iot
     hostname_suffix: iot
@@ -171,6 +176,7 @@ alpine_repositories:
 platform_vpn_egress:
   zone: dmz
   ipv4_address: 192.168.200.41
+  ipv6_address: fd09:bc4e:6b1a:200::41
   memory_mb: 1024
   vcpus: 2
   root_gib: 8

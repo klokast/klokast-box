@@ -304,6 +304,31 @@ router before the ops VM, so one guardian run moves a box to this topology.
 A failed router replacement cuts the network of the controller of the box;
 the [guardian](#authority) has another network and does the replacement.
 
+<a id="gateway-ipv6"></a>
+The VPN egress gateway has a private IPv6 address for Tailscale TCP only.
+Problem (2026-12-17): the VMs behind the router reached the Tailscale DERP and
+control servers only over IPv4. An IPv4 fault toward Europe cut all k001 VMs
+from the Tailnet for 8 minutes, while k001-dom0 kept its IPv6 path (see
+[network censorship](threat-model.md#network-censorship)). The gateway has
+`fd09:bc4e:6b1a:200::41/64` on `eth0`, and the router has
+`fd09:bc4e:6b1a:200::1` on its `br-dmz` NIC, from the ULA prefix of ops. The
+router translates the gateway address to its own WAN IPv6 address (NAT66),
+forwards IPv6 from the gateway only to TCP port 443, and rejects all other IPv6
+from `br-dmz`. The gateway firewall lets the proxy account use IPv6 only for
+TCP 443 to public addresses.
+
+Each VM reaches the Tailscale servers through the gateway
+([router redirection](vpn-egress.md#router-redirection)), which dials a
+`tailscale.com` name over IPv6 first ([Tailscale over IPv6](vpn-egress.md#tailscale-ipv6)).
+Thus each VM has the coordination path of dom0, the gateway stays the one
+egress decision point, and no VM gets an IPv6 address. The Tailscale of the
+gateway itself also uses IPv6 for TCP. Peer UDP stays IPv4, except on ops.
+Option not chosen: an IPv6 address for each VM. It adds an address, a route
+and firewall rules to each VM and zone, and ops shows that IPv6 UDP alone does
+not keep coordination: on 2026-12-17, ops had IPv6 UDP, but its DERP and
+control connections used IPv4 through the gateway. Limit: a box whose ISP
+gives no IPv6 keeps the IPv4 path.
+
 New controller and runner images select the latest stable Alpine release and
 current packages at build time. Controller tool setup selects the current
 stable Ansible collection release. Runner builds select current stable Codex
@@ -1341,8 +1366,8 @@ router and ops of the box that it owns and of the box that it guards. A
 machine needs an IPv6 address only where that address prevents a via-DERP
 path. Experience shows that an IPv4 path to or from a box in China often goes
 via-DERP. Guests behind the router (`air`, `vpn-egress` and the app VMs) have
-only private IPv4 behind two NATs, so a path from another box usually goes
-via-DERP. A remote controller's Ansible connection to such a guest goes
+only private IPv4 behind two NATs for peer traffic, so a path from another box
+usually goes via-DERP. A remote controller's Ansible connection to such a guest goes
 through SSH forwarding on the guest's same-box ops, with the same host key
 check on both hops. Tailscale SSH on the guest sees the ops identity, which
 has the same `tag:ops` policy. Controller code that runs `tailscale ssh` itself

@@ -266,7 +266,7 @@ class GatewayService(unittest.TestCase):
         binary = self.directory / 'mihomo'; binary.write_bytes(b'\x7fELF pinned fixture')
         self.values = {'vpn_egress_config': self.config, 'vpn_egress_binary': str(binary),
                        'vpn_egress_dns_address': '192.168.200.41', 'vpn_egress_router_address': '192.168.200.1',
-                       'vpn_egress_private4': public.PRIVATE4, 'vpn_egress_redirect_port': public.REDIRECT_PORT,
+                       'vpn_egress_private4': public.PRIVATE4, 'vpn_egress_private6': public.PRIVATE6, 'vpn_egress_redirect_port': public.REDIRECT_PORT,
                        'vpn_egress_uid': 102, 'vpn_egress_bootstrap_dns': FR['bootstrap-dns']}
         self.service = vpn.replacement_service(self.values, repo=ROOT)
         self.record = json.loads(public.record_bytes(URL, SECRET))

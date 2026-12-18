@@ -271,6 +271,12 @@
       - '"ops-tailscale-fixed-port" in verify_router_nft_ruleset.stdout'
       - '"ops-tailscale-ipv6-egress" in verify_router_nft_ruleset.stdout'
       - '"ops-other-ipv6" in verify_router_nft_ruleset.stdout'
+      - >-
+        (router_vpn_egress_redirect is not defined)
+        or (verify_router_ip6_route.stdout is search((router_vpn_egress_redirect.router6 | regex_replace('::[0-9a-f]+/', '::/')) ~ ' dev ' ~ router_dmz_interface)
+            and '"vpn-egress-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout
+            and '"dmz-other-ipv6"' in verify_router_nft_ruleset.stdout
+            and '"vpn-egress-ipv6"' in verify_router_nft_ruleset.stdout)
       - "'noipv4ll' in verify_router_dhcpcd_conf.stdout"
       - "'enable-ra' not in verify_router_dnsmasq_conf.stdout"
       - >-

@@ -111,14 +111,16 @@ class GatewayRules(unittest.TestCase):
         import platform_vpn_egress as vpn
         for profile in (CN, dict(CN, **{'domain-list-url': None})):
             rules = vpn.routing_rules(profile)
-            direct = rules.index('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT')
+            direct = rules.index('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),TAILSCALE')
             self.assertEqual(rules[direct + 1], 'DOMAIN-SUFFIX,tailscale.com,REJECT')
             self.assertFalse(any(rule.endswith(',VPN') and 'tailscale.com' in rule and rule != 'DOMAIN,pkgs.tailscale.com,VPN'
                                  for rule in rules))
             later = [r for r in rules[direct:] if r.startswith(('RULE-SET,', 'MATCH,'))]
             self.assertEqual(later, rules[len(rules) - len(later):])
         # Redirected connections carry only an address: the names come from TLS and HTTP.
-        self.assertEqual(vpn.sniffer()['sniff'], {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}})
+        # The gateway dials the TLS name, so that the Tailscale outbound can use IPv6.
+        self.assertEqual(vpn.sniffer()['sniff'], {'TLS': {'ports': [443], 'override-destination': True},
+                                                  'HTTP': {'ports': [80]}})
 
 
 class RoutingAssignmentSelection(unittest.TestCase):

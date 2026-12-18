@@ -271,7 +271,8 @@ Rules:
   cut with a retry ([root causes](../AGENTS.md#root-causes-not-retries)).
 - The gateway of the box sends a domain through the VPN relays or directly,
   from a list ([vpn-egress](vpn-egress.md)). The Tailnet does not depend on the
-  VPN provider: its connections use the direct path.
+  VPN provider: its connections use the direct path, over IPv6 first where the
+  ISP gives IPv6 ([gateway IPv6](architecture.md#gateway-ipv6)).
 - The integrity of an input never depends on its path.
 - A failure on a cross-border path is not proof of the GFW. Record each
   suspected case, with its evidence, in the operations journal case `gfw` of

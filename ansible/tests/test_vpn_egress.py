@@ -196,7 +196,8 @@ class VPNEgressTests(ResourceTestCase):
         zones = [z['cidr'] for z in topology['zones'].values()] + [topology['control_zones']['ops']['cidr']]
         self.assertEqual(after['vpn_egress_redirect'], {'boxa': {
             'gateway': '192.168.200.41', 'sources': zones, 'bypass': vpn.PRIVATE4,
-            'interfaces': [z['router_interface'] for z in topology['zones'].values()] + ['eth6']}})
+            'interfaces': [z['router_interface'] for z in topology['zones'].values()] + ['eth6'],
+            'gateway6': 'fd09:bc4e:6b1a:200::41', 'router6': 'fd09:bc4e:6b1a:200::1/64'}})
         self.assertIn('192.168.125.0/24', zones)
         lines = self.router_lines(after, 'boxa')
         # The runner grant now allows only the gateway path to public destinations.
@@ -303,13 +304,15 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(vpn.relay_group()['interval'], 0)
         self.assertEqual(vpn.relay_provider('https://subscription.example/token')['interval'], 0)
 
-    def test_redirect_listener_sniffs_names_without_resolving_again(self):
+    def test_redirect_listener_sniffs_names_and_dials_only_the_tls_name(self):
         config = vpn.render_config('https://subscription.example/token', '192.168.200.41', ['192.168.125.10'], 'x' * 32, profile=PROFILE)
         self.assertEqual(config['listeners'], [{'name': 'redirect', 'type': 'redir', 'port': vpn.REDIRECT_PORT,
                                                 'listen': '192.168.200.41'}])
         self.assertNotIn('redir-port', config)
+        # Plain HTTP keeps the original address; TLS uses the server name (doc/vpn-egress.md#router-redirection).
         self.assertEqual(config['sniffer'], {'enable': True, 'parse-pure-ip': True, 'override-destination': False,
-                                             'sniff': {'TLS': {'ports': [443]}, 'HTTP': {'ports': [80]}}})
+                                             'sniff': {'TLS': {'ports': [443], 'override-destination': True},
+                                                       'HTTP': {'ports': [80]}}})
         self.assertEqual(config['bind-address'], '192.168.200.41')
         controller_only = vpn.render_config('https://subscription.example/token', '192.168.200.41', [], 'x' * 32,
                                             profile=PROFILE)
@@ -317,7 +320,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertNotIn('sniffer', controller_only)
         for profile in (PROFILE, dict(PROFILE, **{'domain-list-url': None})):
             rules = vpn.routing_rules(profile)
-            direct = rules.index('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT')
+            direct = rules.index('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),TAILSCALE')
             self.assertLess(direct, rules.index('DOMAIN-SUFFIX,tailscale.com,REJECT'))
             self.assertGreater(direct, max(i for i, r in enumerate(rules) if r.startswith('IP-CIDR')))
 
@@ -349,6 +352,9 @@ class VPNEgressTests(ResourceTestCase):
                                       for n, source in enumerate(self.redirect()['sources'])])
         self.assertEqual(sorted(int(r.split()[1]) for r in rules),
                          sorted(int(line.split()[-1]) for line in lines if line.startswith('pre-down ip -4 rule del')))
+        # The gateway zone has a private IPv6 link only with a gateway (doc/architecture.md#gateway-ipv6).
+        self.assertEqual(lines[lines.index('iface eth2 inet6 static') + 1], 'address fd09:bc4e:6b1a:200::1/64')
+        self.assertNotIn('inet6', template.render(**values).split('iface eth2', 1)[1].split('\nauto ', 1)[0])
         verification = (REPO_ROOT / 'ansible/roles/router-verification/tasks/main.yml').read_text()
         for text in ("f\"{base}: from {redirect['gateway']} lookup main\"",
                      "f'{base + 1 + n}: from all to {network} lookup main'",
@@ -383,6 +389,16 @@ class VPNEgressTests(ResourceTestCase):
         self.assertIn('iifname ' + interfaces + ' ip saddr != ' + gateway + ' udp dport 53 redirect comment "vm-dns-udp-to-router"', rendered)
         self.assertIn('iifname ' + interfaces + ' ip saddr != ' + gateway + ' tcp dport 53 redirect comment "vm-dns-tcp-to-router"', rendered)
         self.assertIn('oifname "eth2" ip daddr != ' + bypass + ' masquerade comment "vm-public-tcp-to-gateway"', rendered)
+        # The gateway sends IPv6 only to TCP 443, and only from its own address (doc/architecture.md#gateway-ipv6).
+        forward = rendered[rendered.index('chain forward'):rendered.index('chain output')]
+        ipv6 = [line.strip() for line in forward.splitlines() if 'iifname "eth2"' in line]
+        self.assertEqual(ipv6, ['iifname "eth2" ip6 saddr fd09:bc4e:6b1a:200::41 oifname "eth0" tcp dport 443 accept '
+                                'comment "vpn-egress-tailscale-ipv6-egress"',
+                                'iifname "eth2" meta nfproto ipv6 reject with icmpx admin-prohibited comment "dmz-other-ipv6"'])
+        nat6 = rendered[rendered.index('table ip6 nat'):]
+        self.assertIn('oifname "eth0" ip6 saddr fd09:bc4e:6b1a:200::41 masquerade comment "vpn-egress-ipv6"', nat6)
+        for name in ('vpn-egress-tailscale-ipv6-egress', 'dmz-other-ipv6', 'vpn-egress-ipv6', 'fd09:bc4e:6b1a:200'):
+            self.assertNotIn(name, direct)
         dnsmasq = self.router_template('dnsmasq.conf.j2')
         dns = dict(router_internal_interfaces=['eth2'], router_dns_upstreams=['1.1.1.1', '8.8.8.8'], router_dhcp_ranges=[],
                    router_dhcp_hosts=[])
@@ -393,6 +409,23 @@ class VPNEgressTests(ResourceTestCase):
         for rendered in (dnsmasq.render(**dns), redirected):
             self.assertIn('\nno-resolv\n', rendered)
             self.assertNotIn('resolv-file', rendered)
+
+    def test_the_gateway_ipv6_is_a_private_address_in_its_zone(self):
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        self.assertEqual(vpn.gateway_ipv6(topology), {'gateway6': 'fd09:bc4e:6b1a:200::41',
+                                                      'router6': 'fd09:bc4e:6b1a:200::1/64'})
+        import vpn_egress_provisioning
+        config = vpn_egress_provisioning.creation_config("boxa", topology, PROFILE)
+        self.assertEqual((config['address6'], config['gateway6']), ('fd09:bc4e:6b1a:200::41/64', 'fd09:bc4e:6b1a:200::1'))
+        for address in ('2001:db8::41', 'fd09:bc4e:6b1a:201::41', 'fd09:bc4e:6b1a:200::1'):
+            changed = copy.deepcopy(topology); changed['vpn_egress']['ipv6_address'] = address
+            with self.assertRaisesRegex(ValueError, 'unique local address'):
+                vpn.gateway_ipv6(changed)
+        # The gateway firewall lets the proxy use IPv6 only for public TCP 443.
+        firewall = (REPO_ROOT / 'ansible/roles/vpn-egress-runtime/templates/nftables.nft.j2').read_text()
+        output = firewall[firewall.index('chain output'):]
+        self.assertLess(output.index('ip6 daddr != { {{ vpn_egress_private6'), output.index('meta nfproto ipv6 reject'))
+        self.assertIn('vpn_egress_private6 | join', output.split('tcp dport 443 accept')[0])
 
     def test_router_configuration_identity_changes_only_with_redirection(self):
         compiled = {'box_configs': {'boxa': {'access': {}}, 'boxb': {'access': {}}},
@@ -415,7 +448,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(values['vpn_egress_expected_redirect'],
                          {'listeners': [vpn.redirect_listener('192.168.200.41')], 'sniffer': vpn.sniffer()})
         common = dict(platform_vpn_egress={'ipv4_address': '192.168.200.41'}, vpn_egress_router_address='192.168.200.1',
-                      vpn_egress_private4=vpn.PRIVATE4,
+                      vpn_egress_private4=vpn.PRIVATE4, vpn_egress_private6=vpn.PRIVATE6,
                       vpn_egress_redirect_port=vpn.REDIRECT_PORT, vpn_egress_user={'uid': 101})
         rendered = template.render(**common)
         redirect = [line.strip() for line in rendered.splitlines() if 'redirect to :7892' in line]
@@ -496,8 +529,22 @@ class VPNEgressTests(ResourceTestCase):
                           ('mirrors.alpinelinux.org', vpn_dns), ('dl-cdn.alpinelinux.org', vpn_dns),
                           ('github.com', vpn_dns), ('rule-set:selected', vpn_dns)])
         self.assertNotIn('fallback', config['dns'])
-        self.assertEqual(config['rules'][-1], 'MATCH,DIRECT')
+        self.assertEqual(config['rules'][-1], 'MATCH,DIRECT-IPV4')
         self.assertNotIn('MATCH,VPN', config['rules'])
+        # Mihomo has IPv6 on; each outbound states its family, and only the Tailscale
+        # connections of the VMs use IPv6 (doc/architecture.md#gateway-ipv6).
+        self.assertIs(config['ipv6'], True)
+        self.assertIs(config['dns']['ipv6'], False)
+        self.assertEqual(config['proxies'], [{'name': 'TAILSCALE', 'type': 'direct', 'ip-version': 'ipv6-prefer'},
+                                             {'name': 'DIRECT-IPV4', 'type': 'direct', 'ip-version': 'ipv4'}])
+        relays = config['proxy-providers']['relays']
+        self.assertEqual(relays['proxy'], 'DIRECT-IPV4')
+        self.assertEqual(relays['override']['ip-version'], 'ipv4')
+        self.assertEqual(config['proxy-providers']['ordered']['override']['ip-version'], 'ipv4')
+        used = {rule.rsplit(',', 1)[1] for rule in config['rules']}
+        self.assertEqual(used, {'REJECT', 'VPN', 'TAILSCALE', 'DIRECT-IPV4'})
+        for name in ('TAILSCALE', 'DIRECT-IPV4', 'direct-ipv4'):
+            self.assertRegex(name, relays['exclude-filter'])
         self.assertIn('RULE-SET,selected,VPN', config['rules'])
         self.assertFalse(any(rule.startswith('DOMAIN-SUFFIX,github') for rule in config['rules']))
         self.assertLess(config['rules'].index('IP-CIDR,100.64.0.0/10,REJECT'),
@@ -516,7 +563,9 @@ class VPNEgressTests(ResourceTestCase):
         # The group reads the order that the relay check writes; see doc/vpn-egress.md#relay-order.
         self.assertEqual(group['use'], ['ordered'])
         self.assertFalse(config['profile']['store-selected'])
-        self.assertNotIn('proxies', config)
+        # Only the two direct outbounds: no top-level relay, and no group lists them.
+        self.assertEqual([p['type'] for p in config['proxies']], ['direct', 'direct'])
+        self.assertFalse(any('proxies' in g for g in config['proxy-groups']))
         self.assertEqual(set(config['proxy-providers']), {'relays', 'ordered'})
         ordered = config['proxy-providers']['ordered']
         self.assertEqual((ordered['type'], ordered['path']), ('file', './proxies/ordered.yaml'))
@@ -528,7 +577,7 @@ class VPNEgressTests(ResourceTestCase):
         self.assertEqual(relays['type'], 'http')
         self.assertEqual(relays['interval'], 0)  # the relay check renews the list
         self.assertEqual(relays['header'], {'User-Agent': ['clash.meta']})
-        self.assertEqual(relays['proxy'], 'DIRECT')
+        self.assertEqual(relays['proxy'], 'DIRECT-IPV4')
         self.assertFalse(relays['override']['udp'])
         self.assertIn('direct', relays['exclude-type'].split('|'))
         # The subscription host resolves with bootstrap DNS before any list entry.

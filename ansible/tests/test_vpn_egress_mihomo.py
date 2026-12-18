@@ -228,7 +228,9 @@ class MihomoFailoverTests(unittest.TestCase):
         config = vpn.render_config('https://subscription.invalid/token', '127.0.0.1', ['127.0.0.1'],
                                    'test-only-secret-with-no-authority', profile=CN)
         self.assertEqual([v['type'] for v in config['listeners']], ['redir'])
-        self.assertIn('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),DIRECT', config['rules'])
+        # The rules name the two direct outbounds; Mihomo refuses to start on an unknown name.
+        self.assertIn('AND,((IN-TYPE,REDIR),(DOMAIN-SUFFIX,tailscale.com)),TAILSCALE', config['rules'])
+        self.assertEqual(config['rules'][-1], 'MATCH,DIRECT-IPV4')
         redirect = config['listeners'][0]['port'] = unused_port()
         # Keep the production rules except the downloaded list; no network access.
         config.update({'mixed-port': unused_port(),
@@ -289,7 +291,7 @@ class MihomoFailoverTests(unittest.TestCase):
                         self.assertNotIn('pkgs.tailscale.com', direct.names)
                         self.assertNotIn('plain.test', tunnel.names)
 
-    def test_sniffed_name_selects_the_rule_and_the_original_address_is_kept(self):
+    def test_sniffed_tls_name_selects_the_rule_and_the_relay_gets_the_name(self):
         import ssl
         class RecordingHandler(RelayHandler):
             def handle(self):
@@ -330,8 +332,9 @@ class MihomoFailoverTests(unittest.TestCase):
             while not relay.targets and time.monotonic() < deadline:
                 time.sleep(.1)
             self.assertIsNone(process.poll(), 'Mihomo stopped unexpectedly')
-            # Only the listed name used the VPN, and the relay got the original address.
-            self.assertEqual(relay.targets, ['127.0.0.2:443'])
+            # Only the listed name used the VPN, and the relay got the TLS name, not the
+            # original address (doc/vpn-egress.md#router-redirection).
+            self.assertEqual(relay.targets, ['www.listed.example.test:443'])
 
     def test_failure_selects_available_relay_without_scheduled_checks(self):
         with contextlib.ExitStack() as cleanup:

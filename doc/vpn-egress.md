@@ -435,10 +435,19 @@ controller link. VM programs need no proxy setting, and no VM has one.
   forward packets. Gateway logs show the router address, not the VM address.
 - Names. Mihomo's sniffer reads the TLS server name on port 443 and the HTTP
   host on port 80, also for connections to an IP address. Rules use that name.
-  Mihomo connects to the original destination address; it does not resolve
-  the name again. A connection on another port, or without a name, uses the
-  address rules.
-- Tailscale control and DERP connections do not use the VPN.
+  For TLS, Mihomo then connects to the name, not to the original address: it
+  resolves the name with the gateway DNS, and the private address rules apply
+  to the result. Thus a name that resolves to a private address is rejected,
+  and a relay gets the name, not an address that DNS in China gave. For plain
+  HTTP, Mihomo connects to the original destination address. A connection on
+  another port, or without a name, uses the address rules.
+- <a id="tailscale-ipv6"></a>Tailscale control and DERP connections do not
+  use the VPN. Their outbound `TAILSCALE` dials IPv6 first and IPv4 after a
+  short delay, through the private IPv6 link of the gateway
+  ([gateway IPv6](architecture.md#gateway-ipv6)). On 2026-12-17, IPv4 to these
+  servers failed for 8 minutes while IPv6 worked. All other outbounds use IPv4
+  only: `DIRECT-IPV4` (the default rule and the subscription download) and the
+  relays. The gateway DNS gives the VMs no IPv6 address.
 - There is no direct fallback. While the gateway is unavailable, the public TCP
   and the DNS of the VMs fail.
 
