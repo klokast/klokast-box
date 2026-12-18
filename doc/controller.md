@@ -149,7 +149,7 @@ finalizer reads it from the read-only disk `xvdf`:
   `ops` includes each listed source.
 - It writes the controller files whose content the role declares from
   inventory values, in `ansible/roles/ops-controller/tasks/rendered-files.yml`:
-  the SSH host key rule, the sudoers and doas rules, the NTP source, the
+  the SSH host key rules and the pinned GitHub host key, the sudoers and doas rules, the NTP source, the
   subordinate IDs of `smith`, the README of the approved state, the Git
   defaults of `smith` and the print appliance entry point; and the nightly
   schedule and its entry point, in `nightly-schedule.yml`. Before the freeze,

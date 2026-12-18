@@ -647,7 +647,10 @@ checkouts from the old root. Preserve
 explicitly allowlisted provider files directly from the stopped same-controller
 root into its new root. This preserves file ownership, permissions and normal
 atomic credential updates without restoring managed `/etc` trees. Retain Git
-keys with the other SSH keys. Replacement restores no authority marker:
+keys with the other SSH keys. Do not retain the pinned GitHub host key: the
+finalizer writes it in `/etc/ssh/ssh_known_hosts` of the new root, and
+`/etc/ssh/ssh_config.d/10-klokast-github.conf` makes SSH read only that file
+for GitHub, never a retained `known_hosts` file of `smith`. Replacement restores no authority marker:
 authority comes from Instance only, under the
 [controller model](architecture.md#controller).
 

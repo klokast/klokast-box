@@ -1344,9 +1344,10 @@ OpenSSH `KnownHostsCommand`, with strict checking and no `known_hosts` file. A
 controller does not trust a key on first use and keeps no copy. The file
 `/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf` applies the same rule to
 every other `ssh` on the controller: it expands a short name to the MagicDNS
-name and then reads the key only from `platform-known-hosts`. The
-`known_hosts` file of `smith` and of the runner account `agent` holds only the
-pinned GitHub RSA key; their convergence removes every other line. A replaced
+name and then reads the key only from `platform-known-hosts`. For GitHub, a
+controller reads only the pinned RSA key in its root file
+`/etc/ssh/ssh_known_hosts`. The `known_hosts` file of the runner account
+`agent` holds only that key; its convergence removes every other line. A replaced
 machine publishes its new key in the map. A host that publishes no key, or a
 name that does not select exactly one peer, stops the connection. The Tailscale
 control plane remains the source of these keys: Tailnet Lock is not enabled.

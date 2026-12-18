@@ -13,6 +13,8 @@
       - ops_git_user_email is match('^[a-z0-9._-]+@[a-z0-9.-]+$')
       - ops_controller_tailscale_wrappers | reject('match', '^[a-z0-9-]+$') | list | length == 0
       - ops_controller_secret_authority_wrappers | reject('match', '^[a-z0-9-]+$') | list | length == 0
+      - ops_github_known_hosts | length > 0
+      - ops_github_known_hosts | reject('match', '^github[.]com ssh-rsa [A-Za-z0-9+/]+={0,3}$') | list | length == 0
     fail_msg: "the inputs of the rendered controller files are invalid: platform_magicdns_suffix={{ platform_magicdns_suffix | default('') | to_json }}"
 
 - name: Render the controller files from inventory values
@@ -45,6 +47,25 @@
               UserKnownHostsFile none
               GlobalKnownHostsFile none
               KnownHostsCommand /usr/local/bin/platform-known-hosts %H
+      # doc/platform-updates.md#retained-controller-and-runner-state: the pinned
+      # GitHub host key comes from the root, which each replacement writes
+      # again, and never from the retained home of smith.
+      /etc/ssh/ssh_known_hosts:
+        mode: '0644'
+        owner: root
+        group: root
+        content: "{{ ops_github_known_hosts | join('\n') }}\n"
+      /etc/ssh/ssh_config.d/10-klokast-github.conf:
+        mode: '0644'
+        owner: root
+        group: root
+        content: |
+          # Managed by the ops-controller role. See doc/platform-updates.md#retained-controller-and-runner-state.
+          Host github.com ssh.github.com
+              StrictHostKeyChecking yes
+              UpdateHostKeys no
+              UserKnownHostsFile none
+              GlobalKnownHostsFile /etc/ssh/ssh_known_hosts
       /etc/sudoers.d/10-smith-tailscale:
         mode: '0440'
         owner: root

@@ -14,27 +14,6 @@
     group: '{{ ops_infra_user }}'
     mode: '0600'
 
-- name: Install the pinned GitHub host keys for the Instance reader
-  ansible.builtin.known_hosts:
-    path: '/home/{{ ops_infra_user }}/.ssh/known_hosts'
-    name: github.com
-    key: '{{ item }}'
-  loop: '{{ ops_github_known_hosts }}'
-  become: true
-  become_user: '{{ ops_infra_user }}'
-
-# doc/cryptography.md: SSH clients accept only the RSA host key, and Tailnet
-# host keys come from platform-known-hosts, never from a file. Keep only the
-# pinned GitHub RSA key; remove GitHub keys of other types and the Tailnet keys
-# that first-use connections of earlier versions added.
-- name: Keep only the pinned GitHub RSA host key
-  ansible.builtin.lineinfile:
-    path: '/home/{{ ops_infra_user }}/.ssh/known_hosts'
-    regexp: '^(?!github\.com ssh-rsa )'
-    state: absent
-  become: true
-  become_user: '{{ ops_infra_user }}'
-
 - name: Read this controller's public Instance read key
   ansible.builtin.slurp:
     src: '{{ ops_instance_read_key_path }}.pub'

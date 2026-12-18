@@ -49,6 +49,7 @@ class ControllerRender(unittest.TestCase):
                     'platform_magicdns_suffix': 'tail0000.ts.net', 'ops_infra_user': 'smith', 'ops_app_user': 'minion', 'ops_approved_state_root': '/var/lib/klokast/approved-state',
                     'ops_git_user_name': GROUP['ops_git_user_name'], 'ops_git_user_email': 'smith@k001-ops',
                     'ops_controller_tailscale_wrappers': GROUP['ops_controller_tailscale_wrappers'],
+                    'ops_github_known_hosts': GROUP['ops_github_known_hosts'],
                     'ops_controller_secret_authority_wrappers': ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'],
                     'ops_controller_nightly_time': '03:00'}
             (work / 'hosts.json').write_text(json.dumps({'all': {'children': {'ops': {'hosts': {'k001-ops': host}}}}}))
@@ -73,6 +74,12 @@ class ControllerRender(unittest.TestCase):
                          '[init]\n\tdefaultBranch = main\n[pull]\n\tff = only\n')
         self.assertIn('CanonicalDomains tail0000.ts.net\n',
                       files['/etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf']['content'])
+        # GitHub host keys come from the root that the finalizer writes, never from the retained home.
+        self.assertEqual(files['/etc/ssh/ssh_known_hosts']['content'], '\n'.join(GROUP['ops_github_known_hosts']) + '\n')
+        self.assertRegex(files['/etc/ssh/ssh_known_hosts']['content'], r'\Agithub[.]com ssh-rsa [A-Za-z0-9+/]+={0,3}\n\Z')
+        self.assertIn('Host github.com ssh.github.com\n    StrictHostKeyChecking yes\n    UpdateHostKeys no\n'
+                      '    UserKnownHostsFile none\n    GlobalKnownHostsFile /etc/ssh/ssh_known_hosts\n',
+                      files['/etc/ssh/ssh_config.d/10-klokast-github.conf']['content'])
         self.assertIn('/usr/local/sbin/ts-authkey-mint, ', files['/etc/sudoers.d/10-smith-tailscale']['content'])
         self.assertIn('permit nopass smith as root cmd /usr/local/sbin/ksa-github-metadata\n',
                       files['/etc/doas.d/20-klokast-controller.conf']['content'])

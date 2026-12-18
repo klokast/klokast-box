@@ -37,6 +37,8 @@ INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:4
 # selection (nightly-schedule.yml): path, mode, owner, group.
 OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
              'etc/ssh/ssh_config.d/20-klokast-tailnet-hosts.conf': (0o644, 'root', 'root'),
+             'etc/ssh/ssh_config.d/10-klokast-github.conf': (0o644, 'root', 'root'),
+             'etc/ssh/ssh_known_hosts': (0o644, 'root', 'root'),
              'etc/sudoers.d/10-smith-tailscale': (0o440, 'root', 'root'),
              'etc/sudoers.d/10-smith-secret-authority': (0o440, 'root', 'root'),
              'etc/sudoers.d/20-minion-immich': (0o440, 'root', 'root'),

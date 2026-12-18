@@ -12,7 +12,6 @@
     instance_git_command: >-
       ssh -i {{ instance_git_key }} -o IdentitiesOnly=yes -o BatchMode=yes
       -o StrictHostKeyChecking=yes -o ConnectTimeout=10
-      -o UserKnownHostsFile=/home/smith/.ssh/known_hosts
       -p 443 -o Hostname=ssh.github.com -o HostKeyAlias=github.com
   pre_tasks:
     - name: Require smith and one private Instance repository selector

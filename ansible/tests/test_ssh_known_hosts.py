@@ -6,7 +6,8 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-ROLES = {'ops-controller': 'instance.yml', 'air-user-bootstrap': 'main.yml', 'ops-airunner': 'main.yml'}
+# The runner accounts keep a known_hosts file; a controller keeps none (see below).
+ROLES = {'air-user-bootstrap': 'main.yml', 'ops-airunner': 'main.yml'}
 
 
 def task(role, file, name):
@@ -25,6 +26,22 @@ class KnownHostsTest(unittest.TestCase):
                 self.assertEqual(rule['state'], 'absent')
                 self.assertEqual([line for line in lines if not re.search(rule['regexp'], line)],
                                  ['github.com ssh-rsa AAAA'])
+
+    def test_controller_ssh_reads_github_keys_only_from_its_root(self):
+        # doc/platform-updates.md#retained-controller-and-runner-state: the home of smith is retained.
+        rendered = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/rendered-files.yml').read_text())
+        files = rendered[1]['ansible.builtin.set_fact']['ops_controller_rendered_files']
+        self.assertEqual((files['/etc/ssh/ssh_known_hosts']['mode'], files['/etc/ssh/ssh_known_hosts']['owner']),
+                         ('0644', 'root'))
+        content = files['/etc/ssh/ssh_config.d/10-klokast-github.conf']['content'].splitlines()
+        for line in ('Host github.com ssh.github.com', '    StrictHostKeyChecking yes', '    UpdateHostKeys no',
+                     '    UserKnownHostsFile none', '    GlobalKnownHostsFile /etc/ssh/ssh_known_hosts'):
+            self.assertIn(line, content)
+        for path in ('ansible/roles/ops-controller/tasks/instance.yml', 'ansible/playbooks/68-ops-instance-git.yml',
+                     'ansible/roles/vm-template-builder/files/vm_control_personalize.py'):
+            text = (ROOT / path).read_text()
+            self.assertFalse('.ssh/known_hosts' in text or 'UserKnownHostsFile' in text,
+                             path + ' names a retained known_hosts file')
 
     def test_controller_ssh_reads_tailnet_keys_from_the_network_map(self):
         tools = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
