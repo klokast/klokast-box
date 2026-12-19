@@ -248,11 +248,13 @@ def recovery_references():
                 request=failed_source(value['operation_id'])
                 journal=read(UPDATES/'operations'/request['operation_id']/'journal.json')
             previous=journal.get('previous_assignment') or {}
+            # The release identity is the image build operation, or the release digest of an older engine.
+            key='release_sha512' if 'release_sha512' in previous else 'image'
             matches=[source for source in accepted_sources
                      if source.get('role') == request['role'] and source.get('box') == request.get('box') and
                      source.get('new_uuid') == request.get('old_uuid') and request.get('old_uuid') and
                      all(source.get('new_'+field) == request.get('old_'+field) for field in ('disks','artifacts')) and
-                     source.get('image') == previous.get('image') and
+                     source.get(key) == previous.get(key) and
                      source.get('image_profile') == previous.get('profile') == request['role']+'-alpine-v1']
             if len(matches) != 1:
                 raise Refused('retired recovered candidate lacks one accepted source; preserve images')
@@ -551,6 +553,12 @@ def pending_plan(box, current):
     return pending[0].parent, proposal
 
 
+def unchanged(item, name, value):
+    """True when VALUE is the record that the plan holds. A plan of an older
+    helper holds its digest instead (doc/cryptography.md#digest-removal)."""
+    return item[name] == value if name in item else item[name + '_sha512'] == digest(value)
+
+
 def remove_files(item):
     for entry in item['files']:
         path = BASE / entry['path']
@@ -579,7 +587,7 @@ def apply(proposal, directory=None):
         candidate = BASE / 'candidates' / operation
         saved = directory / (operation + '-candidate.json')
         record = read(candidate / 'candidate.json') if (candidate / 'candidate.json').exists() else read(saved)
-        if item['candidate'] != record:
+        if not unchanged(item, 'candidate', record):
             raise Refused('candidate metadata changed before removal')
         save_once(saved, record)
         remove_files(item)
@@ -591,7 +599,7 @@ def apply(proposal, directory=None):
     for item in proposal['failed_builds']:
         candidate = BASE / 'candidates' / item['operation_id']
         if (candidate.exists() or candidate.is_symlink() or
-                item['request'] != read(BASE / 'staging' / item['operation_id'] / 'request.json')):
+                not unchanged(item, 'request', read(BASE / 'staging' / item['operation_id'] / 'request.json'))):
             raise Refused('failed build changed before removal: ' + item['operation_id'])
         remove_files(item)
     result = {'complete': not proposal['unknown_unchanged'],

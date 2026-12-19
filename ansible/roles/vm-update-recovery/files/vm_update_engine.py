@@ -88,11 +88,22 @@ def preserves_generation(request, stage):
 
 
 def pointer_operation(value):
-    """The operation ID of an active pointer."""
-    if (not isinstance(value, dict) or set(value) != {'operation_id'} or
+    """The operation ID of an active pointer. A reader ignores its request_sha512
+    (doc/cryptography.md#digest-removal)."""
+    if (not isinstance(value, dict) or set(value) - {'request_sha512'} != {'operation_id'} or
             not isinstance(value['operation_id'], str) or not OP.fullmatch(value['operation_id'])):
         raise Refused('active transaction pointer is invalid')
     return value['operation_id']
+
+
+# A request of an older controller carries these; no reader checks them.
+CONFIG_DIGESTS = frozenset({'policy_sha512', 'old_config_sha512', 'new_config_sha512'})
+RELEASE = {'image': OP, 'release_sha512': HEX}
+
+
+def release_key(record):
+    """Name the release identity field: image, or release_sha512 in a record of an older controller."""
+    return 'release_sha512' if 'release_sha512' in record else 'image'
 
 
 def required_checks(request):
@@ -119,10 +130,12 @@ class Transaction:
     def _check_request(self):
         """Check the immutable request fields."""
         work, r = self.work, self.request
-        # The release identity is the image build operation.
-        fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'image',
-                  'old_uuid', 'old_disks', 'old_artifacts', 'autostart',
-                  'new_uuid', 'new_disks', 'new_artifacts'}
+        fields = {'kind', 'operation_id', 'box', 'role', 'engine_commit', 'policy_sha512',
+                  'old_uuid', 'old_config_sha512', 'old_disks', 'old_artifacts', 'autostart',
+                  'new_uuid', 'new_config_sha512', 'new_disks', 'new_artifacts'}
+        # The release identity is the image build operation (image), or, from
+        # an older controller, the release digest (doc/cryptography.md#digest-removal).
+        fields.add(release_key(r) if isinstance(r, dict) else 'image')
         if isinstance(r, dict) and r.get('kind') in SERVICE_KINDS:
             fields.update({'replacement_seconds', 'recovery_seconds', 'image_profile'})
             if any(type(r.get(key)) is not int or not 60 <= r[key] <= 86400 or r[key] % 60
@@ -136,24 +149,29 @@ class Transaction:
             if r.get('kind') != RETAINED_KIND:
                 raise Refused('router requires the common retained-disk transaction')
             router_contract(r.get('router_state'), r.get('box'))
-            # The legacy router migration is retired: every router has a common assignment.
-            if r.get('router_source') is not None:
-                raise Refused('the migration of a legacy router is retired; replace only a router with a common assignment')
+            source = r.get('router_source')
+            if source is not None and (not isinstance(source, dict) or
+                    set(source) not in ({'assignment_sha512', 'generation_sha512'},
+                                       {'assignment_sha512', 'generation_sha512', 'topology_sha512'}) or
+                    any(not isinstance(v, str) or not HEX.fullmatch(v) for v in source.values())):
+                raise Refused('router migration lacks its exact legacy source')
         if isinstance(r, dict) and r.get('kind') == RETAINED_KIND:
             fields.add('retained_disks')
             if r.get('role') not in ROLES:
                 raise Refused('persistent service disks require a role with retained data')
         self.replacement_seconds = r.get('replacement_seconds', 1800) if isinstance(r, dict) else 1800
         self.recovery_seconds = r.get('recovery_seconds', 1800) if isinstance(r, dict) else 1800
-        # The staged old.cfg and new.cfg are the configuration.
-        if (not isinstance(r, dict) or set(r) != fields or r['kind'] not in SERVICE_KINDS or
+        # A reader ignores the configuration digests (doc/cryptography.md#digest-removal):
+        # the staged old.cfg and new.cfg are the configuration.
+        if (not isinstance(r, dict) or set(r) - CONFIG_DIGESTS != fields - CONFIG_DIGESTS or r['kind'] not in SERVICE_KINDS or
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
                 r['role'] not in ROLES or type(r['autostart']) is not bool or
                 (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
-        if not isinstance(r['image'], str) or not OP.fullmatch(r['image']):
+        key = release_key(r)
+        if not isinstance(r[key], str) or not RELEASE[key].fullmatch(r[key]):
             raise Refused('transaction has an invalid release identity')
         for key in ('old_uuid', 'new_uuid'):
             if not isinstance(r[key], str) or str(uuid.UUID(r[key])) != r[key]:
@@ -210,8 +228,9 @@ class Transaction:
             expected = ['xvda', 'xvdb'][:len(self.configs[side]['disk'])]
             if [entry.split(',')[1] for entry in self.configs[side]['disk']] != expected:
                 raise Refused('persistent data requires root xvda and data xvdb')
-        if r['role'] == 'router' and (len(old_paths) != 2 or next(iter(retained.values()))['bytes'] != 1024**3):
-            raise Refused('router requires its common root and one 1 GiB data LV')
+        if r['role'] == 'router' and ((len(old_paths) == 1) != (r['router_source'] is not None) or
+                next(iter(retained.values()))['bytes'] != 1024**3):
+            raise Refused('router requires one 1 GiB data LV and an explicit first-migration source')
         if r['role'] == 'vpn-egress' and next(iter(retained.values()))['bytes'] != VPN_DATA_BYTES:
             raise Refused('VPN gateway requires one 64 MiB data LV')
 
@@ -232,13 +251,14 @@ class Transaction:
             raise Refused('transaction fence state is invalid')
         previous = self.journal.get('previous_assignment') if self.journal else None
         if previous is not None:
+            key = release_key(previous) if isinstance(previous, dict) else 'image'
             if (not isinstance(previous, dict) or
-                    set(previous) != {'operation_id', 'image', 'profile'} or
+                    set(previous) - {'request_sha512'} != {'operation_id', key, 'profile'} or
                     not isinstance(previous['operation_id'], str) or not OP.fullmatch(previous['operation_id']) or
                     previous['operation_id'] == work.name or
-                    ((previous['image'] is None) != (previous['profile'] is None)) or
-                    (previous['image'] is not None and
-                     (not isinstance(previous['image'], str) or not OP.fullmatch(previous['image']) or
+                    ((previous[key] is None) != (previous['profile'] is None)) or
+                    (previous[key] is not None and
+                     (not isinstance(previous[key], str) or not RELEASE[key].fullmatch(previous[key]) or
                       previous['profile'] not in ('vpn-egress-alpine-v1', ROUTER_PROFILE,
                                                   'ops-alpine-v1', 'air-alpine-v1')))):
                 raise Refused('previous accepted assignment identity is invalid')
@@ -251,6 +271,7 @@ class Transaction:
     def record(self, stage, **fields):
         value = dict(self.journal or {})
         value.update(fields, stage=stage, updated_at=self.clock())
+        value.pop('request_sha512', None)
         store(self.work / 'journal.json', value)
         self.journal = value
 
@@ -311,7 +332,7 @@ class Transaction:
                 raise Refused('another Xen guest holds a transaction disk')
         return found
 
-    def assignment_content(self, side):
+    def assignment_content(self, side, *, digests=False):
         config = dict(self.configs[side], uuid=self.request[side + '_uuid'])
         release = self.release_identity(side)
         provenance = {'kind': 'klokast.vm-boot-provenance.v1',
@@ -320,6 +341,11 @@ class Transaction:
                       'profile': release['profile'],
                       'selection': self.selection(side),
                       **release}
+        if digests:
+            # An older engine also wrote these two digests. A live assignment keeps
+            # them until the next replacement of its role (doc/cryptography.md#digest-removal).
+            provenance.update(request_sha512=digest(self.request),
+                              source_config_sha512=self.request.get(side + '_config_sha512'))
         # Alpine xendomains extracts double-quoted names with sed. Render
         # name explicitly so autostart recognizes an already recovered guest.
         return ('# klokast-provenance: ' + canonical(provenance) + '\n' +
@@ -327,8 +353,8 @@ class Transaction:
                           for key, value in config.items()) + '\n').encode()
 
     def assigned(self, side, content):
-        """True when CONTENT is the assignment of SIDE."""
-        return content == self.assignment_content(side)
+        """True when CONTENT is the assignment of SIDE, as this engine or an older one wrote it."""
+        return content in (self.assignment_content(side), self.assignment_content(side, digests=True))
 
     def fenced(self):
         """The side whose failure ended a failed operation, or None.
@@ -372,9 +398,11 @@ class Transaction:
     def release_identity(self, side):
         """Return the release identity and profile, with the key that the record holds."""
         if side == 'new':
-            return {'image': self.request['image'], 'profile': self.request['image_profile']}
+            key = release_key(self.request)
+            return {key: self.request[key], 'profile': self.request['image_profile']}
         previous = (self.journal or {}).get('previous_assignment') or {}
-        return {'image': previous.get('image'), 'profile': previous.get('profile')}
+        key = release_key(previous)
+        return {key: previous.get(key), 'profile': previous.get('profile')}
 
     def assignment(self, side):
         # Persist the selected config before adding its normal autostart link.
@@ -405,7 +433,7 @@ class Transaction:
             return {'runtime_state': 'running' if self.request['autostart'] else 'stopped'}
         value = read(path)
         if (not isinstance(value, dict) or
-                set(value) != {'kind', 'runtime_state'} or
+                set(value) - {'request_sha512', 'intent_sha512'} != {'kind', 'runtime_state'} or
                 value['kind'] != 'klokast.vm-runtime-intent.v1' or
                 value['runtime_state'] not in {'running', 'stopped'} or
                 not self.journal or self.journal['stage'] not in {'complete', 'recovered'}):
@@ -527,7 +555,7 @@ class Transaction:
         self.artifacts('new')
         if self.request['role'] == 'router':
             proof = read(self.work / 'router-state-ready.json')
-            if (proof !=
+            if ({k: v for k, v in proof.items() if k != 'request_sha512'} !=
                     {'contract': self.request['router_state'], 'operation_id': self.work.name, 'ready': True}):
                 raise Refused('router candidate lacks completed retained-state finalization')
         self.record('starting')
@@ -551,8 +579,9 @@ class Transaction:
     def _passed_checks(self):
         # A controller-side executor is responsible for the test evidence.
         # This internal command is root-only, not an approval interface.
+        # A reader ignores its request_sha512 (doc/cryptography.md#digest-removal).
         evidence = read(self.work / 'checks.json')
-        if (not isinstance(evidence, dict) or set(evidence) != {'checks'} or
+        if (not isinstance(evidence, dict) or set(evidence) - {'request_sha512'} != {'checks'} or
                 not isinstance(evidence['checks'], dict) or
                 set(evidence['checks']) != required_checks(self.request) or
                 any(v is not True for v in evidence['checks'].values())):
@@ -782,7 +811,7 @@ def assignment_report(tx):
         guest = holder.guest((side,))
         path = XEN / (role + '.cfg')
         current = secure(path).read_bytes() if path.exists() or path.is_symlink() else None
-        expected = holder.assignment_content(side)
+        expected = current if current is not None and holder.assigned(side, current) else holder.assignment_content(side)
         link = XEN / 'auto' / (role + '.cfg')
         autostart = not tx.fenced() and tx.runtime_intent()['runtime_state'] == 'running'
         valid_link = link.is_symlink() and os.readlink(link) in {'../' + link.name, str(XEN / link.name)}

@@ -21,22 +21,22 @@ class RouterTransactions(unittest.TestCase):
         common.Transactions.setUp(self)
         renamed = self.base.with_name('klokast-vm-updates'); self.base.rename(renamed)
         self.base = renamed; self.work = self.base/'operations'/self.work.name; t.BASE = self.base
-        # The first operation of this fixture makes the first common assignment.
-        # assign() completes it; the tests replace that assignment.
+        # The first operation of this fixture has one old root, as the historical
+        # migration had. assign() completes it; the tests replace that assignment.
         self.request.update(kind=t.RETAINED_KIND, role='router', image_profile=t.ROUTER_PROFILE,
-                            replacement_seconds=3600, recovery_seconds=300, router_source=None,
+                            replacement_seconds=3600, recovery_seconds=300,
+                            router_source={'assignment_sha512':'a'*128, 'generation_sha512':'b'*128},
                             router_state={'kind':'klokast.router-retained-state.v1', 'box':'boxa',
                                 'filesystem_uuid':'12345678-1234-1234-1234-123456789abc',
                                 'accounts':{'dnsmasq_uid':100,'dnsmasq_gid':101,'tailscale_gid':102}})
         self.request['old_disks'].pop('/dev/vg0/old-data')
         self.request['new_disks']['/dev/vg0/new-data']['bytes'] = 1024**3
-        self.request['old_disks']['/dev/vg0/new-data'] = self.request['new_disks']['/dev/vg0/new-data']
         self.request['retained_disks'] = {'/dev/vg0/new-data':self.request['new_disks']['/dev/vg0/new-data']}
         for side in ('old','new'):
             cfg, _ = t.configuration((self.work/(side+'.cfg')).read_text(), 'vpn-egress', self.request[side+'_uuid'])
             cfg.update(name='router', vif=['bridge=br-wan,mac=02:00:00:00:00:01', 'bridge=br-bak,mac=02:00:00:00:00:02'])
             if side == 'new': cfg['vif'].append(t.control_link('boxa'))
-            if side == 'old': cfg['disk'] = [cfg['disk'][0], 'phy:/dev/vg0/new-data,xvdb,w']
+            if side == 'old': cfg['disk'] = cfg['disk'][:1]
             self.config(side, cfg)
         (self.xen/'vpn-egress.cfg').unlink(); (self.xen/'router.cfg').write_bytes((self.work/'old.cfg').read_bytes())
         self.save()
@@ -45,11 +45,12 @@ class RouterTransactions(unittest.TestCase):
     def config(self, side, cfg):
         content='\n'.join(k+' = '+repr(v) for k,v in cfg.items())+'\n'
         (self.work/(side+'.cfg')).write_text(content)
+        self.request[side+'_config_sha512']=hashlib.sha512(content.encode()).hexdigest()
 
     def save(self): t.store(self.work/'request.json',self.request)
 
     def ready(self):
-        t.store(self.work/'router-state-ready.json', {
+        t.store(self.work/'router-state-ready.json', {'request_sha512':t.digest(self.request),
             'contract':self.request['router_state'],'operation_id':self.work.name,'ready':True})
 
     def owner(self):
@@ -61,7 +62,7 @@ class RouterTransactions(unittest.TestCase):
         with patch.object(t, 'require_router_assignment'):
             tx=self.tx();tx.arm()
         tx.step('stop');self.ready();tx.step('start')
-        t.store(self.work/'checks.json',{'checks':dict.fromkeys(CHECKS,True)})
+        t.store(self.work/'checks.json',{'request_sha512':t.digest(self.request),'checks':dict.fromkeys(CHECKS,True)})
         tx.step('tested');tx.step('accept');tx.step('complete')
         self.previous=copy.deepcopy(self.request); old=tx.assignment_content('new')
         self.first=self.work.name
@@ -71,16 +72,13 @@ class RouterTransactions(unittest.TestCase):
             old_artifacts=self.previous['new_artifacts'],new_disks={
                 '/dev/vg0/next-os':{'uuid':'next-root-identity','bytes':4096},
                 '/dev/vg0/new-data':self.previous['new_disks']['/dev/vg0/new-data']})
-        (self.work/'old.cfg').write_bytes(old)
+        (self.work/'old.cfg').write_bytes(old);self.request['old_config_sha512']=hashlib.sha512(old).hexdigest()
         cfg,_=t.configuration(old.decode(),'router',self.request['old_uuid'])
         cfg.update(uuid=self.request['new_uuid'],disk=['phy:/dev/vg0/next-os,xvda,w','phy:/dev/vg0/new-data,xvdb,w'])
         self.config('new',cfg);self.save();self.backend.running='old'
 
     def test_legacy_migration_and_unassigned_router_are_refused(self):
-        t.store(self.work/'request.json',dict(self.request,router_source={'assignment_sha512':'a'*128,'generation_sha512':'b'*128}))
         with self.assertRaisesRegex(t.Refused,'legacy router is retired'):self.tx().arm()
-        self.save()
-        with self.assertRaisesRegex(t.Refused,'prior common assignment'):self.tx().arm()
         self.assertEqual(self.owner(),{'owner':'none','managed':False})
         self.assertEqual(self.backend.calls,[])
         self.assign();(self.base/'active/router.json').unlink();calls=list(self.backend.calls)

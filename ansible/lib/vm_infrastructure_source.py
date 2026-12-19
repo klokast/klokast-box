@@ -4,8 +4,9 @@ from pathlib import Path
 
 def recovered_service(engine, box, role, assignment):
     """Resolve the accepted source of a recovered attempt without reseeding it."""
-    # The release identity is the image build operation.
-    if assignment.get('profile') is None and assignment.get('image') is None:
+    # The release identity is the image build operation, or the release digest of an older engine.
+    key = 'release_sha512' if 'release_sha512' in assignment else 'image'
+    if assignment.get('profile') is None and assignment.get(key) is None:
         return None  # Recovery before first migration has no accepted service.
     if assignment.get('profile') != role+'-alpine-v1':
         raise RuntimeError('recovered infrastructure source has another image profile')
@@ -23,7 +24,7 @@ def recovered_service(engine, box, role, assignment):
                 record.get('reboot_verification',{}).get('status') != 'complete' or
                 request.get('new_uuid') != assignment['vm_uuid'] or
                 record.get('new_disks') != assignment['disks'] or request.get('new_disks') != assignment['disks'] or
-                request.get('image') != assignment['image'] or
+                request.get(key) != assignment[key] or
                 request.get('image_profile') != assignment['profile']):
             raise RuntimeError('recovered infrastructure source differs from its accepted service evidence')
         matches.append(record)
