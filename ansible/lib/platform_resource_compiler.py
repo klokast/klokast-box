@@ -464,6 +464,7 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     )
     if app_enabled:
         model.refuse_shared_vm_compute(app_name, manifest)
+        model.validate_manifest_schema(app_name, manifest)
     app_box_vms = (
         guests.selected_app_vms(app_name, manifest, entry, app_boxes, topology, box_configs)
         if app_enabled
@@ -640,6 +641,7 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         model.validate_manifest_resources(app_name, manifest, topology)
         model.selected_boxes(app_name, manifest, entry)
         model.refuse_shared_vm_compute(app_name, manifest)
+        model.validate_manifest_schema(app_name, manifest)
     return {
         **_plan_metadata(registry_path, registry_input),
         "apps": {},

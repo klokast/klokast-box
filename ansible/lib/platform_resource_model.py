@@ -880,6 +880,25 @@ def bootstrap_dns(config):
     return list(value)
 
 
+MANIFEST_SCHEMA = "schemas/klokast-connector-manifest-v1.schema.json"
+
+
+def validate_manifest_schema(app_name, manifest):
+    """An enabled app needs a manifest that the connector manifest schema v1 accepts."""
+    import klokast_instance
+
+    value = {k: v for k, v in manifest.items() if k != "_manifest_path"}
+    try:
+        locations = klokast_instance.schema_errors(value, MANIFEST_SCHEMA)
+    except klokast_instance.InstanceError as error:
+        die(f"apps.{app_name}: {error}")
+    if locations:
+        die(
+            f"{manifest['_manifest_path']}: {MANIFEST_SCHEMA} refuses "
+            + ", ".join(locations)
+        )
+
+
 def refuse_shared_vm_compute(app_name, manifest):
     """An enabled app cannot run in the removed shared zone VMs."""
     for resource in (manifest.get("resources") or {}).get("compute") or []:

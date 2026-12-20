@@ -591,6 +591,13 @@ Hostname:
 
 An application manifest is part of the application's [connector](connectors.md). It is public intent, owned by the connector maintainer, that describes what the application requires without deployment-private bindings. It declares the manifest interface version that it uses; a Platform release accepts one version.
 
+This release accepts version 1:
+[`schemas/klokast-connector-manifest-v1.schema.json`](../schemas/klokast-connector-manifest-v1.schema.json).
+The schema refuses unknown fields, the zone `ops`, raw network values and the
+compute types of the removed shared zone VMs. The resource compiler refuses an
+enabled application whose manifest the schema refuses; the compiler then checks
+the zones, realms and capabilities against the topology and the Instance.
+
 An application may declare requirements such as:
 
 - compute type;

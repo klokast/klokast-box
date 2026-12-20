@@ -290,30 +290,30 @@ def _uri(value):
 
 
 @functools.cache
-def _validator():
+def _validator(schema_path=SCHEMA):
     # Only the schema check needs the library; the other rules import without it.
     try:
         import jsonschema
     except ImportError as error:
-        raise InstanceError('the Instance schema check needs the Alpine package py3-jsonschema: ' +
+        raise InstanceError('the check with ' + schema_path + ' needs the Alpine package py3-jsonschema: ' +
                             str(error)) from error
     formats = jsonschema.FormatChecker(formats=())
     formats.checks('uri', raises=ValueError)(_uri)
-    schema = json.loads((REPO / SCHEMA).read_text(encoding='utf-8'))
+    schema = json.loads((REPO / schema_path).read_text(encoding='utf-8'))
     validator = jsonschema.validators.extend(jsonschema.Draft202012Validator, {'pattern': _pattern})
     validator.check_schema(schema)
     return validator(schema, format_checker=formats)
 
 
-def schema_errors(value):
-    """Return the sorted JSON locations of the innermost schema errors."""
+def schema_errors(value, schema_path=SCHEMA):
+    """Return the sorted JSON locations of the innermost errors of SCHEMA_PATH (the Instance schema by default)."""
     def leaves(error):
         if not error.context:
             return [error.absolute_path]
         return [path for cause in error.context for path in leaves(cause)]
 
     locations = set()
-    for error in _validator().iter_errors(value):
+    for error in _validator(schema_path).iter_errors(value):
         for path in leaves(error):
             location = '$'
             for token in path:

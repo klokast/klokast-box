@@ -1,0 +1,880 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/klokast/klokast-box/main/schemas/klokast-connector-manifest-v1.schema.json",
+  "title": "Klokast connector manifest v1",
+  "description": "The resource requests of one application (doc/architecture.md#app-manifests). Data only: the controller never executes it, and it holds no deployment binding or authority.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "word": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "description": "A descriptive class name; the compiler does not act on it."
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "zone": {
+      "enum": [
+        "bak",
+        "dmz",
+        "iot",
+        "usr"
+      ],
+      "description": "Application manifests cannot place workloads in ops."
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "ports": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/port"
+      }
+    },
+    "app-tag": {
+      "type": "string",
+      "pattern": "^tag:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+    },
+    "capability": {
+      "enum": [
+        "ap-uplink",
+        "local-lan",
+        "rg-lan",
+        "overlay",
+        "vpn-egress",
+        "edge-ingress",
+        "direct-egress",
+        "direct-ingress"
+      ]
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability",
+        "intent"
+      ],
+      "properties": {
+        "intent": {
+          "enum": [
+            "local-presence-control",
+            "private-service-ingress",
+            "file-upload",
+            "household-wan-egress",
+            "public-ingress"
+          ]
+        },
+        "capability": {
+          "$ref": "#/$defs/capability"
+        }
+      }
+    },
+    "app_vm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lifecycle",
+        "privilege",
+        "type",
+        "zone"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "privilege": {
+          "$ref": "#/$defs/word"
+        },
+        "lifecycle": {
+          "$ref": "#/$defs/word"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "isolation": {
+          "$ref": "#/$defs/word"
+        },
+        "cleanup_required": {
+          "type": "boolean"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "app_vm"
+        },
+        "hostname_suffix": {
+          "$ref": "#/$defs/id"
+        },
+        "tailnet_tag_default": {
+          "$ref": "#/$defs/app-tag"
+        },
+        "guest_os": {
+          "const": "alpine"
+        },
+        "container_runtime": {
+          "const": "none"
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 128,
+          "maximum": 65536
+        },
+        "vcpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "lv_size": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,3}G$"
+        }
+      }
+    },
+    "managed_iot_device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lifecycle",
+        "privilege",
+        "type",
+        "zone"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "zone": {
+          "const": "iot"
+        },
+        "privilege": {
+          "$ref": "#/$defs/word"
+        },
+        "lifecycle": {
+          "$ref": "#/$defs/word"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "isolation": {
+          "$ref": "#/$defs/word"
+        },
+        "cleanup_required": {
+          "type": "boolean"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "managed_iot_device"
+        },
+        "hostname_suffix": {
+          "$ref": "#/$defs/id"
+        },
+        "hostname_default": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "management_tag_default": {
+          "$ref": "#/$defs/app-tag"
+        }
+      }
+    },
+    "network-rg_lan_ipp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "rg_lan_ipp"
+        }
+      }
+    },
+    "network-interzone_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_zone",
+        "id",
+        "to_zone",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "interzone_tcp"
+        },
+        "from_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "to_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
+    },
+    "network-realm_to_zone_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_realm",
+        "id",
+        "to_zone",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "realm_to_zone_tcp"
+        },
+        "from_realm": {
+          "$ref": "#/$defs/id"
+        },
+        "to_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
+    },
+    "network-wan_egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_zone",
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "wan_egress"
+        },
+        "from_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "tcp_ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "udp_ports": {
+          "$ref": "#/$defs/ports"
+        }
+      }
+    },
+    "network-zone_to_device_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "from_zone",
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "zone_to_device_tcp"
+        },
+        "from_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "device": {
+          "$ref": "#/$defs/id"
+        },
+        "ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
+    },
+    "network-device_to_zone_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "id",
+        "to_zone",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "device_to_zone_tcp"
+        },
+        "device": {
+          "$ref": "#/$defs/id"
+        },
+        "to_zone": {
+          "$ref": "#/$defs/zone"
+        },
+        "ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
+    },
+    "network-device_wan_egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device",
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "device_wan_egress"
+        },
+        "device": {
+          "$ref": "#/$defs/id"
+        },
+        "tcp_ports": {
+          "$ref": "#/$defs/ports"
+        },
+        "udp_ports": {
+          "$ref": "#/$defs/ports"
+        }
+      }
+    },
+    "network-tailnet_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "tailnet_tcp"
+        }
+      }
+    },
+    "tailnet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "hostname_default": {
+          "$ref": "#/$defs/id"
+        },
+        "hostname": {
+          "$ref": "#/$defs/id"
+        },
+        "hostname_pattern": {
+          "type": "string",
+          "pattern": "^\\{box\\}-[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$"
+        },
+        "tag_default": {
+          "$ref": "#/$defs/app-tag"
+        },
+        "tag": {
+          "$ref": "#/$defs/app-tag"
+        },
+        "tag_pattern": {
+          "type": "string",
+          "pattern": "^tag:[a-z0-9{}-]{1,63}$"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "src"
+            ],
+            "properties": {
+              "src": {
+                "type": "string",
+                "pattern": "^(?:tag|group):[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              "dst": {
+                "type": "string",
+                "pattern": "^(?:tag|group):[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+              },
+              "ports": {
+                "$ref": "#/$defs/ports"
+              },
+              "tcp_ports": {
+                "$ref": "#/$defs/ports"
+              },
+              "udp_ports": {
+                "$ref": "#/$defs/ports"
+              }
+            }
+          }
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        }
+      }
+    },
+    "release_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "type": {
+          "const": "release_artifact"
+        },
+        "secret_free": {
+          "const": true
+        },
+        "require_sha512": {
+          "const": true
+        }
+      }
+    },
+    "npm_package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "integrity",
+        "package",
+        "type",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "type": {
+          "const": "npm_package"
+        },
+        "package": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 214
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "integrity": {
+          "type": "string",
+          "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
+        }
+      }
+    },
+    "oci_images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "lock_file",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "type": {
+          "const": "oci_images"
+        },
+        "lock_file": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,99}\\.yml$"
+        },
+        "require_digest": {
+          "const": true
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "app",
+    "risk_class",
+    "default_isolation",
+    "resources"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "app": {
+      "$ref": "#/$defs/id"
+    },
+    "risk_class": {
+      "$ref": "#/$defs/word"
+    },
+    "default_isolation": {
+      "$ref": "#/$defs/word"
+    },
+    "placement_mode": {
+      "enum": [
+        "active_passive",
+        "single_box",
+        "multi_box"
+      ]
+    },
+    "datasets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rationale",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "type": {
+            "const": "durable_user_data"
+          },
+          "rationale": {
+            "$ref": "#/$defs/rationale"
+          }
+        }
+      }
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "type": {
+            "enum": [
+              "boolean",
+              "enum"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "resource_bindings": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^(?:true|false|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$"
+            },
+            "additionalProperties": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compute": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/app_vm"
+              },
+              {
+                "$ref": "#/$defs/managed_iot_device"
+              }
+            ]
+          }
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/network-rg_lan_ipp"
+              },
+              {
+                "$ref": "#/$defs/network-interzone_tcp"
+              },
+              {
+                "$ref": "#/$defs/network-realm_to_zone_tcp"
+              },
+              {
+                "$ref": "#/$defs/network-wan_egress"
+              },
+              {
+                "$ref": "#/$defs/network-zone_to_device_tcp"
+              },
+              {
+                "$ref": "#/$defs/network-device_to_zone_tcp"
+              },
+              {
+                "$ref": "#/$defs/network-device_wan_egress"
+              },
+              {
+                "$ref": "#/$defs/network-tailnet_tcp"
+              }
+            ]
+          }
+        },
+        "tailnet": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tailnet"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/release_artifact"
+              },
+              {
+                "$ref": "#/$defs/npm_package"
+              },
+              {
+                "$ref": "#/$defs/oci_images"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
