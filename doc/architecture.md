@@ -598,6 +598,14 @@ compute types of the removed shared zone VMs. The resource compiler refuses an
 enabled application whose manifest the schema refuses; the compiler then checks
 the zones, realms and capabilities against the topology and the Instance.
 
+An `app_vm` may declare its `image`: Alpine packages, connector files and one
+OpenRC service. The base isolated Xen builder installs the packages from the
+verified APK index and copies the files; the base keeps the identity, network,
+mount and boot files of the VM. The network type `tailnet_exit_node` requests
+the exit-node approval of one Tailnet identity of the application; the base
+grants it only when the Instance enables the resource. The compiler refuses
+both until the generic application VM path implements them.
+
 An application may declare requirements such as:
 
 - compute type;

@@ -44,6 +44,40 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(location=location):
                 self.assertIn(location, errors(manifest))
 
+    def pilot(self):
+        # The exit-node pilot manifest (MOVE-1) with DEC-EXIT-RECIPE and DEC-EXIT-CAPABILITY.
+        manifest = copy.deepcopy(model.app_manifest('exit-node', repo_root=REPO_ROOT))
+        manifest['resources']['compute'][0]['image'] = {
+            'packages': ['tailscale', 'nftables', 'iptables'],
+            'files': [{'source': 'vm/exit.openrc', 'target': '/etc/init.d/exit', 'mode': '0755'},
+                      {'source': 'vm/exit-start', 'target': '/usr/local/libexec/exit-start', 'mode': '0755'}],
+            'service': 'exit'}
+        manifest['resources']['network'].append(
+            {'id': 'exit-approval', 'type': 'tailnet_exit_node', 'required': True, 'tailnet': 'exit-route',
+             'rationale': 'Tailnet members select this VM as their exit node.'})
+        return manifest
+
+    def test_the_exit_pilot_types_pass_and_unsafe_file_targets_are_refused(self):
+        self.assertEqual(errors(self.pilot()), [])
+        for target in ('/etc/klokast-infrastructure.json', '/etc/ssh/sshd_config', '/etc/fstab', '/etc/hostname',
+                       '/usr/bin/tailscale', '/root/.profile', '/etc/apk/repositories', '/usr/local/../bin/x'):
+            manifest = self.pilot()
+            manifest['resources']['compute'][0]['image']['files'][0]['target'] = target
+            with self.subTest(target=target):
+                self.assertIn('$.resources.compute.0.image.files.0.target', errors(manifest))
+        for source in ('../secret', '/etc/passwd', 'vm/../../x'):
+            manifest = self.pilot()
+            manifest['resources']['compute'][0]['image']['files'][0]['source'] = source
+            with self.subTest(source=source):
+                self.assertIn('$.resources.compute.0.image.files.0.source', errors(manifest))
+
+    def test_the_compiler_refuses_the_pilot_types_until_the_generic_vm_path_exists(self):
+        # MOVE-1 implements them; until then an enabled manifest with them fails closed.
+        manifest = self.pilot()
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            model.validate_manifest_resources('exit-node', manifest, topology)
+
     def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
         manifest = model.app_manifest('exit-node', repo_root=REPO_ROOT)
         model.validate_manifest_schema('exit-node', manifest)

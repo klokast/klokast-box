@@ -144,6 +144,64 @@
         "lv_size": {
           "type": "string",
           "pattern": "^[1-9][0-9]{0,3}G$"
+        },
+        "image": {
+          "$ref": "#/$defs/image"
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packages",
+        "service"
+      ],
+      "properties": {
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9+._-]{0,63}$"
+          }
+        },
+        "files": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "source",
+              "target"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "pattern": "^(?!.*(?:^|/)\\.\\.?(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$",
+                "description": "A path in the connector revision."
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^(?!.*/\\.\\.?(?:/|$))/(?:etc/(?!klokast|hostname$|hosts$|fstab$|inittab$|network/|resolv\\.conf$|ssh/|shadow|passwd$|group$|apk/)|usr/local/)[A-Za-z0-9._/-]+$",
+                "description": "A path in the VM root. The base owns its identity, network, mounts and boot files."
+              },
+              "mode": {
+                "enum": [
+                  "0644",
+                  "0755",
+                  "0600"
+                ]
+              }
+            }
+          }
+        },
+        "service": {
+          "$ref": "#/$defs/id",
+          "description": "The OpenRC service of the default runlevel; a file installs /etc/init.d/<service>."
         }
       }
     },
@@ -548,6 +606,44 @@
         }
       }
     },
+    "network-tailnet_exit_node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tailnet",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "$ref": "#/$defs/capability"
+        },
+        "type": {
+          "const": "tailnet_exit_node"
+        },
+        "tailnet": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
     "tailnet": {
       "type": "object",
       "additionalProperties": false,
@@ -848,6 +944,9 @@
               },
               {
                 "$ref": "#/$defs/network-tailnet_tcp"
+              },
+              {
+                "$ref": "#/$defs/network-tailnet_exit_node"
               }
             ]
           }
