@@ -100,6 +100,8 @@ This is not the public or the Instance repository.
   `~/.ssh/github-klokast-plan`, with write access to that repository only.
   No command copies it between runners. The human adds it in GitHub. The
   runner home retains it (`AIR_HOME`); a new runner needs a new key.
+  The `README.md` of that repository, section "Set up a runner", gives the
+  key, clone and memory link steps.
 - The copy is plain text. Off-platform storage normally receives only
   encrypted data ([trust boundaries](architecture.md#external-dependencies-and-trust-boundaries));
   this is an accepted exception while no production deployment exists.

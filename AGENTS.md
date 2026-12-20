@@ -91,6 +91,13 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you update how users interact with Github, Tailscale, `brew`, Ansible, Terraform and secrets: read `README.md`.
 
+- Before development work that changes the design, selects the next task, or
+  continues a work package: run `git pull --ff-only` in `~/src/klokast/plans`
+  and read `klokast-plan.md` there. It is the development plan in the private
+  repository `klokast/klokast-plan`: direction, not authority. If the runner
+  has no clone, set it up with the
+  [copy of the journal](doc/operations-journal.md#copy-of-the-journal).
+
 - If you lost access to the mini PC, you can still run commands and scripts on it via NanoKVM, as it emulates a keyboard: read `klokast-ops/runbooks/60-nanokvm-recovery-skill.md`.
 
 - After app development that creates or renames Tailscale machines, clean stale machines and verify live names match repo naming conventions.
