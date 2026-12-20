@@ -59,6 +59,14 @@
     mode: '0700'
   loop: ['', staging]
 
+- name: Remove the staged helpers of the removed controller creation path
+  # 65-vm-ops and 66-ops-data staged these; platform-update create replaced them.
+  ansible.builtin.file:
+    path: '/mnt/dom0_data/klokast-infrastructure/staging/{{ item }}'
+    state: absent
+  loop: [ops-controller-replacement, ops_data.py, ops-convergence.json, ops-data-mount.json,
+         __pycache__]
+
 - name: Stage the fixed infrastructure clone helper
   ansible.builtin.copy:
     src: infrastructure-guest-dom0
