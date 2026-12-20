@@ -93,6 +93,9 @@ development plan. This is not the public or the Instance repository.
   the entry files of `cases/` and `forum/` to `journal/<box>/`, refuses a
   file that looks like a secret, and pushes. The `README.md` of that
   repository tells how to restore it.
+- The push uses the Ed25519 deploy key `~/.ssh/github-klokast-plan` of
+  k002-air, with write access to that repository only. The human adds it in
+  GitHub. The runner home retains it (`AIR_HOME`); a new runner needs a new key.
 - The copy is plain text. Off-platform storage normally receives only
   encrypted data ([trust boundaries](architecture.md#external-dependencies-and-trust-boundaries));
   this is an accepted exception while no production deployment exists.

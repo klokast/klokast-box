@@ -122,7 +122,9 @@ local read-only copy. No AI service daemon is required.
 Each runner generates and retains its own Ed25519 deploy key
 `/home/agent/.ssh/github-klokast-codex`, owned by `agent`, with private-key mode
 `0600`. The key has access to the public implementation repository only. The
-runner home retains no other SSH key and no SSH client settings. Images contain
+runner home retains one other SSH key, the plan key of the
+[copy of the journal](operations-journal.md#copy-of-the-journal), and no SSH
+client settings. Images contain
 no Git credentials. Same-runner replacement retains the key with the home
 volume; a new runner generates a new key. No command copies keys between
 runners.
@@ -347,7 +349,7 @@ earlier boot into such a save, so the next login restores it.
 Replacement retains `/home/agent`, same-machine Tailscale state, and the runner
 archive copy. Keep the archive bind read-only. The runner home keeps only
 declared state: the work in `src`, the Codex and Claude Code discussions and
-logins, the workspace saves, the runner Git key and known hosts, the GitHub CLI
+logins, the workspace saves, the runner Git key, the plan key and known hosts, the GitHub CLI
 login, the controller contacts, the shell history and the terminal
 descriptions. `AIR_HOME` in `vm_infrastructure_storage.py` is the exact list. At
 each boot, before any login, the storage service removes every other home entry
