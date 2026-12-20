@@ -1357,6 +1357,21 @@ class ControllerCreation(unittest.TestCase):
         self.assertEqual(calls[0][1], 'tskey-auth-kkkkkkkkkk')
         self.assertNotIn('tskey-auth-kkkkkkkkkk', ' '.join(calls[0][0]))
 
+    def test_a_created_controller_measures_its_mirrors_before_its_checks(self):
+        import vm_control_updates
+        calls = []
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs['input'])); return subprocess.CompletedProcess(argv, 1, '', 'mirror: native text')
+        variables = {'service_configuration': {'creation': True, 'download_country': 'CN'}}
+        with patch('vm_service_runtime.authority'), patch.object(vm_control_updates.subprocess, 'run', side_effect=run):
+            with self.assertRaisesRegex(RuntimeError, 'Alpine mirror selection failed on boxa-ops: mirror: native text'):
+                vm_control_updates.configure('boxa', 'ops', None, variables)
+        self.assertEqual(calls[0][0], ['tailscale', 'ssh', 'smith@boxa-ops', 'sh', '-s', '--', 'boxa', 'CN'])
+        self.assertIn('--initialize', calls[0][1])
+        with patch('vm_service_runtime.authority'), patch.object(vm_control_updates.subprocess, 'run') as replacement:
+            vm_control_updates.configure('boxa', 'ops', None, {'service_configuration': {}})
+        replacement.assert_not_called()
+
     def test_a_created_controller_is_checked_against_its_frozen_accounts(self):
         import vm_control_probe
         accounts = updates.CREATION_ACCOUNTS

@@ -264,6 +264,10 @@ def seed(source, value):
         target=safe_path(DATA/'state',relative); target.mkdir(parents=True,exist_ok=True)
         os.chown(target,*value['accounts']['neo' if relative.startswith('home/neo/') else 'smith'])
         target.chmod(0o700)
+    if creation:
+        # The bind of /var/lib/klokast/download-sources needs its source; the old path made it in ops-data.
+        sources = DATA / 'download-sources'; sources.mkdir(mode=0o700)
+        os.chown(sources, *value['accounts']['smith']); sources.chmod(0o700)
     state = DATA / 'state'; state.chmod(0o700)
     os.sync()
     atomic(receipt, assignment)

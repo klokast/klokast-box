@@ -39,6 +39,16 @@ def configuration(box, role, before, observed, *, migrate):
     return values
 
 
+def initialize_mirrors(box, country):
+    """Measure the Alpine mirrors of a new controller once, before its checks; see doc/platform-updates.md#vm-creation."""
+    completed = subprocess.run(['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--', box, country],
+                               input='python3 /usr/local/libexec/alpine_mirrors.py --box "$1" --country "$2" --initialize\n',
+                               capture_output=True, text=True, timeout=900)
+    if completed.returncode:
+        raise RuntimeError('the Alpine mirror selection failed on ' + box + '-ops: ' +
+                           (completed.stderr or completed.stdout or 'exit status ' + str(completed.returncode)).strip()[-1000:])
+
+
 def creation_configuration(box, accounts):
     """The inputs of a new controller of BOX, from the declaration only; see doc/platform-updates.md#vm-creation."""
     view = platform_source.snapshot()
@@ -72,6 +82,8 @@ def configure(box, role, work, variables):
     if role == 'ops':
         import vm_service_runtime
         vm_service_runtime.authority(box, role)
+        if variables['service_configuration'].get('creation'):
+            initialize_mirrors(box, variables['service_configuration']['download_country'])
         return
     config=variables['service_configuration']
     values={'service_configuration':config,'service_role':role,'service_box':box}

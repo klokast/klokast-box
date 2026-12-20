@@ -165,7 +165,7 @@ class Configure(unittest.TestCase):
         import vm_control_updates, vm_service_runtime
         with patch.object(vm_service_runtime, 'authority') as authority, \
                 patch.object(vm_control_updates, 'playbook') as playbook:
-            vm_control_updates.configure('boxa', 'ops', Path('/nonexistent'), {})
+            vm_control_updates.configure('boxa', 'ops', Path('/nonexistent'), {'service_configuration': {}})
         authority.assert_called_once_with('boxa', 'ops')
         playbook.assert_not_called()
 

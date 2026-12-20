@@ -979,8 +979,10 @@ The command reads no old VM. It freezes the declared inputs: the guest
 configuration, the controller files, the guardian, the toolchains, the
 controller source and the accounts. Before the enrollment boot, it refuses
 a Tailnet device that already has the name `BOX-ops`, and it mints the key
-with the broker `ts-authkey-ops`. The checks after the boot compare the
-controller with these frozen inputs instead of with an earlier generation.
+with the broker `ts-authkey-ops`. After the boot, it measures the Alpine mirrors of the
+new controller once for the country of the Instance. The checks after the
+boot compare the controller with the frozen inputs instead of with an
+earlier generation.
 
 A creation request has no old side: `old_uuid` is null, it has no old disks,
 no old boot artifacts and no `old.cfg`. It has retained data and autostart.
@@ -1003,7 +1005,8 @@ leaves no boot definition.
 
 The finalizer has no old root disk. It gives the controller the declared
 accounts (`CREATION_ACCOUNTS` in `vm_control_personalize.py`) with locked
-passwords, an empty retained tree on the new data volume, and new SSH host
+passwords, an empty retained tree and an empty `download-sources` directory
+on the new data volume, and new SSH host
 keys: the RSA identity key and the Ed25519 file that the next replacement
 copies. The machine ID stays absent.
 

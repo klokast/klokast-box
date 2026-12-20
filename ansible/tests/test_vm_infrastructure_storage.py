@@ -86,6 +86,7 @@ class StorageTests(unittest.TestCase):
             self.assertTrue((self.data/'state'/relative).is_dir(),relative)
         receipt=json.loads((self.data/'platform-infrastructure-migration.json').read_text())
         self.assertIsNone(receipt['source_machine'])
+        self.assertTrue((self.data/'download-sources').is_dir())
         with self.assertRaisesRegex(RuntimeError,'already holds retained state'):storage.seed(None,value)
 
     def test_a_creation_finalizes_without_a_source_root_and_makes_a_new_identity(self):
