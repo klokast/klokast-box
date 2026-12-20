@@ -648,7 +648,7 @@ class NativePreparation(unittest.TestCase):
         import shutil, tempfile
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name)
-        for name in ('vm_service_engine.py','vm_service_finalization.py'):
+        for name in ('vm_service_engine.py','vm_service_finalization.py','vm_service_enrollment.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files'/name,self.root/name)
         for name in ('vm_update_engine.py','vm_update_native.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-update-recovery/files'/name,self.root/name)
@@ -712,7 +712,8 @@ class NativePreparation(unittest.TestCase):
         work=self.root/'base/operations'/('b'*24);work.mkdir(parents=True)
         argv=['vm-service-update','--box','boxa','--role','vpn-egress','--action','window','--operation','b'*24]
         for failure in (None, RuntimeError('finalizer failed: native text')):
-            (work/'service.json').write_text(json.dumps({'box':'boxa','role':'vpn-egress','operation_id':'b'*24,'stage':'prepared'}))
+            (work/'service.json').write_text(json.dumps({'box':'boxa','role':'vpn-egress','operation_id':'b'*24,'stage':'prepared',
+                                                         'old_uuid':'22222222-2222-4222-8222-222222222222'}))
             (work/'journal.json').write_text(json.dumps({'stage':'armed','deadline':9e9}))
             calls=[]
             def invoke(operation,action):
@@ -805,6 +806,89 @@ class NativePreparation(unittest.TestCase):
                     patch.object(m.t, 'BASE', base), patch.object(m.t, 'XEN', xen):
                 with self.assertRaisesRegex(RuntimeError, 'a creation is supported only for ops'):
                     m.prepare('boxa', role, 'a'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
+
+    def enrollment(self, result):
+        """Run the enrollment boot of a creation with a guest that writes RESULT, or nothing."""
+        from types import SimpleNamespace
+        import shutil
+        shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files/vm_service_enrollment.py',self.root/'vm_service_enrollment.py')
+        f = self.enrollment_module = load('native_enrollment', self.root/'vm_service_enrollment.py')
+        work = self.root/'base/operations'/('b'*24)
+        work.mkdir(parents=True, exist_ok=True)
+        public = {'role': 'ops', 'box': 'boxa'}
+        state = {'operation_id': 'b'*24, 'box': 'boxa', 'role': 'ops', 'old_uuid': None, 'stage': 'finalized',
+                 'new_uuid': '11111111-1111-4111-8111-111111111111',
+                 'requested_configuration': {'infrastructure_creation': public}}
+        (work/'service.json').write_text(json.dumps(state)); (work/'new.cfg').write_text('name = "ops"\n')
+        calls, running = [], {'value': None}
+        def run(argv, **_):
+            calls.append(argv[:2])
+            if argv[1] == 'create':
+                running['value'] = {'domid': 9}
+                request = json.loads((f.ENROLLMENT/('b'*24)/'input.slot').read_bytes().split(b'\0')[0])
+                calls.append(('key', request['auth_key']))
+                if result is not None:
+                    value = dict(request, **result); value.pop('auth_key')
+                    (f.ENROLLMENT/('b'*24)/'result.slot').write_bytes(json.dumps(value).encode() + b'\0')
+            if argv[1] == 'shutdown': running['value'] = None
+            return SimpleNamespace(stdout='')
+        tx = SimpleNamespace(journal={'stage': 'stopped'}, _role_guest=lambda: None)
+        parsed = {'name': 'ops', 'extra': 'console=hvc0', 'disk': ['phy:/dev/vg0/r,xvda,w', 'phy:/dev/vg0/d,xvdb,w']}
+        times = iter(range(0, 10000, 100))
+        with patch.object(f, 'ENROLLMENT', self.root/'run'), patch.object(f, 'run', side_effect=run), \
+             patch.object(f, 'domain', side_effect=lambda name: running['value']), \
+             patch.object(f, 'attach_loop', side_effect=lambda path, readonly: '/dev/loop' + path.stem), \
+             patch.object(f, 'detach_loop', side_effect=lambda path, device: calls.append(('detach', device))), \
+             patch.object(f.t, 'Transaction', return_value=tx), patch.object(f.t, 'configuration', return_value=(parsed, [])), \
+             patch.object(f.t, 'atomic', side_effect=lambda p, v: p.write_bytes(v)), \
+             patch.object(f, 'write', side_effect=lambda p, v: p.write_text(json.dumps(v))):
+            try:
+                return f.enroll(work, state, 'tskey-auth-' + 'k'*20, clock=lambda: next(times), pause=lambda s: None), calls, state
+            finally:
+                self.assertFalse((self.root/'run'/('b'*24)).exists())
+
+    def test_a_creation_enrolls_once_with_the_key_only_in_tmpfs(self):
+        enrolled = {'status': 'enrolled', 'hostname': 'boxa-ops', 'tags': ['tag:ops'], 'device_id': 'n123'}
+        value, calls, state = self.enrollment(enrolled)
+        self.assertEqual(value, {'hostname': 'boxa-ops', 'tags': ['tag:ops'], 'device_id': 'n123'})
+        self.assertEqual([c for c in calls if c[0] == 'xl'], [['xl', 'create'], ['xl', 'shutdown']])
+        self.assertIn(('key', 'tskey-auth-' + 'k'*20), calls)
+        record = (self.root/'base/operations'/('b'*24)/'service.json').read_text()
+        self.assertNotIn('tskey', record); self.assertEqual(json.loads(record)['enrollment'], value)
+        self.assertEqual(self.enrollment_module.enroll(None, state, None), value)
+
+    def test_a_failed_or_silent_enrollment_names_the_cause(self):
+        with self.assertRaisesRegex(RuntimeError, 'failed: Enrollment failed. Check guest network'):
+            self.enrollment({'status': 'failed', 'error': 'Enrollment failed. Check guest network'})
+        with self.assertRaisesRegex(RuntimeError, 'gave no result in 300 seconds; dom0 shut it down'):
+            self.enrollment(None)
+
+    def test_the_dispatcher_passes_the_staged_key_once_and_removes_it(self):
+        import shutil
+        for name in ('vm-service-update', 'vm_service_enrollment.py'):
+            shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files'/name,
+                            self.root/('vm_service_dispatch.py' if name == 'vm-service-update' else name))
+        d = load('native_creation_dispatch', self.root/'vm_service_dispatch.py')
+        key = self.root/'enrollment.key'; key.write_text('tskey-auth-' + 'k'*20 + '\n')
+        state = {'operation_id': 'b'*24, 'old_uuid': None, 'stage': 'finalized'}
+        calls = []
+        with patch.object(d.engine, 'release_slots'), patch.object(d.engine, 'read', return_value=state), \
+             patch.object(d.t, 'budget', side_effect=lambda s: contextlib.nullcontext()), \
+             patch.object(d.t, 'operation_lock', side_effect=lambda w: contextlib.nullcontext()), \
+             patch.object(d.vm_service_enrollment, 'enroll', side_effect=lambda w, s, k: calls.append(k)), \
+             patch.object(d.t, 'invoke', side_effect=lambda o, a: calls.append(a)):
+            d.boot(self.root, state, {'deadline': 9e9}, key)
+        self.assertEqual(calls, ['tskey-auth-' + 'k'*20, 'start'])
+        self.assertFalse(key.exists())
+
+    def test_a_creation_refuses_an_invalid_key_and_a_replacement(self):
+        import shutil
+        shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files/vm_service_enrollment.py',self.root/'vm_service_enrollment.py')
+        f = load('native_enrollment_refusal', self.root/'vm_service_enrollment.py')
+        state = {'old_uuid': None, 'role': 'ops', 'stage': 'finalized'}
+        with self.assertRaisesRegex(RuntimeError, 'one-use Tailscale auth key on standard input'): f.enroll(None, state, '')
+        with self.assertRaisesRegex(RuntimeError, 'only a finalized creation'):
+            f.enroll(None, dict(state, old_uuid='x'), 'tskey-auth-' + 'k'*20)
 
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace

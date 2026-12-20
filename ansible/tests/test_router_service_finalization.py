@@ -190,6 +190,23 @@ class RunnerSourceEvidence(unittest.TestCase):
                 with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,message):
                     personalize.validate(self.value(**change))
 
+    def test_a_controller_creation_has_no_source_and_the_declared_accounts(self):
+        import vm_control_personalize as personalize
+        accounts=dict(personalize.CREATION_ACCOUNTS)
+        def creation(**change):
+            storage=dict({'role':'ops','box':'boxa','accounts':accounts,'operation':'c'*24,'migrate':False,
+                          'initialize':True,'machine_id':None,'creation':True},**change.pop('storage',{}))
+            public={'role':'ops','box':'boxa','replacement':{'accounts':{n:accounts[n] for n in ('smith','minion')}}}
+            return self.value(**dict({'role':'ops','source_files':{},'accounts':accounts,
+                                      'infrastructure_creation':public,'infrastructure_storage':storage},**change))
+        with patch.object(personalize.base,'validate',side_effect=lambda v:v),patch.object(personalize.storage,'contract'):
+            personalize.validate(creation())
+            for change in ({'source_files':{'etc/passwd':'a'*128,'etc/group':'b'*128}},{'root_partition':'3'},
+                           {'accounts':dict(accounts,smith=[1001,1001])},{'storage':{'machine_id':'d'*128}},
+                           {'storage':{'migrate':True}},{'storage':{'initialize':False}},{'storage':{'creation':False}}):
+                with self.subTest(change=change),self.assertRaises(RuntimeError):
+                    personalize.validate(creation(**change))
+
     def test_the_failed_finalizer_error_reaches_the_controller(self):
         record={'role':'air','operation_id':'a'*24,'stage':'prepared'}
         result={'kind':'klokast.infrastructure-finalize.v1','success':False,'inputs_sha512':'b'*128,'operation_id':'a'*24,

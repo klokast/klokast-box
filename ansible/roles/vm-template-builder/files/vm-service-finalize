@@ -75,6 +75,12 @@ def finalize(value):
     profile = 'router-alpine-v3' if value['role'] == 'router' else value['role'] + '-alpine-v1'
     if json.loads(Path('/etc/klokast-template.json').read_text())['profile'] != profile:
         raise RuntimeError('service clone has the wrong image profile')
+    if value['role'] == 'ops' and 'creation' in value['infrastructure_storage']:
+        # A new controller has no old root to read (doc/platform-updates.md#vm-creation).
+        if Path('/sys/class/block/xvdd').exists():
+            raise RuntimeError('a controller creation must have no old root disk')
+        import vm_control_personalize
+        return vm_control_personalize.reconstruct(value, None)
     device = '/dev/xvdd' + value['root_partition']
     if Path('/sys/class/block/xvdd/ro').read_text().strip() != '1':
         raise RuntimeError('old service root must be attached read-only')

@@ -29,6 +29,8 @@ PUBLIC = Path('/home/smith/src/klokast/klokast-box')
 PUBLIC_ORIGIN = 'https://github.com/klokast/klokast-box.git'
 PRIVATE = 'home/smith/private/klokast'
 COMMIT = re.compile('[0-9a-f]{40}')
+# The numeric accounts of a new controller; the same as on the controllers of 2026-12-20.
+CREATION_ACCOUNTS = {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]}
 INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:443/)[A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance[.]git')
 
 
@@ -421,7 +423,14 @@ def validate(value):
             not re.fullmatch('[0-9a-f]{24}', data.get('operation', '')) or
             any(type(data.get(k)) is not bool for k in ('migrate', 'initialize'))):
         raise RuntimeError('infrastructure finalizer target or storage differs')
-    if not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
+    if 'creation' in data:
+        # A new controller: no old root, declared accounts (doc/platform-updates.md#vm-creation).
+        if (data['creation'] is not True or value['role'] != 'ops' or value['source_files'] != {} or
+                value['root_partition'] != '' or value['accounts'] != CREATION_ACCOUNTS or
+                data['machine_id'] is not None or data['migrate'] or not data['initialize'] or
+                public.get('replacement', {}).get('accounts') != {n: CREATION_ACCOUNTS[n] for n in ('smith', 'minion')}):
+            raise RuntimeError('a controller creation requires no source root, the declared accounts and a new data volume')
+    elif not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
         raise RuntimeError('infrastructure finalizer requires source account evidence')
     if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{128}',v) for v in value['source_files'].values()):
         raise RuntimeError('invalid infrastructure source checksum')
@@ -431,15 +440,19 @@ def validate(value):
 
 
 def reconstruct(value, source):
+    """Personalize the new root from the old root SOURCE, or, for a creation, from the declaration only."""
     public = value['infrastructure_creation']; data = value['infrastructure_storage']
-    users = {p[0]: [int(p[2]), int(p[3])] for row in (source/'etc/passwd').read_text().splitlines()
-             if (p := row.split(':'))[0] in value['accounts']}
-    if users != value['accounts']:
-        raise RuntimeError('source infrastructure numeric accounts changed')
+    if source is not None:
+        users = {p[0]: [int(p[2]), int(p[3])] for row in (source/'etc/passwd').read_text().splitlines()
+                 if (p := row.split(':'))[0] in value['accounts']}
+        if users != value['accounts']:
+            raise RuntimeError('source infrastructure numeric accounts changed')
     base.finalize(public, hashlib.sha512(json.dumps(public, sort_keys=True).encode()).hexdigest())
-    shadow = {r.split(':')[0]: r.split(':')[1] for r in (source/'etc/shadow').read_text().splitlines()}
-    for name in value['accounts']:
-        base.run(['chpasswd', '-e'], input=name + ':' + shadow[name] + '\n')
+    if source is not None:
+        shadow = {r.split(':')[0]: r.split(':')[1] for r in (source/'etc/shadow').read_text().splitlines()}
+        for name in value['accounts']:
+            base.run(['chpasswd', '-e'], input=name + ':' + shadow[name] + '\n')
+    # A created controller has locked passwords: Tailscale SSH is its only login.
     if value['role'] == 'ops':
         base.put('etc/klokast/deployment.json', '{"schema_version":1,"lifecycle":"development"}\n')
         for name in ('home/smith/.ssh', 'home/smith/private', 'home/smith/private/klokast'):

@@ -76,6 +76,34 @@ class StorageTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'contains files'):storage.seed(self.old,self.value)
         self.transfer.assert_not_called()
 
+    def test_a_creation_seeds_empty_controller_state_and_refuses_a_used_volume(self):
+        value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
+                   machine_id=None,migrate=False,initialize=True,creation=True)
+        (self.data/'lost+found').mkdir()
+        storage.seed(None,value)
+        self.transfer.assert_not_called()
+        for relative in ('var/lib/tailscale','home/smith/.ssh','home/smith/private/klokast'):
+            self.assertTrue((self.data/'state'/relative).is_dir(),relative)
+        receipt=json.loads((self.data/'platform-infrastructure-migration.json').read_text())
+        self.assertIsNone(receipt['source_machine'])
+        with self.assertRaisesRegex(RuntimeError,'already holds retained state'):storage.seed(None,value)
+
+    def test_a_creation_finalizes_without_a_source_root_and_makes_a_new_identity(self):
+        value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
+                   machine_id=None,migrate=False,initialize=True,creation=True,guardian='boxb')
+        for change in ({'machine_id':'b'*128},{'migrate':True},{'initialize':False},
+                       {'role':'air','accounts':{'neo':[1000,1000],'agent':[1004,1004]}}):
+            with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,'a creation has no source root'):
+                storage.finalize(dict(value,**change),None)
+        calls=[]
+        with patch.object(storage,'mount'),patch.object(storage,'seed',side_effect=lambda s,v:calls.append(('seed',s))), \
+             patch.object(storage,'create_identity',side_effect=lambda t:calls.append('create')), \
+             patch.object(storage,'preserve_identity',side_effect=AssertionError('no old identity')), \
+             patch.object(storage,'configure'),patch.object(storage,'safe_path',return_value=self.root/'credentials'), \
+             patch.object(storage.base,'run'):
+            storage.finalize(value,None)
+        self.assertEqual(calls,[('seed',None),'create'])
+
     def test_symlink_parent_cannot_redirect_migration(self):
         (self.old/'home/agent').rename(self.old/'outside')
         (self.old/'home/agent').symlink_to(self.old/'outside')
@@ -256,3 +284,33 @@ class StorageTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class CreatedIdentity(unittest.TestCase):
+    """A new controller gets the RSA host identity and the Ed25519 file that its next replacement needs."""
+    def setUp(self):
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        self.root=Path(temporary.name)
+
+    def keygen(self, argv, **_):
+        key=Path(argv[argv.index('-f')+1]);key.write_text(argv[3]);Path(str(key)+'.pub').write_text(argv[3]+' public')
+        return subprocess.CompletedProcess(argv,0,'','')
+
+    def test_a_creation_makes_the_rsa_and_ed25519_host_keys(self):
+        import vm_guest_identity as identity
+        with patch.object(identity.subprocess,'run',side_effect=self.keygen) as run:
+            made=identity.create_identity(self.root)
+        self.assertEqual(sorted(made),['etc/ssh/ssh_host_ed25519_key','etc/ssh/ssh_host_ed25519_key.pub',
+                                       'etc/ssh/ssh_host_rsa_key','etc/ssh/ssh_host_rsa_key.pub'])
+        self.assertIn(['-b','3072'],[c.args[0][4:6] for c in run.call_args_list])
+        self.assertTrue(identity.REQUIRED-{'var/lib/tailscale/tailscaled.state'}<=set(made))
+
+    def test_a_creation_refuses_an_image_with_an_identity_and_keeps_the_keygen_error(self):
+        import vm_guest_identity as identity
+        (self.root/'etc').mkdir();(self.root/'etc/machine-id').write_text('x')
+        with self.assertRaisesRegex(RuntimeError,'unrecorded VM identity: etc/machine-id'):identity.create_identity(self.root)
+        (self.root/'etc/machine-id').unlink()
+        failed=subprocess.CompletedProcess([],1,'','ssh-keygen: native failure text')
+        with patch.object(identity.subprocess,'run',return_value=failed):
+            with self.assertRaisesRegex(RuntimeError,'rsa host key failed: ssh-keygen: native failure text'):
+                identity.create_identity(self.root)

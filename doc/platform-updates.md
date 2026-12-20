@@ -959,16 +959,9 @@ do not edit its snapshot or request.
 The creation of the first generation of a role on a box that has none is a
 mode of the common VM transaction. Today only `ops` has this mode
 (`CREATION_ROLES` in `vm_update_engine.py`). Implemented: the dom0 engine
-part and the dom0 `prepare` step. Not implemented: the finalizer and the
-controller command; until they exist, `provision-ops-vm` creates a
-controller.
-
-The controller asks for a creation with `"creation": true` in the frozen
-configuration. `prepare` then refuses a box that has a guest or a boot
-definition of the role. It makes the root LV at the declared size
-(`ROOT_GIB`) and a new data LV (`DATA_GIB`), and it writes `new.cfg` from the
-declaration, not from an old Xen file. An unarmed creation that is abandoned
-leaves no boot definition.
+part, the dom0 `prepare` step, the finalizer and the enrollment boot. Not
+implemented: the controller command; until it exists, `provision-ops-vm`
+creates a controller.
 
 A creation request has no old side: `old_uuid` is null, it has no old disks,
 no old boot artifacts and no `old.cfg`. It has retained data and autostart.
@@ -981,6 +974,31 @@ boot definition and the autostart link of the role and stops its guest, so
 no boot starts the failed candidate: a creation publishes nothing until it
 is accepted. A booted candidate is kept at a recovery, as for a replacement
 of `ops`, and it cannot return, because no earlier generation exists.
+
+The controller asks for a creation with `"creation": true` in the frozen
+configuration. `prepare` then refuses a box that has a guest or a boot
+definition of the role. It makes the root LV at the declared size
+(`ROOT_GIB`) and a new data LV (`DATA_GIB`), and it writes `new.cfg` from the
+declaration, not from an old Xen file. An unarmed creation that is abandoned
+leaves no boot definition.
+
+The finalizer has no old root disk. It gives the controller the declared
+accounts (`CREATION_ACCOUNTS` in `vm_control_personalize.py`) with locked
+passwords, an empty retained tree on the new data volume, and new SSH host
+keys: the RSA identity key and the Ed25519 file that the next replacement
+copies. The machine ID stays absent.
+
+Then the `advance` step that starts the candidate first boots the finalized
+root once (`vm_service_enrollment.py`), with another Xen name and UUID, a
+one-use `tag:ops` auth key and the `guest-enrollment` service. The
+controller puts the key in the environment variable `KLOKAST_ENROLLMENT_KEY`
+of `74-vm-service-update.yml`, never in argv. The playbook sends it in the
+standard input of its staging transfer to the tmpfs stage of the step. Dom0
+moves it to `/run/klokast-service-enrollment` and writes zeros over each copy
+after use. The guest writes its Tailscale state to the retained disk, and
+dom0 shuts it down gracefully. The operation record keeps only the host
+name, the tags and the device ID. If the guest gives no result in 300
+seconds, dom0 shuts it down and the step fails.
 
 ## Repair a read-only router verifier in development
 

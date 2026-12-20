@@ -10,6 +10,7 @@
       - {source: '../roles/vm-service-update/files/vm-service-update', name: vm-service-update}
       - {source: '../roles/vm-service-update/files/vm_service_engine.py', name: vm_service_engine.py}
       - {source: '../roles/vm-service-update/files/vm_service_finalization.py', name: vm_service_finalization.py}
+      - {source: '../roles/vm-service-update/files/vm_service_enrollment.py', name: vm_service_enrollment.py}
       - {source: '../roles/vm-update-recovery/files/vm-update-transaction', name: vm-update-transaction}
       - {source: '../roles/vm-update-recovery/files/vm_update_engine.py', name: vm_update_engine.py}
       - {source: '../roles/vm-update-recovery/files/vm_update_native.py', name: vm_update_native.py}
@@ -116,9 +117,13 @@
                         stream.write(content)
                 print('Staged', len(files), 'fixed service helper files')
               - '{{ service_stage.path }}'
+            # The one-use key of a creation comes from the controller environment, never argv;
+            # see doc/platform-updates.md#vm-creation.
             stdin: >-
               {{ service_helpers | combine({'config.json': service_payload | default({}) | to_json,
-                 'receipt.json': service_receipt | default({}) | to_json}) | to_json }}
+                 'receipt.json': service_receipt | default({}) | to_json},
+                 ({'enrollment.key': lookup('env', 'KLOKAST_ENROLLMENT_KEY')}
+                  if lookup('env', 'KLOKAST_ENROLLMENT_KEY') else {})) | to_json }}
           no_log: true
         # The finalizer clones the frozen public and Instance commits from this
         # archive before the first boot; see doc/controller.md#controller-source.
@@ -165,6 +170,8 @@
               - "{{ (service_stage.path ~ '/source.tar') if service_source_path | default('') | length > 0 else '' }}"
               - --trigger
               - '{{ service_trigger }}'
+              - --enrollment-key
+              - "{{ (service_stage.path ~ '/enrollment.key') if lookup('env', 'KLOKAST_ENROLLMENT_KEY') else '' }}"
           async: 3900
           # The window stops the VPN gateway, which carries the path of this
           # controller to dom0: start it and do not wait. See doc/vpn-egress.md#gateway-replacement.

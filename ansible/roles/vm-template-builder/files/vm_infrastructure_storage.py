@@ -10,7 +10,7 @@ import uuid
 
 import vm_infrastructure_personalize as base
 from vm_controller_state import CREDENTIALS, PRESERVE, PROVIDER_FILES
-from vm_guest_identity import IDENTITY, preserve_identity
+from vm_guest_identity import IDENTITY, create_identity, preserve_identity
 
 DATA = Path('/srv/retained')
 # The data volume holds files that an earlier root wrote: no device node or
@@ -214,13 +214,15 @@ def seed(source, value):
     marker = DATA / 'platform-infrastructure-storage.json'
     receipt = DATA / 'platform-infrastructure-migration.json'
     assignment = dict(identity, source_machine=value['machine_id'], operation=value['operation'])
+    creation = value.get('creation') is True
     if marker.exists():
+        if creation: raise RuntimeError('a new controller data volume already holds retained state')
         if marker.is_symlink() or json.loads(marker.read_text()) != identity:
             raise RuntimeError('retained infrastructure ownership differs')
         if value['migrate'] and (receipt.is_symlink() or not receipt.is_file() or json.loads(receipt.read_text()) != assignment):
             raise RuntimeError('retained data was seeded by another migration; resume that operation or reconcile it explicitly')
         return  # Never restore an old root over already adopted state.
-    if not value['migrate']:
+    if not value['migrate'] and not creation:
         raise RuntimeError('infrastructure state needs explicit first migration')
     progress = DATA / '.infrastructure-migration.json'
     if progress.exists():
@@ -236,7 +238,7 @@ def seed(source, value):
             atomic(progress, assignment)
     else:
         allowed = {'lost+found'}
-        if value['role'] == 'ops':
+        if value['role'] == 'ops' and not creation:
             legacy = DATA / 'platform-ops-data.json'
             if legacy.is_symlink() or not legacy.is_file() or json.loads(legacy.read_text()) != {
                     'box': value['box'], 'filesystem_uuid': value['filesystem_uuid']}:
@@ -247,9 +249,9 @@ def seed(source, value):
         atomic(progress, assignment)
     selected = mappings(value['role'])
     for relative, kind in selected.items():
-        old = safe_path(source, relative)
+        old = None if creation else safe_path(source, relative)
         target = safe_path(DATA / 'state', relative)
-        if old.exists(): copy_state(old, target, kind)
+        if old is not None and old.exists(): copy_state(old, target, kind)
         elif kind == 'directory':
             target.mkdir(parents=True, exist_ok=True)
             account = 'agent' if value['role'] == 'air' and relative == 'home/agent' else 'smith' if value['role'] == 'ops' and relative != 'var/lib/tailscale' else 'neo'
@@ -316,9 +318,16 @@ def finalize(value, source, retained=None):
 
     RETAINED, when given, runs with the retained state tree while the data volume is mounted."""
     identity = contract(value)
-    machine = source / 'etc/machine-id'
-    observed = hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
-    if observed != value['machine_id']: raise RuntimeError('source machine identity changed')
+    creation = value.get('creation') is True
+    if creation:
+        # A new controller has no old root (doc/platform-updates.md#vm-creation).
+        if (source is not None or value['role'] != 'ops' or value['machine_id'] is not None or
+                value['migrate'] or not value['initialize']):
+            raise RuntimeError('a creation has no source root, no migration and a new data volume')
+    else:
+        machine = source / 'etc/machine-id'
+        observed = hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
+        if observed != value['machine_id']: raise RuntimeError('source machine identity changed')
     if value['role'] == 'ops':
         # The guardian of another box stopped this controller before it migrates its state.
         guardian = value.get('guardian')
@@ -331,7 +340,11 @@ def finalize(value, source, retained=None):
             credentials = safe_path(DATA / 'state', CREDENTIALS)
             credentials.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chown(credentials, 0, 0); credentials.chmod(0o700)
-        preserve_identity(source, Path('/'), tailscale_source=DATA / 'state/var/lib/tailscale/tailscaled.state', require_ssh=value['role'] == 'ops')
+        if creation:
+            # The enrollment boot writes the Tailscale state; see doc/platform-updates.md#vm-creation.
+            create_identity(Path('/'))
+        else:
+            preserve_identity(source, Path('/'), tailscale_source=DATA / 'state/var/lib/tailscale/tailscaled.state', require_ssh=value['role'] == 'ops')
         configure(value)
         if retained: retained(DATA / 'state')
         os.sync()

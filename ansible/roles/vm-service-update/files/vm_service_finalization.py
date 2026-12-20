@@ -145,11 +145,13 @@ def finalize(work, state):
                                      'seed_id': state['operation_id']})
     elif infrastructure:
         value['infrastructure_creation'] = config['infrastructure_creation']
+        creation = state['old_uuid'] is None
         value['infrastructure_storage'] = dict(box=state['box'], role=state['role'],
             filesystem_uuid=state['data_uuid'], accounts=config['accounts'],
             operation=state['operation_id'], initialize=state['initialize_data'],
-            migrate=config['migrate_root_data'], machine_id=config['before']['identity']['machine_id'],
-            guardian=config.get('guardian'))
+            migrate=False if creation else config['migrate_root_data'],
+            machine_id=None if creation else config['before']['identity']['machine_id'],
+            guardian=config.get('guardian'), **({'creation': True} if creation else {}))
         if 'controller_source' in config:
             value['controller_source'] = config['controller_source']
             if not (work / SOURCE).is_file():
@@ -173,7 +175,7 @@ def finalize(work, state):
                'kernel': str(work / 'kernel'), 'ramdisk': str(work / 'initramfs'), 'vif': [],
                'extra': 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw init=/usr/local/libexec/klokast-service-finalize klokast_operation=' + state['operation_id'] + ' klokast_inputs=' + digest,
                'disk': ['phy:' + new[0] + ',xvda,w', 'phy:' + loops['config'] + ',xvdb,r',
-                        'phy:' + loops['result'] + ',xvdc,w', 'phy:' + old[0] + ',xvdd,r'],
+                        'phy:' + loops['result'] + ',xvdc,w'] + (['phy:' + old[0] + ',xvdd,r'] if old else []),
                'on_reboot': 'destroy', 'on_crash': 'destroy'}
         cfg['disk'].append('phy:'+state['data_lv']+',xvde,w')
         if 'source' in loops: cfg['disk'].append('phy:'+loops['source']+',xvdf,r')
@@ -188,3 +190,4 @@ def finalize(work, state):
         if domain(name) is None:
             for key, device in loops.items(): detach_loop(work / (key + '.slot'), device)
     drop_source(work, state)
+
