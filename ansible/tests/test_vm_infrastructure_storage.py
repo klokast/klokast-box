@@ -42,6 +42,8 @@ class StorageTests(unittest.TestCase):
         for relative in ('var/lib/tailscale','home/smith/.ssh','home/smith/private/klokast'):
             self.assertTrue((self.data/'state'/relative).is_dir(),relative)
         self.assertTrue((self.data/'download-sources').is_dir())
+        self.assertEqual(json.loads((self.data/'platform-ops-data.json').read_text()),
+                         {'box':'boxa','filesystem_uuid':value['filesystem_uuid']})
         with self.assertRaisesRegex(RuntimeError,'already holds retained state'):storage.seed(value)
 
     def test_a_creation_finalizes_without_a_source_root_and_makes_a_new_identity(self):
