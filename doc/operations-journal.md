@@ -83,19 +83,23 @@ Do not create a journal on a runner.
 
 ## Copy of the journal
 
-During development, the loss of a box must not lose the journal. The
-development runner k002-air keeps a copy of the entries of each controller
-in the private development repository `klokast/klokast-plan`, with the
-development plan. This is not the public or the Instance repository.
+During development, the loss of a box must not lose the journal. Each
+development runner with a clone of the private development repository
+`klokast/klokast-plan` in `~/src/klokast/plans` (k002-air, k001-air) keeps
+there a copy of the entries of each controller, with the development plan.
+This is not the public or the Instance repository.
 
-- After you write an entry, run `~/src/klokast/plans/bin/save` on k002-air.
+- After you write an entry, run `~/src/klokast/plans/bin/save` on the runner.
   It reads the entries through `tailscale ssh smith@BOX-ops`, copies only
   the entry files of `cases/` and `forum/` to `journal/<box>/`, refuses a
-  file that looks like a secret, and pushes. The `README.md` of that
-  repository tells how to restore it.
-- The push uses the Ed25519 deploy key `~/.ssh/github-klokast-plan` of
-  k002-air, with write access to that repository only. The human adds it in
-  GitHub. The runner home retains it (`AIR_HOME`); a new runner needs a new key.
+  file that looks like a secret, then fetches the commits that another
+  runner pushed (`git pull --rebase`) and pushes. A conflict stops the save
+  with the Git error. The `README.md` of that repository tells how to
+  restore it.
+- Each runner pushes with its own Ed25519 deploy key
+  `~/.ssh/github-klokast-plan`, with write access to that repository only.
+  No command copies it between runners. The human adds it in GitHub. The
+  runner home retains it (`AIR_HOME`); a new runner needs a new key.
 - The copy is plain text. Off-platform storage normally receives only
   encrypted data ([trust boundaries](architecture.md#external-dependencies-and-trust-boundaries));
   this is an accepted exception while no production deployment exists.
