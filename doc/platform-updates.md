@@ -673,7 +673,8 @@ the storage check fails without them. The controller root is disposable
 `overlaytmpfs`, in its [kernel arguments](#configuration-identity)), so each boot starts from the accepted root, and a change
 outside the retained binds lasts only until the next restart; a configuration
 change is a replacement. After a restart the public checkout is at the
-frozen commit until the next `controller-checkout-update`. The guardian
+frozen commit until the next `controller-checkout-update`, nightly run or
+`kk update`. The guardian
 refuses a replacement controller whose root is not the overlay. The data
 volume is not `noexec`: an interpreter
 ignores that flag, and the frozen operation inputs run their own programs.

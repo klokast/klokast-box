@@ -61,14 +61,16 @@ def update(repo=REPO):
     git(*FETCH, repo=repo, timeout=120)
     # The fetch changed only the remote-tracking ref. This step is local. A
     # running operation holds the installation lock and runs code from here.
-    try:
-        with runtime.vm_update_installation_lock():
-            try: git('merge', '--ff-only', 'refs/remotes/origin/main', repo=repo)
-            except RuntimeError as error:
-                raise RuntimeError('checkout cannot fast-forward to origin/main; nothing was changed') from error
-    except SystemExit as error:
-        raise RuntimeError('a VM update or provisioning operation runs on ' + host + ' and uses this checkout; '
-                           'update it after the operation ends; nothing was changed') from error
+    # A checkout at origin/main does not change, so it needs no lock.
+    if git('rev-parse', 'refs/remotes/origin/main', repo=repo) != previous:
+        try:
+            with runtime.vm_update_installation_lock():
+                try: git('merge', '--ff-only', 'refs/remotes/origin/main', repo=repo)
+                except RuntimeError as error:
+                    raise RuntimeError('checkout cannot fast-forward to origin/main; nothing was changed') from error
+        except SystemExit as error:
+            raise RuntimeError('a VM update or provisioning operation runs on ' + host + ' and uses this checkout; '
+                               'update it after the operation ends; nothing was changed') from error
     commit = git('rev-parse', 'HEAD', repo=repo)
     if git('status', '--porcelain', repo=repo):
         raise RuntimeError('checkout is not clean after the update')

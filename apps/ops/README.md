@@ -55,7 +55,10 @@ controller that is not configured, for example the new ops VM of a replacement
 that has not finished. That replacement sets the checkout to its frozen commit
 and can move it only forward, so a newer checkout stops its resume.
 It also fails while a VM update or provisioning operation holds the
-installation lock, because that operation runs code from the checkout.
+installation lock, because that operation runs code from the checkout. A
+checkout that is already at `main` does not change, so then the command does
+not need the lock. Each nightly run also does this update at its start, and
+each `kk update` fast-forwards the checkout in the same way.
 
 A controller checkout older than this command does not contain it. Update
 such a checkout once with `git pull --ff-only`.

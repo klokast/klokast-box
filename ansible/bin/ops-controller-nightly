@@ -25,6 +25,7 @@ import traceback
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
 from guardian_locks import guardian_work, hold as peer_locks
+import controller_checkout
 import infrastructure_images
 import log_retention as log_retention_policy
 import nightly_runs
@@ -68,6 +69,8 @@ OWNER_STATUS = 'set -eu\nexec /usr/local/sbin/ops-controller-nightly --status --
 PLAN = re.compile('[0-9a-f]{24}')
 # A starting driver has no process ID yet; a start request then joins it for this long.
 PLAN_START_SECONDS = 120
+# A run that restarted on the fast-forwarded checkout keeps it; see source_at_start.
+SOURCE_STARTED = 'KLOKAST_NIGHTLY_SOURCE'
 
 
 def command(argv, *, stdin=None, timeout=180):
@@ -505,7 +508,30 @@ def terminated(signum, frame):
     raise SystemExit('terminated by signal ' + signal.Signals(signum).name)
 
 
+def source_at_start(argv):
+    """Fast-forward the public checkout to upstream main, as kk update does; return the error that stops it.
+
+    When the checkout moves, this process starts again on the new code. That run does not move the
+    checkout again: record_run freezes the commit of this instant for the whole run.
+    """
+    if os.environ.pop(SOURCE_STARTED, None):
+        return None
+    try:
+        moved = controller_checkout.update(REPO)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        return error
+    if moved['commit'] != moved['previous']:
+        print('ops-controller-nightly: restarting on ' + moved['commit'][:12], file=sys.stderr, flush=True)
+        sys.stdout.flush()
+        # The run lock is not inherited: the new process takes it again.
+        os.environ[SOURCE_STARTED] = moved['commit']
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *argv])
+    return None
+
+
 def execute(args, dry_run, result=None, updates=None):
+    if getattr(args, 'source_error', None):
+        raise RuntimeError('cannot fast-forward the public checkout to upstream main: ' + str(args.source_error))
     # The run uses the public and Instance commits of its start; a later push does not stop it.
     inputs.record_run(REPO, inputs.INSTANCE)
     # The caller's record receives each part when it completes, also before a later failure.
@@ -791,6 +817,7 @@ def plan_status(plan=None):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run-plan', action='store_true', help='print the plan; write no run record')
@@ -874,6 +901,8 @@ def main(argv=None):
               file=sys.stderr, flush=True)
         events.record(args.box, 'the ' + kind + ' run did not start: another nightly run of this controller is in progress')
         return 75
+    # The run records this error; its boot, relay, health and log steps still run.
+    args.source_error = source_at_start(argv)
     signal.signal(signal.SIGTERM, terminated)
     suffix = '-' + kind + '-' + args.box
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ') + suffix

@@ -32,9 +32,12 @@
 
 ## Controller checkouts
 
-- A push does not change the public checkout on a `<box>-ops` controller.
-  Controller commands, and the `kk` commands that the MacBook sends to a
-  controller, run the code in that checkout.
+- A push changes the public checkout on a `<box>-ops` controller at its next
+  nightly run or `kk update`: each one fast-forwards the checkout to upstream
+  `main` at its start. Other controller commands, and the other `kk` commands
+  that the MacBook sends to a controller, run the code in the checkout as it
+  is. Thus do not push a change that refuses a record that a machine still
+  has: the next run on that machine fails.
 - If the task changes code or configuration that a controller runs, the task
   is not complete until the agent updates the checkout on each controller
   with `ansible/bin/controller-checkout-update`. See the

@@ -1,6 +1,7 @@
 """Nightly runs: the owner run updates one owned box; the guardian run replaces the router and the ops VM of one guarded box."""
 import contextlib
 import copy
+import io
 import json
 import re
 from pathlib import Path
@@ -40,6 +41,7 @@ class NightlyFixture(unittest.TestCase):
             (self.m.platform_source, 'snapshot', {'side_effect': lambda: self.view}),
             (self.m.inputs, 'revision', {'return_value': 'e' * 40}),
             (self.m.inputs, 'record_run', {}),
+            (self.m.controller_checkout, 'update', {'return_value': {'previous': 'e' * 40, 'commit': 'e' * 40}}),
             (self.m.runtime, 'vm_update_installation_lock', {'side_effect': contextlib.nullcontext}),
             (self.m.replacement, 'authority', {'return_value': 'boxa'}),
             (self.m.replacement, 'common_lifecycle', {'side_effect': lambda box: self.common}),
@@ -240,6 +242,36 @@ class OwnerTests(NightlyFixture):
                 code, _ = self.scheduled(*argv)
                 self.assertEqual((code, order), (0, [('record', self.m.REPO, self.m.inputs.INSTANCE), *steps]))
 
+    def test_a_run_starts_on_upstream_main_and_restarts_once_on_the_new_code(self):
+        # As kk update does: a push deploys at the next run; see doc/controller.md#nightly-coordinator.
+        import os
+        self.addCleanup(os.environ.pop, self.m.SOURCE_STARTED, None)
+        self.mock_update.return_value = {'previous': 'e' * 40, 'commit': 'f' * 40}
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        with patch.object(self.m.os, 'execv', side_effect=SystemExit('restarted')) as execv, \
+                patch.object(self.m, 'run_lock', return_value=99), patch.object(self.m, 'STATE', Path(directory.name)), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, 'restarted'):
+            self.m.main(['--services', '--box', 'boxa'])
+        self.assertEqual(execv.call_args.args[1][1:], [str(Path(self.m.__file__).resolve()), '--services', '--box', 'boxa'])
+        self.assertEqual(os.environ[self.m.SOURCE_STARTED], 'f' * 40)
+        # The restarted run keeps the commit of its start.
+        self.mock_update.reset_mock()
+        code, _ = self.scheduled('--services')
+        self.assertEqual(code, 0)
+        self.mock_update.assert_not_called()
+        self.assertNotIn(self.m.SOURCE_STARTED, os.environ)
+        self.mock_record_run.assert_called_once()
+
+    def test_a_checkout_that_cannot_fast_forward_fails_the_updates_but_not_the_checks(self):
+        self.mock_update.side_effect = RuntimeError('checkout has local changes; nothing was changed')
+        code, state = self.scheduled('--services')
+        saved = json.loads((state / 'owner-boxa.json').read_text())
+        self.assertEqual((code, saved['state']), (1, 'failed'))
+        self.assertIn('cannot fast-forward the public checkout to upstream main: checkout has local changes', saved['error'])
+        self.mock_record_run.assert_not_called(); self.mock_service_runs.assert_not_called()
+        for step in ('boot_check', 'relay_check', 'health_check', 'log_retention'):
+            getattr(self, 'mock_' + step).assert_called_once()
+
     def test_the_owner_run_makes_no_change_while_its_guardian_works_on_the_box(self):
         # A guardian that replaced the ops VM holds the locks of the old ops VM only; it can still update the dom0.
         self.mock_guardian_work.return_value = 'boxb-ops runs its nightly guardian run'
@@ -276,6 +308,7 @@ class OwnerTests(NightlyFixture):
     def test_dry_run_and_busy_run_never_replace_the_scheduled_record(self):
         code, state = self.scheduled('--dry-run-plan')
         self.assertEqual((code, list(state.iterdir())), (0, []))
+        self.mock_update.assert_not_called()
         with patch.object(self.m, 'run_lock', return_value=None):
             code, state = self.scheduled()
         self.assertEqual(code, 75)

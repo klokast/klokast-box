@@ -47,6 +47,13 @@ class ControllerCheckout(unittest.TestCase):
         value = checkout.update(self.repo)
         self.assertEqual((value['commit'], value['controller']), (self.head(self.upstream), 'boxa-ops'))
 
+    def test_a_current_checkout_needs_no_lock(self):
+        # A running operation keeps its checkout; a current checkout does not change, so the update succeeds.
+        checkout.update(self.repo)
+        with patch.object(checkout.runtime, 'vm_update_installation_lock', side_effect=SystemExit(1)):
+            value = checkout.update(self.repo)
+        self.assertEqual(value['commit'], value['previous'])
+
     def test_local_changes_or_divergence_leave_the_checkout_unchanged(self):
         (self.repo / 'local').write_text('edit')
         before = self.head(self.repo)

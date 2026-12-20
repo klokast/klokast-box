@@ -292,6 +292,16 @@ times.
   updates after it. Its record is `guardian-BOX.json`. It refuses a box that this
   controller does not guard.
 
+At its start, after it takes the run lock, a run fast-forwards the public
+checkout to upstream `main` with the
+[checkout update](../apps/ops/README.md#update-the-public-checkout), as
+`kk update` does. When the checkout moves, the run starts again once on the new
+code. It then records its start commits and keeps them to its end; see
+[frozen inputs](#frozen-inputs-and-recovery-repair). A checkout that cannot
+fast-forward fails the updates of the run, and the run records the error. The
+other steps of an owner run still run. The Instance checkout must be at its
+upstream `main`; the run does not move it.
+
 Each record contains the window of the run and shows if the run started on
 schedule and ended in its window. Each run has an ID. At its start, the run
 queues the machine updates that it will do, and gives each one a job ID. For
