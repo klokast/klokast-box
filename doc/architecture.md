@@ -1029,9 +1029,11 @@ If the hardware and the SSD of the failed box operate, its guardian repairs
 it: it replaces its router or its ops VM, or recovers its dom0 through the
 NanoKVM. A box that lost its SSD gets a new installation. The guardian installs
 its dom0 with
-[`provision-box`](platform-deploy.md#dom0-provisioning-entrypoints). The
-first router and the first controller of a box are separate work; see
+[`provision-box`](platform-deploy.md#dom0-provisioning-entrypoints). The first
+router of a box is separate work; see
 [provisioning and boot recovery](platform-updates.md#provisioning-and-boot-recovery).
+The guardian then creates the controller of the box with a new identity and an
+empty data volume ([VM creation](platform-updates.md#vm-creation)).
 Application data that was only on the lost SSD comes back only from a backup.
 
 #### One-box Platform

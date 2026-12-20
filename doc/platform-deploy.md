@@ -112,15 +112,14 @@ It creates `/run/klokast` with owner `smith` and mode `0700` before scheduled
 controller work. Commands use this directory for temporary inventories and
 inputs. Its contents remain volatile and are cleared at reboot.
 
-Each controller clones the public implementation over HTTPS. Setup generates
-its own Instance read key at `/home/smith/.ssh/github-klokast-instance` and
-shows the public key. Register that public key as a read-only deploy key in
-the private GitHub Instance repository. Keep the private key on its controller.
-
-After key registration, replace the new controller from its guardian with
-`platform-update update --box BOX --role ops`. The replacement creates
-`~/private/klokast/instance` from the Instance of the guardian, and the
-guardian checks its origin and commit. Do not repeat VM cloning.
+Each controller fetches the public implementation over HTTPS. The
+[creation](platform-updates.md#vm-creation) of a controller makes its own
+Instance read key at `/home/smith/.ssh/github-klokast-instance`, and makes
+`~/private/klokast/instance` at the frozen Instance commit of the guardian.
+`kk setup --controller BOX-ops` shows the public key: register it as a
+read-only deploy key in the private GitHub Instance repository. Keep the
+private key on its controller. A replacement keeps the key in the retained
+`~/.ssh`.
 
 The operator creates two separate Tailscale OAuth clients for each controller
 and installs them from the workstation during initial controller setup. See

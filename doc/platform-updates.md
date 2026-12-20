@@ -355,7 +355,8 @@ controller command or a test of live Tailscale identity and traffic.
 
 The repository has no first router installer. The common router update
 replaces only a router that has an accepted common assignment. The first router
-and the first controller of a new box are one separate task.
+of a new box is a separate task. The guardian creates the first controller with
+[`platform-update create`](#vm-creation) after the router is accepted.
 
 Dom0 record readers and boot recovery preserve accepted assignments and pending
 operations. Keep required records, previous disks, backups, and recovery hooks.
