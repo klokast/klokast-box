@@ -53,6 +53,11 @@ def main(argv=None):
     update_parser.add_argument('--abandon-unbooted', action='store_true', help='with --resume, recover the old VM and retain an unbooted failed attempt')
     update_parser.add_argument('--fence', action='store_true', help='air only, with --resume: stop a booted candidate that did not pass its checks; a new update replaces it')
     update_parser.add_argument('--return-previous', action='store_true', help='router, vpn-egress and ops, with --resume: stop a booted candidate that is not accepted and start the previous root again')
+    create_parser = sub.add_parser('create', help='guardian only: create the first ops VM of a box that has none, from a qualified image on its dom0')
+    create_parser.add_argument('--box', required=True)
+    create_parser.add_argument('--role', choices=('ops',), required=True)
+    create_parser.add_argument('--image', required=True, help='operation ID of a qualified image whose receipt is in the catalog of this guardian')
+    create_parser.add_argument('--dry-run-plan', action='store_true')
     repair_parser = sub.add_parser('repair-router-verification', help='development only: recheck a booted pending router with corrected read-only verification')
     repair_parser.add_argument('--box', required=True)
     repair_parser.add_argument('--operation', required=True)
@@ -72,6 +77,11 @@ def main(argv=None):
             import platform_source
             platform_source.require_local_image(args.box)
             print(canonical(alpine_mirrors.select(args.box, args.refresh, args.country)))
+            return 0
+        if args.command == 'create':
+            # A resume or an abandon of a creation uses update --resume (doc/platform-updates.md#vm-creation).
+            import vm_service_updates
+            print(canonical(vm_service_updates.create(args.box, args.role, image=args.image, dry_run=args.dry_run_plan)))
             return 0
         if args.command == 'update':
             if args.role == 'dom0':

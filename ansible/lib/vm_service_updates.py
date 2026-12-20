@@ -232,7 +232,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             if record.get('stage') == 'abandoned' and not abandon:
                 raise RuntimeError('VM operation '+resume+' was abandoned and installed nothing; request a new update')
             if not pending and not abandon:
-                vm_service_probe.verify(record['requested_configuration']['before'], vm_service_probe.probe(box,role), record, unfinished=False)
+                vm_service_probe.verify(record['requested_configuration'].get('before'), vm_service_probe.probe(box,role), record, unfinished=False)
                 if role == 'air':
                     import air_maintenance
                     air_maintenance.release(box, resume)
@@ -376,6 +376,79 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                                    resume=resume, abandon=abandon)
         except RuntimeError as error:
             raise RuntimeError(str(error)+failed_images(box, role, operation)) from error
+        if result.get('state') == 'complete' and result.get('replaced'):
+            after_replacement(box, role, result)
+        return result
+
+
+# The roles that can be created on a box without one (doc/platform-updates.md#vm-creation).
+CREATION_ROLES = ('ops',)
+# The numeric accounts of a new controller; the finalizer refuses others
+# (CREATION_ACCOUNTS in vm_control_personalize.py).
+CREATION_ACCOUNTS = {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]}
+
+
+def create(box, role, *, image, dry_run=False, lock_held=False, operation_started=None):
+    """Create the first generation of ROLE on BOX from IMAGE, a qualified image on its dom0.
+
+    The guardian of BOX runs it. The receipt of IMAGE comes from its own
+    catalog, which holds the receipts of the images that it installed on BOX.
+    A resume or an abandon uses execute(); see doc/platform-updates.md#vm-creation.
+    """
+    if role not in CREATION_ROLES:
+        raise RuntimeError('a creation is supported only for ' + ', '.join(CREATION_ROLES))
+    if not vm_local_images.OP.fullmatch(image or ''):
+        raise RuntimeError('a creation requires --image OPERATION_ID of a qualified ' + profile(role) + ' image on ' + box + '-dom0')
+    with contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock():
+        authority(box, role)
+        observed = step(box, role, 'status')
+        if observed['pending']:
+            raise RuntimeError('incomplete service update; resume with: ' + resume_command(box, observed['pending'][0]))
+        assignment = observed.get('assignment')
+        failed = observed.get('failed') if (assignment or {}).get('stage') == 'failed' else None
+        if observed.get('installed') or (assignment and not (failed and failed['requested_configuration'].get('creation'))):
+            raise RuntimeError(box + '-' + role + ' has an accepted generation; replace it with: '
+                               'ansible/bin/platform-update update --box ' + box + ' --role ' + role)
+        revision = inputs.revision(REPO, True)
+        instance = inputs.revision(inputs.INSTANCE, True)
+        catalog = Path('/var/lib/klokast/updates/discovery')
+        receipt = vm_local_images.export_receipt(catalog / 'builds', box, image)
+        vm_local_images.validate(box, image, receipt['files'])
+        if receipt['files']['inputs.json']['profile'] != profile(role):
+            raise RuntimeError('image ' + image + ' is not a ' + profile(role) + ' image')
+        recipe = json.loads((REPO/'ansible/update-profiles'/(profile(role)+'.json')).read_text())
+        if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe, repo=REPO)):
+            raise RuntimeError('selected service image requires qualification with the approved guest recipe')
+        from platform_updates import no_application_release
+        candidate = receipt['files']['candidate.json']; boot = candidate['boot_test']
+        no_application_release(receipt['files']['inputs.json'], candidate, boot.get('openrc_test', {}))
+        wanted, components = configuration_identity.describe(box, role)
+        release = receipt['files']['release-evidence.json']
+        import vm_control_updates
+        config = {'box': box, 'role': role, 'image': image, 'creation': True, 'engine_commit': revision,
+                  'instance_commit': instance, 'configuration_sha512': wanted, 'configuration_components': components,
+                  'root_partition': '', 'source_files': {}, 'accounts': CREATION_ACCOUNTS,
+                  'image_evidence': {'kernel_release': release['kernel_release'], 'packages_sha512': digest(release['packages'])},
+                  **vm_control_updates.creation_configuration(box, CREATION_ACCOUNTS)}
+        variables = {'service_configuration': config, 'service_image': image, 'service_receipt': receipt,
+                     'ops_instance_repo_url': inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])}
+        config['controller_source'] = {'public_commit': revision, 'instance_commit': instance,
+                                       'instance_origin': variables['ops_instance_repo_url'],
+                                       'collection': config['toolchains']['collection']}
+        if dry_run:
+            return {'state': 'planned', 'box': box, 'role': role, 'image': image, 'creation': True,
+                    'engine_commit': revision, 'instance_commit': instance, 'configuration_sha512': wanted}
+        progress('freezing the creation inputs')
+        work, checksum = inputs.freeze(REPO, variables, configuration_key='service_configuration', root=ROOT)
+        vm_control_updates.source_archive(work, revision, instance, config['toolchains'])
+        operation = secrets.token_hex(12)
+        inputs.save(work/'operation.json', {'box': box, 'role': role, 'operation_id': operation, 'inputs_sha512': checksum})
+        if operation_started:
+            operation_started(operation, work, observed)
+        try:
+            result = finish_frozen(box, role, work, variables, observed, operation, image, checksum)
+        except RuntimeError as error:
+            raise RuntimeError(str(error) + failed_images(box, role, operation)) from error
         if result.get('state') == 'complete' and result.get('replaced'):
             after_replacement(box, role, result)
         return result

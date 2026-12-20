@@ -958,10 +958,29 @@ do not edit its snapshot or request.
 
 The creation of the first generation of a role on a box that has none is a
 mode of the common VM transaction. Today only `ops` has this mode
-(`CREATION_ROLES` in `vm_update_engine.py`). Implemented: the dom0 engine
-part, the dom0 `prepare` step, the finalizer and the enrollment boot. Not
-implemented: the controller command; until it exists, `provision-ops-vm`
-creates a controller.
+(`CREATION_ROLES` in `vm_update_engine.py`). The guardian of the box runs it
+as `smith`:
+
+```sh
+ANSIBLE_CONFIG=ansible/ansible.cfg ansible/bin/platform-update create --box BOX --role ops --image OPERATION_ID
+```
+
+`OPERATION_ID` names a qualified `ops-alpine-v1` image on the dom0 of the
+box whose receipt is in the catalog of the guardian
+(`/var/lib/klokast/updates/discovery/builds`): the guardian imports the
+receipt of each ops image that it installs. A box that never had a
+controller has no such image yet; INSTALL-2 in the development plan covers
+that case. Resume an interrupted creation with
+`platform-update update --box BOX --role ops --resume OPERATION_ID`, and
+close an unbooted one with `--abandon-unbooted`. The old path,
+`provision-ops-vm`, still exists until its removal.
+
+The command reads no old VM. It freezes the declared inputs: the guest
+configuration, the controller files, the guardian, the toolchains, the
+controller source and the accounts. Before the enrollment boot, it refuses
+a Tailnet device that already has the name `BOX-ops`, and it mints the key
+with the broker `ts-authkey-ops`. The checks after the boot compare the
+controller with these frozen inputs instead of with an earlier generation.
 
 A creation request has no old side: `old_uuid` is null, it has no old disks,
 no old boot artifacts and no `old.cfg`. It has retained data and autostart.

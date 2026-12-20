@@ -221,6 +221,12 @@ def probe(box, role, *, repair=False):
 
 def verify(before, after, state, *, unfinished=True):
     config=state['requested_configuration']
+    if before is None:
+        # A creation has no earlier generation: the frozen inputs give the accounts,
+        # and the reboot check keeps the new identity (doc/platform-updates.md#vm-creation).
+        if not config.get('creation') or state['role']!='ops':
+            raise RuntimeError('only a controller creation has no evidence of an earlier generation')
+        before={'identity':after['identity'],'accounts':config['accounts']}
     expected={'kind':'klokast.infrastructure-storage.v1','box':state['box'],'role':state['role'],
               'filesystem_uuid':state['data_uuid'],'accounts':before['accounts']}
     if (after['identity']!=before['identity'] or after['accounts']!=before['accounts'] or

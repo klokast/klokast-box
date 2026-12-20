@@ -1,9 +1,11 @@
 """Advance one service operation using only its verified frozen source."""
+import json
 import os
 import subprocess
 import sys
 import time
 
+import command_failure
 import platform_source
 from platform_maintenance import progress
 import vm_service_probe
@@ -122,6 +124,28 @@ ADVANCING = {'armed': 'stopping {}', 'fenced': 'stopping {}', 'stopped': 'bootin
              'checkpointed': 'booting the replacement {}', 'starting': 'booting the replacement {}'}
 
 
+def enrollment_key(box, role):
+    """Mint the one-use Tailscale key of a created controller with the controller broker.
+
+    A Tailnet device with the name of the new controller makes the enrollment
+    take another name: refuse it before a key exists.
+    """
+    name = box + '-' + role
+    status = subprocess.run(['tailscale', 'status', '--json'], capture_output=True, text=True, timeout=60)
+    if status.returncode:
+        raise RuntimeError('tailscale status failed on this controller: ' + (status.stderr or status.stdout).strip()[-500:])
+    peers = (json.loads(status.stdout).get('Peer') or {}).values()
+    if any(peer.get('HostName') == name for peer in peers):
+        raise RuntimeError('the Tailnet already has a device named ' + name + '; delete that device in the Tailscale '
+                           'admin console before the creation enrolls ' + name)
+    minted = subprocess.run(['sudo', '-n', '/usr/local/sbin/ts-authkey-ops', '--hostname', name, '--tags', 'tag:ops'],
+                            capture_output=True, text=True, timeout=120)
+    if minted.returncode:
+        raise RuntimeError('ts-authkey-ops failed on this controller: ' +
+                           command_failure.redact(minted.stderr.strip() or 'exit status ' + str(minted.returncode))[-500:])
+    return minted.stdout.strip()
+
+
 def finish(box, role, work, variables, observed, operation, image, checksum, *, resume=None, abandon=False):
     config=variables['service_configuration'];name=box+'-'+role
     options={'repo':work/'public','inventory':work/'inventory/hosts.json','operation':operation,'checksum':checksum}
@@ -169,7 +193,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                                 installed_air_bootstrap=vpn_routing_runtime.installed_air_bootstrap(current['registry']))
                     view['installed_routing_profiles'][box] = config['routing_profile']
                 reconcile_vpn_network(box, work, view)
-            if role == 'ops' and state.get('journal', {}).get('stage') == 'armed':
+            if role == 'ops' and state.get('journal', {}).get('stage') == 'armed' and not config.get('creation'):
                 vm_service_probe.probe(box, role)  # Recheck the live guarded controller and its credential custody before stopping it.
             if role == 'air' and state.get('journal', {}).get('stage') == 'armed':
                 import air_maintenance
@@ -180,7 +204,12 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                 # A fenced runner is stopped, and the operation that closed it holds its closure.
                 if not config.get('fenced_operation'):
                     air_maintenance.before_stop(box, operation, 'air')
-            state=service.step(box,role,'advance',**options)
+            key=None
+            if config.get('creation') and state.get('journal', {}).get('stage') == 'stopped' and not state.get('enrollment'):
+                progress('enrolling the new '+name+' in the Tailnet with a one-use key')
+                key=enrollment_key(box, role)
+            state=service.step(box,role,'advance',enrollment_key=key,**options)
+            key=None
             stage=state['journal']['stage']
             if stage in ('booted','complete'): break
         closure=config.get('fenced_operation') or operation
@@ -200,7 +229,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                      ', '.join(after['retained_removed']))[:2000]
             print(warning,file=sys.stderr,flush=True)
             progress(warning)
-        vm_service_probe.verify(config['before'],after,state)
+        vm_service_probe.verify(config.get('before'),after,state)
         verification=state['reboot_verification']
         if verification['status']=='required':
             state=service.step(box,role,'reboot-start',payload={'boot_id':after['boot_id'],'identity':after['identity']},**options)
@@ -224,7 +253,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                     if after['boot_id']!=verification['before']['boot_id']: break
                     if time.monotonic()>=deadline: raise RuntimeError('new service boot ID did not change')
                     time.sleep(5)
-            checks=vm_service_probe.verify(config['before'],after,state)
+            checks=vm_service_probe.verify(config.get('before'),after,state)
             state=service.step(box,role,'reboot-complete',payload={'boot_id':after['boot_id'],'identity':after['identity']},**options)
         if role=='vpn-egress':
             progress('verifying the '+name+' network')
@@ -234,7 +263,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                     repo=work/'public', inventory=work/'inventory/hosts.json')
             else:
                 subprocess.run([str(work/'public/ansible/bin/platform-vpn-egress'),'verify','--box',box],check=True,timeout=600)
-        checks=vm_service_probe.verify(config['before'],after,state)
+        checks=vm_service_probe.verify(config.get('before'),after,state)
         if role == 'router':
             progress('verifying the '+name+' network')
             service.authority(box,role)

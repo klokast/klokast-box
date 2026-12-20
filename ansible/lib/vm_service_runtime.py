@@ -55,10 +55,17 @@ def authority(box, role):
     target(platform_source.snapshot(), box, role)
 
 
-def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=None, receipt=None, checksum='', source=None):
-    """Run one dom0 step. SOURCE is the controller source archive of an ops replacement, sent only with prepare."""
+def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=None, receipt=None, checksum='', source=None,
+         enrollment_key=None):
+    """Run one dom0 step. SOURCE is the controller source archive of an ops replacement, sent only with prepare.
+
+    ENROLLMENT_KEY is the one-use key of a creation, sent only with advance, in
+    the environment of the playbook (doc/platform-updates.md#vm-creation).
+    """
     if source is not None and (action != 'prepare' or role != 'ops'):
         raise RuntimeError('only the prepare step of a controller replacement sends a source archive')
+    if enrollment_key is not None and (action != 'advance' or role != 'ops'):
+        raise RuntimeError('only the advance step of a controller creation sends an enrollment key')
     authority(box, role)
     with tempfile.TemporaryDirectory(prefix='service-step-') as temporary:
         output = Path(temporary) / 'result.json'
@@ -70,7 +77,8 @@ def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=
         result = subprocess.run(['ansible-playbook','-vv','-i',str(inventory or REPO/'ansible/execution-inventory/hosts'),
                  str(repo/'ansible/playbooks/74-vm-service-update.yml'),'--limit',box+'-dom0',
                  '-e','@'+str(Path(temporary)/'variables.json')],cwd=repo,
-                 env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible/ansible.cfg')),timeout=4200)
+                 env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible/ansible.cfg'),
+                          **({'KLOKAST_ENROLLMENT_KEY':enrollment_key} if enrollment_key is not None else {})),timeout=4200)
         if result.returncode:
             error = Path(str(output) + '.error')
             cause = (command_failure.redact(error.read_text().strip())[-command_failure.LIMIT:] if error.exists() else

@@ -39,6 +39,20 @@ def configuration(box, role, before, observed, *, migrate):
     return values
 
 
+def creation_configuration(box, accounts):
+    """The inputs of a new controller of BOX, from the declaration only; see doc/platform-updates.md#vm-creation."""
+    view = platform_source.snapshot()
+    public = guest_config(box, 'ops', view=view['rendered']['projection'])
+    public['ops_files'] = ops_files(box)
+    guardian = platform_source.require_guardian(view, box)
+    public['replacement'] = {'guardian': guardian, 'old_root_partition': '',
+                             'accounts': {n: accounts[n] for n in ('smith', 'minion')}}
+    import vm_control_toolchains
+    return {'infrastructure_creation': public, 'infrastructure_source': None, 'migrate_root_data': False,
+            'guardian': guardian, 'download_country': view['instance']['boxes'][box].get('country', ''),
+            'toolchains': vm_control_toolchains.resolve()}
+
+
 def playbook(box, name, variables, *, repo, inventory=None):
     with tempfile.TemporaryDirectory(prefix='infrastructure-update-') as temporary:
         path=Path(temporary)/'variables.json'; inputs.save(path,variables)

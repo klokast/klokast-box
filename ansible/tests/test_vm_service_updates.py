@@ -890,6 +890,14 @@ class NativePreparation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'only a finalized creation'):
             f.enroll(None, dict(state, old_uuid='x'), 'tskey-auth-' + 'k'*20)
 
+    def test_status_of_a_box_without_ops_names_no_source(self):
+        m = self.m
+        with patch.object(m.t, 'BASE', self.root/'state/klokast-vm-updates'), patch.object(m, 'domain', return_value=None), \
+             patch.object(m, 'pending', return_value=[]), \
+             patch.object(m.vm_infrastructure_source, 'source', side_effect=AssertionError('no old record')):
+            value = m.status('boxa', 'ops')
+        self.assertEqual((value['assignment'], value['installed'], value['infrastructure_source']), (None, None, None))
+
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace
         with patch.object(self.m,'run',return_value=SimpleNamespace(stdout='total_memory           : 32768\nfree_memory            : 19000\n')):
@@ -1274,3 +1282,95 @@ class FrozenNetworkEnvironmentTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ControllerCreation(unittest.TestCase):
+    """The guardian creates the first ops VM of a box (doc/platform-updates.md#vm-creation)."""
+    def setUp(self):
+        for target, name, value in ((updates, 'authority', None), (updates.inputs, 'revision', 'c'*40),
+                                    (updates, 'step', {'pending': [], 'installed': None, 'assignment': None})):
+            p = patch.object(target, name, return_value=value); setattr(self, name, p.start()); self.addCleanup(p.stop)
+        p = patch.object(updates.runtime, 'vm_update_installation_lock', side_effect=contextlib.nullcontext); p.start(); self.addCleanup(p.stop)
+
+    def test_a_creation_freezes_declared_inputs_without_a_probe(self):
+        receipt = {'files': {'inputs.json': {'profile': 'ops-alpine-v1', 'profile_sha512': 'p'}, 'candidate.json': {'boot_test': {}},
+                             'release-evidence.json': {'kernel_release': '6.test', 'packages': []}}}
+        frozen = {}
+        def freeze(repo, variables, **_):
+            frozen.update(variables); return Path('/nonexistent'), 'f'*128
+        with patch.object(updates.vm_local_images, 'export_receipt', return_value=receipt), \
+             patch.object(updates.vm_local_images, 'validate'), patch.object(updates, 'digest', return_value='p'), \
+             patch.object(updates.images, 'qualify_profile'), patch('platform_updates.no_application_release'), \
+             patch.object(updates.configuration_identity, 'describe', return_value=('d'*128, {})), \
+             patch('vm_control_updates.creation_configuration', return_value={'guardian': 'boxb', 'toolchains': {'collection': {}}}), \
+             patch.object(updates.inputs, 'run', return_value='git@github.com:o/klokast-instance.git'), \
+             patch.object(updates.inputs, 'freeze', side_effect=freeze), patch.object(updates.inputs, 'save'), \
+             patch('vm_control_updates.source_archive'), \
+             patch.object(updates.vm_service_probe, 'probe', side_effect=AssertionError('a creation has no old VM')), \
+             patch.object(updates, 'finish_frozen', return_value={'state': 'complete', 'replaced': False}) as finish:
+            updates.create('boxa', 'ops', image='a'*24)
+        config = frozen['service_configuration']
+        self.assertTrue(config['creation']); self.assertNotIn('before', config)
+        self.assertEqual((config['accounts'], config['source_files'], config['root_partition']),
+                         (updates.CREATION_ACCOUNTS, {}, ''))
+        self.assertEqual(config['controller_source']['public_commit'], 'c'*40)
+        finish.assert_called_once()
+
+    def test_a_creation_refuses_a_box_with_a_generation_or_another_role(self):
+        with self.assertRaisesRegex(RuntimeError, 'supported only for ops'): updates.create('boxa', 'air', image='a'*24)
+        with self.assertRaisesRegex(RuntimeError, 'requires --image'): updates.create('boxa', 'ops', image=None)
+        for observed in ({'pending': [], 'installed': {'image': 'x'}, 'assignment': None},
+                         {'pending': [], 'installed': None, 'assignment': {'stage': 'complete'}},
+                         {'pending': [], 'installed': None, 'assignment': {'stage': 'failed'},
+                          'failed': {'requested_configuration': {}}}):
+            self.step.return_value = observed
+            with self.subTest(observed=observed), self.assertRaisesRegex(RuntimeError, 'has an accepted generation; replace it'):
+                updates.create('boxa', 'ops', image='a'*24)
+
+    def test_the_key_is_minted_only_without_a_device_of_that_name_and_errors_keep_the_text(self):
+        def run(peers, minted):
+            def fake(argv, **_):
+                if argv[0] == 'tailscale':
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({'Peer': {'k': {'HostName': h} for h in peers}}), '')
+                return minted
+            return patch.object(execution.subprocess, 'run', side_effect=fake)
+        good = subprocess.CompletedProcess([], 0, 'tskey-auth-kkkkkkkkkk\n', '')
+        with run(['boxb-ops'], good):
+            self.assertEqual(execution.enrollment_key('boxa', 'ops'), 'tskey-auth-kkkkkkkkkk')
+        with run(['boxa-ops'], good), self.assertRaisesRegex(RuntimeError, 'already has a device named boxa-ops'):
+            execution.enrollment_key('boxa', 'ops')
+        with run([], subprocess.CompletedProcess([], 1, '', 'oauth: native broker text')), \
+                self.assertRaisesRegex(RuntimeError, 'ts-authkey-ops failed on this controller: oauth: native broker text'):
+            execution.enrollment_key('boxa', 'ops')
+
+    def test_only_the_advance_of_a_creation_carries_a_key_and_only_in_the_environment(self):
+        with self.assertRaisesRegex(RuntimeError, 'only the advance step of a controller creation'):
+            service.step('boxa', 'ops', 'prepare', enrollment_key='k')
+        calls = []
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs['env'].get('KLOKAST_ENROLLMENT_KEY')))
+            output = Path(json.loads(Path(argv[argv.index('-e') + 1][1:]).read_text())['service_result_path'])
+            output.write_text('{}')
+            return subprocess.CompletedProcess(argv, 0)
+        with patch.object(service, 'authority'), patch.object(service.subprocess, 'run', side_effect=run):
+            service.step('boxa', 'ops', 'advance', operation='b'*24, enrollment_key='tskey-auth-kkkkkkkkkk')
+        self.assertEqual(calls[0][1], 'tskey-auth-kkkkkkkkkk')
+        self.assertNotIn('tskey-auth-kkkkkkkkkk', ' '.join(calls[0][0]))
+
+    def test_a_created_controller_is_checked_against_its_frozen_accounts(self):
+        import vm_control_probe
+        accounts = updates.CREATION_ACCOUNTS
+        state = {'box': 'boxa', 'role': 'ops', 'data_uuid': 'u', 'new_uuid': 'n',
+                 'requested_configuration': {'creation': True, 'accounts': accounts, 'guardian': 'boxb',
+                                             'image_evidence': {'kernel_release': '6', 'packages_sha512': 'p'}}}
+        after = {'identity': {'ssh': 'x'}, 'accounts': accounts, 'retained_uuid': 'u', 'xen_uuid': 'n',
+                 'persistent_storage': {'kind': 'klokast.infrastructure-storage.v1', 'box': 'boxa', 'role': 'ops',
+                                        'filesystem_uuid': 'u', 'accounts': accounts},
+                 'guard': {'guardians': {'boxa': 'boxb'}}, 'disposable_root': True, 'kernel': '6', 'packages_sha512': 'p',
+                 'kernel_modules': True, 'online': True, 'firewall': True, 'service': True}
+        self.assertTrue(vm_control_probe.verify(None, after, state)['identity'])
+        with self.assertRaisesRegex(RuntimeError, 'identity, accounts or retained data changed'):
+            vm_control_probe.verify(None, dict(after, accounts=dict(accounts, smith=[1001, 1001])), state)
+        state['requested_configuration'].pop('creation')
+        with self.assertRaisesRegex(RuntimeError, 'only a controller creation has no evidence'):
+            vm_control_probe.verify(None, after, state)
