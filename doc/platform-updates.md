@@ -952,6 +952,29 @@ explicit migration option. A defect in a frozen pre-boot reader requires the
 bounded repair described in the [controller model](architecture.md#controller);
 do not edit its snapshot or request.
 
+<a id="vm-creation"></a>
+
+## VM creation
+
+The creation of the first generation of a role on a box that has none is a
+mode of the common VM transaction. Today only `ops` has this mode
+(`CREATION_ROLES` in `vm_update_engine.py`). Implemented: the dom0 engine
+part. Not implemented: the dom0 `prepare` step, the finalizer and the
+controller command; until they exist, `provision-ops-vm` creates a
+controller.
+
+A creation request has no old side: `old_uuid` is null, it has no old disks,
+no old boot artifacts and no `old.cfg`. It has retained data and autostart.
+Its only NIC is on `br-ops`, with a MAC address made from the box and the
+role. The engine arms it only when the box has no boot definition and no
+guest of the role, and when the role has no accepted generation; a failed
+earlier creation does not stop it. The `stop` step does nothing. A recovery
+before the boot records the failure. After a failure, the engine removes the
+boot definition and the autostart link of the role and stops its guest, so
+no boot starts the failed candidate: a creation publishes nothing until it
+is accepted. A booted candidate is kept at a recovery, as for a replacement
+of `ops`, and it cannot return, because no earlier generation exists.
+
 ## Repair a read-only router verifier in development
 
 If a booted router has passed its frozen identity, storage, configuration and

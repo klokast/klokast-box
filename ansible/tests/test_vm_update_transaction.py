@@ -1121,3 +1121,105 @@ class FencedRunnerTransactions(unittest.TestCase):
         t.store(self.work / 'journal.json', dict({k: v for k, v in journal.items() if k != 'fenced_side'}, stage='complete'))
         with self.assertRaisesRegex(t.Refused, 'predecessor that did not fail'):
             t.Transaction(work, backend, lambda: self.now).published()
+
+
+class CreationTransactions(unittest.TestCase):
+    """The first generation of ops on a box without one (doc/platform-updates.md#vm-creation)."""
+    tx = Transactions.tx
+
+    def setUp(self):
+        Transactions.setUp(self)
+        (self.xen / 'vpn-egress.cfg').unlink(); (self.work / 'old.cfg').unlink()
+        data = {'uuid': 'new-1-identity', 'bytes': 50 * 1024**3}
+        self.request.update(kind=t.RETAINED_KIND, role='ops', image_profile='ops-alpine-v1',
+                            replacement_seconds=3600, recovery_seconds=300,
+                            old_uuid=None, old_disks={}, old_artifacts={},
+                            new_disks={'/dev/vg0/new-os': {'uuid': 'new-0-identity', 'bytes': 4096},
+                                       '/dev/vg0/new-data': data},
+                            retained_disks={'/dev/vg0/new-data': data})
+        self.write_config([t.creation_link('boxa', 'ops')])
+        self.backend.running = None
+
+    def write_config(self, vif):
+        (self.work / 'new.cfg').write_text(
+            'name = "ops"\ntype = "pvh"\nuuid = ' + repr(self.request['new_uuid']) +
+            '\nkernel = "/mnt/dom0_data/new-kernel"\nramdisk = "/mnt/dom0_data/new-initramfs"\n' +
+            "disk = ['phy:/dev/vg0/new-os,xvda,w', 'phy:/dev/vg0/new-data,xvdb,w']\nvif = " + repr(vif) + '\n')
+        t.store(self.work / 'request.json', self.request)
+
+    def checks(self):
+        t.store(self.work / 'checks.json', {'checks': dict.fromkeys(t.required_checks(self.request), True)})
+
+    def boot(self):
+        tx = self.tx(); tx.arm(); tx.step('stop'); tx.step('start'); return tx
+
+    def status(self):
+        with patch.object(t.socket, 'gethostname', return_value='boxa-dom0'), \
+                patch.object(t, 'operation_lock', return_value=nullcontext()):
+            return t.assignment_status('ops', self.backend)
+
+    def test_a_creation_boots_and_publishes_the_first_generation(self):
+        tx = self.boot()
+        self.assertEqual(self.backend.running, 'new')
+        self.assertEqual([c for c in self.backend.calls if c[0] == 'stop'], [])
+        self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
+        self.assertIsNone(tx.journal['previous_assignment'])
+        self.assertEqual(os.readlink(self.xen / 'auto/ops.cfg'), '../ops.cfg')
+        value = self.status()
+        self.assertEqual((value['selection'], value['image'], value['runtime']), ('accepted', 'c' * 24, 'running'))
+        self.assertFalse(value['configuration_drift']); self.assertFalse(value['autostart_drift'])
+
+    def test_a_creation_refuses_a_box_with_a_role_definition_or_guest(self):
+        (self.xen / 'ops.cfg').write_text('name = "ops"\n')
+        with self.assertRaisesRegex(t.Refused, 'without a ops boot definition'): self.tx().arm()
+        (self.xen / 'ops.cfg').unlink()
+        self.backend.running = 'new'
+        with self.assertRaisesRegex(t.Refused, 'without a running ops guest'): self.tx().arm()
+        self.assertFalse((self.base / 'active/ops.json').exists())
+
+    def test_a_creation_refuses_a_box_with_an_accepted_generation(self):
+        tx = self.boot(); self.checks(); tx.step('tested'); tx.step('accept'); tx.step('complete')
+        work = self.base / 'operations' / ('b' * 24); work.mkdir()
+        (work / 'new.cfg').write_text((self.work / 'new.cfg').read_text().replace(self.request['new_uuid'],
+                                      '33333333-3333-4333-8333-333333333333'))
+        t.store(work / 'request.json', dict(self.request, operation_id=work.name,
+                                            new_uuid='33333333-3333-4333-8333-333333333333'))
+        (self.xen / 'auto/ops.cfg').unlink(); (self.xen / 'ops.cfg').unlink(); self.backend.running = None
+        with self.assertRaisesRegex(t.Refused, 'without an accepted ops generation'):
+            t.Transaction(work, self.backend, lambda: self.now).arm()
+
+    def test_a_failure_before_boot_publishes_nothing_and_allows_a_new_creation(self):
+        tx = self.tx(); tx.arm(); tx.step('stop')
+        self.assertEqual(self.tx().recover(), 'failed')
+        self.assertFalse((self.xen / 'ops.cfg').exists()); self.assertFalse((self.xen / 'auto/ops.cfg').is_symlink())
+        self.assertIsNone(self.backend.running)
+        self.assertIsNone(self.tx().published())
+        self.assertEqual(self.status()['selection'], 'pending')
+        work = self.base / 'operations' / ('b' * 24); work.mkdir()
+        (work / 'new.cfg').write_text((self.work / 'new.cfg').read_text())
+        t.store(work / 'request.json', dict(self.request, operation_id=work.name))
+        t.Transaction(work, self.backend, lambda: self.now).arm()
+        self.assertEqual(t.read(self.base / 'active/ops.json'), {'operation_id': work.name})
+
+    def test_a_failed_candidate_is_stopped_and_unpublished(self):
+        tx = self.boot()
+        self.assertTrue((self.xen / 'ops.cfg').exists())
+        self.tx().step('fail')
+        self.assertIsNone(self.backend.running)
+        self.assertFalse((self.xen / 'ops.cfg').exists()); self.assertFalse((self.xen / 'auto/ops.cfg').is_symlink())
+        self.assertEqual(self.tx().recover(), 'failed')
+        self.assertIn(('persist',), self.backend.calls)
+
+    def test_a_booted_creation_is_kept_and_cannot_return(self):
+        self.boot()
+        self.assertEqual(self.tx().recover(), 'preserve-service-generation')
+        self.assertEqual(self.backend.running, 'new')
+        with self.assertRaisesRegex(t.Refused, 'cannot skip, repeat, or reverse'): self.tx().step('return')
+
+    def test_a_creation_requires_ops_retained_data_autostart_and_its_nic(self):
+        for change in ({'role': 'air', 'image_profile': 'air-alpine-v1'}, {'autostart': False},
+                       {'old_disks': {'/dev/vg0/old-os': {'uuid': 'old-0-identity', 'bytes': 4096}}}):
+            t.store(self.work / 'request.json', dict(self.request, **change))
+            with self.subTest(change=change), self.assertRaises(t.Refused): self.tx()
+        self.write_config(['bridge=br-ops,mac=02:00:00:00:00:10'])
+        with self.assertRaisesRegex(t.Refused, 'NICs differ'): self.tx().arm()

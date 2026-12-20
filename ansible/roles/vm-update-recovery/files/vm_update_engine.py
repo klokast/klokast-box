@@ -43,6 +43,12 @@ def control_link(box):
     return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
 
 
+def creation_link(box, role):
+    """Return the only Xen NIC of a new ROLE guest of BOX: br-ops, with a fixed MAC address."""
+    digest_value = hashlib.sha256((box + '-' + role).encode()).hexdigest()  # SHA-256 label
+    return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
+
+
 def network_interfaces(role, box, old):
     """Return the Xen NICs of a new ROLE root of BOX from the NICs of its old root.
 
@@ -78,6 +84,9 @@ RETURN_ROLES = {'router', 'vpn-egress', 'ops'}
 # a return, so dom0 returns the candidate at its deadline, and at a dom0 boot.
 # See doc/vpn-egress.md#gateway-replacement.
 AUTOMATIC_RETURN = {'vpn-egress'}
+# A creation request has no old side: it makes the first generation of one of
+# these roles on a box that has none. See doc/platform-updates.md#vm-creation.
+CREATION_ROLES = {'ops'}
 RETURNABLE = {'starting', 'booted', 'tested'}
 VPN_DATA_BYTES = 64 * 1024**2
 
@@ -155,7 +164,12 @@ class Transaction:
             raise Refused('invalid or unsupported transaction request')
         if not isinstance(r['image'], str) or not OP.fullmatch(r['image']):
             raise Refused('transaction has an invalid release identity')
-        for key in ('old_uuid', 'new_uuid'):
+        self.creation = r['old_uuid'] is None
+        if self.creation and (r['role'] not in CREATION_ROLES or r['kind'] != RETAINED_KIND or
+                              r['autostart'] is not True or r['old_disks'] != {} or r['old_artifacts'] != {}):
+            raise Refused('a creation request without an old side is supported only for ' +
+                          ', '.join(sorted(CREATION_ROLES)) + ', with retained data and autostart')
+        for key in ('new_uuid',) if self.creation else ('old_uuid', 'new_uuid'):
             if not isinstance(r[key], str) or str(uuid.UUID(r[key])) != r[key]:
                 raise Refused('transaction has an invalid domain UUID')
         if r['old_uuid'] == r['new_uuid']:
@@ -165,7 +179,7 @@ class Transaction:
         """Bind each staged Xen configuration to its recorded disks and boot artifacts."""
         work, r = self.work, self.request
         self.configs = {}
-        for side in ('old', 'new'):
+        for side in self.sides():
             content = secure(work / (side + '.cfg')).read_bytes()
             config, paths = configuration(content.decode(), r['role'], r[side + '_uuid'])
             if side == 'new' and config.get('uuid') != r['new_uuid']:
@@ -188,6 +202,10 @@ class Transaction:
                         type(item['bytes']) is not int or not 0 < item['bytes'] <= 512 * 1024 * 1024):
                     raise Refused('boot artifact identity is incomplete')
 
+    def sides(self):
+        """The sides of this request: a creation has only the new side."""
+        return ('new',) if self.creation else ('old', 'new')
+
     def staged(self, side):
         """The staged Xen configuration of one side."""
         return secure(self.work / (side + '.cfg')).read_bytes()
@@ -197,16 +215,16 @@ class Transaction:
         work, r = self.work, self.request
         retained = r['retained_disks']
         # Mapping order comes from the checked Xen configuration, not JSON order.
-        old_paths = configuration((work/'old.cfg').read_text(), r['role'], r['old_uuid'])[1]
+        old_paths = [] if self.creation else configuration((work/'old.cfg').read_text(), r['role'], r['old_uuid'])[1]
         new_paths = configuration((work/'new.cfg').read_text(), r['role'], r['new_uuid'])[1]
         if (not isinstance(retained, dict) or len(retained) != 1 or
-                len(new_paths) != 2 or len(old_paths) not in (1, 2) or
+                len(new_paths) != 2 or len(old_paths) not in ((0,) if self.creation else (1, 2)) or
                 retained != {new_paths[1]: r['new_disks'][new_paths[1]]} or
-                new_paths[0] in r['old_disks'] or old_paths[0] in retained or
+                new_paths[0] in r['old_disks'] or old_paths[:1] == [new_paths[1]] or
                 (len(old_paths) == 2 and (old_paths[1] != new_paths[1] or
                  r['old_disks'][old_paths[1]] != retained[new_paths[1]]))):
             raise Refused('persistent data identity differs or overlaps an OS root')
-        for side in ('old', 'new'):
+        for side in self.sides():
             expected = ['xvda', 'xvdb'][:len(self.configs[side]['disk'])]
             if [entry.split(',')[1] for entry in self.configs[side]['disk']] != expected:
                 raise Refused('persistent data requires root xvda and data xvdb')
@@ -353,7 +371,8 @@ class Transaction:
                 return tx, 'new'
             if stage == 'recovered':
                 return tx, 'old'
-            if stage != 'failed':
+            if stage != 'failed' or tx.creation:
+                # A failed creation selects nothing: the role has no accepted generation.
                 return None
             if not tx.journal.get('old_fenced'):
                 return tx, 'old'
@@ -415,6 +434,8 @@ class Transaction:
     def arm(self):
         if self.journal is not None:
             raise Refused('operation has already been armed; do not replay it')
+        if self.creation:
+            return self._arm_creation()
         if (self.configs['new'].get('vif') !=
                 network_interfaces(self.request['role'], self.request['box'], self.configs['old'].get('vif'))):
             raise Refused(self.request['role'] + ' candidate NICs differ from the Platform network topology')
@@ -438,6 +459,38 @@ class Transaction:
         self.record('armed', deadline=observed + self.replacement_seconds, recovery_seconds=self.recovery_seconds,
                     previous_assignment=previous_assignment, **({'old_fenced': True} if fenced else {}))
         store(pointer, {'operation_id': self.request['operation_id']})
+        watcher = self.native.watch(self.request['operation_id'], self.work)
+        self.record('armed', watcher=watcher)
+
+    def _arm_creation(self):
+        """Arm the first generation of a role on a box that has none.
+
+        The only earlier operation of the role that it accepts is a failed
+        creation, which selects nothing. No boot definition and no guest of
+        the role may exist.
+        """
+        role, box = self.request['role'], self.request['box']
+        if self.configs['new'].get('vif') != [creation_link(box, role)]:
+            raise Refused(role + ' candidate NICs differ from the Platform network topology')
+        for existing in sorted((BASE / 'active').iterdir()):
+            if existing.name not in {name + '.json' for name in ROLES}:
+                raise Refused('unexpected active transaction pointer')
+            older = Transaction(BASE / 'operations' / pointer_operation(read(existing)), self.native, self.clock)
+            if existing.name != older.request['role'] + '.json':
+                raise Refused('active transaction pointer does not match its request')
+            if not older.journal or older.journal['stage'] not in FINISHED:
+                raise Refused('another guest transaction is not complete')
+            if older.request['role'] == role and not (older.creation and older.fenced()):
+                raise Refused('a creation requires a box without an accepted ' + role + ' generation; replace it instead')
+        config, link = XEN / (role + '.cfg'), XEN / 'auto' / (role + '.cfg')
+        if config.exists() or config.is_symlink() or link.exists() or link.is_symlink():
+            raise Refused('a creation requires a box without a ' + role + ' boot definition')
+        if self._role_guest() is not None or self.guest() is not None:
+            raise Refused('a creation requires a box without a running ' + role + ' guest')
+        self.artifacts('new')
+        self.record('armed', deadline=self.clock() + self.replacement_seconds, recovery_seconds=self.recovery_seconds,
+                    previous_assignment=None)
+        store(BASE / 'active' / (role + '.json'), {'operation_id': self.request['operation_id']})
         watcher = self.native.watch(self.request['operation_id'], self.work)
         self.record('armed', watcher=watcher)
 
@@ -500,7 +553,8 @@ class Transaction:
                 # Durable before the guest changes: boot recovery then keeps the runner stopped.
                 self.record('failed', fenced_side='new')
             self._fence()
-        elif action == 'return' and self.request['role'] in RETURN_ROLES and stage in {'starting', 'booted', 'tested'}:
+        elif (action == 'return' and self.request['role'] in RETURN_ROLES and not self.creation and
+              stage in {'starting', 'booted', 'tested'}):
             # Durable before the guest changes: boot recovery then finishes the return.
             self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
                         returned_from=stage)
@@ -586,8 +640,12 @@ class Transaction:
         The failed candidate root can be deleted after this step: no boot
         definition names it, and boot recovery does not read its disks.
         """
-        holder, side = self.published()
-        holder.assignment(side)
+        selected = self.published()
+        if selected:
+            holder, side = selected
+            holder.assignment(side)
+        else:
+            self._unpublish()
         for graceful in (True, False):
             guest = self._role_guest()
             if guest is None:
@@ -599,8 +657,19 @@ class Transaction:
                     raise
                 # The forced stop ends a guest that did not stop within its bound.
                 # A runner that failed after boot holds no accepted state.
-        if self._role_guest() is not None or holder.guest((side,)) is not None:
+        if self._role_guest() is not None or (selected and selected[0].guest((selected[1],)) is not None):
             raise Refused('the stopped runner generation is still running')
+
+    def _unpublish(self):
+        """Remove the boot definition of a failed creation, so that no boot starts its candidate."""
+        config, link = XEN / (self.request['role'] + '.cfg'), XEN / 'auto' / (self.request['role'] + '.cfg')
+        changed = False
+        for path in (link, config):
+            if path.exists() or path.is_symlink():
+                path.unlink(); changed = True
+        syncdir(link.parent); syncdir(config.parent)
+        if changed:
+            self.native.persist()
 
     def _role_guest(self):
         """Return the Xen guest that has the name of this role, of any generation, or None."""
@@ -618,6 +687,11 @@ class Transaction:
             self.guest(('new',))
             self.assignment('new')
             return 'preserve-service-generation'
+        if self.creation:
+            # Before its boot, a creation has no generation to keep or return to.
+            self.record('failed', fenced_side='new')
+            self._fence()
+            return 'failed'
         if stage in RETURNABLE:
             # Durable before the guest changes: boot recovery then finishes the return.
             self.record('recovering', recovery_started_at=self.clock(), old_shutdown_pending=False,
