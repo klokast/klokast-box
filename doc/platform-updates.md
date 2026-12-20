@@ -959,9 +959,16 @@ do not edit its snapshot or request.
 The creation of the first generation of a role on a box that has none is a
 mode of the common VM transaction. Today only `ops` has this mode
 (`CREATION_ROLES` in `vm_update_engine.py`). Implemented: the dom0 engine
-part. Not implemented: the dom0 `prepare` step, the finalizer and the
+part and the dom0 `prepare` step. Not implemented: the finalizer and the
 controller command; until they exist, `provision-ops-vm` creates a
 controller.
+
+The controller asks for a creation with `"creation": true` in the frozen
+configuration. `prepare` then refuses a box that has a guest or a boot
+definition of the role. It makes the root LV at the declared size
+(`ROOT_GIB`) and a new data LV (`DATA_GIB`), and it writes `new.cfg` from the
+declaration, not from an old Xen file. An unarmed creation that is abandoned
+leaves no boot definition.
 
 A creation request has no old side: `old_uuid` is null, it has no old disks,
 no old boot artifacts and no `old.cfg`. It has retained data and autostart.

@@ -56,7 +56,11 @@ def volume(state, name):
 
 
 def disk_order(state):
-    old, paths = t.configuration((t.BASE / 'operations' / state['operation_id'] / 'old.cfg').read_text(), state['role'], state['old_uuid'])
+    if state['old_uuid'] is None:
+        # A creation has no old side (doc/platform-updates.md#vm-creation).
+        paths = []
+    else:
+        old, paths = t.configuration((t.BASE / 'operations' / state['operation_id'] / 'old.cfg').read_text(), state['role'], state['old_uuid'])
     new = [state['root_lv'], state['data_lv']]
     if set(paths) != set(state['old_disks']) or set(new) != set(state['new_disks']):
         raise RuntimeError('service disk order differs from its recorded configuration')

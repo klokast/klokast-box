@@ -116,6 +116,47 @@ def require_memory():
         raise RuntimeError('insufficient free Xen memory for the isolated service copy')
 
 
+def replacement_checks(box, role, config, current, fenced, old_uuid):
+    """Check the generation that a replacement replaces. Return its Xen file content, disks and disk identities."""
+    path = t.XEN / (role + '.cfg'); old_content = t.secure(path).read_bytes()
+    old, disks = t.configuration(old_content.decode(), role, old_uuid)
+    if not 1 <= len(disks) <= 2 or not old['disk'][0].endswith(',xvda,w'):
+        raise RuntimeError('service update supports a root and optional retained disk')
+    if len(disks) == 2 and not old['disk'][1].endswith(',xvdb,w'):
+        raise RuntimeError('service retained disk must be xvdb')
+    old_disks = {path: owned(path) for path in disks}
+    vpn = role == 'vpn-egress'
+    if vpn and not {'vpn_creation', 'vpn_service'} <= set(config):
+        raise RuntimeError('a VPN gateway replacement requires its frozen reconstruction and service inputs')
+    if vpn and len(disks) == 2 and old_disks[disks[1]]['bytes'] != VPN_DATA_BYTES:
+        raise RuntimeError('VPN retained disk must be exactly 64 MiB')
+    native = t.Native()
+    if not fenced and {native.device(d['pdev_path']) for d in current['config']['disks']} != {native.device(d) for d in disks}:
+        raise RuntimeError('live service disks differ from its installed configuration')
+    if config['root_partition'] != ('3' if 'root=/dev/xvda3' in old.get('extra', '') else ''):
+        raise RuntimeError('guest root layout differs from its Xen definition')
+    auto = t.XEN / 'auto' / (role + '.cfg')
+    if fenced:
+        if auto.exists() or auto.is_symlink(): raise RuntimeError('fenced service has an autostart link')
+    elif not auto.is_symlink() or auto.resolve() != path:
+        raise RuntimeError('running service lacks its declared autostart link')
+    router = role == 'router'
+    infrastructure = role in roles.INFRASTRUCTURE
+    if infrastructure:
+        vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, old_content)
+    if router:
+        t.router_contract(config.get('router_state'), box)
+        if len(disks) != 2 or config.get('router_source') is not None:
+            raise RuntimeError('router replacement requires its common root and data disk; the legacy router migration is retired')
+        if old_disks[disks[1]]['bytes'] != 1024*MIB:
+            raise RuntimeError('router retained disk must be exactly 1 GiB')
+    if vpn and (len(disks) == 2) != bool(config['before']['retained_uuid']):
+        raise RuntimeError('service retained filesystem and Xen data attachment differ')
+    if infrastructure and len(disks) == 2 and old_disks[disks[1]]['bytes'] < roles.DATA_GIB * 1024**3:
+        raise RuntimeError('grow the owned controller data volume before common lifecycle migration')
+    return old_content, disks, old_disks
+
+
 def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trigger='manual', source=None):
     work = t.BASE / 'operations' / operation
     record_path = work / 'service.json'
@@ -134,53 +175,31 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         profile = roles.profile(role)
         if receipt['files']['inputs.json']['profile'] != profile: raise RuntimeError('service image has the wrong profile')
         current = domain(role)
-        fenced = fenced_generation(role)
-        if fenced:
+        creation = config.get('creation') is True
+        fenced = None if creation else fenced_generation(role)
+        if creation:
+            # The first generation of the role on this box (doc/platform-updates.md#vm-creation).
+            if role not in t.CREATION_ROLES:
+                raise RuntimeError('a creation is supported only for ' + ', '.join(sorted(t.CREATION_ROLES)))
+            path = t.XEN / (role + '.cfg')
+            if current or path.exists() or path.is_symlink():
+                raise RuntimeError('a creation requires a box without a ' + role + ' guest or boot definition')
+            old_uuid, old_content, disks, old_disks = None, None, [], {}
+        elif fenced:
             if current: raise RuntimeError('the fenced '+role+' generation runs; it must stay stopped until its replacement boots')
             old_uuid = fenced
         elif not current: raise RuntimeError('service update requires the declared running guest')
         else: old_uuid = current['config']['c_info']['uuid']
-        path = t.XEN / (role + '.cfg'); old_content = t.secure(path).read_bytes()
-        old, disks = t.configuration(old_content.decode(), role, old_uuid)
-        if not 1 <= len(disks) <= 2 or not old['disk'][0].endswith(',xvda,w'):
-            raise RuntimeError('service update supports a root and optional retained disk')
-        if len(disks) == 2 and not old['disk'][1].endswith(',xvdb,w'):
-            raise RuntimeError('service retained disk must be xvdb')
-        old_disks = {path: owned(path) for path in disks}
-        vpn = role == 'vpn-egress'
-        if vpn and not {'vpn_creation', 'vpn_service'} <= set(config):
-            raise RuntimeError('a VPN gateway replacement requires its frozen reconstruction and service inputs')
-        if vpn and len(disks) == 2 and old_disks[disks[1]]['bytes'] != VPN_DATA_BYTES:
-            raise RuntimeError('VPN retained disk must be exactly 64 MiB')
-        native = t.Native()
-        if not fenced and {native.device(d['pdev_path']) for d in current['config']['disks']} != {native.device(d) for d in disks}:
-            raise RuntimeError('live service disks differ from its installed configuration')
-        if config['root_partition'] != ('3' if 'root=/dev/xvda3' in old.get('extra', '') else ''):
-            raise RuntimeError('guest root layout differs from its Xen definition')
-        auto = t.XEN / 'auto' / (role + '.cfg')
-        if fenced:
-            if auto.exists() or auto.is_symlink(): raise RuntimeError('fenced service has an autostart link')
-        elif not auto.is_symlink() or auto.resolve() != path:
-            raise RuntimeError('running service lacks its declared autostart link')
+        if not creation:
+            old_content, disks, old_disks = replacement_checks(box, role, config, current, fenced, old_uuid)
         router = role == 'router'
-        infrastructure = role in roles.INFRASTRUCTURE
-        if infrastructure:
-            vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, old_content)
-        if router:
-            t.router_contract(config.get('router_state'), box)
-            if len(disks) != 2 or config.get('router_source') is not None:
-                raise RuntimeError('router replacement requires its common root and data disk; the legacy router migration is retired')
-            if old_disks[disks[1]]['bytes'] != 1024*MIB:
-                raise RuntimeError('router retained disk must be exactly 1 GiB')
-        root_bytes = 4 * 1024 * MIB if router else old_disks[disks[0]]['bytes']
-        if vpn and (len(disks) == 2) != bool(config['before']['retained_uuid']):
-            raise RuntimeError('service retained filesystem and Xen data attachment differ')
+        vpn = role == 'vpn-egress'
+        root_bytes = (4 * 1024 * MIB if router else roles.ROOT_GIB[role] * 1024**3 if creation
+                      else old_disks[disks[0]]['bytes'])
         if receipt['files']['candidate.json']['artifacts']['root']['bytes'] > root_bytes:
             raise RuntimeError('qualified service image exceeds the existing root capacity')
-        if infrastructure and len(disks) == 2 and old_disks[disks[1]]['bytes'] < roles.DATA_GIB * 1024**3:
-            raise RuntimeError('grow the owned controller data volume before common lifecycle migration')
         data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
-        needed = root_bytes + (data_bytes if len(disks) == 1 else 0)
+        needed = root_bytes + (data_bytes if len(disks) < 2 else 0)
         free = float(run(['vgs', '--noheadings', '--units', 'b', '--nosuffix', '-o', 'vg_free', 'vg0']).stdout.strip())
         if free < needed:
             raise RuntimeError('insufficient LVM capacity for independent service disks: %.1f GiB necessary, %.1f GiB free in vg0'
@@ -192,7 +211,8 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
                                '; '.join(status.splitlines()))
         work.mkdir(mode=0o700, exist_ok=True)
         t.secure(work, True)
-        t.atomic(work / 'old.cfg', old_content)
+        if not creation:
+            t.atomic(work / 'old.cfg', old_content)
         shutil.copyfile(receipt_path, work / 'receipt.json'); (work / 'receipt.json').chmod(0o600)
         finalization.store_source(work, config, source)
         state = {'kind': 'klokast.vm-service-update.v1', 'operation_id': operation, 'box': box, 'role': role,
@@ -204,17 +224,21 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
                  **({'fenced_source': True} if fenced else {})}
         state.update(root_lv=volume(state,'root'),
                      data_lv=disks[1] if len(disks)==2 else volume(state,'data'),
-                     data_uuid=config['router_state']['filesystem_uuid'] if router else config['before']['retained_uuid'] or str(uuid.uuid4()),
-                     initialize_data=len(disks)==1)
+                     data_uuid=(config['router_state']['filesystem_uuid'] if router else
+                                str(uuid.uuid4()) if creation else config['before']['retained_uuid'] or str(uuid.uuid4())),
+                     initialize_data=len(disks)!=2)
         write(record_path, state)
     receipt = image(box, state['image'], work / 'receipt.json')
-    old, disks = t.configuration((work / 'old.cfg').read_text(), role, state['old_uuid'])
+    creation = state['old_uuid'] is None
+    old, disks = (None, []) if creation else t.configuration((work / 'old.cfg').read_text(), role, state['old_uuid'])
     for path, expected in state['old_disks'].items(): owned(path, expected)
     config = state['requested_configuration']
     router = role == 'router'
     vpn = role == 'vpn-egress'
     data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
-    targets = [(state['root_lv'], 4*1024*MIB if router else state['old_disks'][disks[0]]['bytes'], 'root')]
+    root_bytes = (4*1024*MIB if router else roles.ROOT_GIB[role] * 1024**3 if creation
+                  else state['old_disks'][disks[0]]['bytes'])
+    targets = [(state['root_lv'], root_bytes, 'root')]
     if state['initialize_data']:
         targets.append((state['data_lv'],data_bytes,'data'))
     else:
@@ -237,7 +261,9 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
             run(['dd','if=/dev/zero','of='+state['data_lv'],'bs=1M','count='+str(data_bytes//MIB),'conv=fsync'],timeout=1800)
         for name in ('kernel', 'initramfs'):
             shutil.copyfile(IMAGES / state['image'] / name, work / name); (work / name).chmod(0o600)
-        new = dict(old, uuid=state['new_uuid'], on_reboot='restart', on_poweroff='destroy', on_crash='destroy', kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'),
+        # A creation has no old Xen file: the declaration gives the guest (doc/platform-updates.md#vm-creation).
+        base = old if old is not None else {'name': role, 'type': 'pvh', 'memory': 4096, 'maxmem': 4096, 'vcpus': 2}
+        new = dict(base, uuid=state['new_uuid'], on_reboot='restart', on_poweroff='destroy', on_crash='destroy', kernel=str(work / 'kernel'), ramdisk=str(work / 'initramfs'),
                    disk=['phy:' + path + ',xvd' + letter + ',w' for path, letter in zip(disk_order(state)[1], 'ab')],
                    extra=roles.kernel_arguments(role))
         if 'vpn_creation' in config:
@@ -245,7 +271,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
             mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))  # SHA-256 label
             new.update(name=role, type='pvh', memory=1024, maxmem=1024, vcpus=2, vif=['bridge='+public['bridge']+',mac='+mac])
             new.pop('cpus', None)
-        new['vif'] = t.network_interfaces(role, box, new.get('vif'))
+        new['vif'] = [t.creation_link(box, role)] if creation else t.network_interfaces(role, box, new.get('vif'))
         t.atomic(work / 'new.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in new.items()) + '\n').encode())
         request = {'kind': t.RETAINED_KIND, 'operation_id': operation, 'box': box, 'role': role,
                    'engine_commit': state['requested_configuration']['engine_commit'],
@@ -257,7 +283,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
                    # unaccepted gateway candidate at this deadline; see doc/vpn-egress.md.
                    'replacement_seconds': 1200 if vpn else 3600, 'recovery_seconds': 300}
         for side, cfg in (('old', old), ('new', new)):
-            request[side + '_artifacts'] = {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
+            request[side + '_artifacts'] = {} if cfg is None else {cfg[k]: t.Native().artifact(cfg[k]) for k in ('kernel', 'ramdisk')}
         request['retained_disks'] = {state['data_lv']: state['new_disks'][state['data_lv']]}
         if router:
             request.update(router_state=config['router_state'], router_source=config['router_source'])
@@ -310,17 +336,24 @@ def abandon(work, state):
         if state.get('fenced_source'):
             if tx.fenced() != 'old' or tx.guest(('old',)) is not None:
                 raise RuntimeError('the fenced old generation did not stay fenced and stopped after recovery')
+        elif state['old_uuid'] is None:
+            if tx.journal['stage'] != 'failed' or tx._role_guest() is not None:
+                raise RuntimeError('the unbooted creation did not end failed and stopped after recovery')
         elif tx.journal['stage'] != 'recovered' or tx.guest(('old',)) is None:
             raise RuntimeError('old service generation has not recovered')
     else:
         native = t.Native()
         current = domain(state['role'])
-        if state.get('fenced_source'):
+        if state['old_uuid'] is None:
+            path = t.XEN/(state['role']+'.cfg')
+            if current or path.exists() or path.is_symlink():
+                raise RuntimeError('an unarmed creation found a ' + state['role'] + ' guest or boot definition')
+        elif state.get('fenced_source'):
             if current or fenced_generation(state['role'], lock_held=False) != state['old_uuid']:
                 raise RuntimeError('unarmed service operation no longer has its original fenced generation')
         elif not current or current['config']['c_info']['uuid'] != state['old_uuid']:
             raise RuntimeError('unarmed service operation no longer has its original running guest')
-        if (t.XEN/(state['role']+'.cfg')).read_bytes() != (work/'old.cfg').read_bytes():
+        if state['old_uuid'] is not None and (t.XEN/(state['role']+'.cfg')).read_bytes() != (work/'old.cfg').read_bytes():
             raise RuntimeError('unarmed service boot configuration changed')
         for path, expected in state['old_disks'].items(): owned(path, expected)
         new = {path:native.lv(path) for path in state['new_disks'] if path not in state['old_disks']}

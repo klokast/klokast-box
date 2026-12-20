@@ -749,6 +749,63 @@ class NativePreparation(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'requires an armed VPN gateway operation'):d.main()
             invoke.assert_not_called()
 
+    def test_a_creation_prepares_the_first_ops_generation_from_the_declaration(self):
+        from types import SimpleNamespace
+        m, base, xen = self.m, self.root/'base', self.root/'xen'
+        (base/'operations').mkdir(parents=True); (base/'active').mkdir(); (xen/'auto').mkdir(parents=True)
+        image = self.root/'images/candidates'/('c'*24); image.mkdir(parents=True)
+        for name in ('root', 'kernel', 'initramfs'): (image/name).write_bytes(b'x')
+        receipt = {'files': {'inputs.json': {'profile': 'ops-alpine-v1'},
+                             'candidate.json': {'artifacts': {'root': {'bytes': 4096, 'sha512': 'd'*128}}}}}
+        config = {'box': 'boxa', 'role': 'ops', 'image': 'c'*24, 'creation': True, 'engine_commit': 'e'*40}
+        (self.root/'config.json').write_text(json.dumps(config)); (self.root/'receipt.json').write_text('{}')
+        commands, allocated = [], {}
+        def run(command, **_):
+            commands.append(command)
+            if command[0] == 'vgs': return SimpleNamespace(stdout=str(200 * 1024**3))
+            if command[0] == 'lvs': return SimpleNamespace(stdout=json.dumps({'report': [{'lv': []}]}))
+            return SimpleNamespace(stdout='')
+        def allocate(path, size, tag, recorded):
+            allocated[path] = size; return {'uuid': Path(path).name + '-id', 'bytes': size}
+        native = SimpleNamespace(artifact=lambda path: {'sha512': 'd'*128, 'bytes': 1}, persist=lambda: None)
+        with patch.object(m.t, 'BASE', base), patch.object(m.t, 'XEN', xen), patch.object(m, 'IMAGES', image.parent), \
+             patch.object(m, 'image', return_value=receipt), patch.object(m, 'domain', return_value=None), \
+             patch.object(m, 'pending', return_value=False), patch.object(m, 'run', side_effect=run), \
+             patch.object(m, 'require_memory'), patch.object(m, 'allocate', side_effect=allocate), \
+             patch.object(m, 'checksum', return_value='d'*128), patch.object(m.finalization, 'store_source'), \
+             patch.object(m.t, 'Native', return_value=native), \
+             patch.object(m, 'read', side_effect=lambda p: json.loads(p.read_text())), \
+             patch.object(m.t, 'secure', side_effect=lambda p, *a: p), \
+             patch.object(m.t, 'read', side_effect=lambda p: json.loads(p.read_text())), \
+             patch.object(m, 'write', side_effect=lambda p, v: p.write_text(json.dumps(v))), \
+             patch.object(m.t, 'atomic', side_effect=lambda p, v: p.write_bytes(v)), \
+             patch.object(m, 'fenced_generation', side_effect=AssertionError('a creation has no generation')):
+            state = m.prepare('boxa', 'ops', 'b'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
+            work = base/'operations'/('b'*24)
+            request = json.loads((work/'request.json').read_text())
+            self.assertEqual(state['stage'], 'prepared'); self.assertIsNone(request['old_uuid'])
+            self.assertEqual((request['old_disks'], request['old_artifacts']), ({}, {}))
+            self.assertFalse((work/'old.cfg').exists())
+            self.assertEqual(sorted(allocated.values()), [50 * 1024**3, 100 * 1024**3])
+            self.assertTrue(state['initialize_data'])
+            new = (work/'new.cfg').read_text()
+            self.assertIn("vif = [" + repr(m.t.creation_link('boxa', 'ops')) + "]", new)
+            self.assertIn("name = 'ops'", new); self.assertIn('memory = 4096', new)
+            self.assertEqual((request['kind'], request['autostart']), (m.t.RETAINED_KIND, True))
+            self.assertEqual(request['retained_disks'], {state['data_lv']: state['new_disks'][state['data_lv']]})
+            (xen/'ops.cfg').write_text('name = "ops"\n')
+            with self.assertRaisesRegex(RuntimeError, 'without a ops guest or boot definition'):
+                m.prepare('boxa', 'ops', 'a'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
+        for role in ('air', 'router'):
+            (self.root/'config.json').write_text(json.dumps(dict(config, role=role)))
+            with self.subTest(role=role), patch.object(m, 'image', return_value=dict(receipt, files=dict(
+                    receipt['files'], **{'inputs.json': {'profile': m.roles.profile(role)}}))), \
+                    patch.object(m, 'domain', return_value=None), patch.object(m, 'pending', return_value=False), \
+                    patch.object(m, 'read', side_effect=lambda p: json.loads(p.read_text())), \
+                    patch.object(m.t, 'BASE', base), patch.object(m.t, 'XEN', xen):
+                with self.assertRaisesRegex(RuntimeError, 'a creation is supported only for ops'):
+                    m.prepare('boxa', role, 'a'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
+
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace
         with patch.object(self.m,'run',return_value=SimpleNamespace(stdout='total_memory           : 32768\nfree_memory            : 19000\n')):
