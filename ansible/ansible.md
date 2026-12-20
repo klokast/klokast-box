@@ -28,7 +28,6 @@ ansible
 │   └── bootstrap-dom0                # Compatibility entrypoint for dom0 phases of provision-box
 │   └── decommission-box              # Decommission one box and wipe its SSD
 │   └── nanokvm-virtual-media         # Manage NanoKVM media/service operations over root SSH
-│   └── provision-ops-vm              # Clone, enroll, and converge one in-Platform ops controller VM
 │   └── airunner                      # Provision, verify and retire native Alpine runners
 │   └── vm-image-update               # Start or read one bounded VM image update job, list the latest job of each target, or list the job history (kk update, kk status, air-update)
 │   └── machine-status                # Read the last update time and the installed packages of the declared machines (kk status)
@@ -212,7 +211,8 @@ remote-terminal path to the controller; they do not perform Platform operations 
    identity, local console recovery access, Xen, storage, and the shared VM
    boot recovery.
 6. Router phases install and verify the protected router assignment.
-7. The optional controller VM is provisioned with `ansible/bin/provision-ops-vm`.
+7. The guardian creates the controller VM with `ansible/bin/platform-update create`
+   ([VM creation](../doc/platform-updates.md#vm-creation)).
 8. Application installation follows the owning application's instructions and
    the desired declarations in Instance.
 

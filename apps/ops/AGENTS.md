@@ -26,9 +26,10 @@ that runner is not the controller or the private-state custodian.
 
 # Implementation
 
-- `ansible/bin/provision-ops-vm --box <box>`
-- `ansible/playbooks/65-vm-ops.yml`
-- `ansible/roles/ops-controller`
-- `ops-controller` clones the public `klokast/klokast-box` repository over
+- `ansible/bin/platform-update create --box <box> --role ops --image <id>` on
+  the guardian ([VM creation](../../doc/platform-updates.md#vm-creation))
+- `ansible/roles/ops-controller` (its files and the task files that the
+  finalizer and the candidate render read)
+- the finalizer clones the public `klokast/klokast-box` repository over
   HTTPS into `/home/smith/src/klokast/klokast-box`. It does not give `smith`
   a write credential for that public repository.

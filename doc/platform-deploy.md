@@ -270,10 +270,12 @@ Each replacement keeps the Instance read key of the controller in its retained
 
 ## Guest creation without OpenSSH
 
-The first creation of a controller (`provision-ops-vm`), a runner
+The first creation of a controller
+([`platform-update create`](platform-updates.md#vm-creation)), a runner
 (`airunner provision`) or a VPN gateway (`69-vpn-egress-provision.yml`) uses
 the qualified image of its role. Image preparation runs on the target box's own
-controller. The [image and enrollment contract](architecture.md#guest-image-and-enrollment)
+controller; a controller creation uses an image that is already on the dom0 of
+its box. The [image and enrollment contract](architecture.md#guest-image-and-enrollment)
 owns credentials, identity checks and runtime package policy.
 
 Resume the same command after interruption. Preserve the assigned root and

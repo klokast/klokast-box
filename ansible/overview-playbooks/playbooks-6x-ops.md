@@ -1,52 +1,18 @@
 # 6x Ops Controller
 
-## `65-vm-ops.yml`
+## Controller creation
 
-Purpose:
+No playbook creates a controller. The guardian of the box creates it in the
+common VM transaction with `ansible/bin/platform-update create`; see
+[VM creation](../../doc/platform-updates.md#vm-creation). The accepted router
+must already have the `ops` control-network VIF, interface configuration and
+egress policy; see [controller IPv6](../../doc/architecture.md#controller-ipv6).
 
-- create one optional `<box>-ops` Alpine VIRT VM on its box;
-- enroll it into Tailscale as `tag:ops`;
-- converge the local controller split between `smith` and
-  `minion`;
-- install controller packages and root-owned wrapper executables;
-- generate an independent Instance read key and prepare its GitHub checkout;
-- clone or fast-forward the public infra repository over credentialless HTTPS
-  under `smith`.
-
-Roles:
-
-- `infrastructure-guest`
-- `tailscale-client`
-- `vm-base`
-- `podman-vm-firewall`
-- `ops-controller`
-
-Run through:
-
-```sh
-ansible/bin/provision-ops-vm --box boxa
-```
-
-Run it on the guardian of the box. The accepted router must already have the
-`ops` control-network VIF, interface configuration and egress policy; see
-[controller IPv6](../../doc/architecture.md#controller-ipv6).
-
-Prerequisites:
-
-- dom0, router, and the Alpine VM template already exist on the selected box;
-- the current controller has root-only Tailscale OAuth material in
-  `/etc/klokast/secret-authority/tailscale-policy.env`;
-- Tailnet policy permits controller-to-controller `tag:ops` SSH as
-  `smith`.
-
-First-run Instance gate:
-
-- setup generates `/home/smith/.ssh/github-klokast-instance` on the target;
-- register the public key as read-only in the private Instance repository;
-- replace the controller from its guardian; the replacement creates the checkout;
-- install separate OAuth credentials from the operator workstation.
-
-See [independent controller setup](../../doc/platform-deploy.md#independent-controller-setup).
+The finalizer of a created controller makes its Instance read key,
+`/home/smith/.ssh/github-klokast-instance`. Register its public key as a
+read-only deploy key of the private Instance repository and install the
+separate OAuth credentials from the operator workstation; see
+[independent controller setup](../../doc/platform-deploy.md#independent-controller-setup).
 
 For ordinary Instance Git authoring on the active development controller, use
 `68-ops-instance-git.yml`. It prepares a controller-held SSH key and configures
@@ -63,9 +29,9 @@ Trust boundary:
 
 ## Controller package policy
 
-The controller APK world is an exact allowlist. Unexpected world entries stop
-the role; investigate their origin, add justified packages to the allowlist,
-and replace the controller.
+The controller APK world is an exact allowlist. Verification refuses
+unexpected world entries; investigate their origin, add justified packages to
+the allowlist, and replace the controller.
 
 Controllers from `ops-alpine-v1` also retain that image profile's package list.
 This keeps the matching kernel modules, initramfs tools, and ext4 recovery tools
@@ -73,5 +39,4 @@ installed. Creation and verification share this policy. Verification checks
 that modules for the running Xen kernel and `fsck.ext4` are present before
 replacement acceptance.
 
-A configuration change of an existing controller is a replacement; use
-`65-vm-ops.yml` only to create the ops VM.
+A configuration change of an existing controller is a replacement.

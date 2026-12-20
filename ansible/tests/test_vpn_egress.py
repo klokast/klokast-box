@@ -19,12 +19,7 @@ from test_infrastructure_guest import load
 
 
 class VPNEgressTests(ResourceTestCase):
-    def test_controller_dns_is_converged_before_git_and_no_client_role_remains(self):
-        import yaml
-        tasks=yaml.safe_load((REPO_ROOT/'ansible/roles/ops-controller/tasks/main.yml').read_text())
-        network=next(i for i,t in enumerate(tasks) if t.get('ansible.builtin.import_role',{}).get('name')=='ops-network')
-        clone=next(i for i,t in enumerate(tasks) if t.get('name')=='Clone missing public infra repositories')
-        self.assertLess(network,clone)
+    def test_no_vpn_client_role_remains(self):
         # The router of the box sends the traffic of every VM to the gateway; no VM has proxy settings.
         self.assertFalse((REPO_ROOT/'ansible/roles/vpn-egress-client').exists())
         self.assertFalse((REPO_ROOT/'ansible/playbooks/69-vpn-egress-clients.yml').exists())

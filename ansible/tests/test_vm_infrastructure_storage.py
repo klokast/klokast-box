@@ -264,3 +264,21 @@ class StorageQualification(unittest.TestCase):
         self.assertIn(dict(vm_control_storage_test.CHECKS),platform_updates.STORAGE_QUALIFICATIONS)
         self.assertNotIn(dict.fromkeys(('creation_seed','no_reseed'),True),platform_updates.STORAGE_QUALIFICATIONS)
         self.assertEqual(len(platform_updates.STORAGE_QUALIFICATIONS),2)
+
+
+class CreatedInstanceKey(unittest.TestCase):
+    def test_a_created_controller_gets_its_own_instance_read_key_once(self):
+        import vm_control_personalize as personalize
+        with tempfile.TemporaryDirectory() as directory:
+            state=Path(directory);(state/'home/smith/.ssh').mkdir(parents=True)
+            def keygen(argv,**_):
+                key=Path(argv[argv.index('-f')+1]);key.write_text('private');Path(str(key)+'.pub').write_text('public')
+                return subprocess.CompletedProcess(argv,0,'','')
+            with patch.object(personalize.subprocess,'run',side_effect=keygen) as run,patch.object(personalize.os,'chown') as chown:
+                personalize.make_read_key(state,(1002,1002),'boxa')
+                self.assertEqual(run.call_args.args[0][:5],['ssh-keygen','-q','-t','ed25519','-N'])
+                self.assertIn('boxa-ops Instance reader',run.call_args.args[0])
+                self.assertEqual(((state/personalize.INSTANCE_READ_KEY).stat().st_mode&0o777),0o600)
+                self.assertEqual(chown.call_count,2)
+                with self.assertRaisesRegex(RuntimeError,'already has an Instance read key'):
+                    personalize.make_read_key(state,(1002,1002),'boxa')

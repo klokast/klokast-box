@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-import test_ops_replacement as fixtures
+import tempfile
 import ops_retirement as retirement
 
 
@@ -48,8 +48,13 @@ class PersistTests(unittest.TestCase):
 
 class ReferenceTests(unittest.TestCase):
     def setUp(self):
-        self.f = fixtures.ControllerRecordTests(); self.f.setUp(); self.addCleanup(self.f.doCleanups)
-        self.m, self.state = self.f.m, self.f.old
+        temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name); (root / 'xen').mkdir(); (root / 'work').mkdir()
+        self.f = SimpleNamespace(root=root)
+        # The dom0 helpers that a retirement step passes; see vm_service_retirement.py.
+        self.m = SimpleNamespace(run=None, same_device=lambda a, b: a == b, XEN=root / 'xen',
+                                 safe_file=lambda path, limit: None, MIB=1024**2)
+        self.state = {'root_lv': '/dev/vg0/lv_ops', 'work': str(root / 'work')}
 
     def test_live_guest_disk_and_boot_references_refuse(self):
         for guest in ({'config': {'disks': [{'pdev_path': self.state['root_lv']}]}},

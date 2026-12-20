@@ -117,7 +117,8 @@ def require_storage(root=ROOT):
     # Refuse the root-disk fallback if the retained volume or bind is absent.
     target = Path('/srv/retained/download-sources')
     if not os.path.ismount('/srv/retained') or not os.path.ismount(root) or not target.samefile(root):
-        raise RuntimeError('controller retained download-source volume is not mounted; run 66-ops-data.yml')
+        raise RuntimeError('controller retained download-source volume is not mounted at /srv/retained and '
+                           '/var/lib/klokast/download-sources; inspect /etc/fstab and the boot log of this controller')
 
 
 def read(box=None, path=RECORD):

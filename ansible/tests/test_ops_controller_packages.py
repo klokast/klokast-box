@@ -70,9 +70,8 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         # Every controller runs an image of the current profile: no retired package is tolerated.
         self.assertFalse(any('ops_controller_image_world' in str(t) for t in tasks))
         self.assertEqual(policy['when'], 'ops_controller_template_marker.stat.exists')
-        main = yaml.safe_load(CONTROLLER_TASKS.read_text())
-        imports = [t.get('ansible.builtin.import_tasks') for t in main]
-        self.assertLess(imports.index('package-policy.yml'), imports.index('packages.yml'))
+        # The live converge of a controller (65-vm-ops) is removed: every controller root comes from its image.
+        self.assertFalse(CONTROLLER_TASKS.exists())
 
     def test_health_checks_reject_missing_running_kernel_modules(self):
         checks = yaml.safe_load(VERIFY_TASKS.read_text())
@@ -165,8 +164,7 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
     def test_tailscale_archives_are_verified_by_a_module_and_the_compiled_verifier_is_retired(self):
         self.assertFalse((REPO_ROOT / "ansible/roles/ops-controller/tasks/tailscale-distsign.yml").exists())
         self.assertFalse((REPO_ROOT / "tools/tailscale-distsign").exists())
-        for path in (CONTROLLER_TASKS, VERIFY_TASKS):
-            self.assertNotIn("tailscale-distsign", path.read_text(encoding="utf-8"))
+        self.assertNotIn("tailscale-distsign", VERIFY_TASKS.read_text(encoding="utf-8"))
         # No controller has the compiled verifier or its build account (checked 2026-12-15).
         tools = DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8")
         self.assertNotIn("tailscale-distsign", tools)

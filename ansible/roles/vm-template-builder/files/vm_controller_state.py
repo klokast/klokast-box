@@ -21,7 +21,7 @@ PRESERVE = (
     # The log directory of each controller tool that writes one; the boot
     # removes the logs of a removed tool and every loose file.
     *('home/smith/private/klokast/logs/' + tool for tool in
-      ('bootstrap-live-iso', 'decommission-box', 'platform-logs', 'provision-box', 'provision-ops-vm')),
+      ('bootstrap-live-iso', 'decommission-box', 'platform-logs', 'provision-box')),
     'home/smith/private/klokast/nanokvm',
     'var/lib/klokast/operations-journal', 'var/lib/klokast/updates',
     'var/log/klokast',

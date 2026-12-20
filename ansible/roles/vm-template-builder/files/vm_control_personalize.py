@@ -381,6 +381,23 @@ INSTANCE_WRITE_KEY = 'home/smith/.ssh/github-klokast-instance-write'
 INSTANCE_READ_KEY = 'home/smith/.ssh/github-klokast-instance'
 
 
+def make_read_key(state, owner, box):
+    """Make the Instance read key of a created controller in its retained ~/.ssh.
+
+    The operator registers its public key as a GitHub deploy key with
+    klokast-dev controller setup (doc/platform-updates.md#vm-creation).
+    """
+    key = storage.safe_path(state, INSTANCE_READ_KEY)
+    if key.exists() or key.is_symlink():
+        raise RuntimeError('a created controller already has an Instance read key: ' + INSTANCE_READ_KEY)
+    completed = subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', box + '-ops Instance reader',
+                                '-f', str(key)], capture_output=True, text=True, timeout=120)
+    if completed.returncode:
+        raise RuntimeError('ssh-keygen of the Instance read key failed: ' + (completed.stderr or completed.stdout)[-1000:])
+    for path, mode in ((key, 0o600), (key.with_name(key.name + '.pub'), 0o644)):
+        os.chown(path, *owner); path.chmod(mode)
+
+
 def instance_key(state):
     """The retained key of the Instance checkout: the write key of a development controller, else the read key."""
     write = storage.safe_path(state, INSTANCE_WRITE_KEY)
@@ -488,6 +505,8 @@ def reconstruct(value, source):
             base.run(['addgroup', 'smith', 'minion'])  # smith publishes approved application grants.
         def retained(state):
             make_directories(tree_value()['directories'], value['accounts'], state, binds, retained=True)
+            if source is None:
+                make_read_key(state, owner, value['box'])
             key = instance_key(state)
             with retained_private(state) as private:
                 make_instance(owner, bundles, controller, private, key)

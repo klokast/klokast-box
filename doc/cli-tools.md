@@ -43,7 +43,7 @@ supported commands. Execution authority follows
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `ansible/bin/platform-update` | controller | Latest-stable golden images with version-based reuse and checked retention, and VM replacement. |
+| `ansible/bin/platform-update` | controller | Latest-stable golden images with version-based reuse and checked retention, VM replacement, and the creation of a controller VM on the guardian of its box. |
 
 See [VM images and replacement](platform-updates.md) for commands and recovery dependencies.
 
@@ -77,7 +77,6 @@ Source: `ansible/bin/`.
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `platform-tailscale-ssh` | controller as `smith` | Adapts Ansible SSH arguments to Tailscale SSH; see the [shared helper interface](../ansible/lib/app_support/README.md#tailscale-ssh-transport). |
 | `provision-box` | guardian of the box | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
-| `provision-ops-vm` | guardian of the box | Creates an in-Platform `<box>-ops` controller VM, and resumes historical controller replacements. |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
 | `secret-authority` | controller | Invokes installed credential brokers on a controller. |

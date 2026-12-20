@@ -4,35 +4,34 @@
 trusted infrastructure automation and private state into the Platform TCB. No
 runner runs on it: the runners are `<box>-air` VMs.
 
-## Provision
+## Create
 
-Prerequisites:
-
-- the selected box already has dom0, router, and the Alpine VM template;
-- the current controller has root-only OAuth material in
-  `/etc/klokast/secret-authority/tailscale-policy.env` and
-  `/etc/klokast/secret-authority/tailscale-devices.env`;
-- Tailnet policy allows `tag:ops` to reach `tag:ops` as `smith`.
-
-Run from the current controller:
+The guardian of the box creates the controller VM in the common VM
+transaction:
 
 ```sh
-ansible/bin/provision-ops-vm --box boxa
+ansible/bin/platform-update create --box boxa --role ops --image OPERATION_ID
 ```
 
-The controller clones the public `klokast/klokast-box` repository over HTTPS.
-It does not hold a GitHub credential and never authors source commits.
-Write-enabled repository identities belong only to approved airunners.
+See [VM creation](../../doc/platform-updates.md#vm-creation) for the image,
+the enrollment and the checks. Prerequisites:
 
-The role then clones or fast-forwards the repo on `<box>-ops`:
+- the selected box already has dom0 and its accepted router;
+- the guardian has root-only OAuth material in
+  `/etc/klokast/secret-authority/tailscale-policy.env` for the key broker
+  `ts-authkey-ops`;
+- Tailnet policy allows `tag:ops` to reach `tag:ops` as `smith`.
 
-```text
-/home/smith/src/klokast/klokast-box
-```
+The finalizer clones the frozen public `klokast/klokast-box` commit into
+`/home/smith/src/klokast/klokast-box`; the controller fetches it over HTTPS.
+It does not hold a GitHub credential for it and never authors source
+commits. Write-enabled repository identities belong only to approved
+airunners.
 
-Each controller generates its own Instance read key and clones the private
-Instance from GitHub. The operator installs separate OAuth credentials on
-each controller. See [controller setup](../../doc/platform-deploy.md#independent-controller-setup).
+The finalizer of a created controller makes its own Instance read key and the
+Instance checkout at the frozen commit. The operator registers that key and
+installs separate OAuth credentials on each controller. See
+[controller setup](../../doc/platform-deploy.md#independent-controller-setup).
 
 ## Update the public checkout
 

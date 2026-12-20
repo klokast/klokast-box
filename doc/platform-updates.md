@@ -28,29 +28,14 @@ controller's [public GitHub metadata token](../klokast-dev/runbooks/27-github-me
 ## Alpine mirror selection
 
 Each box stores its primary and fallback mirror selection on the controller's
-retained data LV, `/dev/vg0/lv_ops_data`. The controller mounts it at `/srv/retained`
+retained data LV. The controller mounts it at `/srv/retained`
 and binds `download-sources` to `/var/lib/klokast/download-sources`. The private
 `alpine.json` record contains the box, country hint, selection time, URLs, and
 measured transfer results. No daily benchmark runs. See the
 [download source policy](architecture.md#public-download-sources).
 
-Before common lifecycle migration, set up one declared controller from that
-controller or from its guardian, as `smith`:
-
-```sh
-cd ~/src/klokast/klokast-box
-ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv \
-  -i ansible/execution-inventory/hosts ansible/playbooks/66-ops-data.yml \
-  --limit BOX-ops
-```
-
-Setup records ownership before allocation, attaches the LV, and formats it
-inside the controller only. It records the filesystem UUID, updates persistent
-boot configuration, and selects mirrors from that box. Repeating this command
-reuses the same volume and selection. It refuses unknown disks, changed UUIDs,
-other guest attachments and dom0 mount references. A controller without its
-dom0 assignment record is refused; `provision-ops-vm` creates that record.
-After an interruption, run the same command. Do not delete or format the LV.
+The [creation](#vm-creation) of a controller makes this volume and measures
+the mirrors once. A replacement keeps the volume and the selection.
 
 On the target box's own controller, as `smith`:
 
@@ -290,9 +275,10 @@ tools. It does not use the Instance-backed `platform-source` or
 Controller migration follows
 [controller operations](platform-syscalls.md).
 
-New controller and runner VMs use their role-specific qualified images.
-`provision-ops-vm --box BOX` builds the current controller profile before
-cloning. `airunner provision --box BOX` does the same for a declared runner.
+New controller and runner VMs use their role-specific qualified images. The
+guardian creates a controller with [`platform-update create`](#vm-creation).
+`airunner provision --box BOX` builds the current runner profile before
+cloning a declared runner.
 Finalization runs inside a networkless Xen guest and grows the cloned root to
 its declared size. It sets public account and network configuration;
 enrollment follows through the [common enrollment transport](architecture.md#guest-image-and-enrollment). Repeated provisioning
@@ -952,8 +938,7 @@ receipt of each ops image that it installs. A box that never had a
 controller has no such image yet; INSTALL-2 in the development plan covers
 that case. Resume an interrupted creation with
 `platform-update update --box BOX --role ops --resume OPERATION_ID`, and
-close an unbooted one with `--abandon-unbooted`. The old path,
-`provision-ops-vm`, still exists until its removal.
+close an unbooted one with `--abandon-unbooted`.
 
 The command reads no old VM. It freezes the declared inputs: the guest
 configuration, the controller files, the guardian, the toolchains, the
@@ -985,8 +970,11 @@ leaves no boot definition.
 
 The finalizer has no old root disk. It gives the controller the declared
 accounts (`CREATION_ACCOUNTS` in `vm_control_personalize.py`) with locked
-passwords, an empty retained tree and an empty `download-sources` directory
-on the new data volume, and new SSH host
+passwords, an empty retained tree, an empty `download-sources` directory and
+the data volume record `platform-ops-data.json` on the new data volume, a new
+Instance read key (`/home/smith/.ssh/github-klokast-instance`; register it
+with the [controller setup](platform-deploy.md#independent-controller-setup)),
+and new SSH host
 keys: the RSA identity key and the Ed25519 file that the next replacement
 copies. The machine ID stays absent.
 
