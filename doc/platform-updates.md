@@ -66,7 +66,7 @@ country if unknown. A failed refresh keeps the previous record. Before common
 lifecycle migration, you can also repeat the setup playbook with
 `-e alpine_mirror_refresh=true` to refresh the choice and apply it to controller
 repositories; it uses the Instance country. After migration, use the mirror
-command and the [common lifecycle](#controller-and-runner-lifecycle-migration).
+command and the [common lifecycle](#controller-and-runner-lifecycle).
 
 Image input resolution reads the newest stable branch and all packages from
 the primary mirror of the box. A failed or stalled download measures the
@@ -626,21 +626,15 @@ history. Provisioning installs the one-shot; on an existing dom0 use
 
 ### Retained controller and runner state
 
-Controller and runner state uses a 50 GiB retained data LV. Grow an existing
-controller mirror LV without changing its LV UUID or filesystem UUID. Keep
-controller roots at their existing size and runner roots at 50 GiB. First
-migration requires explicit `--migrate-root-data`. Copy state only while the old
-VM is stopped, inside the networkless finalizer. Complete the offline filesystem
-check and growth to the assigned device size before copying state. Verify copied
-content, numeric ownership and metadata before recording completion. Bind the
-migration to its source identity and operation. Resume that operation after an
-interrupted copy. The engine starts another operation only when none is
-unfinished, so a partial copy of another operation from the same source is
-abandoned: the new operation deletes it and copies again. A different first
-migration must not reuse its completed seed. Routine replacement attaches the
-same data LV and never restores old root data over it.
+Controller and runner state uses a 50 GiB retained data LV. Keep controller
+roots at their existing size and runner roots at 50 GiB. Each live controller
+and runner has its retained data LV; the copy of state from an old root into
+it was removed on 2026-12-20. Only a [creation](#vm-creation) makes a new
+retained volume, with empty state. A replacement attaches the same data LV,
+grows its filesystem to the device size, and never restores old root data
+over it. A volume without its ownership record is refused.
 
-For `ops`, migrate the existing controller state allowlist: read and recovery
+For `ops`, retain the controller state allowlist: read and recovery
 keys, private working files, frozen operation inputs, journals, audit records,
 update history and download-source selection. Bind writable directories,
 including `/home/smith/private/klokast`, so atomic file replacement works.
@@ -737,45 +731,34 @@ returns its unaccepted candidate at the deadline; see
 of an unreachable VM is outside this workflow. The [controller root retirement](controller.md#root-retirement)
 rules add the controller-specific cases.
 
-## Controller and runner lifecycle migration
+## Controller and runner lifecycle
 
 Use the [common state and authority contract](architecture.md#routine-service-vm-replacement).
 Run these commands on the owner of the box as `smith`, or on its guardian for
-`ops`. Keep credential installation separate. A target must already have its protected
-infrastructure assignment; absence does not authorize disk adoption.
+`ops`. Keep credential installation separate.
 
 ```sh
-ansible/bin/platform-update update --box BOX --role ops --migrate-root-data --dry-run-plan
-ansible/bin/platform-update update --box BOX --role ops --migrate-root-data --image BUILD_ID
-ansible/bin/platform-update update --box BOX --role air --migrate-root-data --image BUILD_ID
+ansible/bin/platform-update update --box BOX --role ops --dry-run-plan
+ansible/bin/platform-update update --box BOX --role air --image BUILD_ID
 ansible/bin/platform-update update --box BOX --role air --resume OPERATION_ID
 ansible/bin/platform-update update --box BOX --role ops --retire-older --dry-run-plan
 ```
 
-The first controller transition grows its owned mirror LV to 50 GiB in place.
-Growth records intent before changing LVM. The networkless finalizer checks and
-grows the filesystem to the full device size before copying state. Runner
-migration allocates a new 50 GiB data LV. Check capacity
-for the retained data and the new root before the maintenance window. An existing
-pending operation blocks migration. Do not edit its frozen inputs or choose a
-new image on resume. The maintenance decision is frozen with a new runner
+An `ops` or `air` that has no accepted generation is not updated: create a
+controller with [`platform-update create`](#vm-creation). An existing pending
+operation blocks a new one. Do not edit its frozen inputs or choose a new
+image on resume. The maintenance decision is frozen with a new runner
 operation; it cannot be added to resume.
 
-The image tests use disposable state to verify SQLite integrity, numeric
-ownership, links, interrupted copying and refusal to seed over newer data.
-Before schedule enablement, also verify first live migration, a later root
-replacement, reboot persistence, unchanged machine identity and unchanged data
-LV and filesystem UUIDs. Record evidence in the private operations journal.
-After reboot verification, controllers and runners keep only the current accepted
-root. An old root is not a data backup.
+The image tests use a disposable data disk: they create retained state, grow
+a filesystem without changing its content, keep state on a replacement and
+refuse a volume without an ownership record or with another filesystem.
+After reboot verification, controllers and runners keep only the current
+accepted root. An old root is not a data backup.
 
-After migration, ordinary `update --role ops` and `update --role air` use the
-same transaction as other VMs. `--rebuild` forces a root replacement even when the
-image and the configuration are unchanged. Nightly execution never grants first-migration or maintenance consent.
-The [nightly schedule](platform-deploy.md#nightly-schedule) declares the role
-list. Initial bootstrap
-still uses `provision-ops-vm` or `airunner provision`; complete this explicit
-migration before enabling routine updates for that new guest.
+`--rebuild` forces a root replacement even when the image and the
+configuration are unchanged. The
+[nightly schedule](platform-deploy.md#nightly-schedule) declares the role list.
 
 ## Common VM replacement
 
@@ -816,8 +799,8 @@ Its private record and log are in
 `~/private/klokast/air-maintenance/OPERATION_ID/`. `vm-image-update start`
 [selects the job](../klokast-dev/README.md#runner-and-maintenance-commands)
 itself, and a restarted job resumes its recorded VM transaction. It does not
-accept `--operation`. The job cannot grant `--migrate-root-data`, `--rebuild`
-or image selection; use the command above for those.
+accept `--operation`. The job cannot grant `--rebuild` or image selection;
+use the command above for those.
 
 The common update command supports `router`, the `ops` of a guarded box,
 declared `air` and declared `vpn-egress` guests. It requests a qualified image
@@ -945,10 +928,7 @@ result and use `platform-update update --box BOX --role ROLE --resume ID
 releases the unfinished-operation block. It keeps all candidate disks, images
 and audit records. It refuses once normal boot of the new generation was
 attempted. A fresh update can then use corrected, qualified inputs.
-If the restored controller or runner already used retained storage, omit
-`--migrate-root-data` on that fresh update. The protected previous release and
-live storage checks identify it. A failed first migration still requires the
-explicit migration option. A defect in a frozen pre-boot reader requires the
+A defect in a frozen pre-boot reader requires the
 bounded repair described in the [controller model](architecture.md#controller);
 do not edit its snapshot or request.
 

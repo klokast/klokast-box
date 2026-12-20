@@ -9,7 +9,7 @@ import platform_source
 from vm_control_configuration import guest_config, ops_files, runner_files
 
 
-def configuration(box, role, before, observed, *, migrate):
+def configuration(box, role, before):
     view = platform_source.snapshot()
     public = guest_config(box, role, *before['accounts'].get('agent', [1004,1004]),
                           view=view['rendered']['projection'])
@@ -17,14 +17,10 @@ def configuration(box, role, before, observed, *, migrate):
         public['runner_files'] = runner_files(box, public)
     if role == 'ops':
         public['ops_files'] = ops_files(box)
-    source = observed.get('infrastructure_source')
-    persistent = bool(before.get('persistent_storage'))
-    if not persistent and not migrate:
-        raise RuntimeError('first infrastructure transition requires --migrate-root-data; nightly cannot migrate state')
-    if persistent and migrate:
-        raise RuntimeError('infrastructure state is already retained; omit --migrate-root-data')
-    values = {'infrastructure_creation': public, 'infrastructure_source': source,
-              'migrate_root_data': migrate}
+    if not before.get('persistent_storage'):
+        raise RuntimeError(box + '-' + role + ' has no retained data volume; only a creation makes one '
+                           '(doc/platform-updates.md#vm-creation)')
+    values = {'infrastructure_creation': public}
     if role == 'ops':
         guardian = platform_source.require_guardian(view, box)
         if before['guard'].get('guardians', {}).get(box) != guardian:
@@ -58,8 +54,7 @@ def creation_configuration(box, accounts):
     public['replacement'] = {'guardian': guardian, 'old_root_partition': '',
                              'accounts': {n: accounts[n] for n in ('smith', 'minion')}}
     import vm_control_toolchains
-    return {'infrastructure_creation': public, 'infrastructure_source': None, 'migrate_root_data': False,
-            'guardian': guardian, 'download_country': view['instance']['boxes'][box].get('country', ''),
+    return {'infrastructure_creation': public, 'guardian': guardian, 'download_country': view['instance']['boxes'][box].get('country', ''),
             'toolchains': vm_control_toolchains.resolve()}
 
 
@@ -146,9 +141,6 @@ def require_clean_instance(box, before):
                            'No disks were allocated.')
 
 
-def grow_data(box, *, repo):
-    """Explicit first-migration maintenance, before replacement inputs freeze."""
-    playbook(box, '66-ops-data.yml', {'ops_data_size_gib': 50}, repo=repo)
 
 
 def network_configuration(box, public):

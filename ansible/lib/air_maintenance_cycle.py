@@ -13,7 +13,6 @@ import vm_service_runtime as service
 import vm_service_updates as updates
 import vm_service_probe
 from platform_maintenance import write
-from vm_lifecycle_roles import INFRASTRUCTURE
 
 ROOT=Path('/home/smith/private/klokast/air-maintenance')
 
@@ -85,8 +84,6 @@ def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
                 previous_generation=(before.get('installed') or {}).get('operation_id'))
             write(path,record)
         result=updates.execute(box,role,resume=resume,lock_held=True,
-            # A fenced generation already uses retained data, so its replacement migrates nothing.
-            migrate_root_data=role in INFRASTRUCTURE and not observed.get('installed') and not observed.get('failed') and not resume,
             operation_started=started,before_change=before_change)
         if result['state']=='complete':
             record['result']=result;record['phase']='complete';write(path,record)

@@ -161,7 +161,7 @@ current controller entry points.
 
 ## Routine controller replacement
 
-Controllers use the [common VM lifecycle](platform-updates.md#controller-and-runner-lifecycle-migration).
+Controllers use the [common VM lifecycle](platform-updates.md#controller-and-runner-lifecycle).
 Use `platform-update update --box BOX --role ops` on the guardian of the box.
 A controller cannot replace its own ops VM. Do not stop runner VMs as part of
 controller replacement.

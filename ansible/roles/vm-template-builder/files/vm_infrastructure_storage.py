@@ -132,28 +132,6 @@ def atomic(path, value):
     finally: os.close(directory)
 
 
-def copy_state(source, destination, kind):
-    """Copy links as links; never traverse mounts or evaluate retained files."""
-    if source.is_symlink() or not (source.is_dir() if kind == 'directory' else source.is_file()):
-        raise RuntimeError('retained source has an unexpected type: ' + str(source))
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if kind == 'directory': destination.mkdir(exist_ok=True)
-    suffix = '/' if kind == 'directory' else ''
-    command = ['rsync', '-aHAXS', '--numeric-ids', '--one-file-system']
-    # A resumed copy can remove only entries under this operation's own mapping.
-    if kind == 'directory': command.append('--delete-delay')
-    operands = ['--', str(source) + suffix, str(destination) + suffix]
-    def transfer(arguments):
-        result = subprocess.run(arguments, capture_output=True, text=True, timeout=1200)
-        if result.returncode:
-            raise RuntimeError('retained state transfer failed: ' + result.stderr[-1000:])
-        return result.stdout.strip()
-    transfer(command + operands)
-    changed = transfer(command + ['--dry-run', '--checksum', '--itemize-changes'] + operands)
-    if changed:
-        raise RuntimeError('retained state content or metadata verification failed')
-
-
 def contract(value):
     role = value['role']; uuid.UUID(value['filesystem_uuid'])
     if (role not in ('ops', 'air') or not isinstance(value['accounts'], dict) or
@@ -209,50 +187,28 @@ def verify_capacity(device):
         raise RuntimeError('retained filesystem does not fill its assigned data device')
 
 
-def seed(source, value):
+def seed(value):
+    """Check the ownership of a retained volume, or make the empty retained state of a creation.
+
+    Retained state is never copied from an old root: each live controller and
+    runner already has it (doc/platform-updates.md#vm-creation).
+    """
     identity = contract(value)
     marker = DATA / 'platform-infrastructure-storage.json'
-    receipt = DATA / 'platform-infrastructure-migration.json'
-    assignment = dict(identity, source_machine=value['machine_id'], operation=value['operation'])
     creation = value.get('creation') is True
     if marker.exists():
         if creation: raise RuntimeError('a new controller data volume already holds retained state')
         if marker.is_symlink() or json.loads(marker.read_text()) != identity:
             raise RuntimeError('retained infrastructure ownership differs')
-        if value['migrate'] and (receipt.is_symlink() or not receipt.is_file() or json.loads(receipt.read_text()) != assignment):
-            raise RuntimeError('retained data was seeded by another migration; resume that operation or reconcile it explicitly')
-        return  # Never restore an old root over already adopted state.
-    if not value['migrate'] and not creation:
-        raise RuntimeError('infrastructure state needs explicit first migration')
-    progress = DATA / '.infrastructure-migration.json'
-    if progress.exists():
-        recorded = None if progress.is_symlink() else json.loads(progress.read_text())
-        if recorded != assignment:
-            # The engine starts an operation only when no other one is unfinished, so a
-            # partial copy of another operation from this same source was abandoned.
-            # Discard it and copy again; never adopt it.
-            if not isinstance(recorded, dict) or dict(recorded, operation=None) != dict(assignment, operation=None):
-                raise RuntimeError('retained state belongs to another unfinished migration')
-            if (DATA / 'state').is_symlink(): raise RuntimeError('retained state root is a symbolic link')
-            if (DATA / 'state').exists(): shutil.rmtree(DATA / 'state')
-            atomic(progress, assignment)
-    else:
-        allowed = {'lost+found'}
-        if value['role'] == 'ops' and not creation:
-            legacy = DATA / 'platform-ops-data.json'
-            if legacy.is_symlink() or not legacy.is_file() or json.loads(legacy.read_text()) != {
-                    'box': value['box'], 'filesystem_uuid': value['filesystem_uuid']}:
-                raise RuntimeError('controller mirror volume lacks its exact ownership record')
-            allowed |= {'platform-ops-data.json', 'download-sources'}
-        if any(p.name not in allowed for p in DATA.iterdir()):
-            raise RuntimeError('unassigned infrastructure data volume contains files')
-        atomic(progress, assignment)
+        return  # Never restore an old root over retained state.
+    if not creation:
+        raise RuntimeError('the retained data volume has no ownership record; only a creation makes one')
+    if any(p.name != 'lost+found' for p in DATA.iterdir()):
+        raise RuntimeError('unassigned infrastructure data volume contains files')
     selected = mappings(value['role'])
     for relative, kind in selected.items():
-        old = None if creation else safe_path(source, relative)
         target = safe_path(DATA / 'state', relative)
-        if old is not None and old.exists(): copy_state(old, target, kind)
-        elif kind == 'directory':
+        if kind == 'directory':
             target.mkdir(parents=True, exist_ok=True)
             account = 'agent' if value['role'] == 'air' and relative == 'home/agent' else 'smith' if value['role'] == 'ops' and relative != 'var/lib/tailscale' else 'neo'
             uid, gid = value['accounts'][account] if relative != 'var/lib/tailscale' else (0, 0)
@@ -264,15 +220,13 @@ def seed(source, value):
         target=safe_path(DATA/'state',relative); target.mkdir(parents=True,exist_ok=True)
         os.chown(target,*value['accounts']['neo' if relative.startswith('home/neo/') else 'smith'])
         target.chmod(0o700)
-    if creation:
-        # The bind of /var/lib/klokast/download-sources needs its source; the old path made it in ops-data.
-        sources = DATA / 'download-sources'; sources.mkdir(mode=0o700)
-        os.chown(sources, *value['accounts']['smith']); sources.chmod(0o700)
+    # The bind of /var/lib/klokast/download-sources needs its source.
+    sources = DATA / 'download-sources'; sources.mkdir(mode=0o700)
+    os.chown(sources, *value['accounts']['smith']); sources.chmod(0o700)
     state = DATA / 'state'; state.chmod(0o700)
     os.sync()
-    atomic(receipt, assignment)
     atomic(marker, identity)
-    progress.unlink(); os.sync()
+    os.sync()
 
 
 def configure(value):
@@ -326,20 +280,20 @@ def finalize(value, source, retained=None):
     if creation:
         # A new controller has no old root (doc/platform-updates.md#vm-creation).
         if (source is not None or value['role'] != 'ops' or value['machine_id'] is not None or
-                value['migrate'] or not value['initialize']):
+                not value['initialize']):
             raise RuntimeError('a creation has no source root, no migration and a new data volume')
     else:
         machine = source / 'etc/machine-id'
         observed = hashlib.sha512(machine.read_bytes()).hexdigest() if machine.exists() else None
         if observed != value['machine_id']: raise RuntimeError('source machine identity changed')
     if value['role'] == 'ops':
-        # The guardian of another box stopped this controller before it migrates its state.
+        # The guardian of another box stopped this controller before its replacement.
         guardian = value.get('guardian')
         if not isinstance(guardian, str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', guardian) or guardian == value['box']:
-            raise RuntimeError('only the guardian controller of another box may migrate controller state')
+            raise RuntimeError('only the guardian controller of another box may replace a controller')
     mount(value, initialize=value['initialize'])
     try:
-        seed(source, value)
+        seed(value)
         if value['role'] == 'ops':
             credentials = safe_path(DATA / 'state', CREDENTIALS)
             credentials.mkdir(mode=0o700, parents=True, exist_ok=True)

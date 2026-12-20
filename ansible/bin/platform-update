@@ -48,7 +48,6 @@ def main(argv=None):
     mode.add_argument('--verify-reboot', action='store_true', help='dom0 only: verify another boot of the accepted bundle')
     mode.add_argument('--retire-older', action='store_true', help='retire checked service generations older than the current accepted root')
     update_parser.add_argument('--rebuild', action='store_true', help='reconstruct even with an unchanged image; optionally select a qualified image with --image')
-    update_parser.add_argument('--migrate-root-data', action='store_true', help='first ops or air transition: copy and verify root state on retained storage')
     update_parser.add_argument('--dry-run-plan', action='store_true')
     update_parser.add_argument('--abandon-unbooted', action='store_true', help='with --resume, recover the old VM and retain an unbooted failed attempt')
     update_parser.add_argument('--fence', action='store_true', help='air only, with --resume: stop a booted candidate that did not pass its checks; a new update replaces it')
@@ -86,7 +85,7 @@ def main(argv=None):
         if args.command == 'update':
             if args.role == 'dom0':
                 import dom0_updates
-                if any((args.rebuild, args.retire_older, args.migrate_root_data)):
+                if any((args.rebuild, args.retire_older)):
                     raise UpdateError('VM replacement options do not apply to a diskless host')
                 if args.abandon_unbooted and not args.resume:
                     raise UpdateError('--abandon-unbooted requires --resume OPERATION_ID')
@@ -103,7 +102,7 @@ def main(argv=None):
                 raise UpdateError('--fence requires --resume OPERATION_ID, without --abandon-unbooted or --dry-run-plan')
             if args.return_previous and (not args.resume or args.abandon_unbooted or args.fence or args.dry_run_plan):
                 raise UpdateError('--return-previous requires --resume OPERATION_ID, without other actions')
-            print(canonical(vm_service_updates.execute(args.box, args.role, image=args.image, resume=args.resume, dry_run=args.dry_run_plan, abandon=args.abandon_unbooted, fence=args.fence, return_previous=args.return_previous, rebuild=args.rebuild, retire=args.retire_older, migrate_root_data=args.migrate_root_data)))
+            print(canonical(vm_service_updates.execute(args.box, args.role, image=args.image, resume=args.resume, dry_run=args.dry_run_plan, abandon=args.abandon_unbooted, fence=args.fence, return_previous=args.return_previous, rebuild=args.rebuild, retire=args.retire_older)))
             return 0
         if args.command == 'cleanup':
             result = images.cleanup_images(args.box, args.profile, args.keep_image, args.dry_run_plan, args.preserve_qualified)

@@ -66,17 +66,9 @@ def pending(box):
     return result
 
 
-def infrastructure_source(box, role):
-    """The ops or air root of the old creation path, or None on a box without one (doc/platform-updates.md#vm-creation)."""
-    if not (t.BASE.parent / 'klokast-infrastructure' / role / 'assignment.json').exists():
-        return None
-    return vm_infrastructure_source.source(sys.modules[__name__], box, role)
-
-
 def status(box, role, *, lock_held=False):
     if not t.BASE.exists():
-        return dict(assignment=None,pending=pending(box),installed=None,present=domain(role) is not None,
-                    **({'infrastructure_source':infrastructure_source(box,role)} if role in roles.INFRASTRUCTURE else {}))
+        return dict(assignment=None,pending=pending(box),installed=None,present=domain(role) is not None)
     with t.current_assignment(role, lock_held=lock_held) as tx:
         assignment = t.assignment_report(tx) if tx else None
     installed = None
@@ -94,8 +86,6 @@ def status(box, role, *, lock_held=False):
         records = [read(path) for path in sorted((t.BASE / 'operations').glob('*/service.json'))]
         # A failed creation selects nothing: no generation was accepted.
         result['accepted'] = next((v for v in records if assignment.get('vm_uuid') and v.get('new_uuid') == assignment['vm_uuid']), None)
-    if role in roles.INFRASTRUCTURE and not assignment:
-        result['infrastructure_source'] = infrastructure_source(box, role)
     return result
 
 

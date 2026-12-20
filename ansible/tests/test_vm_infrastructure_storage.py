@@ -18,7 +18,6 @@ class StorageTests(unittest.TestCase):
     def setUp(self):
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name);self.data=self.root/'data';self.data.mkdir()
-        self.old=self.root/'old';self.old.mkdir()
         self.value={'box':'boxa','role':'air','accounts':{'neo':[1000,1000],'agent':[1004,1004]},
                     'filesystem_uuid':'11111111-2222-3333-4444-555555555555',
                     'operation':'a'*24,'machine_id':'b'*128,'migrate':True}
@@ -26,97 +25,49 @@ class StorageTests(unittest.TestCase):
             p=patch.object(storage,name,value);p.start();self.addCleanup(p.stop)
         p=patch.object(storage.os,'chown');p.start();self.addCleanup(p.stop)
         p=patch.object(storage.os,'sync');p.start();self.addCleanup(p.stop)
-        def transfer(source,target,kind):
-            target.parent.mkdir(parents=True,exist_ok=True)
-            if kind=='directory':shutil.copytree(source,target,dirs_exist_ok=True,symlinks=True)
-            else:shutil.copy2(source,target)
-        p=patch.object(storage,'copy_state',side_effect=transfer);self.transfer=p.start();self.addCleanup(p.stop)
-        home=self.old/'home/agent';home.mkdir(parents=True);(home/'history.db').write_bytes(b'original')
+        self.creation=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
+                           machine_id=None,migrate=False,initialize=True,creation=True)
 
-    def test_first_seed_preserves_state_and_replacement_never_restores_old_content(self):
-        storage.seed(self.old,self.value)
-        target=self.data/'state/home/agent/history.db'
-        self.assertEqual(target.read_bytes(),b'original')
-        target.write_bytes(b'new state after boot')
-        storage.seed(self.old,dict(self.value,migrate=False,operation='c'*24))
-        self.assertEqual(target.read_bytes(),b'new state after boot')
-        self.assertEqual(self.transfer.call_count,1)
-
-    def test_unfinished_copy_is_bound_to_exact_source_and_operation(self):
-        original=self.transfer.side_effect
-        self.transfer.side_effect=RuntimeError('copy interrupted')
-        with self.assertRaisesRegex(RuntimeError,'interrupted'):storage.seed(self.old,self.value)
-        self.transfer.side_effect=original
-        with self.assertRaisesRegex(RuntimeError,'another unfinished'):
-            storage.seed(self.old,dict(self.value,operation='c'*24,machine_id='d'*128))
-        storage.seed(self.old,self.value)
-        self.assertFalse((self.data/'.infrastructure-migration.json').exists())
-
-    def test_abandoned_partial_copy_of_the_same_source_is_discarded_and_copied_again(self):
-        original=self.transfer.side_effect
-        self.transfer.side_effect=RuntimeError('copy interrupted')
-        with self.assertRaisesRegex(RuntimeError,'interrupted'):storage.seed(self.old,self.value)
-        stale=self.data/'state/home/agent/stale';stale.parent.mkdir(parents=True);stale.write_text('partial')
-        self.transfer.side_effect=original
-        storage.seed(self.old,dict(self.value,operation='c'*24))
-        self.assertFalse(stale.exists())
-        self.assertEqual((self.data/'state/home/agent/history.db').read_bytes(),b'original')
-        receipt=json.loads((self.data/'platform-infrastructure-migration.json').read_text())
-        self.assertEqual(receipt['operation'],'c'*24)
-
-    def test_completed_seed_cannot_be_reused_by_another_first_migration(self):
-        storage.seed(self.old,self.value)
-        with self.assertRaisesRegex(RuntimeError,'another migration'):
-            storage.seed(self.old,dict(self.value,operation='c'*24))
-
-    def test_unassigned_content_and_missing_consent_are_refused(self):
-        with self.assertRaisesRegex(RuntimeError,'explicit first'):
-            storage.seed(self.old,dict(self.value,migrate=False))
+    def test_a_volume_without_ownership_is_refused_unless_a_creation_makes_it(self):
+        with self.assertRaisesRegex(RuntimeError,'only a creation makes one'):storage.seed(self.value)
         (self.data/'unowned').write_text('keep')
-        with self.assertRaisesRegex(RuntimeError,'contains files'):storage.seed(self.old,self.value)
-        self.transfer.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError,'contains files'):storage.seed(self.creation)
+        self.assertEqual((self.data/'unowned').read_text(),'keep')
 
     def test_a_creation_seeds_empty_controller_state_and_refuses_a_used_volume(self):
         value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
                    machine_id=None,migrate=False,initialize=True,creation=True)
         (self.data/'lost+found').mkdir()
-        storage.seed(None,value)
-        self.transfer.assert_not_called()
+        storage.seed(value)
         for relative in ('var/lib/tailscale','home/smith/.ssh','home/smith/private/klokast'):
             self.assertTrue((self.data/'state'/relative).is_dir(),relative)
-        receipt=json.loads((self.data/'platform-infrastructure-migration.json').read_text())
-        self.assertIsNone(receipt['source_machine'])
         self.assertTrue((self.data/'download-sources').is_dir())
-        with self.assertRaisesRegex(RuntimeError,'already holds retained state'):storage.seed(None,value)
+        with self.assertRaisesRegex(RuntimeError,'already holds retained state'):storage.seed(value)
 
     def test_a_creation_finalizes_without_a_source_root_and_makes_a_new_identity(self):
         value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
                    machine_id=None,migrate=False,initialize=True,creation=True,guardian='boxb')
-        for change in ({'machine_id':'b'*128},{'migrate':True},{'initialize':False},
+        for change in ({'machine_id':'b'*128},{'initialize':False},
                        {'role':'air','accounts':{'neo':[1000,1000],'agent':[1004,1004]}}):
             with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,'a creation has no source root'):
                 storage.finalize(dict(value,**change),None)
         calls=[]
-        with patch.object(storage,'mount'),patch.object(storage,'seed',side_effect=lambda s,v:calls.append(('seed',s))), \
+        with patch.object(storage,'mount'),patch.object(storage,'seed',side_effect=lambda v:calls.append('seed')), \
              patch.object(storage,'create_identity',side_effect=lambda t:calls.append('create')), \
              patch.object(storage,'preserve_identity',side_effect=AssertionError('no old identity')), \
              patch.object(storage,'configure'),patch.object(storage,'safe_path',return_value=self.root/'credentials'), \
              patch.object(storage.base,'run'):
             storage.finalize(value,None)
-        self.assertEqual(calls,[('seed',None),'create'])
-
-    def test_symlink_parent_cannot_redirect_migration(self):
-        (self.old/'home/agent').rename(self.old/'outside')
-        (self.old/'home/agent').symlink_to(self.old/'outside')
-        with self.assertRaisesRegex(RuntimeError,'symbolic-link parent'):storage.seed(self.old,self.value)
-        self.transfer.assert_not_called()
+        self.assertEqual(calls,['seed','create'])
 
     def test_reused_storage_identity_and_account_conflicts_are_refused(self):
-        storage.seed(self.old,self.value)
-        for key,value in (('box','boxb'),('filesystem_uuid','22222222-2222-3333-4444-555555555555'),
-                          ('accounts',{'neo':[1000,1000],'agent':[1005,1005]})):
+        storage.seed(self.creation)
+        value=dict(self.creation);value.pop('creation')
+        storage.seed(value)
+        for key,changed in (('box','boxb'),('filesystem_uuid','22222222-2222-3333-4444-555555555555'),
+                            ('accounts',{'neo':[1000,1000],'smith':[1002,1002],'minion':[1005,1005]})):
             with self.subTest(key=key),self.assertRaisesRegex(RuntimeError,'ownership differs'):
-                storage.seed(self.old,dict(self.value,**{key:value}))
+                storage.seed(dict(value,**{key:changed}))
         for ids in ([1000,1004],[True,1004],[-1,1004],[1004,1000]):
             value=copy.deepcopy(self.value);value['accounts']['agent']=ids
             with self.assertRaisesRegex(RuntimeError,'numeric account'):storage.contract(value)
@@ -134,20 +85,6 @@ class StorageTests(unittest.TestCase):
         bindings=storage.bind_mappings('ops')
         self.assertIn('home/smith/private/klokast',bindings)
         self.assertTrue(all(kind=='directory' for kind in bindings.values()))
-
-    def test_controller_maintenance_record_survives_migration_without_later_reseed(self):
-        value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[2001,2002],'minion':[2003,2004]})
-        (self.data/'platform-ops-data.json').write_text(json.dumps(
-            {'box':value['box'],'filesystem_uuid':value['filesystem_uuid']}))
-        relative='home/smith/private/klokast/air-maintenance/'+value['operation']+'/progress.json'
-        source=self.old/relative;source.parent.mkdir(parents=True)
-        source.write_text('{"phase":"complete"}\n')
-        storage.seed(self.old,value)
-        copied=self.data/'state'/relative
-        self.assertEqual(copied.read_bytes(),source.read_bytes())
-        copied.write_text('{"phase":"complete","maintenance":"complete"}\n')
-        storage.seed(self.old,dict(value,migrate=False,operation='c'*24))
-        self.assertEqual(json.loads(copied.read_text())['maintenance'],'complete')
 
     def test_metadata_token_is_preserved_on_its_controller_without_mutation_authority(self):
         import vm_controller_state as state
@@ -315,3 +252,13 @@ class CreatedIdentity(unittest.TestCase):
         with patch.object(identity.subprocess,'run',return_value=failed):
             with self.assertRaisesRegex(RuntimeError,'rsa host key failed: ssh-keygen: native failure text'):
                 identity.create_identity(self.root)
+
+
+class StorageQualification(unittest.TestCase):
+    def test_new_and_old_image_storage_tests_qualify_and_nothing_else(self):
+        sys.path.insert(0,str(ROOT/'ansible/lib'))
+        import platform_updates
+        import vm_control_storage_test
+        self.assertIn(dict(vm_control_storage_test.CHECKS),platform_updates.STORAGE_QUALIFICATIONS)
+        self.assertNotIn(dict.fromkeys(('creation_seed','no_reseed'),True),platform_updates.STORAGE_QUALIFICATIONS)
+        self.assertEqual(len(platform_updates.STORAGE_QUALIFICATIONS),2)

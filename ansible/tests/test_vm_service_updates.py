@@ -102,26 +102,6 @@ class InfrastructureAuthority(unittest.TestCase):
         view=authority_fixture.view('boxa',authority_fixture.instance(('boxa',),airunners=[]))
         with self.assertRaisesRegex(RuntimeError,'has no guardian'):service.target(view,'boxa','ops')
 
-    def test_infrastructure_source_compares_the_recorded_boot_content(self):
-        import tempfile
-        from types import SimpleNamespace
-        import vm_infrastructure_source as source
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary);base=root/'klokast-infrastructure'/'ops';base.mkdir(parents=True)
-            xen=root/'xen';xen.mkdir();text="name = 'ops'\n"
-            for directory in (base,xen):(directory/'ops.cfg').write_text(text)
-            assignment={'box':'boxa','role':'ops','stage':'ready','uuid':'u','lv_uuid':'lv',
-                        'artifacts':{'kernel':'k','initramfs':'i'},'boot_config':text}
-            (base/'assignment.json').write_text(json.dumps(assignment))
-            t=SimpleNamespace(BASE=root/'klokast-vm-updates',XEN=xen,secure=lambda path:path,digest=lambda value:'d',
-                              Native=lambda:SimpleNamespace(artifact=lambda path:'k' if path.endswith('kernel') else 'i'),
-                              configuration=lambda content,role,identity:({},['/dev/vg0/lv_ops']))
-            engine=SimpleNamespace(t=t,read=lambda path:json.loads(path.read_text()),owned=lambda path,*a:{'uuid':'lv'})
-            self.assertEqual(source.source(engine,'boxa','ops')['boot_config'],text)
-            for directory in (base,xen):(directory/'ops.cfg').write_text(text+'memory = 8192\n')
-            with self.assertRaisesRegex(RuntimeError,'boot configuration differs'):
-                source.source(engine,'boxa','ops')
-
     def test_recovered_infrastructure_uses_the_verified_old_generation(self):
         from types import SimpleNamespace
         import vm_infrastructure_source as source
@@ -264,7 +244,7 @@ class ServiceDecisions(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'image build reached'):
                 updates.execute('boxa','air')
         remote.assert_not_called();live.assert_not_called()
-        for options in ({'resume':'f'*24},{'migrate_root_data':True}):
+        for options in ({'resume':'f'*24},):
             with self.subTest(options=options),self.assertRaisesRegex(RuntimeError,'is fenced after operation'):
                 updates.execute('boxa','air',**options)
 
@@ -420,10 +400,10 @@ class ServiceDecisions(unittest.TestCase):
                              {},'a'*24,'b'*24,'c'*128)
         before_stop.assert_not_called();release.assert_called_once_with('boxa','f'*24)
 
-    def test_unmigrated_controller_requires_explicit_consent_before_preparation(self):
+    def test_a_controller_without_an_accepted_generation_is_created_not_updated(self):
         self.step.return_value={'pending':[],'installed':None}
         with patch.object(updates.images,'local_action') as image:
-            with self.assertRaisesRegex(RuntimeError,'migrate-root-data'):
+            with self.assertRaisesRegex(RuntimeError,'has no accepted generation.*platform-update create --box boxa --role ops'):
                 updates.execute('boxa','ops')
         image.assert_not_called()
 
@@ -894,9 +874,10 @@ class NativePreparation(unittest.TestCase):
         m = self.m
         with patch.object(m.t, 'BASE', self.root/'state/klokast-vm-updates'), patch.object(m, 'domain', return_value=None), \
              patch.object(m, 'pending', return_value=[]), \
-             patch.object(m.vm_infrastructure_source, 'source', side_effect=AssertionError('no old record')):
+             patch.object(m.vm_infrastructure_source, 'recovered_service', side_effect=AssertionError('no old record')):
             value = m.status('boxa', 'ops')
-        self.assertEqual((value['assignment'], value['installed'], value['infrastructure_source']), (None, None, None))
+        self.assertEqual((value['assignment'], value['installed']), (None, None))
+        self.assertNotIn('infrastructure_source', value)
 
     def test_xen_capacity_uses_padded_native_field_names(self):
         from types import SimpleNamespace

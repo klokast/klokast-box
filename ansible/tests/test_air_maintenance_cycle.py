@@ -34,7 +34,7 @@ class MaintenanceCycle(unittest.TestCase):
         with patch.object(cycle.service,'step',return_value=pending),patch.object(cycle.updates,'execute',return_value=result) as execute:
             cycle.update('boxa','air','b'*24,self.path,record)
             self.assertEqual(execute.call_args.kwargs['resume'],'a'*24)
-            self.assertFalse(execute.call_args.kwargs['migrate_root_data'])
+            self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
         self.assertEqual(json.loads(self.path.read_text())['phase'],'complete')
 
     def test_service_roles_update_without_a_runner_or_implicit_migration(self):
@@ -46,7 +46,7 @@ class MaintenanceCycle(unittest.TestCase):
                 patch.object(cycle.updates,'execute',return_value={'state':'complete','image':'image'}) as execute:
             cycle.step('update','boxa','b'*24,'vpn-egress')
             self.assertEqual(execute.call_args.args,('boxa','vpn-egress'))
-            self.assertFalse(execute.call_args.kwargs['migrate_root_data'])
+            self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
             self.assertNotIn('maintenance',execute.call_args.kwargs)
             with self.assertRaisesRegex(RuntimeError,'declared native runner'):cycle.step('update','boxa','c'*24,'air')
             # The workspace move used the activity step; only the image update remains.
@@ -86,7 +86,7 @@ class MaintenanceCycle(unittest.TestCase):
         with patch.object(cycle.service,'step',return_value=fenced), \
                 patch.object(cycle.updates,'execute',return_value={'state':'complete','image':'image'}) as execute:
             cycle.update('boxa','air','b'*24,self.path,self.record)
-        self.assertFalse(execute.call_args.kwargs['migrate_root_data'])
+        self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
         self.assertIsNone(execute.call_args.kwargs['resume'])
 
     def test_recovered_pre_boot_attempt_is_abandoned_and_needs_a_new_attempt(self):

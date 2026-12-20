@@ -113,7 +113,6 @@ class RunnerFreeze(unittest.TestCase):
                           return_value={'rendered': {'projection': {}}}), \
                 patch.object(vm_control_updates, 'guest_config', return_value=public), \
                 patch.object(vm_control_updates, 'runner_files', return_value=files) as render:
-            values = vm_control_updates.configuration('boxa', 'air', {'accounts': {}, 'persistent_storage': True},
-                                                      {}, migrate=False)
+            values = vm_control_updates.configuration('boxa', 'air', {'accounts': {}, 'persistent_storage': True})
         render.assert_called_once_with('boxa', public)
         self.assertEqual(values['infrastructure_creation']['runner_files'], files)

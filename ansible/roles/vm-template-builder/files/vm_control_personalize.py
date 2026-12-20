@@ -421,13 +421,13 @@ def validate(value):
             data['role'] != value['role'] or data['box'] != value['box'] or
             data['accounts'] != value['accounts'] or value['root_partition'] not in ('', '3') or
             not re.fullmatch('[0-9a-f]{24}', data.get('operation', '')) or
-            any(type(data.get(k)) is not bool for k in ('migrate', 'initialize'))):
+            data.get('migrate') is not False or type(data.get('initialize')) is not bool):
         raise RuntimeError('infrastructure finalizer target or storage differs')
     if 'creation' in data:
         # A new controller: no old root, declared accounts (doc/platform-updates.md#vm-creation).
         if (data['creation'] is not True or value['role'] != 'ops' or value['source_files'] != {} or
                 value['root_partition'] != '' or value['accounts'] != CREATION_ACCOUNTS or
-                data['machine_id'] is not None or data['migrate'] or not data['initialize'] or
+                data['machine_id'] is not None or not data['initialize'] or
                 public.get('replacement', {}).get('accounts') != {n: CREATION_ACCOUNTS[n] for n in ('smith', 'minion')}):
             raise RuntimeError('a controller creation requires no source root, the declared accounts and a new data volume')
     elif not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:

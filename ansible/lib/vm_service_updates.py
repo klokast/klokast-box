@@ -164,10 +164,8 @@ def close_unbooted(box, role, operation):
     return True
 
 
-def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, migrate_root_data=False, operation_started=None, before_change=None):
+def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, operation_started=None, before_change=None):
     # before_change runs just before the first change of the VM; it can stop a requested job there.
-    if migrate_root_data and (role not in ('ops','air') or resume or retire or abandon):
-        raise RuntimeError('--migrate-root-data requires a new ops or air replacement')
     if (rebuild or retire) and role not in ROLES:
         raise RuntimeError('rebuild and generation retirement require a supported service role')
     if rebuild and (resume or retire):
@@ -209,17 +207,12 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             raise RuntimeError('incomplete service update; resume with: '+resume_command(box,record))
         if retire:
             return step(box, role, 'retire-plan' if dry_run else 'retire')
-        if failed and (role != 'air' or resume or migrate_root_data):
+        if failed and (role != 'air' or resume):
             raise RuntimeError(box+'-'+role+' is fenced after operation '+failed['operation_id']+' failed; replace it with a new update without other options')
-        if role in ('ops','air') and not resume and not dry_run and not observed.get('installed') and not migrate_root_data and not failed:
-            raise RuntimeError('first infrastructure transition requires --migrate-root-data; no image was prepared')
-        if role == 'ops' and migrate_root_data and not dry_run:
-            import vm_control_updates
-            if observed.get('installed'):
-                raise RuntimeError('controller state is already retained; omit --migrate-root-data')
-            if not observed.get('assignment'):
-                vm_control_updates.grow_data(box, repo=REPO)
-                observed = step(box, role, 'status')
+        if role in ('ops','air') and not resume and not dry_run and not observed.get('installed') and not failed:
+            raise RuntimeError(box+'-'+role+' has no accepted generation; no image was prepared'+
+                               ('; create it on its guardian with: ansible/bin/platform-update create --box '+box+' --role ops --image OPERATION_ID'
+                                if role == 'ops' else ''))
         installed = observed['installed']
         if resume:
             record = pending[0] if pending else observed.get('operation') or installed
@@ -245,15 +238,13 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             if dry_run: return {'state':'planned','box':box,'role':role,'profile':profile(role),'installed_image':installed['image'] if installed else None,
                                'engine_commit':revision,'instance_commit':instance,
                                'configuration':{'installed_sha512':current,'declared_sha512':wanted,'changed':current!=wanted},
-                               'storage':{'root_gib':100 if role=='ops' else 50,'data_gib':50,
-                                'migrate_root_data':migrate_root_data,
-                                'source':observed.get('infrastructure_source')} if role in ('ops','air') else None}
+                               'storage':{'root_gib':100 if role=='ops' else 50,'data_gib':50} if role in ('ops','air') else None}
             if image is None:
                 progress('image build: starting on '+box+'-ops')
                 built=images.local_action(box,profile(role),revision,'prepare')
                 if built.get('state') not in ('candidate-built','candidate-reused'): raise RuntimeError('image preparation is incomplete')
                 image=built['operation_id']
-            if installed and image==installed['image'] and not rebuild and not migrate_root_data:
+            if installed and image==installed['image'] and not rebuild:
                 if current==wanted:
                     vm_service_probe.verify(installed['requested_configuration']['before'], vm_service_probe.probe(box,role), installed, unfinished=False)
                     return {'state':'complete','box':box,'role':role,'image':image,'replaced':False}
@@ -322,8 +313,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             variables={'service_configuration':config,'service_image':image,'service_receipt':receipt}
             if role in ('ops','air'):
                 import vm_control_updates
-                config.update(vm_control_updates.configuration(box,role,before,observed,
-                    migrate=migrate_root_data))
+                config.update(vm_control_updates.configuration(box,role,before))
                 if role=='air':
                     variables['vpn_network']=vm_control_updates.network_configuration(box,config['infrastructure_creation'])
                 if role=='ops':

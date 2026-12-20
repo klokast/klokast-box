@@ -1,5 +1,4 @@
-"""Adopt only the exact completed infrastructure assignment into common updates."""
-from pathlib import Path
+"""Check that an ops or air replacement starts from its common assignment."""
 
 
 def recovered_service(engine, box, role, assignment):
@@ -32,54 +31,18 @@ def recovered_service(engine, box, role, assignment):
     return matches[0]
 
 
-def source(engine, box, role):
-    if role not in ('ops', 'air'): raise RuntimeError('unsupported infrastructure source')
-    base = engine.t.BASE.parent / 'klokast-infrastructure' / role
-    assignment = engine.read(base / 'assignment.json')
-    if assignment.get('box') != box or assignment.get('role') != role or assignment.get('stage') != 'ready':
-        raise RuntimeError('infrastructure source requires its completed protected assignment')
-    root = assignment.get('root_lv', '/dev/vg0/lv_' + role)
-    work = Path(assignment.get('work', str(base)))
-    config = work / (role + '.cfg')
-    boot = engine.t.secure(config).read_text()
-    if assignment.get('boot_config', boot) != boot:
-        raise RuntimeError('protected infrastructure boot configuration differs')
-    if engine.t.secure(engine.t.XEN / (role + '.cfg')).read_text() != boot:
-        raise RuntimeError('installed infrastructure boot file differs from its assignment')
-    for name in ('kernel','initramfs'):
-        artifact=engine.t.Native().artifact(str(work/name))
-        if artifact != assignment['artifacts'][name]:
-            raise RuntimeError('protected infrastructure boot artifact differs')
-    disks = {root: engine.owned(root)}
-    if disks[root]['uuid'] != assignment['lv_uuid']:
-        raise RuntimeError('infrastructure root LV identity differs')
-    data = assignment.get('data_volume')
-    if data:
-        if role != 'ops' or data.get('stage') != 'ready' or data.get('resize_bytes'):
-            raise RuntimeError('infrastructure data attachment is incomplete')
-        disks[data['path']] = engine.owned(data['path'], {'uuid': data['lv_uuid'], 'bytes': data['bytes']}, data['tag'])
-    parsed, paths = engine.t.configuration(config.read_text(), role, assignment['uuid'])
-    if set(paths) != set(disks): raise RuntimeError('infrastructure disks differ from the protected assignment')
-    return {'assignment_sha512': engine.t.digest(assignment), 'uuid': assignment['uuid'],
-            'disks': disks, 'boot_config': boot,
-            'data_uuid': data['filesystem_uuid'] if data else None}
-
-
 def require(engine, box, role, config, old_uuid, disks, boot):
-    """BOOT is the content of the installed Xen configuration."""
-    expected = config.get('infrastructure_source')
-    if expected is not None:
-        if not config.get('migrate_root_data') or source(engine, box, role) != expected:
-            raise RuntimeError('infrastructure migration source changed or was not selected explicitly')
-        if expected['uuid'] != old_uuid or expected['disks'] != disks or expected['boot_config'].encode() != boot:
-            raise RuntimeError('infrastructure migration no longer selects its assigned disks and boot file')
-    else:
-        with engine.t.current_assignment(role, lock_held=True) as tx:
-            stage = tx.journal['stage'] if tx else None
-            holder, side = (tx.published() or (tx, None)) if stage in ('complete', 'recovered', 'failed') else (tx, None)
-            if (side is None or holder.request[side + '_uuid'] != old_uuid or
-                    holder.request[side + '_disks'] != disks or
-                    not holder.assigned(side, boot)):
-                raise RuntimeError('infrastructure replacement requires its complete, recovered or failed common assignment')
+    """BOOT is the content of the installed Xen configuration.
+
+    The replaced generation must be the common assignment: the adoption of a
+    root of the old creation path is removed (doc/platform-updates.md#vm-creation).
+    """
+    with engine.t.current_assignment(role, lock_held=True) as tx:
+        stage = tx.journal['stage'] if tx else None
+        holder, side = (tx.published() or (tx, None)) if stage in ('complete', 'recovered', 'failed') else (tx, None)
+        if (side is None or holder.request[side + '_uuid'] != old_uuid or
+                holder.request[side + '_disks'] != disks or
+                not holder.assigned(side, boot)):
+            raise RuntimeError('infrastructure replacement requires its complete, recovered or failed common assignment')
     if len(disks) == 2 and config['before']['retained_uuid'] is None:
         raise RuntimeError('infrastructure data attachment has no verified filesystem identity')

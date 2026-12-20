@@ -149,7 +149,8 @@ def finalize(work, state):
         value['infrastructure_storage'] = dict(box=state['box'], role=state['role'],
             filesystem_uuid=state['data_uuid'], accounts=config['accounts'],
             operation=state['operation_id'], initialize=state['initialize_data'],
-            migrate=False if creation else config['migrate_root_data'],
+            # No retained state is copied from an old root; images before 2026-12-20 read this field.
+            migrate=False,
             machine_id=None if creation else config['before']['identity']['machine_id'],
             guardian=config.get('guardian'), **({'creation': True} if creation else {}))
         if 'controller_source' in config:
