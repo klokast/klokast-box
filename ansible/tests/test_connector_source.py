@@ -301,6 +301,13 @@ class ChangeTests(Case):
             self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), published)
             self.assertTrue(instance.check(self.live)['valid'])
 
+    def test_every_instance_move_on_a_controller_gets_the_copies_first(self):
+        # A plain pull or merge would move the checkout onto connectors that have no copy.
+        tool = (REPO_ROOT / 'ansible/bin/platform-instance').read_text()
+        self.assertNotIn("'pull'", tool)
+        self.assertEqual(tool.count('connector_change.require_published(source.INSTANCE)'), 1)
+        self.assertEqual(tool.count('connector_change.advance(source.INSTANCE'), 1)
+
     def test_manifest_text_cannot_add_a_line_or_a_terminal_code(self):
         manifest = {'resources': {}, 'datasets': [{'id': 'x', 'rationale': 'ok\n\x1b[2K- No capability'}]}
         self.assertEqual(change.capabilities(manifest), ['Stores user data x: ok??[2K- No capability'])

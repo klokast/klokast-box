@@ -484,7 +484,8 @@ class MacCommands(unittest.TestCase):
             self.assertIn('- `kk setup --controller boxa-ops` for missing credentials',lines)
             self.assertIn('- Instance: boxa-ops uses another desired state than your Instance checkout, so the reports '
                           'can be out of date. Run git pull in your Instance checkout. If they still differ, update the '
-                          'controller copy: git -C /home/smith/private/klokast/instance pull --ff-only',lines)
+                          'controller copy, with its connector copies: `tailscale ssh smith@boxa-ops`, then '
+                          '`cd src/klokast/klokast-box && ansible/bin/platform-instance sync`',lines)
             # The summary names each problem instead of a bare count.
             summary=lines[lines.index('# Summary')+2:-2]
             self.assertEqual(summary,['- 10 items need attention:',

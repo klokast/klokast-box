@@ -374,7 +374,7 @@ def publish_mirror(root=Path('/')):
     raise RuntimeError('the image repositories name no HTTPS Alpine mirror: /etc/apk/repositories')
 
 
-# The Instance transport of a controller: the command of roles/ops-controller/tasks/instance.yml.
+# The Instance transport of a controller.
 INSTANCE_SSH = ('ssh -i {} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes '
                 '-p 443 -o Hostname=ssh.github.com -o HostKeyAlias=github.com')
 INSTANCE_WRITE_KEY = 'home/smith/.ssh/github-klokast-instance-write'

@@ -29,9 +29,9 @@ def main(argv=None):
                 # The nightly time is Platform-scope state; see doc/architecture.md#controller.
                 source.require_platform(source.snapshot())
                 def git(*arguments):return source.command(['git','-C',source.INSTANCE,*arguments]).strip()
-                if git('status','--porcelain'):raise source.SourceError('Instance has local edits; commit and push them first')
-                if git('rev-list','@{upstream}..HEAD'):raise source.SourceError('Instance has unpublished commits; push them first')
-                git('pull','--ff-only')
+                # Like sync: the connector copies exist before the checkout moves.
+                import connector_change
+                connector_change.require_published(source.INSTANCE)
             view=source.snapshot()
             if args.time:
                 if view['instance'].get('nightly-update-time') != args.time:

@@ -37,7 +37,7 @@ class KnownHostsTest(unittest.TestCase):
         for line in ('Host github.com ssh.github.com', '    StrictHostKeyChecking yes', '    UpdateHostKeys no',
                      '    UserKnownHostsFile none', '    GlobalKnownHostsFile /etc/ssh/ssh_known_hosts'):
             self.assertIn(line, content)
-        for path in ('ansible/roles/ops-controller/tasks/instance.yml', 'ansible/playbooks/68-ops-instance-git.yml',
+        for path in ('ansible/playbooks/68-ops-instance-git.yml',
                      'ansible/roles/vm-template-builder/files/vm_control_personalize.py'):
             text = (ROOT / path).read_text()
             self.assertFalse('.ssh/known_hosts' in text or 'UserKnownHostsFile' in text,

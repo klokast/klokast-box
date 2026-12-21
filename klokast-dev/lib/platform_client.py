@@ -411,8 +411,9 @@ def show_instance_source(instance,box):
     if used==published:
         bullet('Instance: '+box+'-ops uses the same desired state as '+local+'.');return []
     bullet('Instance: '+box+'-ops uses another desired state than '+local+', so the reports can be out of date. '
-           'Run git pull in your Instance checkout. If they still differ, update the controller copy: '
-           'git -C /home/smith/private/klokast/instance pull --ff-only')
+           'Run git pull in your Instance checkout. If they still differ, update the controller copy, '
+           'with its connector copies: `tailscale ssh smith@'+box+'-ops`, then '
+           '`cd src/klokast/klokast-box && ansible/bin/platform-instance sync`')
     return [box+'-ops uses another Instance than your checkout.']
 
 
