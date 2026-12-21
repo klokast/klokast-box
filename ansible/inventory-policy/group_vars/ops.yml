@@ -135,6 +135,7 @@ ops_controller_tailscale_wrappers:
   - ts-authkey-music-upload
   - ts-authkey-print
   - ts-authkey-exit
+  - ts-authkey-app
   - ts-policy-pull
   - ts-policy-validate
   - ts-devices-list

@@ -6,8 +6,7 @@ import json
 import platform_resource_model as model
 import platform_resource_guests as guests
 
-# Platform-owned (app, resource) WAN grants restricted to public destinations.
-PUBLIC_ONLY_EGRESS = frozenset({("print-server", "print-transport"), ("exit-node", "exit-egress")})
+# A WAN grant carries public traffic only: the WAN side of the router is the household LAN.
 NON_PUBLIC_DESTINATIONS = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
                            "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4")
 
@@ -27,6 +26,12 @@ def _router_rule(box, app_name, resource, in_interface, out_interface, source, d
         "exclusive": bool(resource.get("exclusive", False)),
         "comment": model.resource_comment(app_name, resource["id"], comment_suffix),
     }
+
+
+def _public_only(rule):
+    """A compromised VM, or a client that it serves, must not reach household services."""
+    rule["destination_exclusions"] = list(NON_PUBLIC_DESTINATIONS)
+    return rule
 
 
 def _resource_zone(app_name, resource, field, topology):
@@ -67,10 +72,10 @@ def _compile_wan_egress(app_name, box, resource, router_rules, topology, sources
             continue
         for user in sources:
             suffix = f"{user['slug']}-{protocol}" if user.get("slug") else protocol
-            router_rules.append(_router_rule(
+            router_rules.append(_public_only(_router_rule(
                 box, app_name, resource, from_zone["router_interface"], wan_interface,
                 user["vm_ipv4_address"], "", protocol,
-                model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), suffix))
+                model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), suffix)))
 
 
 def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, topology, sources, devices):
@@ -91,10 +96,10 @@ def _compile_device_wan_egress(app_name, box, resource, router_rules, topology, 
         ports = resource.get(key, [])
         if not ports:
             continue
-        router_rules.append(_router_rule(
+        router_rules.append(_public_only(_router_rule(
             box, app_name, resource, from_zone["router_interface"], wan_interface,
             device["ipv4_address"], "", protocol,
-            model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), protocol))
+            model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), protocol)))
 
 
 def _compile_tailnet_tcp(app_name, box, resource, router_rules, topology, sources, devices):
@@ -565,11 +570,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     app_vm_specs = plan["app_vm_specs"]
     managed_devices = plan["managed_devices"]
     lan_print_services = plan["lan_print_services"]
-    # These WAN grants carry public traffic only. A compromised appliance
-    # kernel, or an exit client, must not use them to reach household services.
-    for rule in router_rules:
-        if (rule.get("app"), rule.get("resource")) in PUBLIC_ONLY_EGRESS:
-            rule["destination_exclusions"] = list(NON_PUBLIC_DESTINATIONS)
     for rule in router_rules:
         if rule["node"] in redirected:
             platform_vpn_egress.through_gateway(rule, topology)

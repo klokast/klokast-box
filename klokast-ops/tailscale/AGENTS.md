@@ -44,7 +44,8 @@ as the enrollment call to verify the credential's permitted scope.
 
 Use `ts-authkey-vm` for router, shared-zone, and declared app VMs. Dedicated
 Torrent and household VPN VMs use their declared app tag with `tag:vm`.
-Application ingress identities use their purpose-specific wrappers. See the
+Application ingress identities use their purpose-specific wrappers. A VM of a
+connector application uses `ts-authkey-app`. See the
 [CLI index](../../doc/cli-tools.md#tailscale-root-wrappers) for available tools.
 
 The controller uses `tag:ops`. Cloud AI runners use `tag:infra` and the declared

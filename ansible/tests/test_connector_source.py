@@ -84,7 +84,7 @@ class Case(unittest.TestCase):
 class SourceTests(Case):
     def test_the_schema_and_the_module_accept_the_same_source(self):
         value = json.loads((REPO_ROOT / 'tests/fixtures/contract/init-single.json').read_text())
-        good = {'repository': 'https://github.com/klokast/exit', 'commit': 'a' * 40, 'maintainer-key': self.keys['maintainer']}
+        good = {'repository': 'https://github.com/klokast/klokast-exit', 'commit': 'a' * 40, 'maintainer-key': self.keys['maintainer']}
         bad = {'repository': ['http://github.com/a/b', 'https://u:p@github.com/a/b', 'https://github.com/a/b?x=1',
                               'https://github.com/a/b#x', 'https://localhost/a', 'https://github.com/../a',
                               'https://github.com:444/a/b', 'ssh://github.com/a/b', 'https://github.com/a\n'],
@@ -232,6 +232,17 @@ class ChangeTests(Case):
                               (MANIFEST + 'owner: smith\n', 'refuses')):
             with self.subTest(message=message), self.assertRaisesRegex(instance.InstanceError, message):
                 change.prepare(self.request('add', self.release(manifest=text)), self.live)
+
+    def test_the_platform_derives_the_tag_and_a_connector_cannot_name_one(self):
+        def manifest(tag=''):
+            return (MANIFEST + "  compute:\n    - {id: vm, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable}\n"
+                    "  tailnet:\n    - {id: node, hostname_pattern: '{box}-demo'" + tag + '}\n')
+        value = instance.connector_manifest('demo', manifest(), 'a' * 40)['resources']
+        self.assertEqual((value['compute'][0]['tailnet_tag_default'], value['tailnet'][0]['tag']), ('tag:app-demo',) * 2)
+        self.assertIn('Tailnet machine {box}-demo with tag:app-demo', '\n'.join(change.capabilities({'resources': value})))
+        for tag in ('tag:app-demo', 'tag:nextcloud'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(instance.InstanceError, 'derives tag:app-demo'):
+                instance.connector_manifest('demo', manifest(", tag: '" + tag + "'"), 'a' * 40)
 
     def test_sync_gets_the_copies_before_it_moves_the_checkout(self):
         request = self.request('add', self.release())

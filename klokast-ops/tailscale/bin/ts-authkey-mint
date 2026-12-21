@@ -17,7 +17,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: ts-authkey-mint --purpose PURPOSE --hostname HOSTNAME --tags TAGS [--check-config|--dry-run]
 
-PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, print.
+PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, print, exit, app.
 TAGS is a comma-separated list such as tag:vm,tag:myapp-alice.
 EOF
 }
@@ -112,6 +112,10 @@ require_exact_tags() {
 
 is_reserved_app_vm_tag() {
   case "$1" in
+    # The app purpose alone mints the identity of an application.
+    tag:app-*)
+      return 0
+      ;;
     tag:vm|tag:ops|tag:dom0|tag:bootstrap|tag:oob|tag:infra|tag:infra-agent|tag:airunner|tag:vpn-egress|tag:exit|tag:back|tag:dmz|tag:iot|tag:usr)
       return 0
       ;;
@@ -201,6 +205,16 @@ case "$purpose" in
   exit)
     [[ "$hostname" == *-exit ]] || die "exit hostname must end in -exit"
     require_exact_tags tag:exit
+    ;;
+  app)
+    # One identity for one application VM. Tailscale refuses the key unless the
+    # Tailnet policy, which the Instance renders, declares the tag.
+    [ "${#normalized_tags[@]}" -eq 1 ] || die "app enrollment requires exactly one tag"
+    [[ "${normalized_tags[0]}" =~ ^tag:app-[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
+      || die "app enrollment requires the tag tag:app-NAME"
+    [[ "$hostname" =~ ^[a-z0-9]+-[a-z0-9] ]] || die "app hostname must be BOX-NAME"
+    [[ ! "$hostname" =~ -(ops|dom0|router|air|vpn-egress|bootstrap|oob)$ ]] \
+      || die "app enrollment cannot use the hostname of a Platform machine"
     ;;
   *)
     die "unknown purpose: $purpose"

@@ -82,9 +82,11 @@ family admin trusts their maintainers separately. See
 [workload placement](architecture.md#workload-placement) and
 [flow control inside a zone](architecture.md#flow-control-inside-a-zone).
 
-The base contains no application name. The resource compiler derives the
-Tailnet tag `tag:app-<name>` of each application, and its grants, from the
-Instance name and the compiled manifest. See
+The base contains no application name. The Platform derives the Tailnet tag
+`tag:app-<name>` of each application from its Instance name. It refuses a
+connector manifest that names a tag, because the connector could then take the
+identity of another application. The grants come from the Instance and the
+compiled manifest (planned). See
 [overlay management plane](architecture.md#overlay-management-plane).
 
 ## Declaration and lifecycle
@@ -170,8 +172,9 @@ These changes come before the first connector from another repository:
 
 - Image builds in an isolated build VM. Today `platform-image-build` builds the
   application images on the controller.
-- No application name in the base. Today the Tailnet policy template, the
-  purposes of `ts-authkey-mint` and the resource compiler name applications.
+- No application name in the base. Today the Tailnet policy template names
+  applications. `ts-authkey-mint` and the resource compiler still name the
+  applications of `apps/`; a connector uses the generic purpose `app`.
 - Operations through `kk app NAME OPERATION` instead of the MacBook clients of
   the [current client contract](../klokast-dev/README.md#application-client-contract).
 - [Flow control inside a zone](architecture.md#flow-control-inside-a-zone).

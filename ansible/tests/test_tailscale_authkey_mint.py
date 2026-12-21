@@ -304,6 +304,25 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unexpected tags for exit", result.stderr)
 
+    def test_app_purpose_mints_one_derived_tag_and_no_platform_name(self):
+        def app(hostname, tags, purpose='app'):
+            return self.run_mint('--purpose', purpose, '--hostname', hostname, '--tags', tags, '--dry-run')
+        accepted = app('boxb-exit', 'tag:app-exit-node')
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        create = json.loads(accepted.stdout)['capabilities']['devices']['create']
+        self.assertEqual((create['tags'], create['reusable']), (['tag:app-exit-node'], False))
+        for hostname, tags, message in (
+                ('boxb-exit', 'tag:exit', 'tag:app-NAME'), ('boxb-exit', 'tag:ops', 'tag:app-NAME'),
+                ('boxb-exit', 'tag:app-', 'tag:app-NAME'), ('boxb-exit', 'tag:app-a_b', 'tag:app-NAME'),
+                ('boxb-exit', 'tag:app-a,tag:vm', 'exactly one tag'), ('boxb', 'tag:app-a', 'BOX-NAME'),
+                ('boxb-ops', 'tag:app-a', 'Platform machine'), ('boxb-dom0', 'tag:app-a', 'Platform machine')):
+            with self.subTest(hostname=hostname, tags=tags):
+                refused = app(hostname, tags)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(message, refused.stderr)
+        # The per-user VM branch accepts application tags, but not a derived one.
+        self.assertNotEqual(app('boxb-usr-alice', 'tag:vm,tag:app-a', 'vm').returncode, 0)
+
     def test_usr_app_vm_rejects_reserved_exit_tag(self):
         result = self.run_mint(
             "--purpose", "vm", "--hostname", "boxa-usr-alice", "--tags", "tag:vm,tag:exit", "--dry-run",

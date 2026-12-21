@@ -212,7 +212,26 @@ def connector_manifest(app_id, text, commit):
     locations = schema_errors(value, MANIFEST_SCHEMA)
     if locations:
         raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + ', '.join(locations))
+    _derive_tags(app_id, value, where)
     return value
+
+
+TAG_FIELDS = ('tailnet_tag_default', 'management_tag_default', 'tag', 'tag_default', 'tag_pattern')
+
+
+def _derive_tags(app_id, value, where):
+    """Give the application its Tailnet tag; a connector that names a tag could take another identity."""
+    resources = value.get('resources') or {}
+    for section in ('compute', 'tailnet'):
+        for entry in resources.get(section) or ():
+            named = [field for field in TAG_FIELDS if field in entry]
+            if named:
+                raise InstanceError('connector manifest ' + where + ': ' + section + ' ' + entry['id'] + ' names a Tailnet tag in ' +
+                                    ', '.join(named) + '; the Platform derives tag:app-' + app_id)
+            if section == 'tailnet':
+                entry['tag'] = 'tag:app-' + app_id
+            elif entry['type'] == 'app_vm':
+                entry['tailnet_tag_default'] = 'tag:app-' + app_id
 
 
 def catalog(instance):

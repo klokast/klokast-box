@@ -98,6 +98,11 @@
    "mode": "0755"
   },
   {
+   "source": "klokast-ops/tailscale/bin/ts-authkey-app",
+   "destination": "/usr/local/sbin/ts-authkey-app",
+   "mode": "0755"
+  },
+  {
    "source": "klokast-ops/tailscale/bin/ts-policy-pull",
    "destination": "/usr/local/sbin/ts-policy-pull",
    "mode": "0755"

@@ -105,6 +105,7 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-authkey-music-upload` | root wrapper | Calls `ts-authkey-mint --purpose music-upload` for music upload ingress. |
 | `ts-authkey-print` | root wrapper | Calls `ts-authkey-mint --purpose print` for print ingress. |
 | `ts-authkey-exit` | root wrapper | Calls `ts-authkey-mint --purpose exit` for the `<box>-exit` web exit identity. |
+| `ts-authkey-app` | root wrapper | Calls `ts-authkey-mint --purpose app` for one VM of a connector application, with only `tag:app-<name>`. |
 | `ts-authkey-streamer` | root wrapper | Calls `ts-authkey-mint --purpose streamer` for Raspberry Pi streamer identities. |
 | `ts-policy-pull` | root wrapper | Downloads the live Tailscale policy to the approved repo policy path. |
 | `ts-policy-validate` | root wrapper | Validates the repo Tailnet policy file through the Tailscale API. |

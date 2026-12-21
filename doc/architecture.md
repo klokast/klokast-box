@@ -1344,11 +1344,15 @@ Current Platform identities include roles such as:
 
 Application identities must not use control-plane tags that would give them infrastructure authority.
 
-In the target design, the resource compiler derives the tag `tag:app-<name>` of
-each application from its Instance name. The Tailnet policy denies traffic
-between two application tags unless the compiled manifests declare the flow.
-Not implemented: the policy template and `ts-authkey-mint` name the current
-applications.
+The Platform derives the tag `tag:app-<name>` of each
+[connector](connectors.md) application from its Instance name. Only the purpose
+`app` of `ts-authkey-mint` mints it, for one VM and with no other tag. Tailscale
+refuses the key unless the Tailnet policy gives `tag:ops` the tag.
+
+In the target design, the policy declares these tags from the Instance, and
+denies traffic between two application tags unless the compiled manifests
+declare the flow. Not implemented: the policy template names the applications
+of `apps/` and declares no `tag:app-<name>`.
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 
