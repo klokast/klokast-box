@@ -14,7 +14,8 @@ boundaries in [Architecture](../../doc/architecture.md) and
   ~/private/klokast/tailscale-policy.hujson` on the controller. When the
   Instance has a connector, add `--connectors FILE`: a JSON list of the `tag` and
   `exit_node` of each connector VM in the compiled plan. The network Apply makes
-  this file itself.
+  this file itself. Tailscale stores the policy in its own layout, so the Apply
+  compares policies without the whitespace outside strings.
 - The installed pull and validate wrappers accept only the controller-private
   policy path. Pull supplies comparison evidence; it does not change desired state.
 - Apply the Tailnet policy with `ansible/bin/platform-apply network` on the

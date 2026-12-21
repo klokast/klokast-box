@@ -203,6 +203,13 @@
 			"ip":  ["tcp:631"],
 		},
 		{
+			// The controller sees these machines without a login, so it can
+			// prove one offline before it deletes its identity.
+			"src": ["tag:ops"],
+			"dst": ["tag:exit"{{ connector_tags }}],
+			"ip":  ["icmp:*"],
+		},
+		{
 			"src": ["tag:ops"],
 			"dst": ["tag:streamer"],
 			"ip":  ["tcp:22"],

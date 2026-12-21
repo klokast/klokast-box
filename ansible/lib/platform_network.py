@@ -22,18 +22,38 @@ def call(action, operation):
     if result.returncode: raise source.SourceError('Tailnet policy ' + action + ' failed: ' + result.stderr[-2048:].strip())
 
 
+def same(first, second):
+    """Equal policies up to whitespace outside strings: Tailscale stores a policy in its own layout."""
+    return layout_free(first) == layout_free(second)
+
+
+def layout_free(text):
+    result, inside, escaped = bytearray(), False, False
+    for byte in text:
+        if escaped:
+            escaped = False
+        elif inside:
+            escaped, inside = byte == 0x5c, byte != 0x22
+        elif byte == 0x22:
+            inside = True
+        elif byte in b' \t\r\n':
+            continue
+        result.append(byte)
+    return bytes(result)
+
+
 def recovery(record, work):
     directory = ROOT / record['operation']
     call('get-recovery', record['operation'])
     current = (work / 'recovery.body').read_bytes()
     before = (directory / 'preimage.body').read_bytes()
     candidate = (directory / 'candidate.body').read_bytes()
-    if current == before: return 'previous-policy-present'
-    if current != candidate: raise source.SourceError('Tailnet policy changed externally; recovery requires review of the retained preimage')
+    if same(current, before): return 'previous-policy-present'
+    if not same(current, candidate): raise source.SourceError('Tailnet policy changed externally; recovery requires review of the retained preimage')
     shutil.copyfile(directory / 'preimage.body', work / 'preimage.body')
     call('post-preimage', record['operation'])
     call('get-after', record['operation'])
-    if (work / 'after.body').read_bytes() != before: raise source.SourceError('Tailnet recovery verification failed')
+    if not same((work / 'after.body').read_bytes(), before): raise source.SourceError('Tailnet recovery verification failed')
     return 'restored'
 
 
@@ -76,7 +96,7 @@ def reconcile(operation=None):
         call('validate-candidate', selected)
         before = (work / 'live.body').read_bytes()
         candidate = (work / 'candidate.body').read_bytes()
-        if before == candidate: return {'result': 'unchanged', 'instance_sha512': view['instance_sha512']}
+        if same(before, candidate): return {'result': 'unchanged', 'instance_sha512': view['instance_sha512']}
         if source.snapshot()['instance_sha512'] != view['instance_sha512']:
             raise source.SourceError('Instance changed before Tailnet execution')
         for name in ('candidate.body', 'live.body'):
@@ -90,7 +110,7 @@ def reconcile(operation=None):
         try:
             call('post-candidate', selected)
             call('get-after', selected)
-            if (work / 'after.body').read_bytes() != candidate:
+            if not same((work / 'after.body').read_bytes(), candidate):
                 raise source.SourceError('Tailnet policy verification failed')
         except (source.SourceError, OSError, subprocess.TimeoutExpired):
             record.update(stage='recovered', recovery=recovery(record, work))

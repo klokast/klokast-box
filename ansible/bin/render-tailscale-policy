@@ -159,6 +159,7 @@ def connector_replacements(connectors):
     ports = [f"{tag}:{port}" for tag in tags for port in (22, 443, 60010)]
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
+        "{{ connector_tags }}": ("".join(f', "{tag}"' for tag in tags), 1),
         "{{ connector_exit_tags }}": ("".join(f', "{tag}"' for tag in exits), 2),
         "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 3),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
