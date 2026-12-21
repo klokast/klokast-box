@@ -19,7 +19,9 @@ class MintGuardTests(unittest.TestCase):
 
     def stub(self, code):
         # The stub records its arguments; it never reads the host's real Instance.
+        # Like the real guard, it prints its status on stdout when it accepts.
         self.guard.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >>"' + str(self.calls) + '"\n'
+                              'echo "hostname=fixture configured=true"\n'
                               'echo "klokast-controller-guard: fixture refused" >&2\nexit ' + str(code) + '\n')
         self.guard.chmod(0o700)
 
@@ -49,6 +51,8 @@ class MintGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('--require-controller', self.calls.read_text())
         self.assertIn('secret file not readable', result.stderr)
+        # Stdout returns only the key: the guard status never becomes part of it.
+        self.assertEqual(result.stdout, '')
 
     def test_an_ai_runner_identity_requires_a_development_deployment(self):
         # Production has no AI runner, so the guard must also confirm the lifecycle.

@@ -30,7 +30,9 @@ die() {
 require_controller() {
   guard="${KLOKAST_CONTROLLER_GUARD:-/usr/local/sbin/klokast-controller-guard}"
   [ -x "$guard" ] || die "the controller authority guard is missing; converge the controller before enrollment"
-  "$guard" --require-controller "$@"
+  # Stdout carries only the key: the guard's status line on success would
+  # become part of it. A refusal comes on stderr.
+  "$guard" --require-controller "$@" >/dev/null
 }
 
 need_value() {
