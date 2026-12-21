@@ -22,15 +22,10 @@ class DeviceDeleteTests(unittest.TestCase):
         (self.work / 'secrets').write_text('TAILNET_ID=test\nTS_OAUTH_CLIENT_ID=test\nTS_OAUTH_CLIENT_SECRET=test\n')
         self.api = {'devices': [
             {'id': '111', 'nodeId': 'old-device', 'hostname': 'boxa-router',
-             'addresses': ['100.64.0.1']},
+             'addresses': ['100.64.0.1'], 'connectedToControl': True},
             {'id': '222', 'nodeId': 'new-device', 'hostname': 'boxa-router',
-             'addresses': ['100.64.0.2']}]}
+             'addresses': ['100.64.0.2'], 'connectedToControl': False}]}
         self.detail = {**self.api['devices'][1], 'tags': ['tag:vm']}
-        self.status = {'Self': {'ID': 'controller'}, 'Peer': {
-            'old': {'ID': 'old-device', 'HostName': 'boxa-router', 'Online': True,
-                    'TailscaleIPs': ['100.64.0.1']},
-            'test': {'ID': 'new-device', 'HostName': 'boxa-router', 'Online': False,
-                     'TailscaleIPs': ['100.64.0.2']}}}
         (scripts / 'curl').write_text('''#!/bin/sh
 case " $* " in
   *" -X DELETE "*) : > "$TEST_DELETE_MARKER" ;;
@@ -41,7 +36,8 @@ case " $* " in
 esac
 ''')
         (scripts / 'guard').write_text('#!/bin/sh\nexit 0\n')
-        (scripts / 'tailscale').write_text('#!/bin/sh\ncat "$TEST_STATUS_JSON"\n')
+        # The broker never reads the local Tailscale status.
+        (scripts / 'tailscale').write_text('#!/bin/sh\nexit 9\n')
         for path in scripts.iterdir():
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=str(scripts) + ':' + os.environ['PATH'],
@@ -49,12 +45,10 @@ esac
             TS_DEVICES_SECRET_FILE=str(self.work / 'secrets'),
             TEST_DEVICE_JSON=str(self.work / 'device.json'),
             TEST_LIST_JSON=str(self.work / 'list.json'),
-            TEST_STATUS_JSON=str(self.work / 'status.json'),
             TEST_DELETE_MARKER=str(self.work / 'deleted'))
 
     def invoke(self, machine_id='new-device'):
-        for name, value in (('device.json', self.detail), ('list.json', self.api),
-                            ('status.json', self.status)):
+        for name, value in (('device.json', self.detail), ('list.json', self.api)):
             (self.work / name).write_text(json.dumps(value))
         return subprocess.run([str(WRAPPER), '--id', '222', '--hostname', 'boxa-router',
             '--tag', 'tag:vm', '--machine-id', machine_id], env=self.env,
@@ -64,6 +58,20 @@ esac
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.work / 'deleted').exists())
+
+    def test_a_device_that_the_control_server_reports_connected_is_kept(self):
+        for record, value in (('list', True), ('detail', True), ('list', None), ('detail', None)):
+            with self.subTest(record=record, value=value):
+                self.setUp()
+                target = self.api['devices'][1] if record == 'list' else self.detail
+                if value is None:
+                    del target['connectedToControl']
+                else:
+                    target['connectedToControl'] = value
+                result = self.invoke()
+                self.assertEqual(result.returncode, 5, result.stderr)
+                self.assertIn('does not report it disconnected', result.stderr)
+                self.assertFalse((self.work / 'deleted').exists())
 
     def test_missing_guard_prevents_provider_access(self):
         self.env['KLOKAST_CONTROLLER_GUARD'] = str(self.work / 'missing-guard')

@@ -88,5 +88,39 @@ class ConnectorVmRecordTest(unittest.TestCase):
             self.retire()
 
 
+class RevokeTest(unittest.TestCase):
+    """The revocation waits only while the stopped VM still shows online (exit status 5)."""
+    DEVICES = json.dumps({'devices': [{'id': '7', 'hostname': 'boxa-demo', 'tags': ['tag:app-demo']}]})
+
+    def revoke(self, codes, clock=None):
+        build = connector_vm.appliance_build
+        results = iter(codes)
+        calls, sleeps = [], []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            code = next(results)
+            return mock.Mock(returncode=code, stdout='', stderr='' if code == 0 else 'native refusal %d' % code)
+        with mock.patch.object(build.subprocess, 'check_output', return_value=self.DEVICES), \
+                mock.patch.object(build.subprocess, 'run', run), \
+                mock.patch.object(build.time, 'sleep', sleeps.append), \
+                mock.patch.object(build.time, 'monotonic', clock or (lambda: 10.0 * len(sleeps))):
+            build.revoke('boxa-demo', 'tag:app-demo')
+        return calls, sleeps
+
+    def test_the_revocation_waits_until_the_vm_shows_offline(self):
+        calls, sleeps = self.revoke([5, 5, 0])
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][:3], ['doas', '/usr/local/sbin/ts-device-delete-stale', '--id'])
+
+    def test_another_refusal_stops_at_once_with_its_native_text(self):
+        with self.assertRaisesRegex(RuntimeError, 'native refusal 4'):
+            self.revoke([4, 0])
+
+    def test_the_wait_has_a_deadline(self):
+        with self.assertRaisesRegex(RuntimeError, 'not revoked after 120 seconds .*native refusal 5'):
+            self.revoke([5] * 40)
+
+
 if __name__ == '__main__':
     unittest.main()

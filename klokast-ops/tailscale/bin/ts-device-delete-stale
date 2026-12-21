@@ -13,8 +13,9 @@ usage() {
 usage: ts-device-delete-stale --id DEVICE_ID --hostname HOSTNAME --tag TAG [--machine-id NODE_ID]
 
 Deletes one offline Tailscale device only after re-fetching its list and detail
-records and verifying the device id, short hostname, and tag. The optional
-node id binds a recorded router test identity to the same offline peer.
+records and verifying the device id, short hostname, and tag, and that the
+control server reports it disconnected. The optional node id binds a recorded
+router test identity to the same device.
 EOF
 }
 
@@ -115,30 +116,24 @@ device_json="$(
     "https://api.tailscale.com/api/v2/device/$device_id?fields=all"
 )"
 
-status_json="$(tailscale status --json)"
-
 tmp_devices="$(mktemp)"
 tmp_device="$(mktemp)"
-tmp_status="$(mktemp)"
-trap 'rm -f "$tmp_devices" "$tmp_device" "$tmp_status"' EXIT
+trap 'rm -f "$tmp_devices" "$tmp_device"' EXIT
 printf '%s' "$devices_json" > "$tmp_devices"
 printf '%s' "$device_json" > "$tmp_device"
-printf '%s' "$status_json" > "$tmp_status"
 
 validation_summary="$(
-  python3 - "$device_id" "$expected_hostname" "$expected_tag" "$expected_machine_id" "$tmp_devices" "$tmp_device" "$tmp_status" <<'PY'
+  python3 - "$device_id" "$expected_hostname" "$expected_tag" "$expected_machine_id" "$tmp_devices" "$tmp_device" <<'PY'
 import json
 import sys
 
-device_id, expected_hostname, expected_tag, expected_machine_id, devices_path, device_path, status_path = sys.argv[1:]
+device_id, expected_hostname, expected_tag, expected_machine_id, devices_path, device_path = sys.argv[1:]
 expected_hostname = expected_hostname.lower()
 
 with open(devices_path, encoding="utf-8") as devices_file:
     data = json.load(devices_file)
 with open(device_path, encoding="utf-8") as device_file:
     detail = json.load(device_file)
-with open(status_path, encoding="utf-8") as status_file:
-    status = json.load(status_file)
 devices = data.get("devices") or data.get("Devices") or []
 
 def name_candidates(device):
@@ -159,76 +154,7 @@ def addresses_for(device):
             addresses.add(str(value).split("/", 1)[0])
     return addresses
 
-def full_names_for(device):
-    names = set()
-    for key in ("name", "Name", "dnsName", "DNSName"):
-        value = device.get(key)
-        if value:
-            names.add(str(value).rstrip(".").lower())
-    return names
 
-status_peers = list((status.get("Peer") or {}).values())
-if status.get("Self"):
-    status_peers.append(status["Self"])
-
-def status_names_for(peer):
-    names = set()
-    for key in ("HostName", "DNSName"):
-        value = peer.get(key)
-        if not value:
-            continue
-        name = str(value).rstrip(".").lower()
-        names.add(name)
-        names.add(name.split(".", 1)[0])
-    return names
-
-def status_full_names_for(peer):
-    names = set()
-    value = peer.get("DNSName")
-    if value:
-        names.add(str(value).rstrip(".").lower())
-    return names
-
-def matching_status_peer(device):
-    device_names = name_candidates(device)
-    device_full_names = full_names_for(device)
-    device_addresses = addresses_for(device)
-    node_ids = {
-        str(device.get("nodeId") or ""),
-        str(device.get("nodeID") or ""),
-        str(device.get("NodeID") or ""),
-    }
-    node_ids.discard("")
-
-    if expected_machine_id:
-        if node_ids != {expected_machine_id} or not device_addresses:
-            return None
-        exact = [peer for peer in status_peers if peer.get("ID") == expected_machine_id]
-        if len(exact) != 1 or not device_addresses.intersection(
-                str(address) for address in exact[0].get("TailscaleIPs") or []):
-            return None
-        return exact[0]
-
-    for peer in status_peers:
-        peer_full_names = status_full_names_for(peer)
-        peer_addresses = {str(value) for value in (peer.get("TailscaleIPs") or [])}
-        peer_ids = {str(peer.get("ID") or "")}
-        peer_ids.discard("")
-        if device_full_names and (device_full_names & peer_full_names):
-            return peer
-        if device_addresses and (device_addresses & peer_addresses):
-            return peer
-        if node_ids and (node_ids & peer_ids):
-            return peer
-
-    short_matches = [
-        peer
-        for peer in status_peers
-        if device_names & status_names_for(peer)
-    ]
-    if len(short_matches) == 1:
-        return short_matches[0]
-    return None
 
 match = None
 for device in devices:
@@ -251,13 +177,11 @@ if expected_machine_id and str(detail.get("nodeId") or "") != expected_machine_i
     print(f"Refusing to delete device {device_id}: node id differs from the recorded identity", file=sys.stderr)
     sys.exit(4)
 
-status_peer = matching_status_peer(match)
-if status_peer is None:
-    print(f"Refusing to delete device {device_id}: local Tailscale status did not include it", file=sys.stderr)
-    sys.exit(4)
-
-if status_peer.get("Online") is not False:
-    print(f"Refusing to delete online device {device_id}", file=sys.stderr)
+# The control server decides. The local Tailscale status of a peer that this controller
+# never contacts can show it online for many minutes after it disconnected.
+if match.get("connectedToControl") is not False or detail.get("connectedToControl") is not False:
+    print(f"Refusing to delete online device {device_id}: the control server does not report it disconnected",
+          file=sys.stderr)
     sys.exit(5)
 
 tags = detail.get("tags") or detail.get("Tags") or []

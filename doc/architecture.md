@@ -1351,9 +1351,7 @@ refuses the key unless the Tailnet policy gives `tag:ops` the tag.
 
 The policy declares the tags of the connectors that the Instance declares. It
 grants no access to them, except the web exit through a connector that is an
-[exit node](connectors.md#image-recipe), and ICMP from `tag:ops`. Without a
-grant, the controller does not see the VM as a peer and cannot prove it offline
-before it deletes its old identity.
+[exit node](connectors.md#image-recipe).
 
 In the target design, the policy denies traffic between two application tags
 unless the compiled manifests declare the flow. Not implemented: the policy

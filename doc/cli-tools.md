@@ -111,7 +111,7 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-policy-validate` | root wrapper | Validates the repo Tailnet policy file through the Tailscale API. |
 | `ts-policy-mutate-internal` | Apply root boundary only | Performs fixed GET, validate, and conditional POST operations for one root-owned Apply work directory. It is not installed in sudoers. |
 | `ts-devices-list` | root wrapper | Lists Tailnet devices through the scoped devices OAuth client. |
-| `ts-device-delete-stale` | controller root wrapper | Deletes one stale offline Tailnet device only after re-fetching and matching id, hostname, tag, and offline status. |
+| `ts-device-delete-stale` | controller root wrapper | Deletes one stale offline Tailnet device only after re-fetching and matching id, hostname, tag, and the disconnection that the control server reports. |
 
 ## Secret Authority Wrappers
 

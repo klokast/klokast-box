@@ -62,7 +62,9 @@ SSH path to the controller as `smith`. In-Platform AI runner VMs and legacy cont
 - Use the stale-device Ansible role to classify exact-name matches and prove
   offline state. Preview before an authorized deletion.
 - `ts-device-delete-stale` re-fetches and verifies ID, hostname, tag, and offline
-  state before deletion. Unknown state and online machines are preserved.
+  state before deletion. The offline state is what the control server reports:
+  the controller's local status of a peer it never contacts can stay online for
+  many minutes. Unknown state and online machines are preserved.
 - For whole-box removal, use `ansible/bin/decommission-box --box BOX` from the
   guardian of the box instead of individual wrapper calls.
 

@@ -26,8 +26,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "692d80bb320d58494620a75221f1209e562dfb64b0ba026d2a2bc0d1f40b0bb1"
-            "9ef4e5e37a25f2d53eacb1057ef285580f9e20243449e063e53e30aafdc3ecd8",
+            "8b5b8b397f6e4604ce4c644aa9ebfc353a98779e581628d0eed926b1b42654aa"
+            "80aa3bd191e40c7839c259e102bbe2c2b59c4cd1d0ea56b97384d6b5ae9c2359",
         )
 
     def deployment(self, root):
@@ -200,9 +200,7 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertIn('"exitNode": ["tag:exit", "tag:app-exit-node"]', rendered)
             self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
             self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
-            # The controller sees each connector VM through ICMP only, to prove it offline.
-            self.assertIn('"dst": ["tag:exit", "tag:app-demo", "tag:app-exit-node"],\n\t\t\t"ip":  ["icmp:*"]', rendered)
-            self.assertEqual(rendered.count('"tag:app-demo"'), 3)
+            self.assertEqual(rendered.count('"tag:app-demo"'), 2)
             for bad in ('[{"tag": "tag:ops", "exit_node": true}]', '[{"tag": "tag:app-x\\"", "exit_node": true}]',
                         '[{"tag": "tag:app-x"}]', '{}'):
                 path.write_text(bad)

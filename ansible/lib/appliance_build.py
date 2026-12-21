@@ -59,21 +59,30 @@ def playbook(kind,box,operation,work,evidence,action,inventory,vm=None):
     if result.returncode:raise RuntimeError(label(kind,vm)+' '+title+' failed; inspect '+str(evidence/(action+'.log')))
 
 
+# Seconds for the control server to report a stopped VM disconnected.
+OFFLINE_DEADLINE=120
+
+
 def revoke(hostname,tag):
     devices=json.loads(subprocess.check_output(['doas','/usr/local/sbin/ts-devices-list'],text=True)).get('devices',[])
     old=[d for d in devices if d.get('hostname','').split('.')[0]==hostname]
     if len(old)>1:raise RuntimeError('multiple old '+hostname+' identities; reconcile before rebuilding')
     for device in old:
         if device.get('tags')!=[tag]:raise RuntimeError('old '+hostname+' identity has unexpected tags')
-        for attempt in range(12):
+        # ts-device-delete-stale deletes only an offline device; exit status 5 means that the
+        # control server does not yet report the stopped VM disconnected. Wait for that one state.
+        start=time.monotonic()
+        while True:
             result=subprocess.run(['doas','/usr/local/sbin/ts-device-delete-stale','--id',device['id'],
                                    '--hostname',hostname,'--tag',tag],capture_output=True,text=True)
-            if result.returncode==0:break
-            time.sleep(5)
-        else:
+            waited=round(time.monotonic()-start)
+            if result.returncode!=5 or waited>=OFFLINE_DEADLINE:break
+            time.sleep(10)
+        if result.returncode:
             import command_failure
-            raise RuntimeError('old '+hostname+' identity is not yet safely revocable ('+command_failure.detail(result)+
-                               '); check the controller peer status')
+            raise RuntimeError('old '+hostname+' identity was not revoked after '+str(waited)+' seconds ('+
+                               command_failure.detail(result)+'); check the controller peer status')
+        print('old '+hostname+' identity revoked; it showed offline after '+str(waited)+' seconds',flush=True)
 
 
 def operation_context(kind,vm=None):
