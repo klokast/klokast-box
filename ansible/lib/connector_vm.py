@@ -2,6 +2,8 @@
 
 The compiled plan gives its name, size, network and Tailnet tag. The connector gives APK packages,
 files and one OpenRC service (doc/connectors.md#image-recipe). No connector code runs here.
+A build records what it installed; a retirement reads only that record, so it also removes a VM
+that the Instance no longer declares.
 """
 import argparse
 import ipaddress
@@ -46,13 +48,48 @@ def context(app, box):
     return spec, declared['source'], vm, config
 
 
+RECORD_FIELDS = {'app', 'box', 'vm', 'hostname', 'tag'}
+
+
+def record_path(name):
+    return appliance_build.root('app', {'name': name}) / 'installed.json'
+
+
+def records(app, box):
+    """Return the VMs of APP on BOX that builds on this controller installed."""
+    found = []
+    for path in sorted(record_path('*').parent.parent.glob('*/installed.json')):
+        value = json.loads(path.read_text())
+        if (not isinstance(value, dict) or set(value) != RECORD_FIELDS or not isinstance(value['vm'], dict) or
+                record_path(str(value['vm'].get('name'))) != path):
+            raise RuntimeError('invalid connector VM record: ' + str(path))
+        if (value['app'], value['box']) == (app, box):
+            found.append(value)
+    return found
+
+
+def retire(record):
+    appliance_build.retire('app', record['box'], record['hostname'], record['tag'], record['vm'])
+    record_path(record['vm']['name']).unlink()
+
+
 def build(app, box):
     spec, source, vm, config = context(app, box)
     files = {name: appliance_build.FILES / name for name in FILES}
     copy = connector_source.copy_path(app, source)
     for entry, own in zip(spec['image'].get('files', ()), config['files']):
         files[own['name']] = connector_source.file_bytes(copy, source, entry['source'])
+    # An update can rename the VM: the VM of the previous name goes first.
+    for old in records(app, box):
+        if old['vm']['name'] != vm['name']:
+            retire(old)
     appliance_build.build('app', box, config, spec, config['tag'], files, vm, config['packages'])
+    path = record_path(vm['name'])
+    temporary = path.with_name('.installed.json.tmp')
+    temporary.write_text(json.dumps(dict(app=app, box=box, vm=vm, hostname=config['hostname'], tag=config['tag']),
+                                    sort_keys=True) + '\n')
+    temporary.chmod(0o600)
+    temporary.replace(path)
 
 
 def health(app, box):
@@ -79,5 +116,9 @@ def main():
     elif args.command == 'health':
         print(json.dumps(health(args.app, args.box)))
     else:
-        _, _, vm, config = context(args.app, args.box)
-        appliance_build.retire('app', args.box, config['hostname'], config['tag'], vm)
+        found = records(args.app, args.box)
+        if not found:
+            raise SystemExit('platform-connector-vm: no VM of ' + args.app + ' on ' + args.box + ' is recorded in ' +
+                             str(record_path('*').parent.parent) + '; nothing was retired')
+        for record in found:
+            retire(record)

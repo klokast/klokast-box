@@ -118,8 +118,14 @@ grants of a manifest are not implemented; the compiler refuses them.
 
 On the controller that owns the box, `ansible/bin/platform-connector-vm build`
 stops the previous VM, then builds, qualifies and starts the new one. There is
-no rollback. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
+no rollback. If an update renamed the VM, the build first removes the VM of the
+old name. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
 and its identity.
+
+Each build records the VM that it installed in
+`/var/lib/klokast/connector-vms/VM/installed.json` on that controller. `retire`
+reads only these records, not the Instance, so it also removes a VM that the
+Instance no longer declares.
 
 ## Declaration and lifecycle
 
@@ -167,6 +173,12 @@ of the application stays; see
 [application presence and retained data](architecture.md#application-presence-and-retained-data).
 The Instance has no absent state for an application without data: the command
 removes its declaration.
+
+After the publication, remove the VMs by hand until step 8 exists:
+`platform-connector-vm retire --app NAME --box BOX` on the owner of each box,
+then `platform-apply network` on the platform owner. Keep this order: the
+controller sees a connector VM, and can revoke its identity, only while the
+Tailnet policy declares its tag.
 
 ## Interface version
 
