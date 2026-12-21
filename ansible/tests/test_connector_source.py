@@ -13,6 +13,7 @@ from platform_resource_test_support import REPO_ROOT
 import connector_change as change
 import connector_source as connector
 import klokast_instance as instance
+import platform_resource_compiler
 import platform_source
 sys.path.insert(0, str(REPO_ROOT / 'klokast-dev/lib'))
 import connector_client as kk
@@ -127,6 +128,25 @@ class SourceTests(Case):
         with self.assertRaisesRegex(connector.ConnectorError, 'needs a development deployment'):
             connector.copy_text('demo', source)
 
+    def test_only_a_regular_file_of_the_commit_enters_an_image(self):
+        (self.upstream / 'vm').mkdir(); (self.upstream / 'vm/start').write_bytes(b'\x00start\n')
+        (self.upstream / 'vm/link').symlink_to('/etc/passwd')
+        source = self.source(self.release()); path = connector.ensure('demo', source)
+        self.assertEqual(connector.file_bytes(path, source, 'vm/start'), b'\x00start\n')
+        for name, message in (('vm/link', '120000 blob'), ('vm', '040000 tree'), ('vm/none', 'does not exist')):
+            with self.subTest(name=name), self.assertRaisesRegex(connector.ConnectorError, message):
+                connector.file_bytes(path, source, name)
+        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, image: '
+                           '{packages: [nftables], service: demo, files: [{source: vm/none, target: /etc/init.d/demo, mode: "0755"}]}}\n')
+        value = self.source(self.release(manifest=text))
+        with self.assertRaisesRegex(connector.ConnectorError, 'does not exist'):
+            change.prepare({'action': 'add', 'name': 'demo', 'boxes': ['boxa'], **value}, self.instance_root())
+
+    def instance_root(self):
+        path = self.root / 'instance' / instance.INSTANCE_PATH; path.parent.mkdir(parents=True)
+        path.write_text('{"apps": {}}')
+        return self.root / 'instance'
+
     def test_tags_missing_commits_and_a_large_manifest_are_refused(self):
         commit = self.release()
         git(self.upstream, 'tag', '-a', 'v1', '-m', 'v1')
@@ -214,12 +234,34 @@ class ChangeTests(Case):
                          'image: {packages: [nftables], files: [], service: demo}}\n')
         request = self.request('add', self.release(manifest=vm))
         report = change.prepare(request, self.live)[0]
-        # The generic application VM path (MOVE-1) does not exist yet: the compiler refuses the VM.
+        # The Instance declares no address for the VM, so the compiler refuses the candidate.
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             change.publish(request, self.live, report['approval'], REPO_ROOT)
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
         self.assertEqual(git(self.live, 'status', '--porcelain'), '')
         self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), before)
+
+    def test_a_vm_and_its_exit_node_compile_with_the_derived_identity(self):
+        text = MANIFEST + ('    - {id: approval, type: tailnet_exit_node, required: true, tailnet: node}\n'
+                           '  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
+                           'memory_mb: 512, image: {packages: [nftables], service: demo}}\n'
+                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {},
+                 'app_vms': {'demo': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
+        def compiled(manifest=text):
+            registry = {'registry': {'schema_version': 1, 'apps': {'demo': entry}}, 'registry_path': 'x', 'registry_sha512': '0' * 128}
+            with patch.object(connector, 'copy_text', return_value=manifest):
+                return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+        spec = compiled()['app_vm_specs'][0]
+        self.assertEqual((spec['tailnet_tag'], spec['advertised_tags'], spec['exit_node'], spec['image']['service']),
+                         ('tag:app-demo', ['tag:app-demo'], True, 'demo'))
+        self.assertEqual((spec['guest_spec']['lv_size'], spec['guest_spec']['memory_mb'], spec['user']['system_user']), ('4G', 512, ''))
+        for bad, message in ((text.replace('tailnet: node', 'tailnet: other'), 'unknown Tailnet resource'),
+                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'group:family', tcp_ports: [443]}]}"), 'Tailnet grants')):
+            stderr = io.StringIO()
+            with self.subTest(message=message), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiled(bad)
+            self.assertIn(message, stderr.getvalue())
 
     def test_a_connector_never_falls_back_to_the_in_tree_manifest(self):
         value = {'apps': {'exit-node': {'source': self.source('a' * 40)}}}

@@ -147,6 +147,7 @@ COMPUTE_FIELDS_BY_TYPE = {
         "memory_mb",
         "vcpus",
         "lv_size",
+        "image",
     },
 }
 
@@ -176,6 +177,7 @@ NETWORK_FIELDS_BY_TYPE = {
     | {"device", "to_zone", "ports", "port"},
     "device_wan_egress": NETWORK_COMMON_FIELDS | {"device", "tcp_ports", "udp_ports"},
     "tailnet_tcp": NETWORK_COMMON_FIELDS,
+    "tailnet_exit_node": NETWORK_COMMON_FIELDS | {"tailnet"},
 }
 
 
@@ -1352,6 +1354,29 @@ def render_tailnet_resource_value(value, box):
     if not isinstance(value, str) or "{box}" not in value or "{slug}" in value:
         return value
     return value.replace("{box}", box)
+
+
+# The sealed image layout of an app VM has a fixed 4 GiB disk.
+IMAGE_LV_SIZE = "4G"
+# Guest names of the Platform on each box; an application VM cannot take one.
+PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob"})
+
+
+def app_vm_image(app_name, entry, resource):
+    """The image recipe of a connector VM, or None for the fixed appliances of apps/."""
+    image = resource.get("image")
+    if image is None:
+        return None
+    if "source" not in entry:
+        die(f"{app_name}.{resource['id']}: only a connector can declare an image recipe")
+    if resource.get("lv_size", IMAGE_LV_SIZE) != IMAGE_LV_SIZE:
+        die(f"{app_name}.{resource['id']}.lv_size must be {IMAGE_LV_SIZE}: a connector VM has a sealed image and no data disk")
+    name = resource.get("hostname_suffix") or resource["id"]
+    if name in PLATFORM_GUEST_NAMES:
+        die(f"{app_name}.{resource['id']} cannot use the name of a Platform guest")
+    if "-" in name:
+        die(f"{app_name}.{resource['id']}: the VM name {name} must have no dash, so that BOX-NAME has one meaning")
+    return image
 
 
 def app_vm_resources(manifest):

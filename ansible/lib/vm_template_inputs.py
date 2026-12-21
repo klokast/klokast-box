@@ -261,7 +261,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                                             not 1 <= apk_network_timeout <= 30):
         raise UpdateError("template APK network timeout is invalid")
     if (not isinstance(profile, dict) or profile.get("kind") != "klokast.vm-template-profile.v1" or
-            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1", "app-alpine-v1"} or
             profile.get("profile") != expected_profile or
             profile.get("architecture") != "x86_64" or profile.get("repository_origin") != ORIGIN or
             profile.get("repositories") != ["main", "community"]):
@@ -276,6 +276,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  if expected_profile in ("router-alpine-v2", "router-alpine-v3") else
                  {"cups", "cups-filters"} if expected_profile == 'print-alpine-v1' else
                  {"nftables"} if expected_profile == 'exit-alpine-v1' else
+                 {"ca-certificates"} if expected_profile == 'app-alpine-v1' else
                  # The runner uses Git over SSH. The Claude Code binary is
                  # extracted outside APK and links libgcc and libstdc++.
                  {"openresolv", "git", "openssh-client-default", "openssh-keygen", "libgcc", "libstdc++"}
@@ -399,7 +400,7 @@ def verify_inputs(directory, manifest, *, expected_profile):
     if (not isinstance(manifest["branch"], str) or
             not isinstance(manifest["engine_commit"], str) or
             not re.fullmatch(r"[0-9a-f]{40}", manifest["engine_commit"]) or
-            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "print-alpine-v1", "exit-alpine-v1", "app-alpine-v1"} or
             manifest["profile"] != expected_profile or not matches(HASH, manifest["profile_sha512"])):
         raise UpdateError("template source or profile identity is invalid")
     branch_number(manifest["branch"])

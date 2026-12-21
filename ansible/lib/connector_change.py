@@ -217,10 +217,14 @@ def prepare(request, root):
             if new and not connector_source.copy_path(name, source).is_dir():
                 # Unconfirmed: this fetch stays temporary.
                 connector_source.fetch(directory, source)
-                text = connector_source.manifest_text(directory, source)
+                repository, text = directory, connector_source.manifest_text(directory, source)
             else:
-                text = connector_source.copy_text(name, source)
-            return klokast_instance.connector_manifest(name, text, source['commit'])
+                repository, text = connector_source.copy_path(name, source), connector_source.copy_text(name, source)
+            manifest = klokast_instance.connector_manifest(name, text, source['commit'])
+            for entry in manifest['resources'].get('compute', ()) if new else ():
+                for item in entry.get('image', {}).get('files', ()):
+                    connector_source.file_bytes(repository, source, item['source'])
+            return manifest
         after, previous, manifest = requested(request, instance, load)
     return report(request, instance, hashlib.sha512(raw).hexdigest(), after, previous, manifest), after
 

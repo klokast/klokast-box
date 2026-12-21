@@ -26,8 +26,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "f27d64e34c13b1de484c3648c754601a765c3ab2539414d64ede86c19259558d"
-            "abe6af5392aa7cad09737c492ef4c3d67b0be7e0d84b1b370f25462a76e409c1",
+            "8b5b8b397f6e4604ce4c644aa9ebfc353a98779e581628d0eed926b1b42654aa"
+            "80aa3bd191e40c7839c259e102bbe2c2b59c4cd1d0ea56b97384d6b5ae9c2359",
         )
 
     def deployment(self, root):
@@ -184,6 +184,40 @@ class RenderTailscalePolicyTest(unittest.TestCase):
                 MODULE.render(MODULE.DEFAULT_TEMPLATE, deployment),
                 MODULE.render(MODULE.DEFAULT_TEMPLATE, instance),
             )
+
+    def test_connector_tags_come_only_from_their_compiled_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            deployment = MODULE.load_deployment(self.deployment(root))
+            path = root / "connectors.json"
+            self.assertNotIn("tag:app-", MODULE.render(TEMPLATE, deployment))
+            path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true}, {"tag": "tag:app-demo", "exit_node": false}]')
+            deployment["connectors"] = MODULE.load_connectors(path)
+            rendered = MODULE.render(TEMPLATE, deployment)
+            self.assertIn('"tag:app-demo": ["tag:ops"],', rendered)
+            # Only the declared exit node gets the exit grant and the route approval.
+            self.assertIn('"via": ["tag:exit", "tag:app-exit-node"]', rendered)
+            self.assertIn('"exitNode": ["tag:exit", "tag:app-exit-node"]', rendered)
+            self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
+            self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
+            for bad in ('[{"tag": "tag:ops", "exit_node": true}]', '[{"tag": "tag:app-x\\"", "exit_node": true}]',
+                        '[{"tag": "tag:app-x"}]', '{}'):
+                path.write_text(bad)
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    MODULE.load_connectors(path)
+
+    def test_an_instance_with_a_connector_is_not_rendered_without_its_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "i.json").write_text(
+                '{"schema-version": 1, "tailscale": {"tailnet-dns-name": "example.ts.net", "members": '
+                '{"admin@example.com": {"roles": ["operator", "family"]}}}, '
+                '"apps": {"demo": {"desired-state": "present", "source": {}}}}')
+            result = subprocess.run([sys.executable, str(SCRIPT), "--instance", str(root / "i.json"), "--output", str(root / "o")],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("--connectors", result.stderr)
+            self.assertFalse((root / "o").exists())
 
     def test_cli_inputs_are_mutually_exclusive(self):
         source = SCRIPT.read_text(encoding="utf-8")

@@ -18,6 +18,7 @@ import platform_source
 COPIES = Path('/home/smith/private/klokast/apps')
 MANIFEST = 'platform-resources.yml'
 MAX_MANIFEST = 256 * 1024
+MAX_FILE = 16 * 1024 * 1024
 MAX_PACK = 64 * 1024 * 1024
 PROTOCOL = 'https'
 # The Instance schema has the same three patterns.
@@ -143,6 +144,23 @@ def manifest_text(repository, source):
         return content.stdout.decode()
     except UnicodeDecodeError as error:
         raise ConnectorError(MANIFEST + ' of connector commit ' + source['commit'] + ' is not UTF-8: ' + str(error)) from error
+
+
+def file_bytes(repository, source, path):
+    """Return one regular file of the pinned commit; the caller has verified the commit through its manifest."""
+    where = path + ' of connector commit ' + source['commit']
+    entry = git(repository, 'ls-tree', '-l', '-z', source['commit'], '--', ':(top,literal)' + path)
+    if entry.returncode:
+        raise ConnectorError('read ' + where + ': ' + command_failure.detail(entry))
+    fields = entry.stdout.partition('\t')[0].split()
+    if len(fields) != 4 or fields[0] not in ('100644', '100755'):
+        raise ConnectorError(where + ' is not a regular file: ' + (' '.join(fields[:2]) or 'it does not exist'))
+    if int(fields[3]) > MAX_FILE:
+        raise ConnectorError(where + ' is larger than 16 MiB')
+    content = git(repository, 'cat-file', 'blob', fields[2], text=False)
+    if content.returncode:
+        raise ConnectorError('read ' + where + ': ' + command_failure.detail(content))
+    return content.stdout
 
 
 def copy_text(app, source):

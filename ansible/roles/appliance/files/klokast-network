@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+. /etc/klokast-app.conf
+ifup eth0
+/usr/sbin/tailscaled --port=41641 --state=/var/lib/tailscale/tailscaled.state >/dev/console 2>&1 &
+for second in $(seq 1 30); do
+    [ -S /var/run/tailscale/tailscaled.sock ] && break
+    sleep 1
+done
+set -- --ssh=false --accept-dns=false --accept-routes=false --netfilter-mode=off
+[ "$KLOKAST_EXIT_NODE" = 0 ] || set -- "$@" --advertise-exit-node
+if [ -s /var/lib/tailscale/authkey ]; then
+    if ! tailscale up --auth-key=file:/var/lib/tailscale/authkey --hostname="$KLOKAST_HOSTNAME" \
+        --advertise-tags="$KLOKAST_TAG" --timeout=60s "$@" >/dev/console 2>&1; then
+        echo 'Tailnet enrollment failed. Check the network and the identity policy, then rebuild the VM.' >/dev/console
+        exit 1
+    fi
+    rm -f /var/lib/tailscale/authkey
+else
+    tailscale set "$@" >/dev/console 2>&1
+fi
+echo 'Application VM ready; remote administration is disabled.' >/dev/console

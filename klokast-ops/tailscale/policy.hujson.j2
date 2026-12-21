@@ -55,7 +55,7 @@
 
 		// The disposable web exit appliance of a box. It accepts no Tailnet
 		// connection; members only route web traffic through it.
-		"tag:exit": ["tag:ops"],
+		"tag:exit": ["tag:ops"],{{ connector_tag_owners }}
 
 		// The Raspberry Pi streamer endpoint attached to the local USB DAC.
 		"tag:streamer": ["tag:ops"],
@@ -160,7 +160,7 @@
 			"src": ["group:operators", "group:family"],
 			"dst": ["autogroup:internet"],
 			"ip":  ["tcp:80", "tcp:443", "udp:443"],
-			"via": ["tag:exit"],
+			"via": ["tag:exit"{{ connector_exit_tags }}],
 		},
 		{
 			"src": ["group:family"],
@@ -480,7 +480,7 @@
 				"tag:print:60010",
 				"tag:exit:22",
 				"tag:exit:443",
-				"tag:exit:60010",
+				"tag:exit:60010",{{ connector_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",
@@ -583,7 +583,7 @@
 				"tag:print:60010",
 				"tag:exit:22",
 				"tag:exit:443",
-				"tag:exit:60010",
+				"tag:exit:60010",{{ connector_denied_ports }}
 				"tag:torrent:22",
 				"tag:torrent:80",
 				"tag:torrent:60010",
@@ -779,7 +779,7 @@
 				"tag:print:60010",
 				"tag:exit:22",
 				"tag:exit:443",
-				"tag:exit:60010",
+				"tag:exit:60010",{{ connector_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",
@@ -796,7 +796,7 @@
 	// The route of a new exit identity needs no manual approval. Only the
 	// controller can enroll tag:exit, through its fixed exit purpose.
 	"autoApprovers": {
-		"exitNode": ["tag:exit"],
+		"exitNode": ["tag:exit"{{ connector_exit_tags }}],
 	},
 
 	"sshTests": [
@@ -886,7 +886,7 @@
 				"tag:immich",
 				"tag:music",
 				"tag:print",
-				"tag:exit",
+				"tag:exit",{{ connector_ssh_hosts }}
 				"tag:torrent",
 			],
 

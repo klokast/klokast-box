@@ -89,6 +89,38 @@ identity of another application. The grants come from the Instance and the
 compiled manifest (planned). See
 [overlay management plane](architecture.md#overlay-management-plane).
 
+## Image recipe
+
+A VM of a connector has a sealed image: a read-only root, no login, no SSH
+server and no package manager. The recipe `image` of an `app_vm` gives only:
+
+- `packages`: Alpine packages. APK verifies them, and the build VM has no
+  network.
+- `files`: files of the connector commit, with their target below `/etc` or
+  `/usr/local`. A file that belongs to the Platform is refused.
+- `service`: the one OpenRC service that the VM starts.
+
+The Platform owns the boot, the network and the Tailnet identity of the VM. Its
+service `klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
+network and Tailscale. The connector service declares `need klokast-storage`,
+and `before klokast-network` or `need net`. `/etc/klokast-app.conf` gives it
+`KLOKAST_HOSTNAME`, `KLOKAST_GATEWAY` (the router of the zone, also its DNS
+resolver) and `KLOKAST_TAG`.
+
+The qualification of an image starts the connector service in a VM without a
+network. A service that cannot start there is refused.
+
+In this release, an application has one VM on each box, with a disk of 4 GiB
+and no data disk. A rebuild makes a new Tailnet identity. The resource type
+`tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
+approves its route and lets operators and family members use it. The Tailnet
+grants of a manifest are not implemented; the compiler refuses them.
+
+On the controller that owns the box, `ansible/bin/platform-connector-vm build`
+stops the previous VM, then builds, qualifies and starts the new one. There is
+no rollback. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
+and its identity.
+
 ## Declaration and lifecycle
 
 The family admin uses these `kk` commands. They do not use the
@@ -117,8 +149,10 @@ the report and asks for the confirmation.
    publication stops if the Instance or the connector changed after the
    confirmation.
 7. Run `platform-instance sync` on each other controller.
-8. Request the apply from the owner of each selected box (planned, with the
-   generic application VM path).
+8. Request the apply from the owner of each selected box (planned). Until then,
+   apply it by hand: `platform-apply network` on the platform owner, then
+   `platform-resources --app NAME apply` and `platform-connector-vm build` on
+   the owner of the box.
 
 Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or
@@ -172,10 +206,9 @@ These changes come before the first connector from another repository:
 
 - Image builds in an isolated build VM. Today `platform-image-build` builds the
   application images on the controller.
-- No application name in the base. Today the Tailnet policy template names
-  applications. `ts-authkey-mint` and the resource compiler still name the
-  applications of `apps/`; a connector uses the generic purpose `app`.
+- No application name in the base. Today the Tailnet policy template, `ts-authkey-mint` and the
+  resource compiler still name the applications of `apps/`.
 - Operations through `kk app NAME OPERATION` instead of the MacBook clients of
   the [current client contract](../klokast-dev/README.md#application-client-contract).
 - [Flow control inside a zone](architecture.md#flow-control-inside-a-zone).
-- The generic path that builds and replaces the VMs of a connector.
+- The apply request of `kk connector` for the generic VM path.

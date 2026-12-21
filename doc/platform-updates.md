@@ -454,8 +454,10 @@ operations keep their original frozen source.
 
 The [print](architecture.md#print-appliance) and
 [exit](architecture.md#exit-appliance) appliances share this lifecycle. They
-share one fixed dom0 driver and build workflow; the driver accepts only these
-two kinds.
+share one dom0 driver and build workflow with the VMs of
+[connectors](connectors.md#image-recipe). The driver takes the name, disk and
+size of a connector VM from the compiled plan and refuses the name of a Platform
+guest. The [health stop](#health-stop) exists only for the two appliances.
 
 The Platform-owned `platform-print-appliance` and `platform-exit-appliance`
 commands build on the owning controller, with
@@ -475,7 +477,8 @@ rollback. A failed replacement stays unavailable until a corrected new image is
 built.
 
 The dom0 keeps `installed.json` and the `build-result.json` of the installed
-operation under `/mnt/dom0_data/klokast-<kind>`. This record survives a
+operation under `/mnt/dom0_data/klokast-<kind>`, or
+`/mnt/dom0_data/klokast-app-<name>` for a connector VM. This record survives a
 controller replacement. `kk status BOX-print` and `kk status BOX-exit` read it
 through `machine-status show`, as `neo` with its existing `doas` access, because
 the appliance has no login. The build result lists the build closure, which the

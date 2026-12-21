@@ -48,6 +48,33 @@ class ExitPolicyTest(unittest.TestCase):
         self.assertLess(output.index('192.168.200.1'),output.index('192.168.0.0/16'))
 
 
+class ConnectorImageTest(unittest.TestCase):
+    CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],
+                files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+
+    def configure(self,**change):
+        import app_image,json,shutil,tempfile
+        directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
+        root,inputs=Path(directory.name)/'root',Path(directory.name)/'inputs';inputs.mkdir()
+        for level in ('default','boot'):(root/'etc/runlevels'/level).mkdir(parents=True)
+        (root/'etc/runlevels/default/crond').symlink_to('/etc/init.d/crond')
+        for name in ('klokast-storage.openrc','klokast-storage','klokast-network.openrc','klokast-network','app-selftest'):shutil.copy(FILES/name,inputs)
+        (inputs/'connector-file-0').write_text('#!/sbin/openrc-run\n')
+        app_image.configure(root,{},dict(self.CONFIG,**change),inputs)
+        return root
+
+    def test_the_platform_owns_the_boot_and_starts_one_connector_service(self):
+        root=self.configure()
+        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','demo'})
+        self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit','KLOKAST_TAG=tag:app-demo',
+                         'KLOKAST_GATEWAY=192.168.200.1','KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo'])
+        self.assertEqual((root/'etc/init.d/demo').stat().st_mode&0o777,0o755)
+        for target in ('/etc/init.d/klokast-network','/usr/local/libexec/app-selftest','/etc/runlevels/default/x'):
+            with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
+                self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')])
+        with self.assertRaisesRegex(RuntimeError,'/etc/init.d/other'):self.configure(service='other')
+
+
 class ApplianceDriverTest(unittest.TestCase):
     def test_kinds_are_a_closed_set_with_fixed_print_names(self):
         spec=importlib.util.spec_from_file_location('appliance_dom0',FILES/'appliance-dom0.py')
@@ -60,6 +87,12 @@ class ApplianceDriverTest(unittest.TestCase):
         driver.select('exit')
         self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-exit','/dev/vg0/lv_exit_node_exit'))
         with self.assertRaises(RuntimeError):driver.select('../print')
+        vm=dict(name='exit',lv='lv_exit_node_exit',memory=512,vcpus=2)
+        driver.select('app',vm)
+        self.assertEqual((driver.KIND,str(driver.BASE),driver.LV),('exit','/mnt/dom0_data/klokast-app-exit','/dev/vg0/lv_exit_node_exit'))
+        for change in ({'name':'ops'},{'name':'../x'},{'lv':'root'},{'memory':'512'},{'disk':'x'}):
+            with self.subTest(change=change),self.assertRaises(RuntimeError):driver.select('app',dict(vm,**change))
+        with self.assertRaises(RuntimeError):driver.select('print',vm)
 
 
 if __name__=='__main__':unittest.main()

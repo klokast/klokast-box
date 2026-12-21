@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="Klokast application VM: network and Tailnet identity"
+depend() {
+    need klokast-storage
+    provide net
+}
+start() {
+    /usr/local/libexec/klokast-network
+}

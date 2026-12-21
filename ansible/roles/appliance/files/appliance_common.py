@@ -20,8 +20,8 @@ def seal(root, kind, runtime):
     # Resolve runtime dependencies while APK is still available, then remove
     # the build-only package closure. Keep package metadata as inventory evidence.
     put(root,'etc/apk/world','\n'.join(runtime)+'\n')
-    subprocess.run(['apk','--root',str(root),'--no-network','--no-scripts','del',
-                    'alpine-base','busybox-suid','python3','e2fsprogs','util-linux'],
+    build_only=[name for name in ('alpine-base','busybox-suid','python3','e2fsprogs','util-linux') if name not in runtime]
+    subprocess.run(['apk','--root',str(root),'--no-network','--no-scripts','del',*build_only],
                    check=True,capture_output=True,text=True)
     # Restore BusyBox applet links shadowed by the removed build packages.
     subprocess.run(['chroot',str(root),'/bin/busybox','--install','-s'],check=True,capture_output=True)

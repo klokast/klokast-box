@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="Klokast application VM: read-only root, volatile /var and the Tailscale state disk"
+depend() {
+    need localmount
+}
+start() {
+    /usr/local/libexec/klokast-storage
+}

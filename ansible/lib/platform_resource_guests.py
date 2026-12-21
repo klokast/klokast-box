@@ -64,7 +64,7 @@ def app_vm_lv_fragment(value):
     return re.sub(r"[^a-z0-9_]+", "_", value.replace("-", "_")).strip("_")
 
 
-def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runtime_state="running"):
+def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runtime_state="running", image=None):
     resource_id = resource["id"]
     guest_name = resource.get("hostname_suffix") or resource_id
     model.validate_id(guest_name, f"{app_name}.{resource_id}.guest_name")
@@ -81,7 +81,7 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         f"    address {vm_ip}/{zone['router_ipv4_prefix']}\n"
         f"    gateway {zone['router_ipv4_address']}\n"
     )
-    appliance = app_name in model.APPLIANCE_APPS
+    appliance = app_name in model.APPLIANCE_APPS or image is not None
     return {
         "guest_name": guest_name,
         "guest_os": "alpine",
@@ -92,7 +92,7 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         "runtime_state": runtime_state,
         "memory_mb": int(resource.get("memory_mb", 1024)),
         "vcpus": int(resource.get("vcpus", 1)),
-        "lv_size": str(resource.get("lv_size", "20G")),
+        "lv_size": str(resource.get("lv_size", model.IMAGE_LV_SIZE if image is not None else "20G")),
         "network_interfaces": network_interfaces,
         "installed": {
             "required_lvs": [f"/dev/vg0/{lv_name}"],
@@ -117,7 +117,8 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
     resources = model.app_vm_resources(manifest)
     if not resources:
         return []
-    if app_name not in model.APPLIANCE_APPS:
+    images = {resource["id"]: model.app_vm_image(app_name, entry, resource) for resource in resources}
+    if app_name not in model.APPLIANCE_APPS and None in images.values():
         # The Podman template clone that built these VMs is retired.
         model.die(
             f"apps.{app_name}: its Alpine app VM {resources[0]['id']} is not deployable; only the "
@@ -188,7 +189,9 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                 normalized_config,
                 zone,
                 runtime_state=runtime_state,
+                image=images[resource_id],
             )
+            headless = app_name in model.APPLIANCE_APPS or images[resource_id] is not None
             specs.append(
                 {
                     "node": box,
@@ -204,7 +207,7 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     "box_scoped_hostname": hostname,
                     "tailnet_hostname": hostname,
                     "tailnet_tag": tailnet_tag,
-                    "advertised_tags": [tailnet_tag] if app_name in model.APPLIANCE_APPS else ["tag:vm", tailnet_tag],
+                    "advertised_tags": [tailnet_tag] if headless else ["tag:vm", tailnet_tag],
                     "zone": zone_name,
                     "vm_ipv4_address": vm_ip,
                     "vm_interface": zone["vm_interface"],
@@ -214,9 +217,11 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     "user": {
                         "slug": resource_id,
                         "tailscale_login": "",
-                        "system_user": "" if app_name in model.APPLIANCE_APPS else "neo",
+                        "system_user": "" if headless else "neo",
                         "vm_ipv4_address": vm_ip,
                     },
+                    # The Tailnet policy and the image build read these two facts of a connector VM.
+                    **({} if images[resource_id] is None else {"image": images[resource_id], "exit_node": False}),
                 }
             )
     return specs

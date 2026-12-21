@@ -17,6 +17,7 @@ DEFAULT_TEMPLATE = (
     else SCRIPT_DIR.parent.parent / "klokast-ops/tailscale/policy.hujson.j2"
 )
 LOGIN_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CONNECTOR_TAG_RE = re.compile(r"^tag:app-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 SUFFIX_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*\.)+ts\.net$")
 
 
@@ -117,11 +118,50 @@ def load_instance(path):
     )
     if operator_test_login is None:
         die("one operator must also be a family member for combined policy tests")
+    apps = data.get("apps") or {}
     return {
         "magicdns_suffix": suffix,
         "groups": groups,
         "operator_test_login": operator_test_login,
         "boxes": {},
+        "has_connectors": any(
+            "source" in app and app.get("desired-state") == "present" for app in apps.values()
+        ),
+    }
+
+
+def load_connectors(path):
+    """Read the compiled identity of each connector VM: its derived tag, and whether it is an exit node."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        die(f"cannot read connector identities: {error}")
+    if not isinstance(data, list):
+        die("connector identities must be a list")
+    result = {}
+    for entry in data:
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"tag", "exit_node"}
+            or not isinstance(entry["tag"], str)
+            or not CONNECTOR_TAG_RE.fullmatch(entry["tag"])
+            or not isinstance(entry["exit_node"], bool)
+        ):
+            die("a connector identity needs a tag:app-NAME tag and a Boolean exit_node")
+        result[entry["tag"]] = result.get(entry["tag"], False) or entry["exit_node"]
+    return sorted(result.items())
+
+
+def connector_replacements(connectors):
+    """Without a connector every marker is empty, so the policy keeps its exact bytes."""
+    tags = [tag for tag, _ in connectors]
+    exits = [tag for tag, exit_node in connectors if exit_node]
+    ports = [f"{tag}:{port}" for tag in tags for port in (22, 443, 60010)]
+    return {
+        "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
+        "{{ connector_exit_tags }}": ("".join(f', "{tag}"' for tag in exits), 2),
+        "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 3),
+        "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
     }
 
 
@@ -140,6 +180,7 @@ def render(template_path, deployment):
             json.dumps(deployment["operator_test_login"]),
             9,
         ),
+        **connector_replacements(deployment.get("connectors", [])),
     }
     for marker, (value, expected_count) in replacements.items():
         if content.count(marker) != expected_count:
@@ -175,6 +216,11 @@ def main():
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--deployment-config", type=Path)
     inputs.add_argument("--instance", type=Path)
+    parser.add_argument(
+        "--connectors",
+        type=Path,
+        help="JSON list of {tag, exit_node}; required when the Instance has a present connector",
+    )
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -183,6 +229,10 @@ def main():
         if args.deployment_config is not None
         else load_instance(args.instance)
     )
+    if args.connectors is not None:
+        deployment["connectors"] = load_connectors(args.connectors)
+    elif deployment.get("has_connectors"):
+        die("the Instance has a present connector; give its compiled identity with --connectors")
     atomic_write(args.output, render(args.template, deployment))
     print(args.output)
 

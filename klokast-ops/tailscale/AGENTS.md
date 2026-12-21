@@ -11,7 +11,10 @@ boundaries in [Architecture](../../doc/architecture.md) and
   deployment selections in the private Instance.
 - Render with `ansible/bin/render-tailscale-policy --instance
   ~/private/klokast/instance/klokast-instance.json --output
-  ~/private/klokast/tailscale-policy.hujson` on the controller.
+  ~/private/klokast/tailscale-policy.hujson` on the controller. When the
+  Instance has a connector, add `--connectors FILE`: a JSON list of the `tag` and
+  `exit_node` of each connector VM in the compiled plan. The network Apply makes
+  this file itself.
 - The installed pull and validate wrappers accept only the controller-private
   policy path. Pull supplies comparison evidence; it does not change desired state.
 - Apply the Tailnet policy with `ansible/bin/platform-apply network` on the

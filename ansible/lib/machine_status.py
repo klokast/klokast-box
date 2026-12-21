@@ -83,10 +83,11 @@ HEALTH_SECONDS = 400
 # Appliance roles have no login, so the package probe cannot read them. The application
 # that declares each one. `show` reports their declared state, health and image build record.
 APPLIANCES = {'exit': 'exit-node', 'print': 'print-server'}
+# The VM of a connector has the same dom0 record under another directory. Its health check never stops it.
 # The dom0 keeps the record of the installed appliance image and of its build, readable
 # by root only. neo reads these fixed files with its existing doas access.
 APPLIANCE_PROBE = r'''set -eu
-base=/mnt/dom0_data/klokast-@KIND@
+base=/mnt/dom0_data/klokast-@DIRECTORY@
 record=$(doas -n cat "$base/installed.json")
 operation=$(printf '%s' "$record" | sed -n 's/.*"operation_id": *"\([0-9a-f]\{24\}\)".*/\1/p')
 [ -n "$operation" ]
@@ -315,8 +316,11 @@ def drift(instance, plan, rows):
 def health(target):
     """Run the health command of the role of the machine. Return its checks."""
     role = role_of(target) or target.rsplit('-', 1)[-1]
-    try: result = subprocess.run(HEALTH[role](target[:-len(role) - 1]), capture_output=True, text=True,
-                                 timeout=HEALTH_SECONDS)
+    return command_checks(HEALTH[role](target[:-len(role) - 1]))
+
+
+def command_checks(argv):
+    try: result = subprocess.run(argv, capture_output=True, text=True, timeout=HEALTH_SECONDS)
     except subprocess.TimeoutExpired: raise RuntimeError('no health result in %d seconds' % HEALTH_SECONDS) from None
     if result.returncode: raise RuntimeError(result.stderr.strip()[-300:] or 'the health command failed')
     try:
@@ -350,7 +354,7 @@ def health_stop(target, text):
     return {key: value[key] for key in ('check', 'detail', 'restart_requires', 'at')}
 
 
-def appliance_image(target, output):
+def appliance_image(target, output, name=None):
     """Validate the dom0 record of the installed appliance image. Return its build time, packages,
     uptime and health stop record.
 
@@ -377,23 +381,31 @@ def appliance_image(target, output):
             raise ValueError('the build result has an invalid package list')
         return {'image_built_at': int(built.strip()), 'image': record['image'][:24], 'operation': record['operation_id'],
                 'packages': rows, 'package_source': 'sealed image' if value.get('runtime_packages') else 'build closure',
-                'uptime': uptime(running, target.rsplit('-', 1)[-1]), 'health_stop': health_stop(target, stop)}
+                'uptime': uptime(running, name or target.rsplit('-', 1)[-1]), 'health_stop': health_stop(target, stop)}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         detail = str(error) if type(error) is ValueError and str(error) else type(error).__name__ + ': ' + str(error)
         raise RuntimeError('the dom0 returned an invalid appliance image record: ' + detail) from None
 
 
+def is_appliance(spec):
+    return 'image' in spec or APPLIANCES.get(spec['node_hostname'].rsplit('-', 1)[-1]) == spec['app']
+
+
+def appliance_health(target, spec):
+    if 'image' not in spec: return health(target)
+    return command_checks([str(REPO / 'ansible/bin/platform-connector-vm'), 'health', '--app', spec['app'], '--box', spec['node']])
+
+
 def appliance_spec(target):
-    role = target.rsplit('-', 1)[-1]
-    specs = [spec for spec in resource_plan()['app_vm_specs']
-             if spec['app'] == APPLIANCES[role] and spec['node_hostname'] == target]
+    specs = [spec for spec in resource_plan()['app_vm_specs'] if spec['node_hostname'] == target and is_appliance(spec)]
     if len(specs) != 1: raise RuntimeError(target + ' is not a declared machine. List the machines with `kk status`')
     return specs[0]
 
 
-def appliance_record(target):
-    role = target.rsplit('-', 1)[-1]
-    return appliance_image(target, run_probe(target[:-len(role) - 1] + '-dom0', APPLIANCE_PROBE.replace('@KIND@', role)))
+def appliance_record(target, spec):
+    name = spec['guest_spec']['guest_name'] if 'image' in spec else target.rsplit('-', 1)[-1]
+    probe = APPLIANCE_PROBE.replace('@DIRECTORY@', 'app-' + name if 'image' in spec else name).replace('@KIND@', name)
+    return appliance_image(target, run_probe(target[:-len(name) - 1] + '-dom0', probe), name)
 
 
 def appliance_power(target, action, check=None):
@@ -418,13 +430,14 @@ def appliance(target):
     A check that makes the appliance unusable stops it, after BOOT_GRACE seconds of uptime. The
     dom0 record keeps it stopped until kk restart. The Instance still declares it running.
     """
-    declared = appliance_spec(target).get('runtime_state', 'running')
+    spec = appliance_spec(target)
+    declared = spec.get('runtime_state', 'running')
     row = {'target': target, 'declared': declared, 'state': 'appliance' if declared == 'running' else 'stopped'}
     if declared != 'running': return row
-    try: row.update(appliance_record(target))
+    try: row.update(appliance_record(target, spec))
     except (RuntimeError, OSError) as error: row['image_error'] = str(error)[-300:]
     if row.get('health_stop'): return dict(row, state='stopped-health')
-    try: row['health'] = health(target)
+    try: row['health'] = appliance_health(target, spec)
     except (RuntimeError, OSError) as error: return dict(row, health_error=str(error)[-300:])
     found = unusable(row['health'])
     if not found or 'image_error' in row: return row
@@ -433,7 +446,7 @@ def appliance(target):
                     % (row.get('uptime', 'unknown'), BOOT_GRACE))
     try:
         appliance_power(target, 'stop', found[0])
-        row.update(appliance_record(target))
+        row.update(appliance_record(target, spec))
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         return dict(row, health_stop_error=str(error)[-300:])
     return dict(row, state='stopped-health' if row.get('health_stop') else row['state'])
@@ -442,12 +455,13 @@ def appliance(target):
 def restart(target):
     """Start an appliance that the health check stopped, wait for its boot work, and check it again."""
     role = target.rsplit('-', 1)[-1]
-    if role not in APPLIANCES:
+    spec = appliance_spec(target) if role in APPLIANCES else None
+    if spec is None or 'image' in spec:
         raise RuntimeError('kk restart starts only a VM that its health check can stop: ' +
                            ', '.join('BOX-' + name for name in sorted(APPLIANCES)))
-    if appliance_spec(target).get('runtime_state', 'running') != 'running':
+    if spec.get('runtime_state', 'running') != 'running':
         raise RuntimeError(target + ' is declared stopped in the Instance')
-    if not appliance_record(target)['health_stop']:
+    if not appliance_record(target, spec)['health_stop']:
         raise RuntimeError(target + ' was not stopped by the health check, so `kk restart` does not start it. See `kk status ' + target + '`')
     appliance_power(target, 'start')
     deadline = time.monotonic() + BOOT_GRACE + 30
@@ -462,8 +476,8 @@ def restart(target):
 def health_targets(instance, plan):
     """The declared running machines whose role has a health check, in a fixed order."""
     targets = [name for name in machines(instance) if role_of(name) in HEALTH]
-    targets += [spec['node_hostname'] for spec in plan['app_vm_specs'] if spec['app'] in APPLIANCES.values()
-                and spec.get('runtime_state', 'running') == 'running' and spec['node_hostname'].rsplit('-', 1)[-1] in HEALTH]
+    targets += [spec['node_hostname'] for spec in plan['app_vm_specs']
+                if is_appliance(spec) and spec.get('runtime_state', 'running') == 'running']
     return sorted(targets)
 
 
@@ -508,7 +522,7 @@ def report(target=None):
     """Observe one declared machine with its packages, or all machines with package counts and drift."""
     view = platform_source.snapshot()
     declared = machines(view['instance'])
-    if target and target.rsplit('-', 1)[-1] in APPLIANCES and target not in declared:
+    if target and target not in declared:
         return dict(appliance(target), observed_at=int(time.time()))
     if target:
         if target not in declared: raise RuntimeError(target + ' is not a declared machine. List the machines with `kk status`')

@@ -205,6 +205,13 @@ print appliance without guest shell access. `health` is read-only and needs any
 controller. `stop` (reason as JSON on stdin) and `start` are the
 [health stop](platform-updates.md#health-stop) actions; `machine-status` runs them. See [printing](../apps/print-server/README.md).
 
+## Connector VM
+
+`ansible/bin/platform-connector-vm build|health|retire --app NAME --box BOX` runs
+on the owning controller as `smith`. It builds and replaces, checks, or removes
+the VM of a connector without guest shell access. `health` is read-only and needs
+any controller. See the [image recipe](connectors.md#image-recipe).
+
 ## Exit appliance
 
 `ansible/bin/platform-exit-appliance preflight|build|verify|health|stop|start|retire --box BOX`

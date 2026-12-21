@@ -23,6 +23,7 @@ FILES=REPO/'ansible/roles/appliance/files'
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
 # Closed set: each kind has one image profile, one tag and one key wrapper.
 KINDS=('print','exit')
+# The kind app is one VM of a connector; VM is its compiled name, disk, memory and CPUs.
 
 
 def cache():
@@ -31,27 +32,31 @@ def cache():
     return CACHE
 
 
-def root(kind):
-    return Path('/var/lib/klokast/'+kind+'-appliance')
+def root(kind,vm=None):
+    return Path('/var/lib/klokast/connector-vms')/vm['name'] if kind=='app' else Path('/var/lib/klokast/'+kind+'-appliance')
 
 
-def require_controller(kind,box):
-    if kind not in KINDS:raise RuntimeError('unsupported appliance kind')
+def label(kind,vm=None):
+    return 'connector VM '+vm['name'] if kind=='app' else kind+'-appliance'
+
+
+def require_controller(kind,box,vm=None):
+    if (kind not in KINDS and kind!='app') or (kind=='app')!=(vm is not None):raise RuntimeError('unsupported appliance kind')
     if socket.gethostname().split('.')[0]!=box+'-ops':
         raise RuntimeError('build this image on the selected box controller as smith')
     platform_source.require_local_image(box)
 
 
-def playbook(kind,box,operation,work,evidence,action,inventory):
+def playbook(kind,box,operation,work,evidence,action,inventory,vm=None):
     arguments=dict(appliance_kind=kind,appliance_box=box,appliance_operation=operation,
-                   appliance_input_dir=str(work),appliance_result_dir=str(evidence),appliance_action=action)
+                   appliance_input_dir=str(work),appliance_result_dir=str(evidence),appliance_action=action,appliance_vm=vm)
     (work/'arguments.json').write_text(json.dumps(arguments)+'\n')
     with (evidence/(action+'.log')).open('w') as log:
         result=subprocess.run(['ansible-playbook','-vv','-i',str(inventory),str(PLAYBOOK),
                               '--limit',box+'-dom0','-e','@'+str(work/'arguments.json')],cwd=REPO,
                              env=dict(os.environ,ANSIBLE_CONFIG=str(REPO/'ansible/ansible.cfg')),stdout=log,stderr=log)
-    label={'retire':'retirement','build':'build','stop':'health stop','start':'restart'}[action]
-    if result.returncode:raise RuntimeError(kind+' '+label+' failed; inspect '+str(evidence/(action+'.log')))
+    title={'retire':'retirement','build':'build','stop':'health stop','start':'restart'}[action]
+    if result.returncode:raise RuntimeError(label(kind,vm)+' '+title+' failed; inspect '+str(evidence/(action+'.log')))
 
 
 def revoke(hostname,tag):
@@ -71,28 +76,28 @@ def revoke(hostname,tag):
                                '); check the controller peer status')
 
 
-def operation_context(kind):
-    directory=root(kind)
+def operation_context(kind,vm=None):
+    directory=root(kind,vm)
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     operation=secrets.token_hex(12)
     evidence=directory/operation;evidence.mkdir(mode=0o700)
-    print(kind+'-appliance: operation '+operation,flush=True)
+    print(label(kind,vm)+': operation '+operation,flush=True)
     return directory,operation,evidence
 
 
-def retire(kind,box,hostname,tag):
+def retire(kind,box,hostname,tag,vm=None):
     """Stop the appliance, remove its disk and revoke its identity."""
-    require_controller(kind,box)
-    directory,operation,evidence=operation_context(kind)
+    require_controller(kind,box,vm)
+    directory,operation,evidence=operation_context(kind,vm)
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(prefix=kind+'-',dir=cache()) as temporary:
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
-            playbook(kind,box,operation,work,evidence,'retire',inventory)
+            playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(hostname,tag)
-    print(kind+'-appliance: retired; evidence '+str(evidence),flush=True)
+    print(label(kind,vm)+': retired; evidence '+str(evidence),flush=True)
 
 
 REASON_FIELDS=('check','detail','restart_requires')
@@ -126,18 +131,20 @@ def power_command(kind,box,action):
     power(kind,box,action,json.loads(sys.stdin.read(8192)) if action=='stop' else None)
 
 
-def build(kind,box,config,spec,tag,files):
+def build(kind,box,config,spec,tag,files,vm=None,packages=()):
     """Build, qualify and replace one appliance.
 
     config becomes appliance.json in the capsule; files maps capsule names to
-    the kind's fixed runtime content, as a repository path or rendered text.
+    the kind's runtime content, as a repository path, rendered text or bytes. A
+    connector adds its APK packages to the profile of the kind.
     """
-    require_controller(kind,box)
+    require_controller(kind,box,vm)
     implementation=platform_source.implementation()
     if implementation['dirty']:raise RuntimeError('commit and push the implementation before building')
-    directory,operation,evidence=operation_context(kind)
+    directory,operation,evidence=operation_context(kind,vm)
     profile_name=kind+'-alpine-v1'
     profile=json.loads((REPO/'ansible/update-profiles'/(profile_name+'.json')).read_text())
+    profile['packages']=[*profile['packages'],*[name for name in packages if name not in profile['packages']]]
     branch,_=mirror_stable_branch(profile['architecture'])
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -145,7 +152,7 @@ def build(kind,box,config,spec,tag,files):
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
-            playbook(kind,box,operation,work,evidence,'retire',inventory)
+            playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(config['hostname'],tag)
             inputs=vm_template_inputs.freeze_local(work/'inputs',profile,branch,implementation['commit'],expected_profile=profile_name,
                                                    apk_network_timeout=10,cache_root=cache(),
@@ -164,13 +171,13 @@ def build(kind,box,config,spec,tag,files):
                     archive.add(work/'inputs'/relative,arcname=relative,recursive=False)
                 for name in ('appliance.json','authkey'):archive.add(work/name,arcname=name,recursive=False)
                 for name,source in files.items():
-                    if isinstance(source,str):
-                        (work/name).write_text(source);source=work/name
+                    if isinstance(source,(str,bytes)):
+                        (work/name).write_bytes(source.encode() if isinstance(source,str) else source);source=work/name
                     archive.add(source,arcname=name,recursive=False)
             def record(path):return dict(bytes=path.stat().st_size,sha512=vm_template_inputs.sha512(path))
             request=dict(box=box,operation_id=operation,inputs_sha512=inputs['inputs_sha512'],
                          files={'capsule.tar':record(work/'capsule.tar'),'bootstrap-kernel':boot['kernel'],'bootstrap-initramfs':boot['initramfs']},
                          public=dict(bridge=spec['guest_spec']['vifs'][0]['bridge'],mac=spec['guest_spec']['vifs'][0]['mac']))
             (work/'request.json').write_text(json.dumps(request)+'\n')
-            playbook(kind,box,operation,work,evidence,'build',inventory)
-    print(kind+'-appliance: installed; evidence '+str(evidence),flush=True)
+            playbook(kind,box,operation,work,evidence,'build',inventory,vm)
+    print(label(kind,vm)+': installed; evidence '+str(evidence),flush=True)

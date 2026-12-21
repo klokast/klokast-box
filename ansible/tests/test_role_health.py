@@ -101,13 +101,28 @@ class ApplianceImage(unittest.TestCase):
             machine_status.appliance_image('k002-exit','')
 
     def test_the_probe_reads_only_the_fixed_files_of_the_kind(self):
-        script=machine_status.APPLIANCE_PROBE.replace('@KIND@','print')
+        script=machine_status.APPLIANCE_PROBE.replace('@DIRECTORY@','print').replace('@KIND@','print')
         self.assertEqual(script.count('doas -n'),6);self.assertIn('base=/mnt/dom0_data/klokast-print\n',script)
 
 
 STOP={'check':'CUPS queue','detail':'queue epson is absent','restart_requires':'power on the printer','at':1795000000,
       'operation_id':'c'*24,'hostname':'k002-exit','image':IMAGE}
 UNUSABLE=dict(health_checks.check('CUPS queue','warning','queue epson is absent'),restart_requires='power on the printer')
+
+
+class ConnectorVm(unittest.TestCase):
+    def test_status_uses_the_connector_tool_and_directory_and_restart_refuses(self):
+        plan={'app_vm_specs':[{'app':'exit-node','node':'k002','node_hostname':'k002-exit','runtime_state':'running','image':{},'guest_spec':{'guest_name':'exit'}}]}
+        checks=[health_checks.check('Xen guest','ok','exit runs')]
+        with patch.object(machine_status,'resource_plan',return_value=plan), \
+                patch.object(machine_status,'run_probe',return_value=RECORD+'uptime\nexit 4  0:10:00\nstop\n') as probe, \
+                patch.object(machine_status,'command_checks',return_value=checks) as tool:
+            row=machine_status.appliance('k002-exit')
+            with self.assertRaisesRegex(RuntimeError,'kk restart starts only'):machine_status.restart('k002-exit')
+        self.assertEqual((row['health'],row['uptime']),(checks,600))
+        self.assertEqual(tool.call_args[0][0][1:],['health','--app','exit-node','--box','k002'])
+        self.assertEqual(probe.call_args[0][0],'k002-dom0');self.assertIn('base=/mnt/dom0_data/klokast-app-exit\n',probe.call_args[0][1])
+        self.assertEqual(machine_status.health_targets({'boxes':{}},plan),['k002-exit'])
 
 
 class HealthStop(unittest.TestCase):

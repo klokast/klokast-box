@@ -19,18 +19,28 @@ SLOTS={'root':4096*MIB,'kernel':32*MIB,'initramfs':128*MIB,'result':MIB}
 # after the kind. Print names predate the exit appliance and stay unchanged.
 APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048),
             'exit':dict(lv='lv_exit_node_exit',memory=512)}
-KIND=BASE=LV=None
+# The kind app is one VM of a connector. The compiled plan names it; these names belong to Platform guests.
+RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','print')
+KIND=BASE=LV=TEST=VM=None
 
 
-def select(kind):
-    global KIND,BASE,LV
-    if kind not in APPLIANCES:raise RuntimeError('unsupported appliance kind')
-    KIND,BASE,LV=kind,Path('/mnt/dom0_data/klokast-'+kind),'/dev/vg0/'+APPLIANCES[kind]['lv']
+def select(kind,vm=None):
+    global KIND,BASE,LV,TEST,VM
+    if kind=='app':
+        if (not isinstance(vm,dict) or set(vm)!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
+                not re.fullmatch('[a-z0-9][a-z0-9-]{0,40}',str(vm['name'])) or not re.fullmatch('lv_[a-z0-9_]{1,100}',str(vm['lv'])) or
+                type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16):
+            raise RuntimeError('invalid compiled application VM')
+        KIND,BASE,TEST,VM=vm['name'],Path('/mnt/dom0_data/klokast-app-'+vm['name']),'app',vm
+    else:
+        if kind not in APPLIANCES or vm is not None:raise RuntimeError('unsupported appliance kind')
+        KIND,BASE,TEST,VM=kind,Path('/mnt/dom0_data/klokast-'+kind),kind,dict(APPLIANCES[kind],vcpus=2)
+    LV='/dev/vg0/'+VM['lv']
 
 
-def configuration(work,name,identity,kernel,initramfs,extra,disks,vifs=(),memory=4096):
+def configuration(work,name,identity,kernel,initramfs,extra,disks,vifs=(),memory=4096,vcpus=2):
     text=(f'name = {name!r}\nuuid = {identity!r}\ntype = "pvh"\nmemory = {memory}\nmaxmem = {memory}\n'
-          f'vcpus = 2\nkernel = {str(kernel)!r}\nramdisk = {str(initramfs)!r}\nextra = {extra!r}\n'
+          f'vcpus = {vcpus}\nkernel = {str(kernel)!r}\nramdisk = {str(initramfs)!r}\nextra = {extra!r}\n'
           f'disk = {disks!r}\nvif = {list(vifs)!r}\non_poweroff = "destroy"\non_reboot = "restart"\non_crash = "destroy"\n')
     path=work/(name+'.cfg');path.write_text(text);path.chmod(0o600)
     return path
@@ -187,9 +197,9 @@ def main(box,operation,action):
         test_loop=attach_loop(work/'test-result.slot');loops['test']=test_loop
         test_name=KIND+'-test-'+operation
         config=configuration(work,test_name,str(uuid.uuid4()),work/'kernel.slot',work/'initramfs.slot',
-                f'console=hvc0 root=/dev/xvda1 ro modules=ext4 init=/usr/local/libexec/{KIND}-selftest klokast_operation={operation} klokast_inputs={request["inputs_sha512"]}',
+                f'console=hvc0 root=/dev/xvda1 ro modules=ext4 init=/usr/local/libexec/{TEST}-selftest klokast_operation={operation} klokast_inputs={request["inputs_sha512"]}',
                 [f'phy:{loops["root"]},xvda,r',f'phy:{test_loop},xvdb,w'],memory=2048)
-        boot_guest(work,test_name,str_identity(config),config,request,slot='test-result.slot',kind='klokast.'+KIND+'-test.v1',timeout=180)
+        boot_guest(work,test_name,str_identity(config),config,request,slot='test-result.slot',kind='klokast.'+TEST+'-test.v1',timeout=180)
         test=read_slot(work/'test-result.slot')
         if test.get('success') is not True:raise RuntimeError(KIND+' image qualification failed')
         write(work/'build-result.json',dict(result,qualification=test))
@@ -199,7 +209,7 @@ def main(box,operation,action):
             detach_loop(path,device)
     # Qualification succeeded. Delete the previous appliance before installation.
     stop_appliance()
-    created=run(['lvcreate','--yes','--wipesignatures','y','-L','4G','-n',APPLIANCES[KIND]['lv'],'vg0'],check=False)
+    created=run(['lvcreate','--yes','--wipesignatures','y','-L','4G','-n',VM['lv'],'vg0'],check=False)
     if created.returncode:raise RuntimeError(KIND+' disk allocation failed: '+created.stderr[-1000:])
     # Record ownership immediately so an interrupted copy can be safely rebuilt.
     identity=str(uuid.uuid4())
@@ -213,7 +223,7 @@ def main(box,operation,action):
     public=request['public']
     config=configuration(work,KIND,identity,BASE/'current-kernel',BASE/'current-initramfs',
             'console=hvc0 root=/dev/xvda1 ro modules=ext4', [f'phy:{LV},xvda,w'],
-            [f'bridge={public["bridge"]},mac={public["mac"]}'],memory=APPLIANCES[KIND]['memory'])
+            [f'bridge={public["bridge"]},mac={public["mac"]}'],memory=VM['memory'],vcpus=VM['vcpus'])
     shutil.copyfile(config,'/etc/xen/'+KIND+'.cfg')
     Path('/etc/xen/auto').mkdir(exist_ok=True)
     Path('/etc/xen/auto/'+KIND+'.cfg').symlink_to('/etc/xen/'+KIND+'.cfg')
@@ -232,10 +242,10 @@ def str_identity(config):
 
 
 if __name__=='__main__':
-    box,kind,operation,action=sys.argv[1:]
+    box,kind,operation,action,vm=sys.argv[1:]
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}',box) or not re.fullmatch('[0-9a-f]{24}',operation):
         raise RuntimeError('invalid appliance operation identity')
-    select(kind)
+    select(kind,json.loads(vm))
     BASE.mkdir(mode=0o700,exist_ok=True)
     with (BASE/'operation.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)

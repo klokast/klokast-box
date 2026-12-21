@@ -106,6 +106,16 @@ def _compile_tailnet_tcp(app_name, box, resource, router_rules, topology, source
     """Tailnet resources compile to Tailnet policy, not to router rules."""
 
 
+def _compile_exit_node(app_name, manifest, resource, vm_specs):
+    """Mark the VM as an exit node; the Tailnet policy owns who can use it and approves its route."""
+    tailnet = (manifest.get("resources") or {}).get("tailnet") or []
+    if resource.get("tailnet") not in [entry.get("id") for entry in tailnet]:
+        model.die(f"{app_name}.{resource['id']} references unknown Tailnet resource {resource.get('tailnet')}")
+    if len(vm_specs) != 1 or "image" not in vm_specs[0]:
+        model.die(f"{app_name}.{resource['id']} requires exactly one connector VM on the box")
+    vm_specs[0]["exit_node"] = True
+
+
 NETWORK_RESOURCE_COMPILERS = {
     "wan_egress": _compile_wan_egress,
     "zone_to_device_tcp": _compile_zone_to_device_tcp,
@@ -401,6 +411,9 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
                 plan["router_rules"].append(router_rule)
                 # Guest policy is sealed in the headless appliance image.
                 continue
+            if resource["type"] == "tailnet_exit_node":
+                _compile_exit_node(app_name, manifest, resource, box_app_vm_specs)
+                continue
             compile_resource_for_box(
                 app_name,
                 box,
@@ -488,6 +501,8 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
         else []
     )
     tailnet_candidates = model.selected_tailnet_resources(manifest, entry) if app_enabled else []
+    if "source" in entry and any(resource.get("grants") for resource in tailnet_candidates):
+        model.die(f"apps.{app_name}: this release does not render the Tailnet grants of a connector")
     plan["managed_devices"].extend(app_managed_devices)
 
     if not app_enabled:
@@ -568,6 +583,9 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
 
     router_rules = plan["router_rules"]
     app_vm_specs = plan["app_vm_specs"]
+    guest_names = [(spec["node"], spec["guest_spec"]["guest_name"]) for spec in app_vm_specs]
+    for box, name in sorted({item for item in guest_names if guest_names.count(item) > 1}):
+        model.die(f"two applications declare the VM {name} on {box}")
     managed_devices = plan["managed_devices"]
     lan_print_services = plan["lan_print_services"]
     for rule in router_rules:

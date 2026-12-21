@@ -11,6 +11,7 @@ import platform_maintenance as maintenance
 
 ROOT = Path('/var/lib/klokast/network/operations')
 HELPER = Path('/usr/local/libexec/klokast/ts-policy-mutate-internal')
+RESOURCES = Path('/usr/local/sbin/platform-resources')
 RENDERER = Path('/usr/local/sbin/render-tailscale-policy')
 RUNTIME = Path('/run/klokast/apply')
 
@@ -34,6 +35,13 @@ def recovery(record, work):
     call('get-after', record['operation'])
     if (work / 'after.body').read_bytes() != before: raise source.SourceError('Tailnet recovery verification failed')
     return 'restored'
+
+
+def connectors():
+    """The Tailnet identity of each declared connector VM, from the compiled plan."""
+    plan = json.loads(source.as_controller([RESOURCES, 'show']))
+    return [{'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node']}
+            for spec in plan['app_vm_specs'] if 'image' in spec]
 
 
 def reconcile(operation=None):
@@ -62,7 +70,8 @@ def reconcile(operation=None):
         directory.mkdir(mode=0o700)
         # Render exact validated desired bytes, never a caller-selected privileged file.
         (work / 'instance.json').write_text(json.dumps(view['instance']))
-        source.command([RENDERER, '--instance', work / 'instance.json', '--output', work / 'candidate.body'])
+        (work / 'connectors.json').write_text(json.dumps(connectors()))
+        source.command([RENDERER, '--instance', work / 'instance.json', '--connectors', work / 'connectors.json', '--output', work / 'candidate.body'])
         call('get-before', selected)
         call('validate-candidate', selected)
         before = (work / 'live.body').read_bytes()

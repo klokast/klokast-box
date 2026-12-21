@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if ! awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' /proc/mounts; then
+    echo 'Application VM refused startup: the OS root must be read-only.' >/dev/console
+    exit 1
+fi
+mount -t tmpfs -o size=64m,nosuid,nodev,noexec tmpfs /var
+ln -s /run /var/run
+# The identity lives only on the disposable state partition, never on the root disk.
+mkdir -p /var/lib/tailscale
+mount -o nosuid,nodev,noexec /dev/xvda2 /var/lib/tailscale

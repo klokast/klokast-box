@@ -4,13 +4,15 @@
   gather_facts: false
   become: true
   vars:
-    appliance_base: '/mnt/dom0_data/klokast-{{ appliance_kind }}'
+    # A connector VM has its name, disk and size from the compiled plan; a fixed appliance has none of them.
+    appliance_base: "/mnt/dom0_data/klokast-{{ ('app-' ~ appliance_vm.name) if appliance_kind == 'app' else appliance_kind }}"
     appliance_staging: '{{ appliance_base }}/staging/{{ appliance_operation }}'
   tasks:
     - name: Require a fixed appliance kind, the selected box and a bounded operation identity
       ansible.builtin.assert:
         that:
-          - appliance_kind in ['print', 'exit']
+          - appliance_kind in ['print', 'exit', 'app']
+          - appliance_kind != 'app' or appliance_vm.name is match('^[a-z0-9][a-z0-9-]{0,40}$')
           - appliance_action | default('build') in ['build', 'retire', 'stop', 'start']
           - inventory_hostname == appliance_box ~ '-dom0'
           - appliance_operation is match('^[0-9a-f]{24}$')
@@ -81,7 +83,7 @@
         mode: '0600'
     - name: Build, qualify and start the appliance without mounting its filesystem on dom0
       ansible.builtin.command:
-        argv: [/usr/bin/python3, '{{ appliance_staging }}/appliance-dom0.py', '{{ appliance_box }}', '{{ appliance_kind }}', '{{ appliance_operation }}', '{{ appliance_action | default("build") }}']
+        argv: [/usr/bin/python3, '{{ appliance_staging }}/appliance-dom0.py', '{{ appliance_box }}', '{{ appliance_kind }}', '{{ appliance_operation }}', '{{ appliance_action | default("build") }}', '{{ appliance_vm | default(none) | to_json }}']
       async: 1500
       poll: 10
       vars:

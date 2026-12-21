@@ -1349,10 +1349,13 @@ The Platform derives the tag `tag:app-<name>` of each
 `app` of `ts-authkey-mint` mints it, for one VM and with no other tag. Tailscale
 refuses the key unless the Tailnet policy gives `tag:ops` the tag.
 
-In the target design, the policy declares these tags from the Instance, and
-denies traffic between two application tags unless the compiled manifests
-declare the flow. Not implemented: the policy template names the applications
-of `apps/` and declares no `tag:app-<name>`.
+The policy declares the tags of the connectors that the Instance declares. It
+grants no access to them, except the web exit through a connector that is an
+[exit node](connectors.md#image-recipe).
+
+In the target design, the policy denies traffic between two application tags
+unless the compiled manifests declare the flow. Not implemented: the policy
+template still names the applications of `apps/`.
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 

@@ -71,12 +71,16 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIn('$.resources.compute.0.image.files.0.source', errors(manifest))
 
-    def test_the_compiler_refuses_the_pilot_types_until_the_generic_vm_path_exists(self):
-        # MOVE-1 implements them; until then an enabled manifest with them fails closed.
-        manifest = self.pilot()
-        topology = model.load_topology(repo_root=REPO_ROOT)
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            model.validate_manifest_resources('exit-node', manifest, topology)
+    def test_only_a_connector_can_declare_an_image_and_its_vm_has_one_safe_name(self):
+        vm = self.pilot()['resources']['compute'][0]
+        self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit')
+        for entry, change, message in (({}, {}, 'only a connector'), ({'source': {}}, {'lv_size': '20G'}, 'lv_size must be 4G'),
+                                       ({'source': {}}, {'hostname_suffix': 'ops'}, 'Platform guest'),
+                                       ({'source': {}}, {'hostname_suffix': 'my-app'}, 'no dash')):
+            stderr = io.StringIO()
+            with self.subTest(message=message), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                model.app_vm_image('exit-node', entry, dict(vm, **change))
+            self.assertIn(message, stderr.getvalue())
 
     def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
         manifest = model.app_manifest('exit-node', repo_root=REPO_ROOT)
