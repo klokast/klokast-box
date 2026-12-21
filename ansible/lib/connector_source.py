@@ -1,0 +1,154 @@
+"""The connector of an application: its pinned commit, maintainer signature and controller copy.
+
+See doc/connectors.md. A connector is data on a controller: Git reads its
+objects from a bare repository, and nothing of it is executed or checked out.
+"""
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import subprocess
+import tempfile
+
+import command_failure
+import platform_source
+
+# Retained across controller replacements: vm_controller_state.PRESERVE.
+COPIES = Path('/home/smith/private/klokast/apps')
+MANIFEST = 'platform-resources.yml'
+MAX_MANIFEST = 256 * 1024
+MAX_PACK = 64 * 1024 * 1024
+PROTOCOL = 'https'
+# The Instance schema has the same three patterns.
+REPOSITORY = re.compile(r'https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+')
+COMMIT = re.compile(r'[0-9a-f]{40}')
+KEY = re.compile(r'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhB[A-Za-z0-9+/]{129}==')
+
+
+class ConnectorError(RuntimeError):
+    pass
+
+
+def validate(source):
+    """Return the checked source: repository, commit and the optional maintainer key."""
+    if not isinstance(source, dict) or not {'repository', 'commit'} <= set(source) <= {'repository', 'commit', 'maintainer-key'}:
+        raise ConnectorError('a connector source has a repository, a commit and a maintainer-key')
+    for field, pattern, rule in (
+            ('repository', REPOSITORY, 'must be an HTTPS URL without credentials, port, query or fragment'),
+            ('commit', COMMIT, 'must be a full commit ID of 40 hexadecimal characters; a branch or a tag can move'),
+            ('maintainer-key', KEY, 'must be one ecdsa-sha2-nistp384 public key without a comment')):
+        if field in source and (not isinstance(source[field], str) or not pattern.fullmatch(source[field])):
+            raise ConnectorError('connector ' + field + ' ' + rule)
+    return source
+
+
+def git(repository, *arguments, timeout=30, text=True):
+    """Run Git on a bare repository, without the settings, credentials and prompts of this account."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    environment.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0',
+                       GIT_ALLOW_PROTOCOL=PROTOCOL)
+    try:
+        return subprocess.run(['git', '-C', str(repository), *arguments], env=environment, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=text, timeout=timeout,
+                              preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK)))
+    except subprocess.TimeoutExpired as error:
+        raise ConnectorError('git ' + arguments[0] + ': ' + command_failure.detail(error)) from error
+
+
+def verify(repository, source):
+    """Require the pinned commit, signed by the declared key; without a key, a development deployment."""
+    commit = source['commit']
+    kind = git(repository, 'cat-file', '-t', commit)
+    if kind.returncode or kind.stdout.strip() != 'commit':
+        raise ConnectorError(commit + ' is not a commit in ' + str(repository) + ': ' +
+                             (command_failure.detail(kind) if kind.returncode else 'it is a ' + kind.stdout.strip()))
+    if 'maintainer-key' not in source:
+        try:
+            platform_source.require_development()
+        except (platform_source.SourceError, OSError, ValueError) as error:
+            raise ConnectorError('a connector without a maintainer-key needs a development deployment: ' +
+                                 command_failure.detail(error)) from error
+        return
+    with tempfile.TemporaryDirectory(prefix='klokast-signers-') as directory:
+        signers = Path(directory) / 'allowed_signers'
+        signers.write_text('maintainer namespaces="git" ' + source['maintainer-key'] + '\n')
+        # Git selects the verifier from the signature. Only an SSH signature can match the declared key.
+        result = git(repository, '-c', 'gpg.ssh.allowedSignersFile=' + str(signers), '-c', 'gpg.openpgp.program=false',
+                     '-c', 'gpg.x509.program=false', 'verify-commit', commit)
+    if result.returncode:
+        raise ConnectorError('commit ' + commit + ' of ' + source['repository'] + ' has no valid signature of the declared '
+                             'maintainer-key: ' + command_failure.detail(result))
+
+
+def fetch(repository, source):
+    """Fetch only the pinned commit into a new bare repository, and verify it."""
+    result = git(repository, 'init', '-q', '--bare', '.')
+    if not result.returncode:
+        # The gateway of the box carries this public download; see doc/vpn-egress.md#controller-public-downloads.
+        result = git(repository, '-c', 'credential.helper=', '-c', 'transfer.fsckObjects=true',
+                     '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=20',
+                     'fetch', '-q', '--depth', '1', '--no-tags', source['repository'],
+                     source['commit'] + ':refs/heads/connector', timeout=180)
+    if result.returncode:
+        raise ConnectorError('fetch connector commit ' + source['commit'] + ' from ' + source['repository'] +
+                             ' (at most %d MiB): ' % (MAX_PACK // 1024 ** 2) + command_failure.detail(result))
+    verify(repository, source)
+
+
+def copy_path(app, source):
+    return COPIES / app / 'connector' / (source['commit'] + '.git')
+
+
+def ensure(app, source):
+    """Make the verified controller copy of the pinned commit if it is absent."""
+    path = copy_path(app, validate(source))
+    if path.is_dir():
+        verify(path, source)
+        return path
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix='.fetch-', dir=path.parent))
+    try:
+        fetch(temporary, source)
+        temporary.rename(path)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    return path
+
+
+def ensure_all(instance):
+    """Make the copy of each connector that this Instance document declares."""
+    for app, value in sorted((instance.get('apps') or {}).items()):
+        if 'source' in value:
+            try:
+                ensure(app, value['source'])
+            except ConnectorError as error:
+                raise ConnectorError('application ' + app + ': ' + str(error)) from error
+
+
+def manifest_text(repository, source):
+    """Verify the commit, then return the text of its manifest."""
+    verify(repository, source)
+    name = source['commit'] + ':' + MANIFEST
+    size = git(repository, 'cat-file', '-s', name)
+    if size.returncode:
+        raise ConnectorError('connector commit ' + source['commit'] + ' has no ' + MANIFEST + ': ' +
+                             command_failure.detail(size))
+    if int(size.stdout) > MAX_MANIFEST:
+        raise ConnectorError(MANIFEST + ' of connector commit ' + source['commit'] + ' is larger than 256 KiB')
+    content = git(repository, 'cat-file', 'blob', name, text=False)
+    if content.returncode:
+        raise ConnectorError('read ' + MANIFEST + ' of ' + source['commit'] + ': ' + command_failure.detail(content))
+    try:
+        return content.stdout.decode()
+    except UnicodeDecodeError as error:
+        raise ConnectorError(MANIFEST + ' of connector commit ' + source['commit'] + ' is not UTF-8: ' + str(error)) from error
+
+
+def copy_text(app, source):
+    """Return the manifest text of the controller copy. It never downloads."""
+    path = copy_path(app, validate(source))
+    if not path.is_dir():
+        raise ConnectorError('this computer has no copy of connector commit ' + source['commit'] + ' at ' + str(path) +
+                             '; on a controller, platform-instance sync fetches it')
+    return manifest_text(path, source)

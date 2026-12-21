@@ -1,0 +1,297 @@
+"""Connector pins, maintainer signatures and declaration changes, with real Git and SSH signatures."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from platform_resource_test_support import REPO_ROOT
+import connector_change as change
+import connector_source as connector
+import klokast_instance as instance
+import platform_source
+sys.path.insert(0, str(REPO_ROOT / 'klokast-dev/lib'))
+import connector_client as kk
+
+ENV = {**{k: v for k, v in os.environ.items() if not k.startswith('GIT_')}, 'GIT_CONFIG_NOSYSTEM': '1',
+       'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_AUTHOR_NAME': 'm', 'GIT_AUTHOR_EMAIL': 'm@example.test',
+       'GIT_COMMITTER_NAME': 'm', 'GIT_COMMITTER_EMAIL': 'm@example.test'}
+URL = 'https://example.com/maintainer/demo'
+FLOW = """    - id: web
+      type: wan_egress
+      required: false
+      from_zone: dmz
+      tcp_ports: [443]
+      rationale: Updates.
+"""
+MANIFEST = """schema_version: 1
+app: demo
+risk_class: demo
+default_isolation: demo
+placement_mode: single_box
+resources:
+  network:
+""" + FLOW
+
+
+def git(root, *arguments):
+    return subprocess.run(['git', '-C', str(root), *arguments], env=ENV, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory(); cls.addClassCleanup(temporary.cleanup)
+        cls.private, cls.keys = Path(temporary.name), {}
+        for name, kind in (('maintainer', ['ecdsa', '-b', '384']), ('other', ['ecdsa', '-b', '384']), ('rsa', ['rsa', '-b', '3072'])):
+            path = cls.private / name
+            subprocess.run(['ssh-keygen', '-q', '-t', *kind, '-N', '', '-C', '', '-f', str(path)], check=True, stdin=subprocess.DEVNULL)
+            cls.keys[name] = ' '.join(path.with_suffix('.pub').read_text().split()[:2])
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.upstream = self.root / 'upstream'; self.upstream.mkdir(); git(self.upstream, 'init', '-q', '-b', 'main')
+        # Only the transport differs from production: the HTTPS URL reads the local repository.
+        real = connector.git
+        def local(repository, *arguments, **options):
+            return real(repository, *(str(self.upstream) if v == URL else v for v in arguments), **options)
+        for target, name, value in ((connector, 'COPIES', self.root / 'copies'), (connector, 'PROTOCOL', 'file'),
+                                    (connector, 'git', local)):
+            patcher = patch.object(target, name, value); patcher.start(); self.addCleanup(patcher.stop)
+        # This test host has no lifecycle record, as a computer that is not a development controller.
+        patcher = patch.object(platform_source, 'MODE', self.root / 'deployment.json'); patcher.start(); self.addCleanup(patcher.stop)
+
+    def release(self, signer='maintainer', manifest=MANIFEST):
+        (self.upstream / connector.MANIFEST).write_text(manifest)
+        git(self.upstream, 'add', '-A')
+        sign = ['-c', 'gpg.format=ssh', '-c', 'user.signingkey=' + str(self.private / signer)] if signer else []
+        git(self.upstream, *sign, 'commit', '-q', '--allow-empty', *(['-S'] if signer else []), '-m', 'release')
+        return git(self.upstream, 'rev-parse', 'HEAD')
+
+    def source(self, commit, key='maintainer'):
+        value = {'repository': URL, 'commit': commit}
+        return dict(value, **{'maintainer-key': self.keys[key]}) if key else value
+
+    def development(self):
+        return patch.object(platform_source, 'require_development')
+
+
+class SourceTests(Case):
+    def test_the_schema_and_the_module_accept_the_same_source(self):
+        value = json.loads((REPO_ROOT / 'tests/fixtures/contract/init-single.json').read_text())
+        good = {'repository': 'https://github.com/klokast/exit', 'commit': 'a' * 40, 'maintainer-key': self.keys['maintainer']}
+        bad = {'repository': ['http://github.com/a/b', 'https://u:p@github.com/a/b', 'https://github.com/a/b?x=1',
+                              'https://github.com/a/b#x', 'https://localhost/a', 'https://github.com/../a',
+                              'https://github.com:444/a/b', 'ssh://github.com/a/b', 'https://github.com/a\n'],
+               'commit': ['main', 'a' * 39, 'A' * 40, 'a' * 40 + '\n'],
+               'maintainer-key': [self.keys['rsa'], self.keys['maintainer'] + ' comment', self.keys['maintainer'] + '\n',
+                                  'cert-authority ' + self.keys['maintainer']]}
+        def refused(source):
+            document = dict(value, apps={'demo': {'desired-state': 'present', 'source': source,
+                                                  'placement': {'mode': 'single-box', 'box': 'boxa'}}})
+            return any('.source' in location for location in instance.schema_errors(document))
+        self.assertFalse(refused(good)); connector.validate(good)
+        for field, values in bad.items():
+            for text in values:
+                with self.subTest(field=field, text=text):
+                    self.assertTrue(refused(dict(good, **{field: text})))
+                    with self.assertRaises(connector.ConnectorError): connector.validate(dict(good, **{field: text}))
+
+    def test_a_signed_commit_is_copied_and_the_copy_needs_no_git_host(self):
+        source = self.source(self.release())
+        path = connector.ensure('demo', source)
+        self.upstream.rename(self.root / 'gone')
+        self.assertEqual(connector.ensure('demo', source), path)
+        self.assertEqual(connector.copy_text('demo', source), MANIFEST)
+        with self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
+            connector.copy_text('demo', dict(source, **{'maintainer-key': self.keys['other']}))
+
+    def test_unsigned_and_wrongly_signed_commits_leave_no_copy(self):
+        for signer in (None, 'other', 'rsa'):
+            source = self.source(self.release(signer))
+            with self.subTest(signer=signer), self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
+                connector.ensure('demo', source)
+            self.assertEqual(list((connector.COPIES / 'demo/connector').iterdir()), [])
+
+    def test_a_missing_key_needs_a_development_deployment(self):
+        source = self.source(self.release(None), key=None)
+        with self.assertRaisesRegex(connector.ConnectorError, 'needs a development deployment'):
+            connector.ensure('demo', source)
+        with self.development():
+            connector.ensure('demo', source)
+        with self.assertRaisesRegex(connector.ConnectorError, 'needs a development deployment'):
+            connector.copy_text('demo', source)
+
+    def test_tags_missing_commits_and_a_large_manifest_are_refused(self):
+        commit = self.release()
+        git(self.upstream, 'tag', '-a', 'v1', '-m', 'v1')
+        with self.assertRaisesRegex(connector.ConnectorError, 'is not a commit|fetch connector commit'):
+            connector.ensure('demo', self.source(git(self.upstream, 'rev-parse', 'v1')))
+        with self.assertRaisesRegex(connector.ConnectorError, 'fetch connector commit b{40}.*(not our ref|remote error)'):
+            connector.ensure('demo', self.source('b' * 40))
+        connector.ensure('demo', self.source(commit))
+        with patch.object(connector, 'MAX_MANIFEST', 10), self.assertRaisesRegex(connector.ConnectorError, 'larger'):
+            connector.copy_text('demo', self.source(commit))
+
+
+class ChangeTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.origin = self.root / 'origin.git'; git(self.root, 'init', '-q', '--bare', '-b', 'main', str(self.origin))
+        self.live = self.root / 'live'; git(self.root, 'clone', '-q', str(self.origin), str(self.live))
+        git(self.live, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+        for name in ('README.md', 'AGENTS.md', '.gitignore'):
+            (self.live / name).write_bytes((REPO_ROOT / 'templates/instance' / name).read_bytes())
+        (self.live / instance.INSTANCE_PATH).write_bytes((REPO_ROOT / 'tests/fixtures/contract/init-single.json').read_bytes())
+        git(self.live, 'add', '-A'); git(self.live, 'commit', '-q', '-m', 'start'); git(self.live, 'push', '-q', 'origin', 'main')
+        self.box = sorted(self.document()['boxes'])[0]
+        patcher = patch.dict(os.environ, ENV); patcher.start(); self.addCleanup(patcher.stop)
+
+    def document(self):
+        return json.loads((self.live / instance.INSTANCE_PATH).read_text())
+
+    def request(self, action, commit=None, key='maintainer', **values):
+        value = {'action': action, 'name': 'demo', **values}
+        if commit: value['commit'] = commit
+        if key and action != 'remove': value['maintainer-key'] = self.keys[key]
+        if action == 'add': value.update({'repository': URL, 'boxes': values.get('boxes', [self.box])})
+        return value
+
+    def run_change(self, request):
+        report = change.prepare(request, self.live)[0]
+        return report, change.publish(request, self.live, report['approval'], REPO_ROOT)
+
+    def test_add_update_and_remove(self):
+        first = self.release()
+        report, result = self.run_change(self.request('add', first))
+        self.assertTrue(report['confirm'] and report['new_key'])
+        self.assertEqual(report['added'], ['Network web: the zone dmz connects to the Internet, TCP 443', 'web is optional; a feature enables it'])
+        self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'present', 'source': self.source(first),
+                                                           'placement': {'mode': 'single-box', 'box': self.box}})
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), result['commit'])
+        self.assertTrue(instance.check(self.live)['valid'], instance.check(self.live))
+        registry = instance.registry(self.live)['projection']['registry']['apps']['demo']
+        self.assertEqual(registry['source']['commit'], first)
+
+        same = self.release()
+        report, _ = self.run_change(self.request('update', same, key=None))
+        self.assertFalse(report['confirm'])
+        self.assertEqual(self.document()['apps']['demo']['source'], self.source(same))
+
+        wider = self.release(manifest=MANIFEST + FLOW.replace('id: web', 'id: dns').replace('tcp_ports: [443]', 'udp_ports: [53]'))
+        report = change.prepare(self.request('update', wider, key=None), self.live)[0]
+        self.assertTrue(report['confirm'])
+        self.assertEqual(report['added'], ['Network dns: the zone dmz connects to the Internet, UDP 53', 'dns is optional; a feature enables it'])
+        rotated = self.release('other')
+        self.assertTrue(change.prepare(self.request('update', rotated, key='other'), self.live)[0]['new_key'])
+        with self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
+            change.prepare(self.request('update', rotated, key=None), self.live)
+
+        self.run_change(self.request('remove'))
+        self.assertNotIn('demo', self.document().get('apps', {}))
+
+    def test_remove_keeps_declared_data_and_add_returns_to_it(self):
+        text = MANIFEST + 'datasets:\n  - {id: library, type: durable_user_data, rationale: Files.}\n'
+        commit = self.release(manifest=text)
+        self.run_change(self.request('add', commit))
+        self.run_change(self.request('remove'))
+        kept = {'library': {'box': self.box, 'retention': 'preserve'}}
+        self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'absent', 'source': self.source(commit), 'data': kept})
+        self.run_change(self.request('add', commit))
+        self.assertEqual(self.document()['apps']['demo']['data'], kept)
+
+    def test_a_stale_approval_and_a_refused_candidate_publish_nothing(self):
+        before = git(self.origin, 'rev-parse', 'main')
+        request = self.request('add', self.release())
+        with self.assertRaisesRegex(change.ChangeError, 'changed after the confirmation'):
+            change.publish(request, self.live, 'f' * 128, REPO_ROOT)
+        vm = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
+                         'image: {packages: [nftables], files: [], service: demo}}\n')
+        request = self.request('add', self.release(manifest=vm))
+        report = change.prepare(request, self.live)[0]
+        # The generic application VM path (MOVE-1) does not exist yet: the compiler refuses the VM.
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            change.publish(request, self.live, report['approval'], REPO_ROOT)
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
+        self.assertEqual(git(self.live, 'status', '--porcelain'), '')
+        self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), before)
+
+    def test_a_connector_never_falls_back_to_the_in_tree_manifest(self):
+        value = {'apps': {'exit-node': {'source': self.source('a' * 40)}}}
+        known, faults = instance.catalog(value)
+        self.assertNotIn('exit-node', known)
+        self.assertIn('platform-instance sync', faults['exit-node'])
+
+    def test_a_foreign_app_name_and_an_unknown_field_are_refused(self):
+        for text, message in ((MANIFEST.replace('app: demo', 'app: other'), 'is for the application'),
+                              (MANIFEST + 'owner: smith\n', 'refuses')):
+            with self.subTest(message=message), self.assertRaisesRegex(instance.InstanceError, message):
+                change.prepare(self.request('add', self.release(manifest=text)), self.live)
+
+    def test_sync_gets_the_copies_before_it_moves_the_checkout(self):
+        request = self.request('add', self.release())
+        self.run_change(request)
+        published = git(self.origin, 'rev-parse', 'main')
+        git(self.live, 'reset', '-q', '--hard', 'HEAD~1'); previous = git(self.live, 'rev-parse', 'HEAD')
+        with patch.object(connector, 'COPIES', self.root / 'second'):
+            self.upstream.rename(self.root / 'offline')
+            with self.assertRaisesRegex(connector.ConnectorError, 'application demo: fetch'):
+                change.require_published(self.live)
+            self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), previous)
+            (self.root / 'offline').rename(self.upstream)
+            change.require_published(self.live)
+            self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), published)
+            self.assertTrue(instance.check(self.live)['valid'])
+
+    def test_manifest_text_cannot_add_a_line_or_a_terminal_code(self):
+        manifest = {'resources': {}, 'datasets': [{'id': 'x', 'rationale': 'ok\n\x1b[2K- No capability'}]}
+        self.assertEqual(change.capabilities(manifest), ['Stores user data x: ok??[2K- No capability'])
+
+    def test_every_schema_network_type_has_a_description(self):
+        kinds = [name[8:] for name in json.loads((REPO_ROOT / instance.MANIFEST_SCHEMA).read_text())['$defs'] if name.startswith('network-')]
+        self.assertGreater(len(kinds), 5)
+        for kind in kinds:
+            self.assertTrue(change.capabilities({'resources': {'network': [{'id': 'x', 'type': kind}]}}))
+
+
+class ClientTests(unittest.TestCase):
+    REPORT = {'request': {'action': 'add', 'name': 'demo'}, 'source': {'repository': URL, 'commit': 'a' * 40},
+              'new_key': True, 'key_fingerprint': 'SHA512:x', 'placement': {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']},
+              'added': ['Network web'], 'removed': [], 'data': [], 'desired_state': 'present', 'confirm': True, 'approval': 'd' * 128}
+
+    def run_client(self, answer, terminal=True):
+        calls = []
+        def remote(user, host, argv, **options):
+            calls.append((host, argv[0].rsplit('/', 1)[1], *argv[1:]))
+            return {'inspect': self.REPORT, 'publish': {'changed': True, 'commit': 'c' * 40}, 'sync': {}}[argv[1]]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(kk.client, 'authority', return_value={'platform_owner': 'boxb'}), \
+                patch.object(kk.client, 'declared_controllers', return_value=['boxa', 'boxb']), \
+                patch.object(kk.client, 'remote', side_effect=remote), patch.object(kk.sys.stdin, 'isatty', return_value=terminal), \
+                patch('builtins.input', return_value=answer), redirect_stdout(out), redirect_stderr(err):
+            code = kk.main(['--instance', 'x', 'add', 'demo', '--repository', URL, '--commit', 'a' * 40, '--box', 'boxa'])
+        return code, out.getvalue() + err.getvalue(), calls
+
+    def test_only_a_confirmed_report_is_published_and_the_other_controllers_follow(self):
+        inspect = ('boxb-ops', 'platform-connector', 'inspect')
+        code, text, calls = self.run_client('y')
+        self.assertEqual((code, calls), (0, [inspect, ('boxb-ops', 'platform-connector', 'publish', '--approval', 'd' * 128),
+                                             ('boxa-ops', 'platform-instance', 'sync')]))
+        self.assertIn('Network web', text)
+        self.assertEqual(self.run_client('')[::2], (1, [inspect]))
+        code, text, calls = self.run_client('y', terminal=False)
+        self.assertEqual((code, calls), (2, [inspect])); self.assertIn('needs a confirmation', text)
+
+    def test_a_key_file_loses_its_comment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'k.pub'; path.write_text('ecdsa-sha2-nistp384 AAAA me@example.test\n')
+            self.assertEqual(kk.key_text(str(path)), 'ecdsa-sha2-nistp384 AAAA')
+
+
+if __name__ == '__main__':
+    unittest.main()

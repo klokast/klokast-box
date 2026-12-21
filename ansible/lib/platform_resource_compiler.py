@@ -347,16 +347,16 @@ def compile_airunners(registry, topology, *, installed_bootstrap=None, redirecte
     return guests, rules
 
 
-def _app_manifest(app_name, app_enabled, repo_root, manifest_paths):
+def _app_manifest(app_name, app_enabled, repo_root, manifest_paths, source=None):
     manifest_path = repo_root / "apps" / app_name / "platform-resources.yml"
-    if not app_enabled and not manifest_path.is_file():
+    if source is None and not app_enabled and not manifest_path.is_file():
         return {
             "schema_version": 1,
             "app": app_name,
             "resources": {},
             "_manifest_path": f"compatibility-only://apps/{app_name}",
         }
-    manifest = model.app_manifest(app_name, repo_root=repo_root)
+    manifest = model.app_manifest(app_name, repo_root=repo_root, source=source)
     manifest_paths[app_name] = manifest["_manifest_path"]
     return manifest
 
@@ -455,7 +455,7 @@ def _compile_app_tailnet(app_name, tailnet_candidates, app_boxes, box_configs, t
 def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     """Validate and compile one registry app; return its compiled app record."""
     app_enabled = bool(entry.get("enabled"))
-    manifest = _app_manifest(app_name, app_enabled, repo_root, plan["manifest_paths"])
+    manifest = _app_manifest(app_name, app_enabled, repo_root, plan["manifest_paths"], entry.get("source"))
     model.validate_manifest_resources(app_name, manifest, topology)
     model.validate_privileged_runtime(app_name, manifest, entry)
     app_boxes = model.selected_boxes(app_name, manifest, entry)
@@ -637,7 +637,7 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
             model.die(f"apps.{app_name} must be a mapping")
         if not entry.get("enabled") or entry.get("runtime_state", "running") == "stopped":
             continue
-        manifest = model.app_manifest(app_name, repo_root=repo_root)
+        manifest = model.app_manifest(app_name, repo_root=repo_root, source=entry.get("source"))
         model.validate_manifest_resources(app_name, manifest, topology)
         model.selected_boxes(app_name, manifest, entry)
         model.refuse_shared_vm_compute(app_name, manifest)

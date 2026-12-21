@@ -56,12 +56,15 @@ def main(argv=None):
             # Keep edits safe. Pull only by fast-forward; Git reports conflicts.
             if source.command(['git', '-C', source.INSTANCE, 'status', '--porcelain']).strip():
                 raise source.SourceError('Instance has local edits; commit them before sync')
-            source.command(['git', '-C', source.INSTANCE, 'pull', '--ff-only'])
+            import connector_change
+            source.command(['git', '-C', source.INSTANCE, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+            # A failed connector download must leave the checkout on an Instance that this controller can read.
+            connector_change.advance(source.INSTANCE, 'refs/remotes/origin/main')
         view = source.snapshot()
         print(json.dumps({'valid': True, 'instance_sha512': view['instance_sha512'],
                           'implementation': view['implementation']}, sort_keys=True))
         return 0
-    except (source.SourceError, OSError, ValueError, KeyError) as error:
+    except (source.SourceError, RuntimeError, OSError, ValueError, KeyError) as error:
         print('platform-instance: ' + str(error), file=sys.stderr)
         return 1
 

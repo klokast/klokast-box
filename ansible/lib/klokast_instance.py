@@ -31,6 +31,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 REPO = SOURCE if (SOURCE / 'schemas').is_dir() else Path('/home/smith/src/klokast/klokast-box')
 INSTANCE_PATH = 'klokast-instance.json'
 SCHEMA = 'schemas/klokast-instance-v1.schema.json'
+MANIFEST_SCHEMA = 'schemas/klokast-connector-manifest-v1.schema.json'
 MAX_FILE = 1024 * 1024
 MAX_VALUES = 64 * 1024
 # Direct development builds have no release identity.
@@ -189,53 +190,98 @@ def _strings(value):
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
+def read_manifest(text, where):
+    """Parse the text of one application manifest from WHERE."""
+    try:
+        value = yaml.load(text, Loader=_ManifestLoader)
+        json.dumps(value)
+    except (ValueError, TypeError, RecursionError, yaml.YAMLError) as error:
+        raise InstanceError('application manifest ' + where + ' is not safe JSON-compatible YAML: ' +
+                            command_failure.detail(error)) from error
+    if not isinstance(value, dict) or not isinstance(value.get('app'), str) or not value['app']:
+        raise InstanceError('application manifest ' + where + ' has no app ID')
+    return value
+
+
+def connector_manifest(app_id, text, commit):
+    """Parse the manifest of a connector commit; it must satisfy the manifest interface of this release."""
+    where = app_id + '@' + commit
+    value = read_manifest(text, where)
+    if value['app'] != app_id:
+        raise InstanceError('connector manifest ' + where + ' is for the application ' + repr(value['app']))
+    locations = schema_errors(value, MANIFEST_SCHEMA)
+    if locations:
+        raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + ', '.join(locations))
+    return value
+
+
+def catalog(instance):
+    """Return the manifest of each application and the fault of each unusable connector.
+
+    An application with a source uses only its connector copy, never apps/.
+    """
+    import connector_source
+    result, faults = dict(manifests()), {}
+    for app_id, app in sorted((instance.get('apps') or {}).items()):
+        if 'source' in app:
+            result.pop(app_id, None)
+            try:
+                text = connector_source.copy_text(app_id, app['source'])
+                result[app_id] = _summary(connector_manifest(app_id, text, app['source']['commit']))
+            except (InstanceError, connector_source.ConnectorError) as error:
+                faults[app_id] = str(error)
+    return result, faults
+
+
 @functools.cache
 def manifests():
-    """Read every public application manifest once; a fault is an operational error."""
+    """Read every manifest of apps/ once; a fault is an operational error."""
     result = {}
     for path in sorted(REPO.glob('apps/*/platform-resources.yml')):
         try:
-            value = yaml.load(path.read_text(encoding='utf-8'), Loader=_ManifestLoader)
-            json.dumps(value)
-        except (OSError, ValueError, TypeError, yaml.YAMLError) as error:
-            raise InstanceError('application manifest ' + str(path) + ' is not safe JSON-compatible YAML: ' +
-                                command_failure.detail(error)) from error
-        if not isinstance(value, dict) or not isinstance(value.get('app'), str) or not value['app']:
-            raise InstanceError('application manifest ' + str(path) + ' has no app ID')
+            text = path.read_text(encoding='utf-8')
+        except (OSError, ValueError) as error:
+            raise InstanceError('read application manifest ' + str(path) + ': ' + command_failure.detail(error)) from error
+        value = read_manifest(text, str(path))
         if value['app'] in result:
             raise InstanceError('duplicate application manifest ' + value['app'])
-        placement = value.get('placement_mode')
-        manifest = {'placement_mode': placement.replace('_', '-') if isinstance(placement, str) else '',
-                    'features': {}, 'data': set(), 'resources': {}}
-        for entry in value.get('features') if isinstance(value.get('features'), list) else ():
-            if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
-                bindings = entry.get('resource_bindings')
-                manifest['features'][entry['id']] = {
-                    'kind': entry.get('type') if isinstance(entry.get('type'), str) else '',
-                    'values': set(_strings(entry.get('values'))),
-                    'resources': {key: _strings(item) for key, item in bindings.items()}
-                    if isinstance(bindings, dict) else {}}
-        for entry in value.get('datasets') if isinstance(value.get('datasets'), list) else ():
-            if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
-                manifest['data'].add(entry['id'])
-        resources = value.get('resources') if isinstance(value.get('resources'), dict) else {}
-        for section in ('compute', 'network', 'tailnet', 'artifacts'):
-            for entry in resources.get(section) if isinstance(resources.get(section), list) else ():
-                if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not entry['id']:
-                    continue
-                capability = entry.get('requires_capability')
-                if not isinstance(capability, str) or not capability:
-                    access = entry.get('access')
-                    capability = access.get('capability') if isinstance(access, dict) else ''
-                kind = entry.get('type')
-                manifest['resources'][entry['id']] = {
-                    'required': (entry.get('required') is True or entry.get('enabled_by_default') is True or
-                                 section in ('compute', 'artifacts')),
-                    'capability': capability if isinstance(capability, str) else '',
-                    'managed_device': section == 'compute' and kind == 'managed_iot_device',
-                    'app_vm': section == 'compute' and kind == 'app_vm'}
-        result[value['app']] = manifest
+        result[value['app']] = _summary(value)
     return result
+
+
+def _summary(value):
+    """The parts of a manifest that the Instance rules use."""
+    placement = value.get('placement_mode')
+    manifest = {'placement_mode': placement.replace('_', '-') if isinstance(placement, str) else '',
+                'features': {}, 'data': set(), 'resources': {}}
+    for entry in value.get('features') if isinstance(value.get('features'), list) else ():
+        if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
+            bindings = entry.get('resource_bindings')
+            manifest['features'][entry['id']] = {
+                'kind': entry.get('type') if isinstance(entry.get('type'), str) else '',
+                'values': set(_strings(entry.get('values'))),
+                'resources': {key: _strings(item) for key, item in bindings.items()}
+                if isinstance(bindings, dict) else {}}
+    for entry in value.get('datasets') if isinstance(value.get('datasets'), list) else ():
+        if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
+            manifest['data'].add(entry['id'])
+    resources = value.get('resources') if isinstance(value.get('resources'), dict) else {}
+    for section in ('compute', 'network', 'tailnet', 'artifacts'):
+        for entry in resources.get(section) if isinstance(resources.get(section), list) else ():
+            if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not entry['id']:
+                continue
+            capability = entry.get('requires_capability')
+            if not isinstance(capability, str) or not capability:
+                access = entry.get('access')
+                capability = access.get('capability') if isinstance(access, dict) else ''
+            kind = entry.get('type')
+            manifest['resources'][entry['id']] = {
+                'required': (entry.get('required') is True or entry.get('enabled_by_default') is True or
+                             section in ('compute', 'artifacts')),
+                'capability': capability if isinstance(capability, str) else '',
+                'managed_device': section == 'compute' and kind == 'managed_iot_device',
+                'app_vm': section == 'compute' and kind == 'app_vm'}
+    return manifest
 
 
 @functools.cache
@@ -611,7 +657,7 @@ class _Checker:
 
     def application(self, path, app, manifest, boxes):
         if manifest is None:
-            self.add(path, 'app.unsupported', 'application has no embedded public manifest')
+            self.add(path, 'app.unsupported', 'application has no source and no manifest in apps/')
             return
         placement = app.get('placement')
         if placement is not None:
@@ -774,9 +820,12 @@ def check(path):
     checker.tracked_files()
     instance = checker.instance()
     if instance is not None:
-        catalog = manifests()
-        checker.semantics(instance, cloud_providers(), catalog)
-        checker.registry_settings(instance, catalog)
+        known, faults = catalog(instance)
+        for app_id, fault in faults.items():
+            checker.add(INSTANCE_PATH + '$.apps.' + app_id + '.source', 'app.source', fault)
+        if not faults:
+            checker.semantics(instance, cloud_providers(), known)
+            checker.registry_settings(instance, known)
     return checker.report()
 
 
@@ -943,7 +992,10 @@ def resolve_registry(snapshot):
     collections and false selections stay as they are. Only schema field
     names change; box and resource IDs are data.
     """
-    instance, catalog, scopes = snapshot['instance'], manifests(), []
+    instance, scopes = snapshot['instance'], []
+    known, faults = catalog(instance)
+    if faults:
+        raise InstanceError('; '.join(faults[app_id] for app_id in sorted(faults)))
     boxes, apps = {}, {}
     for box_id, box in sorted(instance['boxes'].items()):
         capabilities = access(box.get('connectivity') or [])
@@ -979,7 +1031,7 @@ def resolve_registry(snapshot):
         apps[app_id] = value
     for app_id, app in sorted((instance.get('apps') or {}).items()):
         if app.get('desired-state') == 'present':
-            features = (catalog.get(app_id) or {}).get('features', {})
+            features = (known.get(app_id) or {}).get('features', {})
             resources = {}
             for feature, choice in sorted((app.get('features') or {}).items()):
                 if feature in features and choice is not False:
@@ -987,6 +1039,10 @@ def resolve_registry(snapshot):
                     resources.update((name, True) for name in features[feature]['resources'].get(key, ()))
             entry = {'enabled': True, 'placement': _legacy_placement(resolve_placement(app.get('placement'))),
                      'resources': resources}
+            if 'source' in app:
+                # The compiler reads the manifest of this commit from the controller copy.
+                entry['source'] = app['source']
+                scopes.append('apps.' + app_id + '.source')
             if 'app-vms' in app:
                 entry['app_vms'] = _rename_bindings(app['app-vms'], 2, {'vm-ipv4-address': 'vm_ipv4_address'})
                 scopes.append('apps.' + app_id + '.app-vms')

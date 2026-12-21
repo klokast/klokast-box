@@ -690,8 +690,20 @@ def resource_access_allowed_for_any_box(resource, box_configs, boxes):
     )
 
 
-def app_manifest(app_name, *, repo_root):
+def app_manifest(app_name, *, repo_root, source=None):
+    """Read the manifest of the connector copy that SOURCE pins, else of apps/."""
     validate_app_id(app_name)
+    if source is not None:
+        import connector_source
+        import klokast_instance
+
+        try:
+            text = connector_source.copy_text(app_name, source)
+            manifest = klokast_instance.connector_manifest(app_name, text, source["commit"])
+        except (connector_source.ConnectorError, klokast_instance.InstanceError) as error:
+            die(f"apps.{app_name}.source: {error}")
+        manifest["_manifest_path"] = f"connector://{app_name}@{source['commit']}"
+        return manifest
     manifest_path = repo_root / "apps" / app_name / "platform-resources.yml"
     if not manifest_path.exists():
         die(f"missing platform resource manifest: {manifest_path}")
@@ -880,21 +892,18 @@ def bootstrap_dns(config):
     return list(value)
 
 
-MANIFEST_SCHEMA = "schemas/klokast-connector-manifest-v1.schema.json"
-
-
 def validate_manifest_schema(app_name, manifest):
     """An enabled app needs a manifest that the connector manifest schema v1 accepts."""
     import klokast_instance
 
     value = {k: v for k, v in manifest.items() if k != "_manifest_path"}
     try:
-        locations = klokast_instance.schema_errors(value, MANIFEST_SCHEMA)
+        locations = klokast_instance.schema_errors(value, klokast_instance.MANIFEST_SCHEMA)
     except klokast_instance.InstanceError as error:
         die(f"apps.{app_name}: {error}")
     if locations:
         die(
-            f"{manifest['_manifest_path']}: {MANIFEST_SCHEMA} refuses "
+            f"{manifest['_manifest_path']}: {klokast_instance.MANIFEST_SCHEMA} refuses "
             + ", ".join(locations)
         )
 

@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Inspect or publish a connector declaration on the platform owner; kk connector calls it."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'ansible/lib'))
+import connector_change as change
+import connector_source
+import klokast_instance
+import platform_source as source
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('inspect', 'publish'))
+    parser.add_argument('--approval', help='publish: the approval digest of the inspected report')
+    args = parser.parse_args(argv)
+    if (args.action == 'publish') != bool(args.approval): parser.error('publish, and only publish, needs --approval')
+    try:
+        if os.geteuid() == 0: raise source.SourceError('run platform-connector as smith')
+        # The Instance is Platform-scope state; see doc/architecture.md#controller.
+        status = source.require_controller()
+        source.require_platform({'controllers': {'local': status['box'], 'platform_owner': status['platform_owner']}})
+        request = json.loads(sys.stdin.read(65536), object_pairs_hook=source.unique)
+        change.require_published(source.INSTANCE)
+        if args.action == 'inspect':
+            result = change.prepare(request, source.INSTANCE)[0]
+        else:
+            result = change.publish(request, source.INSTANCE, args.approval, REPO)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (change.ChangeError, connector_source.ConnectorError, klokast_instance.InstanceError, source.SourceError,
+            OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print('platform-connector: ' + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__': raise SystemExit(main())

@@ -19,6 +19,9 @@ Usage:
   kk reboot BOX-dom0 [--detach]
   kk restart BOX-ROLE
   kk vpn list [--box BOX]
+  kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
+  kk connector update NAME --commit ID [--key KEY]
+  kk connector remove NAME
   kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
   kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
   kk air [--box BOX | --status]
@@ -454,6 +457,12 @@ main() {
       command_instance "$instance" "$@"
       need_command python3
       exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/log_client.py" --instance "$instance" "$@"
+      ;;
+    connector)
+      shift
+      command_instance "$instance" "$@"
+      need_command python3
+      exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/connector_client.py" --instance "$instance" "$@"
       ;;
     update) shift; command_instance "$instance" "$@"; platform_interface "$instance" update "$@" ;;
     reboot) shift; command_instance "$instance" "$@"; platform_interface "$instance" reboot "$@" ;;

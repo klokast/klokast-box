@@ -364,6 +364,30 @@
             "absent"
           ]
         },
+        "source": {
+          "type": "object",
+          "description": "The connector of the application: doc/connectors.md. ansible/lib/connector_source.py has the same patterns.",
+          "additionalProperties": false,
+          "required": [
+            "repository",
+            "commit"
+          ],
+          "properties": {
+            "repository": {
+              "type": "string",
+              "maxLength": 300,
+              "pattern": "^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "maintainer-key": {
+              "type": "string",
+              "pattern": "^ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhB[A-Za-z0-9+/]{129}==$"
+            }
+          }
+        },
         "placement": {
           "oneOf": [
             {

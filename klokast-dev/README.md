@@ -18,6 +18,9 @@ kk update --list [-n N]
 kk reboot BOX-dom0 [--detach]
 kk restart BOX-ROLE
 kk vpn list [--box BOX]
+kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
+kk connector update NAME --commit ID [--key KEY]
+kk connector remove NAME
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
@@ -79,8 +82,9 @@ This contract is the transition state. In the
 MacBook client: `kk app NAME OPERATION` sends a named operation, which the
 manifest declares, to the entry point in the VM of the application. The
 in-tree clients stay until their applications move to connector repositories.
-`kk connector add`, `kk connector update` and `kk connector remove` are
-planned; see [declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
+`kk connector add`, `kk connector update` and `kk connector remove` change the
+connector of an application in the Instance; see
+[declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
 
 An application exposes its MacBook commands through this executable:
 

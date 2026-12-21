@@ -8,8 +8,10 @@ Instance. The Klokast project does not vet connectors. The base contains each
 connector to the capabilities that the family admin approved; see
 [application connectors](threat-model.md#application-connectors).
 
-This document is the target design. The declaration, verification and
-isolation mechanisms are not implemented. The current applications are in the
+The declaration, the signature check and the controller copy are implemented.
+The rest of this document is the target design: no generic path builds and
+deploys the VMs of a connector yet, so `kk connector add` refuses a connector
+that has a VM. The current applications are in the
 [`apps/`](../apps/README.md) directory of this repository; see
 [transition](#transition).
 
@@ -21,7 +23,9 @@ application, the Klokast developer, or another person. A connector contains:
 
 - the **manifest**: the resources, flows and capabilities that the application
   requests; see [app manifests](architecture.md#app-manifests). The manifest
-  declares the manifest interface version that it uses.
+  declares the manifest interface version that it uses. It is the file
+  `platform-resources.yml` at the root of the repository, at most 256 KiB, and
+  its `app` is the application name in the Instance.
 - the **entry point**: one fixed program that the Platform starts in each VM
   of the application. It configures, starts, verifies, backs up and stops the
   application inside that VM. It is the
@@ -85,24 +89,38 @@ Instance name and the compiled manifest. See
 
 ## Declaration and lifecycle
 
-The family admin uses these planned `kk` commands. They do not use the
-`kk app` form, because `kk` reserves no application name.
+The family admin uses these `kk` commands. They do not use the
+`kk app` form, because `kk` reserves no application name. The platform owner
+does the work with `ansible/bin/platform-connector`; the MacBook only shows
+the report and asks for the confirmation.
 
-`kk connector add NAME --repository URL --commit ID --key KEY`:
+`kk connector add NAME --repository URL --commit ID --key KEY --box BOX`:
 
 1. Fetch the connector at the commit and verify the signature with the key.
+   `KEY` is the public key or its `.pub` file. An unconfirmed connector stays
+   in a temporary directory.
 2. Validate the manifest with the schema of the installed Platform release.
    Refuse another manifest interface version.
 3. Show the requested capabilities in plain words, and the key fingerprint:
    zones, public ingress, Tailnet identity, devices, storage, dependencies and
    operations. The family admin confirms.
-4. Refuse a missing dependency. `kk` does not add a dependency itself; see
+4. Refuse a missing dependency (planned: manifest version 1 has no dependency
+   field). `kk` does not add a dependency itself; see
    [application dependencies](klokast-instance-specification.md#application-dependencies).
 5. In production, refuse a manifest that needs a resource type that the
    installed release does not have. That needs a new Platform release.
-6. Write the [application source](klokast-instance-specification.md#application-source),
-   commit and push the Instance, and request the apply from the owner of each
-   selected box.
+6. Write the [application source](klokast-instance-specification.md#application-source)
+   and the placement in a private clone of the Instance, check and compile it
+   there, and push it. The live checkout never holds an unchecked change. A
+   publication stops if the Instance or the connector changed after the
+   confirmation.
+7. Run `platform-instance sync` on each other controller.
+8. Request the apply from the owner of each selected box (planned, with the
+   generic application VM path).
+
+Repeat `--box` for more boxes; for an active-passive application, the first box
+is the active one. An application that has a declaration without a source, or
+that is absent, can keep its declared placement or data.
 
 `kk connector update NAME --commit ID [--key KEY]` does the same checks. It
 shows only what changes. A new capability or a new key needs a new
@@ -111,6 +129,8 @@ confirmation.
 `kk connector remove NAME` sets `desired-state` to `absent`. The retained data
 of the application stays; see
 [application presence and retained data](architecture.md#application-presence-and-retained-data).
+The Instance has no absent state for an application without data: the command
+removes its declaration.
 
 ## Interface version
 
@@ -120,10 +140,20 @@ each connector moves to the new version.
 
 ## Reconstruction
 
-The controller keeps a copy of each pinned connector revision with its
-verified signature, and backups include it. VM replacement and recovery use
-this copy, not the Git host. The controller fetches a new revision as a
-[public download](vpn-egress.md#controller-public-downloads).
+Each controller keeps a copy of each pinned connector revision, the bare Git
+repository `~/private/klokast/apps/NAME/connector/COMMIT.git`. A controller
+replacement retains it. VM replacement and recovery use this copy, not the Git
+host. Each read of the manifest verifies the signature again with the key in
+the Instance (`ansible/lib/connector_source.py`). An application with a source
+never uses a manifest of `apps/`.
+
+`platform-instance sync` fetches the missing revisions as a
+[public download](vpn-egress.md#controller-public-downloads), at most 64 MiB
+each, before it moves the Instance checkout. If a download fails, the
+controller stays on its previous Instance. After a change without
+`kk connector`, or for a new controller, run it on each controller:
+`ansible/bin/platform-instance sync`. A computer without the copy cannot check
+an Instance that declares a connector.
 
 ## Transition
 
@@ -145,5 +175,4 @@ These changes come before the first connector from another repository:
 - Operations through `kk app NAME OPERATION` instead of the MacBook clients of
   the [current client contract](../klokast-dev/README.md#application-client-contract).
 - [Flow control inside a zone](architecture.md#flow-control-inside-a-zone).
-- The Instance [application source](klokast-instance-specification.md#application-source)
-  fields and their verification.
+- The generic path that builds and replaces the VMs of a connector.

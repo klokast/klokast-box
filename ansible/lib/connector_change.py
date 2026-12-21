@@ -1,0 +1,261 @@
+"""Prepare and publish a change of one connector declaration on the platform owner.
+
+kk connector sends a request twice: inspect returns the report that the family
+admin confirms, and publish makes the same change only when its report is the
+same. See doc/connectors.md#declaration-and-lifecycle.
+"""
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+
+import command_failure
+import connector_source
+import klokast_instance
+import platform_resource_compiler
+import platform_source
+
+ACTIONS = ('add', 'update', 'remove')
+FIELDS = {'action', 'name', 'repository', 'commit', 'maintainer-key', 'boxes'}
+
+
+class ChangeError(RuntimeError):
+    pass
+
+
+def fingerprint(source):
+    key = source.get('maintainer-key')
+    if key is None:
+        return 'none: development only, the commit has no signature check'
+    digest = hashlib.sha512(base64.b64decode(key.split()[1])).digest()
+    return 'SHA512:' + base64.b64encode(digest).decode().rstrip('=')
+
+
+def ports(entry):
+    named = [(name, entry.get(field)) for name, field in
+             (('TCP', 'tcp_ports'), ('UDP', 'udp_ports'), ('TCP', 'ports')) if entry.get(field)]
+    if entry.get('port'):
+        named.append(('TCP', [entry['port']]))
+    return ', '.join(name + ' ' + ' '.join(str(port) for port in values) for name, values in named) or 'no port'
+
+
+def capabilities(manifest):
+    """Describe each request of a valid manifest in one plain line."""
+    lines, resources = [], manifest['resources']
+    for entry in resources.get('compute', ()):
+        if entry['type'] == 'app_vm':
+            lines.append('VM %s in the zone %s: privilege %s, %s MiB memory, %s CPUs, %s disk' % (
+                entry['id'], entry['zone'], entry['privilege'], entry.get('memory_mb', 'default'),
+                entry.get('vcpus', 'default'), entry.get('lv_size', 'default')))
+            image = entry.get('image')
+            if image:
+                lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
+                    entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))
+        else:
+            lines.append('Device %s in the zone iot: privilege %s' % (entry['id'], entry['privilege']))
+    for entry in resources.get('network', ()):
+        kind = entry['type']
+        source = entry.get('from_zone') or entry.get('from_realm') or entry.get('device') or ''
+        text = {
+            'wan_egress': 'the zone %s connects to the Internet, %s' % (source, ports(entry)),
+            'device_wan_egress': 'the device %s connects to the Internet, %s' % (source, ports(entry)),
+            'interzone_tcp': 'the zone %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
+            'realm_to_zone_tcp': 'the network %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
+            'zone_to_device_tcp': 'the zone %s connects to the device %s, %s' % (source, entry.get('device'), ports(entry)),
+            'device_to_zone_tcp': 'the device %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
+            'rg_lan_ipp': 'printing from the home LAN',
+            'tailnet_tcp': 'TCP through the Tailnet',
+            'tailnet_exit_node': 'an exit node: Tailnet members can send all their Internet traffic through %s'
+                                 % entry.get('tailnet'),
+        }[kind]
+        lines.append('Network ' + entry['id'] + ': ' + text)
+    for entry in resources.get('tailnet', ()):
+        name = entry.get('hostname_pattern') or entry.get('hostname') or entry.get('hostname_default') or entry['id']
+        lines.append('Tailnet machine %s with %s' % (name, entry.get('tag') or entry.get('tag_pattern') or
+                                                      entry.get('tag_default') or 'no declared tag'))
+        for grant in entry.get('grants', ()):
+            lines.append('Tailnet machine %s: access from %s to %s, %s' % (name, grant['src'], grant.get('dst', name), ports(grant)))
+    for section in ('compute', 'network', 'tailnet'):
+        for entry in resources.get(section, ()):
+            access = entry.get('access')
+            needs = sorted({entry.get('requires_capability'), access['capability'] if access else None} - {None})
+            if needs or access:
+                lines.append('%s needs the box capability %s%s' % (
+                    entry['id'], ', '.join(needs), ' for ' + access['intent'] if access else ''))
+            if entry.get('required') is False and not entry.get('enabled_by_default'):
+                lines.append(entry['id'] + ' is optional; a feature enables it')
+    for entry in resources.get('artifacts', ()):
+        lines.append('Artifact %s: %s%s' % (entry['id'], entry['type'],
+                                          ' ' + entry['package'] + ' ' + entry['version'] if 'package' in entry else ''))
+    for entry in manifest.get('datasets', ()):
+        lines.append('Stores user data %s: %s' % (entry['id'], entry['rationale']))
+    for entry in manifest.get('features', ()):
+        lines.append('Feature %s: %s' % (entry['id'], ' or '.join(entry.get('values') or ['on', 'off'])))
+    # The text of a manifest is untrusted: it must not add a line or control the terminal.
+    return [command_failure.redact(line) for line in lines]
+
+
+def placement(mode, boxes):
+    count = {'single-box': (1, 1), 'active-passive': (2, 2), 'multi-box': (1, None)}[mode]
+    if len(set(boxes)) != len(boxes) or len(boxes) < count[0] or (count[1] and len(boxes) > count[1]):
+        raise ChangeError('the placement ' + mode + ' of this connector needs ' + {
+            'single-box': 'one --box BOX', 'active-passive': 'two: --box ACTIVE --box PASSIVE',
+            'multi-box': 'one or more different --box BOX'}[mode])
+    if mode == 'single-box':
+        return {'mode': mode, 'box': boxes[0]}
+    if mode == 'active-passive':
+        return {'mode': mode, 'active': boxes[0], 'passive': boxes[1]}
+    return {'mode': mode, 'boxes': boxes}
+
+
+def manifest_mode(manifest):
+    return manifest.get('placement_mode', 'active_passive').replace('_', '-')
+
+
+def requested(request, instance, load):
+    """Return (application after, old manifest, new manifest); None removes the declaration.
+
+    LOAD(name, source, is_new) returns the manifest of a source after its check.
+    """
+    if not isinstance(request, dict) or not {'action', 'name'} <= set(request) <= FIELDS or request['action'] not in ACTIONS:
+        raise ChangeError('invalid connector request')
+    action, name = request['action'], request['name']
+    if not isinstance(name, str) or not klokast_instance.IDENTIFIER.fullmatch(name):
+        raise ChangeError('invalid application name')
+    boxes = request.get('boxes') or []
+    if not isinstance(boxes, list) or any(not isinstance(box, str) for box in boxes):
+        raise ChangeError('invalid boxes')
+    before = instance.get('apps', {}).get(name)
+    old = before.get('source') if before else None
+    after = copy.deepcopy(before) if before else {}
+    if action == 'add':
+        if old and before['desired-state'] == 'present':
+            raise ChangeError(name + ' already has a connector; use kk connector update')
+        source = {key: request[key] for key in ('repository', 'commit', 'maintainer-key') if key in request}
+    else:
+        if not old:
+            raise ChangeError(name + ' has no connector in the Instance')
+        if action == 'update' and before['desired-state'] != 'present':
+            raise ChangeError(name + ' is absent; use kk connector add')
+        source = dict(old)
+        if action == 'update':
+            source.update({key: request[key] for key in ('commit', 'maintainer-key') if key in request})
+    connector_source.validate(source)
+    previous = load(name, old, False) if old else None
+    if action == 'remove':
+        data = after.get('data') or {}
+        datasets = [entry['id'] for entry in previous.get('datasets', ())]
+        where = klokast_instance.placement_boxes(before.get('placement') or {}) if before.get('placement') else []
+        for dataset in datasets:
+            if dataset not in data:
+                if not where or (before['placement']['mode'] == 'multi-box' and len(where) != 1):
+                    raise ChangeError('declare the box that keeps the data %s of %s in the Instance first' % (dataset, name))
+                box = before['placement'].get('active') or where[0]
+                data[dataset] = {'box': box, 'retention': 'preserve'}
+        # The Instance has an absent state only for an application that keeps data.
+        return ({'desired-state': 'absent', 'source': old, 'data': data} if data else None), previous, None
+    manifest = load(name, source, True)
+    after.update({'desired-state': 'present', 'source': source})
+    if boxes:
+        if action == 'update':
+            raise ChangeError('update does not change the placement')
+        after['placement'] = placement(manifest_mode(manifest), boxes)
+    elif 'placement' not in after:
+        raise ChangeError(name + ' needs a placement: add --box BOX')
+    return after, previous, manifest
+
+
+def report(request, instance, instance_sha512, after, previous, manifest):
+    """The facts that the family admin confirms, with their digest."""
+    before = instance.get('apps', {}).get(request['name']) or {}
+    old, new = capabilities(previous) if previous else [], capabilities(manifest) if manifest else []
+    source = (after or before).get('source')
+    # An absent application runs nothing, so each of its capabilities is new again.
+    running = before.get('desired-state') == 'present' and 'source' in before
+    value = {'request': request, 'instance_sha512': instance_sha512, 'desired_state': after['desired-state'] if after else 'undeclared',
+             'source': source, 'key_fingerprint': fingerprint(source),
+             'new_key': not running or before['source'].get('maintainer-key') != source.get('maintainer-key'),
+             'placement': (after or {}).get('placement'),
+             'data': sorted((after or {}).get('data') or {}),
+             'capabilities': new, 'added': [line for line in new if not running or line not in old],
+             'removed': [line for line in old if line not in new] if running else []}
+    value['confirm'] = request['action'] != 'update' or value['new_key'] or bool(value['added'])
+    value['approval'] = klokast_instance.digest(value)
+    return value
+
+
+def git(root, *arguments):
+    return platform_source.command(['git', '-C', root, *arguments]).strip()
+
+
+def require_published(root):
+    """Fast-forward the live Instance checkout; refuse local work that a publication would carry."""
+    if git(root, 'status', '--porcelain'):
+        raise ChangeError('Instance has local edits at ' + str(root) + '; commit and push them first')
+    git(root, 'fetch', '-q', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+    if git(root, 'rev-list', 'refs/remotes/origin/main..HEAD'):
+        raise ChangeError('Instance has unpublished commits at ' + str(root) + '; push them first')
+    # The new Instance can declare a connector; its copy must exist before the checkout uses it.
+    advance(root, 'refs/remotes/origin/main')
+
+
+def advance(root, revision):
+    """Move the live Instance checkout to a published revision after its connector copies exist."""
+    document = git(root, 'show', revision + ':' + klokast_instance.INSTANCE_PATH)
+    connector_source.ensure_all(json.loads(document, object_pairs_hook=platform_source.unique))
+    git(root, 'merge', '-q', '--ff-only', revision)
+
+
+def prepare(request, root):
+    """Return (report, application after the change) for the published Instance at ROOT."""
+    raw = (root / klokast_instance.INSTANCE_PATH).read_bytes()
+    instance = json.loads(raw, object_pairs_hook=platform_source.unique)
+    with tempfile.TemporaryDirectory(prefix='klokast-connector-') as directory:
+        def load(name, source, new):
+            if new and not connector_source.copy_path(name, source).is_dir():
+                # Unconfirmed: this fetch stays temporary.
+                connector_source.fetch(directory, source)
+                text = connector_source.manifest_text(directory, source)
+            else:
+                text = connector_source.copy_text(name, source)
+            return klokast_instance.connector_manifest(name, text, source['commit'])
+        after, previous, manifest = requested(request, instance, load)
+    return report(request, instance, hashlib.sha512(raw).hexdigest(), after, previous, manifest), after
+
+
+def publish(request, root, approval, repo):
+    """Check and compile the approved change in a private clone, push it, then use it."""
+    shown, after = prepare(request, root)
+    if shown['approval'] != approval:
+        raise ChangeError('the Instance or the connector changed after the confirmation; run the command again')
+    name = request['name']
+    if after:
+        connector_source.ensure(name, after['source'])
+    with tempfile.TemporaryDirectory(prefix='klokast-connector-') as directory:
+        candidate = Path(directory) / 'instance'
+        platform_source.command(['git', 'clone', '-q', '--no-hardlinks', root, candidate])
+        path = candidate / klokast_instance.INSTANCE_PATH
+        instance = json.loads(path.read_bytes(), object_pairs_hook=platform_source.unique)
+        if after:
+            instance.setdefault('apps', {})[name] = after
+        else:
+            del instance['apps'][name]
+        path.write_text(json.dumps(instance, indent=2) + '\n')
+        if not git(candidate, 'status', '--porcelain'):
+            return dict(shown, commit=git(root, 'rev-parse', 'HEAD'), changed=False)
+        git(candidate, 'commit', '-q', '-m', 'Connector ' + request['action'] + ' ' + name, '--', klokast_instance.INSTANCE_PATH)
+        snapshot, check = klokast_instance.load(candidate)
+        if snapshot is None:
+            raise ChangeError('the changed Instance is invalid; nothing was published: ' +
+                              '; '.join(d['path'] + ' ' + d['message'] for d in check['diagnostics']))
+        rendered = klokast_instance.resolve_registry(snapshot)
+        # The compiler prints its reason and exits when it refuses the registry.
+        platform_resource_compiler.compile_registry(
+            path, [], repo_root=repo, registry_input=dict(rendered, registry_path=str(path)))
+        git(root, 'fetch', '-q', candidate, 'HEAD')
+        commit = git(root, 'rev-parse', 'FETCH_HEAD')
+    git(root, 'push', '-q', 'origin', commit + ':refs/heads/main')
+    git(root, 'merge', '-q', '--ff-only', commit)
+    return dict(shown, commit=commit, changed=True)

@@ -13,7 +13,7 @@ NOT_DEPLOYABLE = {'bootstrap-iso-debian', 'immich', 'local-ingress', 'music', 'n
 def errors(manifest):
     import klokast_instance
     value = {k: v for k, v in manifest.items() if k != '_manifest_path'}
-    return klokast_instance.schema_errors(value, model.MANIFEST_SCHEMA)
+    return klokast_instance.schema_errors(value, klokast_instance.MANIFEST_SCHEMA)
 
 
 class ManifestSchema(unittest.TestCase):

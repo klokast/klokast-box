@@ -127,10 +127,8 @@ application instructions for installation. See
 
 ## Application source
 
-Not implemented: the schema does not accept these fields yet. Do not add them
-to an Instance file.
-
-Each active application will declare its [connector](connectors.md):
+An application declares its [connector](connectors.md). An application without
+a `source` uses its manifest in `apps/` until its [transition](connectors.md#transition):
 
 ```json
 "source": {
@@ -140,11 +138,11 @@ Each active application will declare its [connector](connectors.md):
 }
 ```
 
-- `repository` is an HTTPS URL without credentials, query or fragment.
+- `repository` is an HTTPS URL without credentials, port, query or fragment.
 - `commit` is a full commit ID. A branch or tag name is refused, because it
   can move.
 - `maintainer-key` is the public key of the maintainer, `ecdsa-sha2-nistp384`
-  only. A development deployment can omit it.
+  only, without a comment. A development deployment can omit it.
 
 The Instance stores the selection and the trust decision. It stores no
 signature, no secret and no executable code. Change these fields with
