@@ -62,7 +62,6 @@ def stop_appliance():
     if domain(KIND) is not None:raise RuntimeError(KIND+' domain is still running')
     Path('/etc/xen/auto/'+KIND+'.cfg').unlink(missing_ok=True)
     Path('/etc/xen/'+KIND+'.cfg').unlink(missing_ok=True)
-    persist()
     if Path(LV).exists():
         if not (BASE/'installed.json').is_file():raise RuntimeError('unrecorded '+KIND+' disk; refusing removal')
         installed=json.loads((BASE/'installed.json').read_text())
@@ -76,6 +75,8 @@ def stop_appliance():
     (BASE/'installed.json').unlink(missing_ok=True)
     # A build or a retirement ends a stop by the health check.
     (BASE/'health-stop.json').unlink(missing_ok=True)
+    # Save last: lvremove writes the LVM backup and archive under /etc.
+    persist()
 
 
 # The controller's health check stops an installed appliance that cannot work until a person acts,

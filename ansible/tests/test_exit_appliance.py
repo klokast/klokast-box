@@ -94,5 +94,13 @@ class ApplianceDriverTest(unittest.TestCase):
             with self.subTest(change=change),self.assertRaises(RuntimeError):driver.select('app',dict(vm,**change))
         with self.assertRaises(RuntimeError):driver.select('print',vm)
 
+    def test_a_retirement_saves_the_dom0_after_the_lvm_change(self):
+        import ast
+        source=(FILES/'appliance-dom0.py').read_text()
+        stop=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=='stop_appliance')
+        lines=lambda text:[n.lineno for n in ast.walk(stop) if isinstance(n,ast.Call) and text in ast.unparse(n)]
+        self.assertEqual(len(lines('persist()')),1)
+        self.assertGreater(lines('persist()')[0],max(lines("'lvremove'")))
+
 
 if __name__=='__main__':unittest.main()
