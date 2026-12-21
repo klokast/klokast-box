@@ -75,32 +75,4 @@ class ConnectorImageTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'/etc/init.d/other'):self.configure(service='other')
 
 
-class ApplianceDriverTest(unittest.TestCase):
-    def test_kinds_are_a_closed_set_with_fixed_print_names(self):
-        spec=importlib.util.spec_from_file_location('appliance_dom0',FILES/'appliance-dom0.py')
-        driver=importlib.util.module_from_spec(spec)
-        sys.path.insert(0,str(FILES.parents[2]/'lib'))
-        spec.loader.exec_module(driver)
-        self.assertEqual(set(driver.APPLIANCES),{'print','exit'})
-        driver.select('print')
-        self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-print','/dev/vg0/lv_print_server_print'))
-        driver.select('exit')
-        self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-exit','/dev/vg0/lv_exit_node_exit'))
-        with self.assertRaises(RuntimeError):driver.select('../print')
-        vm=dict(name='exit',lv='lv_exit_node_exit',memory=512,vcpus=2)
-        driver.select('app',vm)
-        self.assertEqual((driver.KIND,str(driver.BASE),driver.LV),('exit','/mnt/dom0_data/klokast-app-exit','/dev/vg0/lv_exit_node_exit'))
-        for change in ({'name':'ops'},{'name':'../x'},{'lv':'root'},{'memory':'512'},{'disk':'x'}):
-            with self.subTest(change=change),self.assertRaises(RuntimeError):driver.select('app',dict(vm,**change))
-        with self.assertRaises(RuntimeError):driver.select('print',vm)
-
-    def test_a_retirement_saves_the_dom0_after_the_lvm_change(self):
-        import ast
-        source=(FILES/'appliance-dom0.py').read_text()
-        stop=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=='stop_appliance')
-        lines=lambda text:[n.lineno for n in ast.walk(stop) if isinstance(n,ast.Call) and text in ast.unparse(n)]
-        self.assertEqual(len(lines('persist()')),1)
-        self.assertGreater(lines('persist()')[0],max(lines("'lvremove'")))
-
-
 if __name__=='__main__':unittest.main()

@@ -1359,7 +1359,8 @@ def render_tailnet_resource_value(value, box):
 # The sealed image layout of an app VM has a fixed 4 GiB disk.
 IMAGE_LV_SIZE = "4G"
 # Guest names of the Platform on each box; an application VM cannot take one.
-PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob"})
+# appliance-dom0.py RESERVED holds the same names; a test compares them.
+PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob", "print"})
 
 
 def app_vm_image(app_name, entry, resource):

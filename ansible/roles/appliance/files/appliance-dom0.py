@@ -20,7 +20,8 @@ SLOTS={'root':4096*MIB,'kernel':32*MIB,'initramfs':128*MIB,'result':MIB}
 APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048),
             'exit':dict(lv='lv_exit_node_exit',memory=512)}
 # The kind app is one VM of a connector. The compiled plan names it; these names belong to Platform guests.
-RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','print')
+# platform_resource_model.PLATFORM_GUEST_NAMES holds the same names; a test compares them.
+RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob','print')
 KIND=BASE=LV=TEST=VM=None
 
 
@@ -60,23 +61,29 @@ def stop_appliance():
         if current:
             require_identity(current,installed['uuid']);run(['xl','destroy',str(current['domid'])])
     if domain(KIND) is not None:raise RuntimeError(KIND+' domain is still running')
-    Path('/etc/xen/auto/'+KIND+'.cfg').unlink(missing_ok=True)
-    Path('/etc/xen/'+KIND+'.cfg').unlink(missing_ok=True)
-    if Path(LV).exists():
-        if not (BASE/'installed.json').is_file():raise RuntimeError('unrecorded '+KIND+' disk; refusing removal')
-        installed=json.loads((BASE/'installed.json').read_text())
-        if run(['lvs','--noheadings','-o','lv_uuid',LV]).stdout.strip()!=installed.get('lv_uuid'):
-            raise RuntimeError(KIND+' disk identity changed; refusing removal')
-        # Disks are disposable, including identity. No generation is retained.
-        run(['lvremove','-f',LV])
-    for path in BASE.glob('current-*'):
-        if not path.is_file() or path.is_symlink():raise RuntimeError('unsafe installed '+KIND+' artifact')
-        path.unlink()
-    (BASE/'installed.json').unlink(missing_ok=True)
-    # A build or a retirement ends a stop by the health check.
-    (BASE/'health-stop.json').unlink(missing_ok=True)
-    # Save last: lvremove writes the LVM backup and archive under /etc.
-    persist()
+    # An install writes installed.json before the Xen configuration, so a configuration
+    # without it belongs to another driver directory that uses the same domain name.
+    configs=[Path('/etc/xen/auto/'+KIND+'.cfg'),Path('/etc/xen/'+KIND+'.cfg')]
+    if any(path.is_symlink() or path.exists() for path in configs) and not (BASE/'installed.json').is_file():
+        raise RuntimeError('unrecorded '+KIND+' Xen configuration; refusing removal')
+    try:
+        for path in configs:path.unlink(missing_ok=True)
+        if Path(LV).exists():
+            if not (BASE/'installed.json').is_file():raise RuntimeError('unrecorded '+KIND+' disk; refusing removal')
+            installed=json.loads((BASE/'installed.json').read_text())
+            if run(['lvs','--noheadings','-o','lv_uuid',LV]).stdout.strip()!=installed.get('lv_uuid'):
+                raise RuntimeError(KIND+' disk identity changed; refusing removal')
+            # Disks are disposable, including identity. No generation is retained.
+            run(['lvremove','-f',LV])
+        for path in BASE.glob('current-*'):
+            if not path.is_file() or path.is_symlink():raise RuntimeError('unsafe installed '+KIND+' artifact')
+            path.unlink()
+        (BASE/'installed.json').unlink(missing_ok=True)
+        # A build or a retirement ends a stop by the health check.
+        (BASE/'health-stop.json').unlink(missing_ok=True)
+    finally:
+        # Save on every path: the unlinks, and lvremove's LVM backup and archive, change /etc.
+        persist()
 
 
 # The controller's health check stops an installed appliance that cannot work until a person acts,
