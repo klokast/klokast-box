@@ -26,9 +26,16 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "8b5b8b397f6e4604ce4c644aa9ebfc353a98779e581628d0eed926b1b42654aa"
-            "80aa3bd191e40c7839c259e102bbe2c2b59c4cd1d0ea56b97384d6b5ae9c2359",
+            "932b9492e9897ae6a73e8fcc5da5a8dae3fd7fc76803ac224847d09c851e9b93"
+            "4e2fcb60826de06302373b22e5a9fe11408f220d349ad390c43ed6f43b4bb9b2",
         )
+
+    def test_exit_clients_may_ask_the_exit_node_for_dns(self):
+        # Tailscale answers exit DNS only for a client that the grant allows TCP 53 to the internet.
+        text = TEMPLATE.read_text()
+        grant = text[text.rindex("{", 0, text.index('"via": ["tag:exit"')):text.index('"via": ["tag:exit"')]
+        self.assertIn('"dst": ["autogroup:internet"]', grant)
+        self.assertIn('"ip":  ["tcp:53", "tcp:80", "tcp:443", "udp:443"]', grant)
 
     def deployment(self, root):
         path = root / "deployment.yml"

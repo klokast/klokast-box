@@ -1930,6 +1930,9 @@ link-local, multicast and reserved destinations. A client therefore cannot use
 the exit to reach the household LAN, the box router, other zones or Tailnet
 peers. The appliance accepts no inbound Tailnet port except the Tailscale peer
 API, which serves exit DNS. It resolves names only through its zone router.
+Tailscale answers the DNS of an exit client only if the Tailnet grant allows
+that client TCP 53 to the internet, so the grant also lists TCP 53. The
+appliance does not forward it.
 There is no IPv6 exit. Web traffic leaves from the box's residential address;
 activity of a granted member can be attributed to that household.
 

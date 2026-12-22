@@ -155,11 +155,13 @@
 			"ip":  ["tcp:631"],
 		},
 		// Web exit through the box appliance. Public destinations only; the
-		// appliance and the box router enforce the same ports.
+		// appliance and the box router enforce the same web ports. tcp:53 is
+		// not forwarded: an exit node answers the DNS of a client only if this
+		// grant allows it TCP 53 to the internet (Tailscale peer API check).
 		{
 			"src": ["group:operators", "group:family"],
 			"dst": ["autogroup:internet"],
-			"ip":  ["tcp:80", "tcp:443", "udp:443"],
+			"ip":  ["tcp:53", "tcp:80", "tcp:443", "udp:443"],
 			"via": ["tag:exit"{{ connector_exit_tags }}],
 		},
 		{
