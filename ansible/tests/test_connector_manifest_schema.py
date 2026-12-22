@@ -3,6 +3,8 @@ from contextlib import redirect_stderr
 import copy
 import io
 import unittest
+import yaml
+from connector_fixture import EXIT_MANIFEST
 from platform_resource_test_support import REPO_ROOT
 import platform_resource_model as model
 
@@ -19,7 +21,7 @@ def errors(manifest):
 class ManifestSchema(unittest.TestCase):
     def test_the_schema_accepts_exactly_the_deployable_manifests(self):
         apps = sorted(p.parent.name for p in (REPO_ROOT / 'apps').glob('*/platform-resources.yml'))
-        self.assertIn('exit-node', apps)
+        self.assertIn('print-server', apps)
         for app in apps:
             manifest = model.app_manifest(app, repo_root=REPO_ROOT)
             with self.subTest(app=app):
@@ -29,7 +31,7 @@ class ManifestSchema(unittest.TestCase):
                     self.assertEqual(errors(manifest), [])
 
     def test_unknown_fields_raw_network_and_ops_placement_are_refused(self):
-        base = model.app_manifest('exit-node', repo_root=REPO_ROOT)
+        base = self.pilot()
         cases = {
             '$': lambda m: m.update(owner='smith'),  # an unknown field is reported at its parent
             '$.resources.compute.0.zone': lambda m: m['resources']['compute'][0].update(zone='ops'),
@@ -45,17 +47,8 @@ class ManifestSchema(unittest.TestCase):
                 self.assertIn(location, errors(manifest))
 
     def pilot(self):
-        # The exit-node pilot manifest (MOVE-1) with DEC-EXIT-RECIPE and DEC-EXIT-CAPABILITY.
-        manifest = copy.deepcopy(model.app_manifest('exit-node', repo_root=REPO_ROOT))
-        manifest['resources']['compute'][0]['image'] = {
-            'packages': ['tailscale', 'nftables', 'iptables'],
-            'files': [{'source': 'vm/exit.openrc', 'target': '/etc/init.d/exit', 'mode': '0755'},
-                      {'source': 'vm/exit-start', 'target': '/usr/local/libexec/exit-start', 'mode': '0755'}],
-            'service': 'exit'}
-        manifest['resources']['network'].append(
-            {'id': 'exit-approval', 'type': 'tailnet_exit_node', 'required': True, 'tailnet': 'exit-route',
-             'rationale': 'Tailnet members select this VM as their exit node.'})
-        return manifest
+        # The manifest of the exit-node connector (MOVE-1), as the connector repository holds it.
+        return yaml.safe_load(EXIT_MANIFEST)
 
     def test_the_exit_pilot_types_pass_and_unsafe_file_targets_are_refused(self):
         self.assertEqual(errors(self.pilot()), [])
@@ -73,7 +66,7 @@ class ManifestSchema(unittest.TestCase):
 
     def test_only_a_connector_can_declare_an_image_and_its_vm_has_one_safe_name(self):
         vm = self.pilot()['resources']['compute'][0]
-        self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit')
+        self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit-node')
         for entry, change, message in (({}, {}, 'only a connector'), ({'source': {}}, {'lv_size': '20G'}, 'lv_size must be 4G'),
                                        ({'source': {}}, {'hostname_suffix': 'ops'}, 'Platform guest'),
                                        ({'source': {}}, {'hostname_suffix': 'my-app'}, 'no dash')):
@@ -83,14 +76,14 @@ class ManifestSchema(unittest.TestCase):
             self.assertIn(message, stderr.getvalue())
 
     def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
-        manifest = model.app_manifest('exit-node', repo_root=REPO_ROOT)
-        model.validate_manifest_schema('exit-node', manifest)
+        manifest = model.app_manifest('print-server', repo_root=REPO_ROOT)
+        model.validate_manifest_schema('print-server', manifest)
         manifest['resources']['compute'][0]['shell'] = '/bin/sh'
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            model.validate_manifest_schema('exit-node', manifest)
+            model.validate_manifest_schema('print-server', manifest)
         self.assertIn('refuses $.resources.compute.0', stderr.getvalue())
-        self.assertIn('apps/exit-node/platform-resources.yml', stderr.getvalue())
+        self.assertIn('apps/print-server/platform-resources.yml', stderr.getvalue())
 
 
 if __name__ == '__main__':

@@ -292,8 +292,9 @@ class MacCommands(unittest.TestCase):
                 output=io.StringIO()
                 with contextlib.redirect_stdout(output):self.client.show_applications(directory)
                 return [line.split() for line in output.getvalue().splitlines() if not line.startswith('- ')]
+            # A connector app has no manifest on the MacBook, so it shows its app name.
             self.assertEqual(show()[:5],[['NAME','k001','k002','COMMAND'],[],
-                ['exit','present','absent','-'],['music','absent','absent','-'],['print','present','absent','-']])
+                ['exit-node','present','absent','-'],['music','absent','absent','-'],['print','present','absent','-']])
             # An absent app cannot offer its on-disk client or a help command.
             output=io.StringIO()
             with contextlib.redirect_stdout(output):self.client.target_status(directory,'music')

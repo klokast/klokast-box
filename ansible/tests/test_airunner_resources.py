@@ -73,7 +73,7 @@ class RunnerResourcesTests(ResourceTestCase):
         entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.11'}}}}
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
-            guests.selected_app_vms('exit-node', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+            guests.selected_app_vms('print-server', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
         self.assertIn('is reserved: 192.168.175.11', stderr.getvalue())
 
 

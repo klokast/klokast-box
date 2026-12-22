@@ -24,7 +24,7 @@ class ResourceModelTest(ResourceTestCase):
         entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.20'}}}}
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            guests.selected_app_vms('exit-node', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+            guests.selected_app_vms('print-server', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
         self.assertIn('cannot recreate the retired shared usr VM', stderr.getvalue())
 
     def test_legacy_raw_topology_fields_are_rejected(self):

@@ -16,9 +16,8 @@ from xen_build_runtime import (attach_loop, boot_guest, checksum, detach_loop, d
 MIB=1024*1024
 SLOTS={'root':4096*MIB,'kernel':32*MIB,'initramfs':128*MIB,'result':MIB}
 # Closed set. The kind selects only these fixed names; the Xen domain is named
-# after the kind. Print names predate the exit appliance and stay unchanged.
-APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048),
-            'exit':dict(lv='lv_exit_node_exit',memory=512)}
+# after the kind. The print names stay unchanged.
+APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048)}
 # The kind app is one VM of a connector. The compiled plan names it; these names belong to Platform guests.
 # platform_resource_model.PLATFORM_GUEST_NAMES holds the same names; a test compares them.
 RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob','print')

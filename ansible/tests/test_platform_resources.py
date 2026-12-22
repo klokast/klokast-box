@@ -132,27 +132,22 @@ class ResourceCompilerTest(ResourceTestCase):
             [("boxb-print", "tag:print")],
         )
 
-    def test_exit_node_compiles_public_only_dmz_web_egress(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "exit-node": {
-                        "enabled": True,
-                        "placement": {"boxes": ["boxb"]},
-                        "app_vms": {"exit": {"boxb": {"vm_ipv4_address": "192.168.200.50"}}},
-                        "resources": {},
-                    }
-                },
-            }
-        )
-        compiled = compiler.compile_registry(path, ["exit-node"], repo_root=REPO_ROOT)
-        self.assertEqual(compiled["apps"]["exit-node"]["resources"], ["exit-egress"])
+    def test_exit_node_connector_compiles_public_only_dmz_web_egress(self):
+        import connector_source
+        from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
+        entry = {"enabled": True, "placement": {"boxes": ["boxb"]}, "resources": {},
+                 "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT},
+                 "app_vms": {"exit": {"boxb": {"vm_ipv4_address": "192.168.200.50"}}}}
+        registry = {"registry": {"schema_version": 1, "apps": {"exit-node": entry}},
+                    "registry_path": "x", "registry_sha512": "0" * 128}
+        with patch.object(connector_source, "copy_text", return_value=EXIT_MANIFEST):
+            compiled = compiler.compile_registry(Path("x"), [], repo_root=REPO_ROOT, registry_input=registry)
+        self.assertEqual(sorted(compiled["apps"]["exit-node"]["resources"]), ["exit-approval", "exit-egress"])
         specs = [spec for spec in compiled["app_vm_specs"] if spec["app"] == "exit-node"]
         self.assertEqual([(spec["node_hostname"], spec["node_domain_role"]) for spec in specs],
                          [("boxb-exit", "dmz")])
-        # A headless appliance: fixed image workflow, no guest account or tag:vm.
-        self.assertEqual(specs[0]["advertised_tags"], ["tag:exit"])
+        # A headless VM from the connector image: no guest account or tag:vm.
+        self.assertEqual((specs[0]["advertised_tags"], specs[0]["exit_node"]), (["tag:app-exit-node"], True))
         self.assertEqual(specs[0]["user"]["system_user"], "")
         self.assertIn(" ro ", specs[0]["guest_spec"]["installed"]["extra"] + " ")
         claims = [claim for claim in compiled["app_resource_claims"]
@@ -165,7 +160,7 @@ class ResourceCompilerTest(ResourceTestCase):
                              list(compiler.NON_PUBLIC_DESTINATIONS))
         self.assertEqual(
             [(item["hostname"], item["tag"]) for item in compiled["tailnet_resources"]],
-            [("boxb-exit", "tag:exit")],
+            [("boxb-exit", "tag:app-exit-node")],
         )
 
     def test_apps_that_need_a_shared_zone_vm_are_refused(self):

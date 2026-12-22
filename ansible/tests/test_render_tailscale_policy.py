@@ -26,16 +26,10 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "932b9492e9897ae6a73e8fcc5da5a8dae3fd7fc76803ac224847d09c851e9b93"
-            "4e2fcb60826de06302373b22e5a9fe11408f220d349ad390c43ed6f43b4bb9b2",
+            "324f315f1eebca26fb50e149eadfbc8ce3199cb9ec5ebd0c6dbfe0923552a5b5"
+            "e0b94e5815e8d7f9a11f76195be0de67b531015395a4bbedda595a52dc317053",
         )
 
-    def test_exit_clients_may_ask_the_exit_node_for_dns(self):
-        # Tailscale answers exit DNS only for a client that the grant allows TCP 53 to the internet.
-        text = TEMPLATE.read_text()
-        grant = text[text.rindex("{", 0, text.index('"via": ["tag:exit"')):text.index('"via": ["tag:exit"')]
-        self.assertIn('"dst": ["autogroup:internet"]', grant)
-        self.assertIn('"ip":  ["tcp:53", "tcp:80", "tcp:443", "udp:443"]', grant)
 
     def deployment(self, root):
         path = root / "deployment.yml"
@@ -197,14 +191,22 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             root = Path(temporary)
             deployment = MODULE.load_deployment(self.deployment(root))
             path = root / "connectors.json"
-            self.assertNotIn("tag:app-", MODULE.render(TEMPLATE, deployment))
+            plain = MODULE.render(TEMPLATE, deployment)
+            # Without an exit node there is no exit grant, no route approval and no tag:exit.
+            self.assertNotIn("tag:app-", plain)
+            self.assertNotIn("tag:exit", plain)
+            self.assertNotIn("autogroup:internet", plain)
+            self.assertNotIn("autoApprovers", plain)
             path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true}, {"tag": "tag:app-demo", "exit_node": false}]')
             deployment["connectors"] = MODULE.load_connectors(path)
             rendered = MODULE.render(TEMPLATE, deployment)
             self.assertIn('"tag:app-demo": ["tag:ops"],', rendered)
             # Only the declared exit node gets the exit grant and the route approval.
-            self.assertIn('"via": ["tag:exit", "tag:app-exit-node"]', rendered)
-            self.assertIn('"exitNode": ["tag:exit", "tag:app-exit-node"]', rendered)
+            # Tailscale answers exit DNS only for a client that the grant allows TCP 53 to the internet.
+            self.assertIn('"dst": ["autogroup:internet"],\n\t\t\t"ip":  ["tcp:53", "tcp:80", "tcp:443", "udp:443"],\n'
+                          '\t\t\t"via": ["tag:app-exit-node"],', rendered)
+            self.assertIn('"exitNode": ["tag:app-exit-node"]', rendered)
+            self.assertNotIn("tag:exit", rendered)
             self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
             self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
             self.assertEqual(rendered.count('"tag:app-demo"'), 2)

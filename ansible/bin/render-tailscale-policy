@@ -153,13 +153,22 @@ def load_connectors(path):
 
 
 def connector_replacements(connectors):
-    """Without a connector every marker is empty, so the policy keeps its exact bytes."""
+    """Without a connector every marker is empty. Without an exit node there is no exit grant."""
     tags = [tag for tag, _ in connectors]
-    exits = [tag for tag, exit_node in connectors if exit_node]
+    exits = ", ".join(f'"{tag}"' for tag, exit_node in connectors if exit_node)
     ports = [f"{tag}:{port}" for tag in tags for port in (22, 443, 60010)]
+    # Web exit: public destinations only; the VM and the box router enforce the same web
+    # ports. tcp:53 is not forwarded: an exit node answers the DNS of a client only if the
+    # grant allows it TCP 53 to the internet (Tailscale peer API check).
+    grant = ('\t\t{\n\t\t\t"src": ["group:operators", "group:family"],\n\t\t\t"dst": ["autogroup:internet"],\n'
+             '\t\t\t"ip":  ["tcp:53", "tcp:80", "tcp:443", "udp:443"],\n\t\t\t"via": [' + exits + '],\n\t\t},\n')
+    # The route of a new exit identity needs no manual approval: only the controller
+    # enrolls a connector tag.
+    approvers = '\t"autoApprovers": {\n\t\t"exitNode": [' + exits + '],\n\t},\n\n'
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
-        "{{ connector_exit_tags }}": ("".join(f', "{tag}"' for tag in exits), 2),
+        "{{ connector_exit_grant }}": (grant if exits else "", 1),
+        "{{ connector_auto_approvers }}": (approvers if exits else "", 1),
         "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 3),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
     }

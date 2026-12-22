@@ -1893,13 +1893,14 @@ authorize household HTTPS access after print guest compromise. Enrollment
 credentials are single-use and remain controller-owned
 until offline personalization; the runtime removes its key after enrollment.
 
-The print and [exit](#exit-appliance) appliances share one disposable
+The print appliance and the VMs of [connectors](connectors.md#image-recipe),
+for example the [exit node](#exit-node), share one disposable
 lifecycle: an owning-controller build in a networkless Xen builder, a read-only
 OS root, management through Xen and external checks only, a fresh identity at
 each rebuild, and no image rollback. Dom0 never mounts the guest filesystem.
 The [appliance image lifecycle](platform-updates.md#appliance-image-lifecycle)
-describes it. The owner of the box has the authority to stop an appliance that
-its health check finds unusable, and to start it again on `kk restart`; see the
+describes it. The owner of the box has the authority to stop the print appliance when
+its health check finds it unusable, and to start it again on `kk restart`; see the
 [health stop](platform-updates.md#health-stop). This authority starts and
 stops the installed image only; it changes no image, disk or identity.
 
@@ -1911,38 +1912,39 @@ Bonjour and IPP check from a computer in that LAN. A malicious LAN advertiser
 can send false replies to the probe. The checker requires the declared service
 and LAN subnet.
 
-### Exit appliance
+### Exit node
 
-`<box>-exit` is a Tailscale exit node in a dedicated DMZ PVH VM. Granted
-Tailnet members send web traffic through it, and web sites see the box's
-public IPv4 address. It uses the [print appliance](#print-appliance)
-lifecycle and has the same absences: no maintenance account, SSH, escalation
-tool or package manager.
-Kernel forwarding with nftables and upstream `tailscaled` are its only
-functions. It holds no data and no Platform credential.
+`<box>-exit` is a Tailscale exit node: the VM of the connector `exit-node`
+(`github.com/klokast/klokast-exit`), in the DMZ zone. Granted Tailnet members
+send web traffic through it, and web sites see the box's public IPv4 address.
+The connector supplies its nftables filter and the service that enables IPv4
+forwarding; the Platform builds the VM like any
+[connector VM](connectors.md#image-recipe), with no login, SSH, escalation
+tool or package manager. It holds no data and no Platform credential.
 
 The named attackers are a compromised or misused exit client, a compromised
-appliance kernel, and a hostile web destination. Three independent filters
-allow only TCP 80, TCP 443 and UDP 443 to public destinations: the Tailnet
-grant, the appliance forward chain, and the router WAN grant. The appliance
-and the router reject private, shared-address, Tailscale, loopback,
-link-local, multicast and reserved destinations. A client therefore cannot use
-the exit to reach the household LAN, the box router, other zones or Tailnet
-peers. The appliance accepts no inbound Tailnet port except the Tailscale peer
-API, which serves exit DNS. It resolves names only through its zone router.
-Tailscale answers the DNS of an exit client only if the Tailnet grant allows
-that client TCP 53 to the internet, so the grant also lists TCP 53. The
-appliance does not forward it.
-There is no IPv6 exit. Web traffic leaves from the box's residential address;
-activity of a granted member can be attributed to that household.
+VM kernel or connector, and a hostile web destination. The Platform enforces
+two filters that the VM cannot change. The Tailnet grant allows only TCP 80,
+TCP 443 and UDP 443 to the internet. The router WAN grant allows only the
+ports of the manifest to public destinations: it rejects private,
+shared-address, Tailscale, loopback, link-local, multicast and reserved
+destinations. A client therefore cannot use the exit to reach the household
+LAN, the box router, other zones or Tailnet peers. The VM forward chain of the
+connector repeats these limits. Tailscale answers the DNS of an exit client
+only if the Tailnet grant allows that client TCP 53 to the internet, so the
+grant also lists TCP 53; the VM resolves it through its zone router and does
+not forward it. There is no IPv6 exit. Web traffic leaves from the box's
+residential address; activity of a granted member can be attributed to that
+household.
 
 The policy template owns who can use the exit: `group:operators` and
-`group:family`, through `via: tag:exit`. `tag:ops` owns `tag:exit`; minting
-issues it only for a `<box>-exit` hostname, and per-user VMs cannot request it.
-The policy auto-approves exit routes of `tag:exit`, because each rebuild
-enrolls a new identity. The appliance cannot change its grant, ports or
-approval. Revoke access by removing the grant, or retire the appliance; both
-take effect without a guest login.
+`group:family`, through `via` with the tag of each connector VM that declares
+`tailnet_exit_node`. The renderer writes this grant only when such a VM
+exists. The policy auto-approves the exit routes of these tags, because each
+rebuild enrolls a new identity; only the controller enrolls a connector tag,
+with `ts-authkey-app`. The VM cannot change its grant, ports or approval.
+Revoke access with `kk connector remove`, or retire the VM; both take effect
+without a guest login.
 
 ### Operator request interfaces
 

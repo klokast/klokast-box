@@ -22,7 +22,7 @@ REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
 # Closed set: each kind has one image profile, one tag and one key wrapper.
-KINDS=('print','exit')
+KINDS=('print',)
 # The kind app is one VM of a connector; VM is its compiled name, disk, memory and CPUs.
 
 

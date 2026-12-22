@@ -77,12 +77,11 @@ LIMIT = 4 * 1024 * 1024
 # {"checks": [{"name": ..., "state": "ok|warning|failed|skipped", "detail": ...}]}.
 HEALTH = {'vpn-egress': lambda box: [str(REPO / 'ansible/bin/platform-vpn-egress'), 'health', '--box', box],
           'air': lambda box: [str(REPO / 'ansible/bin/airunner'), 'health', '--box', box],
-          'exit': lambda box: [str(REPO / 'ansible/bin/platform-exit-appliance'), 'health', '--box', box],
           'print': lambda box: [str(REPO / 'apps/print-server/bin/print-serverctl'), 'health', '--box', box]}
 HEALTH_SECONDS = 400
 # Appliance roles have no login, so the package probe cannot read them. The application
 # that declares each one. `show` reports their declared state, health and image build record.
-APPLIANCES = {'exit': 'exit-node', 'print': 'print-server'}
+APPLIANCES = {'print': 'print-server'}
 # The VM of a connector has the same dom0 record under another directory. Its health check never stops it.
 # The dom0 keeps the record of the installed appliance image and of its build, readable
 # by root only. neo reads these fixed files with its existing doas access.
@@ -103,11 +102,11 @@ echo stop
 if doas -n test -f "$base/health-stop.json"; then doas -n cat "$base/health-stop.json"; fi
 '''
 # Appliance tools stop a VM that its health check found unusable and start it again for kk restart.
-APPLIANCE_TOOLS = {'exit': REPO / 'ansible/bin/platform-exit-appliance', 'print': REPO / 'ansible/bin/platform-print-appliance'}
+APPLIANCE_TOOLS = {'print': REPO / 'ansible/bin/platform-print-appliance'}
 # Boot work can follow the Tailscale start, for example the print queue setup. A check that makes
 # a VM unusable stops it only after this uptime, and kk restart waits this long before it decides.
 BOOT_GRACE = 300
-HEALTH_STOPPED_PROBE = r'''for kind in exit print; do
+HEALTH_STOPPED_PROBE = r'''for kind in print; do
     if doas -n test -f "/mnt/dom0_data/klokast-$kind/health-stop.json"; then echo "$kind"; fi
 done
 '''
@@ -439,7 +438,8 @@ def appliance(target):
     if row.get('health_stop'): return dict(row, state='stopped-health')
     try: row['health'] = appliance_health(target, spec)
     except (RuntimeError, OSError) as error: return dict(row, health_error=str(error)[-300:])
-    found = unusable(row['health'])
+    # The health check of a connector VM reports; it never stops the VM.
+    found = [] if 'image' in spec else unusable(row['health'])
     if not found or 'image_error' in row: return row
     if row.get('uptime') is None or row['uptime'] < BOOT_GRACE:
         return dict(row, health_stop_deferred='the VM started %s seconds ago; the health check stops it only after %d seconds'

@@ -1,51 +1,11 @@
-"""Exit appliance policy and fixed driver tests."""
-import importlib.util
+"""The platform part of a connector VM image: boot, storage, network and one connector service."""
 from pathlib import Path
 import sys
 import unittest
 
 FILES=Path(__file__).resolve().parents[1]/'roles/appliance/files'
 sys.path.insert(0,str(FILES))
-spec=importlib.util.spec_from_file_location('exit_image',FILES/'exit_image.py')
-image=importlib.util.module_from_spec(spec);spec.loader.exec_module(image)
 CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
-
-
-def chain(rules,name):
-    start=rules.index(' chain '+name+' {')
-    return rules[start:rules.index('\n }',start)]
-
-
-class ExitPolicyTest(unittest.TestCase):
-    def test_forwarding_allows_only_public_web_traffic(self):
-        forward=chain(image.firewall(CONFIG),'forward')
-        self.assertIn('policy drop;',forward)
-        self.assertIn('tcp dport { 80, 443 } accept',forward)
-        self.assertIn('udp dport { 443 } accept',forward)
-        private=forward.index('192.168.0.0/16')
-        self.assertLess(private,forward.index('tcp dport { 80, 443 } accept'))
-        self.assertLess(private,forward.index('udp dport { 443 } accept'))
-        for network in ('10.0.0.0/8','100.64.0.0/10','172.16.0.0/12','169.254.0.0/16'):
-            self.assertIn(network,forward)
-        self.assertNotIn('dport 22',forward)
-        self.assertNotIn('dport 53',forward)
-
-    def test_input_has_no_management_listener(self):
-        inbound=chain(image.firewall(CONFIG),'input')
-        self.assertIn('policy drop;',inbound)
-        self.assertNotIn('dport 22',inbound)
-        self.assertNotIn('iifname "eth0" tcp',inbound)
-
-    def test_only_tailscale_clients_are_translated(self):
-        rules=image.firewall(CONFIG)
-        nat=rules[rules.index('table ip nat'):]
-        self.assertIn('oifname "eth0" ip saddr 100.64.0.0/10 masquerade',nat)
-        self.assertEqual(nat.count('masquerade'),1)
-
-    def test_own_dns_uses_only_the_zone_router(self):
-        output=chain(image.firewall(CONFIG),'output')
-        self.assertIn('ip daddr 192.168.200.1 udp dport 53 accept',output)
-        self.assertLess(output.index('192.168.200.1'),output.index('192.168.0.0/16'))
 
 
 class ConnectorImageTest(unittest.TestCase):
@@ -73,6 +33,7 @@ class ConnectorImageTest(unittest.TestCase):
             with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
                 self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')])
         with self.assertRaisesRegex(RuntimeError,'/etc/init.d/other'):self.configure(service='other')
+
 
 
 if __name__=='__main__':unittest.main()

@@ -75,7 +75,7 @@ before adding a dependency to an application design.
 - `apps/static-site`: public static page hosting through Cloudflare Tunnel, with a private Git repository as the publishing source. Not deployable; see [its status](static-site/README.md#status).
 - `apps/music`: local music playback through a backend MPD/Snapcast stack and a Raspberry Pi USB-DAC endpoint. Not deployable; see [its status](music/README.md#status).
 - `apps/print-server`: disposable native CUPS VM with private LAN/Tailnet printing to an IoT Ethernet printer.
-- `apps/exit-node`: disposable DMZ VM that is a Tailscale web exit node through the box's public address.
+- `exit-node` is a [connector](../doc/connectors.md), `github.com/klokast/klokast-exit`: a disposable DMZ VM that is a Tailscale web exit node through the box's public address. See the [exit node](../doc/architecture.md#exit-node).
 - `apps/torrent`: dedicated DMZ Alpine app VM with qBittorrent and VPN egress. Not deployable; see [its status](torrent/README.md#status).
 - `apps/household-vpn`: dedicated DMZ Alpine app VM that provides VPN egress and DNS for household/admin Wi-Fi clients. Not deployable; see [its status](household-vpn/README.md#status).
 - `apps/local-ingress`: DMZ-local HTTPS ingress for LAN-presence access to music, Nextcloud, and Immich. Not deployable; see [its status](local-ingress/README.md#status).

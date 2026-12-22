@@ -17,7 +17,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: ts-authkey-mint --purpose PURPOSE --hostname HOSTNAME --tags TAGS [--check-config|--dry-run]
 
-PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, print, exit, app.
+PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, print, app.
 TAGS is a comma-separated list such as tag:vm,tag:myapp-alice.
 EOF
 }
@@ -118,7 +118,7 @@ is_reserved_app_vm_tag() {
     tag:app-*)
       return 0
       ;;
-    tag:vm|tag:ops|tag:dom0|tag:bootstrap|tag:oob|tag:infra|tag:infra-agent|tag:airunner|tag:vpn-egress|tag:exit|tag:back|tag:dmz|tag:iot|tag:usr)
+    tag:vm|tag:ops|tag:dom0|tag:bootstrap|tag:oob|tag:infra|tag:infra-agent|tag:airunner|tag:vpn-egress|tag:back|tag:dmz|tag:iot|tag:usr)
       return 0
       ;;
     *)
@@ -203,10 +203,6 @@ case "$purpose" in
   print)
     [[ "$hostname" == *-print ]] || die "print hostname must end in -print"
     require_exact_tags tag:print
-    ;;
-  exit)
-    [[ "$hostname" == *-exit ]] || die "exit hostname must end in -exit"
-    require_exact_tags tag:exit
     ;;
   app)
     # One identity for one application VM. Tailscale refuses the key unless the

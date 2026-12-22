@@ -93,11 +93,6 @@
    "mode": "0755"
   },
   {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-exit",
-   "destination": "/usr/local/sbin/ts-authkey-exit",
-   "mode": "0755"
-  },
-  {
    "source": "klokast-ops/tailscale/bin/ts-authkey-app",
    "destination": "/usr/local/sbin/ts-authkey-app",
    "mode": "0755"
@@ -384,12 +379,6 @@
    "owner": "root",
    "group": "smith",
    "mode": "0750"
-  },
-  {
-   "path": "/var/lib/klokast/exit-appliance",
-   "owner": "smith",
-   "group": "smith",
-   "mode": "0700"
   },
   {
    "path": "/var/lib/klokast/github-metadata",

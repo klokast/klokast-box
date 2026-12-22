@@ -358,9 +358,9 @@ declared state and if it supplies a client. For each stopped operation it prints
 it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
-`BOX-air`, the [exit appliance health](../apps/exit-node/README.md) of
+`BOX-air`, the [connector VM health](../doc/connectors.md#image-recipe) of
 `BOX-exit` and the [print appliance health](../apps/print-server/README.md#health) of
-`BOX-print`. An appliance such as `BOX-exit` or `BOX-print` has no login: its
+`BOX-print`. An appliance such as `BOX-print`, or a connector VM such as `BOX-exit`, has no login: its
 status shows the declared state, the Health section and the packages of the
 [image build record](../doc/platform-updates.md#appliance-image-lifecycle).
 When the health check finds that an appliance cannot work until you act, for

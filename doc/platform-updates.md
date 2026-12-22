@@ -452,15 +452,13 @@ operations keep their original frozen source.
 
 ## Appliance image lifecycle
 
-The [print](architecture.md#print-appliance) and
-[exit](architecture.md#exit-appliance) appliances share this lifecycle. They
-share one dom0 driver and build workflow with the VMs of
+The [print appliance](architecture.md#print-appliance) has this lifecycle. It
+shares one dom0 driver and build workflow with the VMs of
 [connectors](connectors.md#image-recipe). The driver takes the name, disk and
 size of a connector VM from the compiled plan and refuses the name of a Platform
-guest. The [health stop](#health-stop) exists only for the two appliances.
+guest. The [health stop](#health-stop) exists only for the print appliance.
 
-The Platform-owned `platform-print-appliance` and `platform-exit-appliance`
-commands build on the owning controller, with
+The Platform-owned `platform-print-appliance` command builds on the owning controller, with
 verified versioned APK inputs and the existing networkless Xen build transport.
 Package installation and filesystem interpretation happen inside a disposable
 builder VM. Qualified images are cloned onto dom0 LVM; dom0 never mounts the

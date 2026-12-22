@@ -22,12 +22,11 @@ def load_driver():
 class ApplianceDriverTest(unittest.TestCase):
     def test_kinds_are_a_closed_set_with_fixed_print_names(self):
         driver=load_driver()
-        self.assertEqual(set(driver.APPLIANCES),{'print','exit'})
+        self.assertEqual(set(driver.APPLIANCES),{'print'})
         driver.select('print')
         self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-print','/dev/vg0/lv_print_server_print'))
-        driver.select('exit')
-        self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-exit','/dev/vg0/lv_exit_node_exit'))
-        with self.assertRaises(RuntimeError):driver.select('../print')
+        for kind in ('../print','exit'):
+            with self.subTest(kind=kind),self.assertRaises(RuntimeError):driver.select(kind)
         vm=dict(name='exit',lv='lv_exit_node_exit',memory=512,vcpus=2)
         driver.select('app',vm)
         self.assertEqual((driver.KIND,str(driver.BASE),driver.LV),('exit','/mnt/dom0_data/klokast-app-exit','/dev/vg0/lv_exit_node_exit'))

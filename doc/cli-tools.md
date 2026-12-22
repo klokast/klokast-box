@@ -104,7 +104,6 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-authkey-music` | root wrapper | Calls `ts-authkey-mint --purpose music` for music private ingress. |
 | `ts-authkey-music-upload` | root wrapper | Calls `ts-authkey-mint --purpose music-upload` for music upload ingress. |
 | `ts-authkey-print` | root wrapper | Calls `ts-authkey-mint --purpose print` for print ingress. |
-| `ts-authkey-exit` | root wrapper | Calls `ts-authkey-mint --purpose exit` for the `<box>-exit` web exit identity. |
 | `ts-authkey-app` | root wrapper | Calls `ts-authkey-mint --purpose app` for one VM of a connector application, with only `tag:app-<name>`. |
 | `ts-authkey-streamer` | root wrapper | Calls `ts-authkey-mint --purpose streamer` for Raspberry Pi streamer identities. |
 | `ts-policy-pull` | root wrapper | Downloads the live Tailscale policy to the approved repo policy path. |
@@ -213,10 +212,3 @@ the VM of a connector without guest shell access. `retire` removes the VMs that
 earlier builds recorded on this controller, also after `kk connector remove`.
 `health` is read-only and needs any controller. See the [image recipe](connectors.md#image-recipe).
 
-## Exit appliance
-
-`ansible/bin/platform-exit-appliance preflight|build|verify|health|stop|start|retire --box BOX`
-runs on the active, owning controller as `smith`. It builds, replaces, checks
-or removes the fixed Tailscale web exit appliance without guest shell access.
-`health` is read-only and needs any controller.
-See [the exit appliance](../apps/exit-node/README.md).

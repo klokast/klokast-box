@@ -11,7 +11,7 @@
     - name: Require a fixed appliance kind, the selected box and a bounded operation identity
       ansible.builtin.assert:
         that:
-          - appliance_kind in ['print', 'exit', 'app']
+          - appliance_kind in ['print', 'app']
           - appliance_kind != 'app' or appliance_vm.name is match('^[a-z0-9][a-z0-9-]{0,40}$')
           - appliance_action | default('build') in ['build', 'retire', 'stop', 'start']
           - inventory_hostname == appliance_box ~ '-dom0'
