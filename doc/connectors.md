@@ -152,8 +152,9 @@ the report and asks for the confirmation.
    [application dependencies](klokast-instance-specification.md#application-dependencies).
 5. In production, refuse a manifest that needs a resource type that the
    installed release does not have. That needs a new Platform release.
-6. Write the [application source](klokast-instance-specification.md#application-source)
-   and the placement in a private clone of the Instance, check and compile it
+6. Write the [application source](klokast-instance-specification.md#application-source),
+   the placement and the
+   [VM addresses](klokast-instance-specification.md) in a private clone of the Instance, check and compile it
    there, and push it. The live checkout never holds an unchecked change. A
    publication stops if the Instance or the connector changed after the
    confirmation.

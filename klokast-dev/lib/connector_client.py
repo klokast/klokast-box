@@ -38,6 +38,8 @@ def show(report):
     where = {'single-box': [placement.get('box', '')],
              'active-passive': ['%s (active)' % placement.get('active', ''), '%s (passive)' % placement.get('passive', '')]}
     client.bullet('Placement: %s on %s' % (placement['mode'], ', '.join(where.get(placement['mode'], placement.get('boxes', [])))))
+    for line in report.get('vm_addresses') or ():
+        client.bullet('VM ' + line)
     print('New capabilities:' if report['added'] else 'No new capability.')
     for line in report['added']:
         client.bullet(line)

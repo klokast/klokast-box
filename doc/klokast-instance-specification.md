@@ -49,7 +49,12 @@ control-plane tags.
 Active applications can bind manifest-declared `app_vm` resources with
 `apps.<app>.app-vms.<resource>.<box>.vm-ipv4-address`. The box must be selected
 by placement, and addresses must not collide with other bindings on that box.
-The Platform compiler validates zone membership. A binding selects placement;
+The Platform compiler validates zone membership. For an application with a
+[connector](connectors.md#declaration-and-lifecycle), `kk connector add` and
+`update` write these bindings: they keep an existing binding, else take the
+lowest host address of the zone that is not its router, dom0 or reserved
+address and that no other application binds on that box. They remove the
+binding of a VM that the manifest no longer has. A binding selects placement;
 it cannot select arbitrary images, commands, maintenance accounts or grants.
 Active entries cannot specify builder expiry fields. Application workflows must stop when the validated
 resource view lacks a required input. Do not add unsupported fields or use an

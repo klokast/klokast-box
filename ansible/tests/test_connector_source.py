@@ -235,16 +235,42 @@ class ChangeTests(Case):
         request = self.request('add', self.release())
         with self.assertRaisesRegex(change.ChangeError, 'changed after the confirmation'):
             change.publish(request, self.live, 'f' * 128, REPO_ROOT)
-        vm = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
-                         'image: {packages: [nftables], files: [], service: demo}}\n')
-        request = self.request('add', self.release(manifest=vm))
+        granted = MANIFEST + ("  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo', "
+                              "grants: [{src: 'group:family', tcp_ports: [443]}]}\n")
+        request = self.request('add', self.release(manifest=granted))
         report = change.prepare(request, self.live)[0]
-        # The Instance declares no address for the VM, so the compiler refuses the candidate.
+        # This release does not render the Tailnet grants of a connector, so the compiler refuses the candidate.
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             change.publish(request, self.live, report['approval'], REPO_ROOT)
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
         self.assertEqual(git(self.live, 'status', '--porcelain'), '')
         self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), before)
+
+    def test_an_added_vm_gets_a_free_address_of_its_zone(self):
+        vm = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
+                         'image: {packages: [nftables], files: [], service: demo}}\n')
+        request = self.request('add', self.release(manifest=vm))
+        report, result = self.run_change(request)
+        # 192.168.200.1 is the router of the zone dmz; the new declaration compiles and is published.
+        self.assertEqual(self.document()['apps']['demo']['app-vms'], {'demo': {self.box: {'vm-ipv4-address': '192.168.200.2'}}})
+        self.assertEqual(report['vm_addresses'], ['demo on %s: 192.168.200.2' % self.box])
+        self.assertEqual((result['changed'], result['vm_boxes']), (True, [self.box]))
+
+    def test_the_address_skips_the_zone_and_other_bindings_and_keeps_its_own(self):
+        manifest = {'resources': {'compute': [{'id': 'web', 'type': 'app_vm', 'zone': 'dmz'},
+                                              {'id': 'db', 'type': 'app_vm', 'zone': 'dmz'}]}}
+        instance = {'apps': {'other': {'app-vms': {'x': {'boxa': {'vm-ipv4-address': '192.168.200.2'}}},
+                                       'devices': {'d': {'boxa': {'ipv4-address': '192.168.200.3'}}}}},
+                    'inactive-apps': {'old': {'app-vms': {'y': {'boxb': {'vm-ipv4-address': '192.168.200.2'}}}}}}
+        after = {'placement': {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']},
+                 'app-vms': {'db': {'boxa': {'vm-ipv4-address': '192.168.200.50'}}, 'gone': {'boxa': {'vm-ipv4-address': '192.168.200.9'}}}}
+        change.bind_vm_addresses('demo', after, manifest, instance)
+        self.assertEqual(after['app-vms'], {
+            'web': {'boxa': {'vm-ipv4-address': '192.168.200.4'}, 'boxb': {'vm-ipv4-address': '192.168.200.3'}},
+            'db': {'boxa': {'vm-ipv4-address': '192.168.200.50'}, 'boxb': {'vm-ipv4-address': '192.168.200.4'}}})
+        after = {'placement': {'mode': 'single-box', 'box': 'boxa'}, 'app-vms': {'gone': {}}}
+        change.bind_vm_addresses('demo', after, {'resources': {}}, instance)
+        self.assertNotIn('app-vms', after)
 
     def test_a_vm_and_its_exit_node_compile_with_the_derived_identity(self):
         text = MANIFEST + ('    - {id: approval, type: tailnet_exit_node, required: true, tailnet: node}\n'

@@ -7,6 +7,7 @@ same. See doc/connectors.md#declaration-and-lifecycle.
 import base64
 import copy
 import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import tempfile
@@ -15,7 +16,10 @@ import command_failure
 import connector_source
 import klokast_instance
 import platform_resource_compiler
+import platform_resource_model
 import platform_source
+
+REPO = Path(__file__).resolve().parents[2]
 
 ACTIONS = ('add', 'update', 'remove')
 FIELDS = {'action', 'name', 'repository', 'commit', 'maintainer-key', 'boxes'}
@@ -164,7 +168,46 @@ def requested(request, instance, load):
         after['placement'] = placement(manifest_mode(manifest), boxes)
     elif 'placement' not in after:
         raise ChangeError(name + ' needs a placement: add --box BOX')
+    bind_vm_addresses(name, after, manifest, instance)
     return after, previous, manifest
+
+
+def bind_vm_addresses(name, after, manifest, instance):
+    """Bind each VM of the manifest on each placement box to an IPv4 address of its zone.
+
+    The Platform chooses the address: it keeps an existing binding, else it takes the lowest host
+    address that is not the router, dom0 or a reserved address of the zone, and that no other
+    application binds on that box (doc/klokast-instance-specification.md). A binding of a VM that
+    the manifest no longer has goes.
+    """
+    topology = platform_resource_model.load_topology(repo_root=REPO)
+    used = {}
+    for section in ('apps', 'inactive-apps'):
+        for other, entry in (instance.get(section) or {}).items():
+            if other == name:
+                continue
+            for field, key in (('app-vms', 'vm-ipv4-address'), ('devices', 'ipv4-address')):
+                for by_box in (entry.get(field) or {}).values():
+                    for box, value in by_box.items():
+                        used.setdefault(box, set()).add(value.get(key))
+    old, bindings = after.get('app-vms') or {}, {}
+    for resource in platform_resource_model.app_vm_resources(manifest):
+        zone_name, zone = platform_resource_model.resolve_zone(resource.get('zone'), name + '.' + resource['id'] + '.zone', topology)
+        zone_addresses = {zone['router_ipv4_address'], zone.get('dom0_ipv4_address'), *zone.get('reserved_ipv4_addresses', [])}
+        for box in klokast_instance.placement_boxes(after['placement']):
+            value = (old.get(resource['id']) or {}).get(box)
+            if value is None:
+                taken = used.get(box, set()) | zone_addresses
+                free = next((str(a) for a in ipaddress.ip_network(zone['cidr']).hosts() if str(a) not in taken), None)
+                if free is None:
+                    raise ChangeError('the zone %s on %s has no free address for the VM %s of %s' % (zone_name, box, resource['id'], name))
+                value = {'vm-ipv4-address': free}
+            bindings.setdefault(resource['id'], {})[box] = value
+            used.setdefault(box, set()).add(value['vm-ipv4-address'])
+    if bindings:
+        after['app-vms'] = bindings
+    else:
+        after.pop('app-vms', None)
 
 
 def report(request, instance, instance_sha512, after, previous, manifest):
@@ -178,6 +221,8 @@ def report(request, instance, instance_sha512, after, previous, manifest):
              'source': source, 'key_fingerprint': fingerprint(source),
              'new_key': not running or before['source'].get('maintainer-key') != source.get('maintainer-key'),
              'placement': (after or {}).get('placement'),
+             'vm_addresses': sorted('%s on %s: %s' % (vm, box, value['vm-ipv4-address'])
+                                    for vm, by_box in ((after or {}).get('app-vms') or {}).items() for box, value in by_box.items()),
              'data': sorted((after or {}).get('data') or {}),
              'capabilities': new, 'added': [line for line in new if not running or line not in old],
              'removed': [line for line in old if line not in new] if running else []}
