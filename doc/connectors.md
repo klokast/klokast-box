@@ -157,11 +157,22 @@ the report and asks for the confirmation.
    there, and push it. The live checkout never holds an unchecked change. A
    publication stops if the Instance or the connector changed after the
    confirmation.
-7. Run `platform-instance sync` on each other controller.
-8. Request the apply from the owner of each selected box (planned). Until then,
-   apply it by hand: `platform-apply network` on the platform owner, then
-   `platform-resources --app NAME apply` and `platform-connector-vm build` on
-   the owner of the box.
+7. Run `platform-instance sync` on each other controller. If a sync fails,
+   stop: that controller would apply the previous declaration.
+8. Apply: `platform-apply network` on the platform owner, then an apply job on
+   the owner of each box with a VM of the application. The job applies the
+   router rules (`platform-resources --app NAME apply`), then builds the VM
+   (`platform-connector-vm build`). `kk` follows the steps of the job and
+   shows the end of its log when it fails.
+
+The apply job runs detached on the owner of the box, so a closed MacBook
+connection does not stop it; `platform-connector-vm status --operation ID`
+shows it. A job starts only when the owner runs the implementation commit that
+checked the change on the platform owner; else it names both commits. One job
+of an application on a box runs at a time. The jobs are in
+`/var/lib/klokast/connector-jobs` on that controller. The apply also runs when
+the Instance did not change, so the same command completes an apply that
+failed.
 
 Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or
@@ -177,9 +188,9 @@ of the application stays; see
 The Instance has no absent state for an application without data: the command
 removes its declaration.
 
-After the publication, remove the VMs by hand until step 8 exists:
-`platform-connector-vm retire --app NAME --box BOX` on the owner of each box,
-then `platform-apply network` on the platform owner. Keep this order: the
+`kk connector remove` does not apply. After the publication, remove the VMs
+by hand: `platform-connector-vm retire --app NAME --box BOX` on the owner of
+each box, then `platform-apply network` on the platform owner. Keep this order: the
 controller sees a connector VM, and can revoke its identity, only while the
 Tailnet policy declares its tag.
 

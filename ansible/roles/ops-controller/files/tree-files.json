@@ -369,6 +369,12 @@
    "mode": "2770"
   },
   {
+   "path": "/var/lib/klokast/connector-jobs",
+   "owner": "smith",
+   "group": "smith",
+   "mode": "0700"
+  },
+  {
    "path": "/var/lib/klokast/connector-vms",
    "owner": "smith",
    "group": "smith",

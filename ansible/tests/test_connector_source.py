@@ -194,6 +194,8 @@ class ChangeTests(Case):
         self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'present', 'source': self.source(first),
                                                            'placement': {'mode': 'single-box', 'box': self.box}})
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), result['commit'])
+        # The connector of this test declares no VM, so no box owner builds one.
+        self.assertEqual(result['vm_boxes'], [])
         self.assertTrue(instance.check(self.live)['valid'], instance.check(self.live))
         registry = instance.registry(self.live)['projection']['registry']['apps']['demo']
         self.assertEqual(registry['source']['commit'], first)
@@ -324,15 +326,21 @@ class ClientTests(unittest.TestCase):
               'new_key': True, 'key_fingerprint': 'SHA512:x', 'placement': {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']},
               'added': ['Network web'], 'removed': [], 'data': [], 'desired_state': 'present', 'confirm': True, 'approval': 'd' * 128}
 
-    def run_client(self, answer, terminal=True):
+    JOB = {'operation': 'e' * 24, 'app': 'demo', 'box': 'boxa', 'state': 'starting', 'step': 'router rules', 'log': '/x/job.log'}
+
+    def run_client(self, answer, terminal=True, ends=None):
         calls = []
+        states = list(ends or [dict(self.JOB, state='running', step='VM build'), dict(self.JOB, state='complete', step='VM build')])
         def remote(user, host, argv, **options):
             calls.append((host, argv[0].rsplit('/', 1)[1], *argv[1:]))
-            return {'inspect': self.REPORT, 'publish': {'changed': True, 'commit': 'c' * 40}, 'sync': {}}[argv[1]]
+            return {'inspect': self.REPORT, 'sync': {}, 'network': {'result': 'success'}, 'apply': self.JOB,
+                    'publish': {'changed': True, 'commit': 'c' * 40, 'vm_boxes': ['boxa'], 'implementation': 'f' * 40},
+                    'status': states.pop(0) if argv[1] == 'status' else None}[argv[1]]
         out, err = io.StringIO(), io.StringIO()
         with patch.object(kk.client, 'authority', return_value={'platform_owner': 'boxb'}), \
                 patch.object(kk.client, 'declared_controllers', return_value=['boxa', 'boxb']), \
                 patch.object(kk.client, 'remote', side_effect=remote), patch.object(kk.sys.stdin, 'isatty', return_value=terminal), \
+                patch.object(kk.time, 'sleep'), \
                 patch('builtins.input', return_value=answer), redirect_stdout(out), redirect_stderr(err):
             code = kk.main(['--instance', 'x', 'add', 'demo', '--repository', URL, '--commit', 'a' * 40, '--box', 'boxa'])
         return code, out.getvalue() + err.getvalue(), calls
@@ -340,9 +348,21 @@ class ClientTests(unittest.TestCase):
     def test_only_a_confirmed_report_is_published_and_the_other_controllers_follow(self):
         inspect = ('boxb-ops', 'platform-connector', 'inspect')
         code, text, calls = self.run_client('y')
+        # After the publication and the sync: the Tailnet policy, then the job on the owner of the box with the VM.
         self.assertEqual((code, calls), (0, [inspect, ('boxb-ops', 'platform-connector', 'publish', '--approval', 'd' * 128),
-                                             ('boxa-ops', 'platform-instance', 'sync')]))
+                                             ('boxa-ops', 'platform-instance', 'sync'), ('boxb-ops', 'platform-apply', 'network', '--json'),
+                                             ('boxa-ops', 'platform-connector-vm', 'apply', '--app', 'demo', '--box', 'boxa', '--commit', 'f' * 40),
+                                             ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
+                                             ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24)]))
         self.assertIn('Network web', text)
+        self.assertIn('boxa-ops: VM build', text)
+        self.assertIn('its Tailnet identity is connected', text)
+        failed = dict(self.JOB, state='failed', step='VM build', error='the step stopped with exit status 1',
+                      log_tail=['platform-resources: the native reason'])
+        code, text, _ = self.run_client('y', ends=[failed])
+        self.assertEqual(code, 2)
+        self.assertIn('| platform-resources: the native reason', text)
+        self.assertIn('the apply job ' + 'e' * 24 + ' is failed in the step VM build: the step stopped with exit status 1', text)
         self.assertEqual(self.run_client('')[::2], (1, [inspect]))
         code, text, calls = self.run_client('y', terminal=False)
         self.assertEqual((code, calls), (2, [inspect])); self.assertIn('needs a confirmation', text)

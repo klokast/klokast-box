@@ -5,8 +5,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import platform_client as client
+
+# An apply job builds a VM in about 8 minutes; kk follows it this long, then names the command that follows it.
+FOLLOW_DEADLINE = 2700
+POLL = 15
 
 
 def key_text(value):
@@ -70,8 +75,56 @@ def change(instance, request):
         except (RuntimeError, subprocess.SubprocessError) as error:
             failed.append(box + '-ops still uses the previous Instance: ' + str(error))
     if failed:
-        raise RuntimeError('. '.join(failed))
+        # A controller with the previous Instance would apply the previous declaration.
+        raise RuntimeError('. '.join(failed) + '. Nothing was applied')
+    apply(owner, request, result)
     return 0
+
+
+def apply(owner, request, result):
+    """Apply the published declaration: the Tailnet policy, then a job on the owner of each box with a VM."""
+    name = request['name']
+    if request['action'] == 'remove':
+        client.bullet('Remove its VMs: `ansible/bin/platform-connector-vm retire --app %s --box BOX` on the owner of each box, '
+                      'then `ansible/bin/platform-apply network` on %s-ops.' % (name, owner))
+        return
+    client.remote('smith', owner + '-ops', [client.REMOTE_REPO + '/ansible/bin/platform-apply', 'network', '--json'],
+                  timeout=900, last_json=True, show=True)
+    client.bullet('The Tailnet policy of the published Instance is applied.')
+    program = client.REMOTE_REPO + '/ansible/bin/platform-connector-vm'
+    for box in result['vm_boxes']:
+        job = client.remote('smith', box + '-ops', [program, 'apply', '--app', name, '--box', box,
+                                                    '--commit', result['implementation']], timeout=600, show=True)
+        follow(box, name, job, program)
+
+
+def follow(box, name, job, program):
+    """Show the steps of an apply job until it ends, or until the deadline."""
+    host, operation = box + '-ops', job['operation']
+    watch = '`tailscale ssh smith@%s %s status --operation %s`' % (host, program, operation)
+    client.bullet('%s applies %s as the job %s.' % (host, name, operation))
+    shown, end = None, time.monotonic() + FOLLOW_DEADLINE
+    while True:
+        if job['state'] in ('starting', 'running') and job['step'] != shown:
+            client.bullet('%s: %s' % (host, job['step']))
+            shown = job['step']
+        if job['state'] == 'complete':
+            client.bullet('%s: the VM of %s runs and its Tailnet identity is connected.' % (host, name))
+            return
+        if job['state'] in ('failed', 'interrupted'):
+            for line in job.get('log_tail') or ():
+                print('  | ' + line)
+            raise RuntimeError('%s: the apply job %s is %s in the step %s: %s. Its log is %s on %s' % (
+                host, operation, job['state'], job['step'], job.get('error', 'no detail'), job['log'], host))
+        if time.monotonic() > end:
+            raise RuntimeError('%s: the apply job %s still runs after %d minutes; follow it with %s' % (
+                host, operation, FOLLOW_DEADLINE // 60, watch))
+        time.sleep(POLL)
+        try:
+            job = client.remote('smith', host, [program, 'status', '--operation', operation], timeout=90)
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            raise RuntimeError('cannot read the apply job %s: %s. The job continues on %s; follow it with %s' % (
+                operation, error, host, watch)) from error
 
 
 def main(argv=None):

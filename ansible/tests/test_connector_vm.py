@@ -1,6 +1,8 @@
 """A connector VM build records what it installed; a retirement reads only that record."""
+import fcntl
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -169,6 +171,91 @@ class EnrollmentWaitTest(unittest.TestCase):
                                  ([OSError('doas: not permitted')], 'cannot read the Tailnet devices while boxa-demo enrolls: doas: not permitted')):
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
                 self.wait(answers)
+
+
+class ApplyJobTest(unittest.TestCase):
+    COMMIT = 'f' * 40
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.jobs = Path(temporary.name)
+        self.started = []
+        for patch in (
+                mock.patch.object(connector_vm, 'JOBS', self.jobs),
+                mock.patch.object(connector_vm.platform_resource_runtime, 'require_box_owner'),
+                mock.patch.object(connector_vm.platform_source, 'implementation', lambda: {'commit': self.COMMIT, 'dirty': False}),
+                mock.patch.object(connector_vm, 'context'),
+                mock.patch.object(connector_vm.subprocess, 'Popen', lambda argv, **options: self.started.append(argv[-3:]))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_job_starts_only_for_the_implementation_that_checked_the_change(self):
+        record = connector_vm.start('demo', 'boxa', self.COMMIT)
+        self.assertEqual((record['state'], record['step'], self.started), ('starting', 'router rules', [['worker', '--operation', record['operation']]]))
+        self.assertEqual((self.jobs / record['operation'] / 'job.json').stat().st_mode & 0o777, 0o600)
+        with self.assertRaisesRegex(RuntimeError, 'boxa-ops runs the implementation ffffffffffff, and the change was checked with aaaaaaaaaaaa'):
+            connector_vm.start('demo', 'boxa', 'a' * 40)
+        with mock.patch.object(connector_vm.platform_source, 'implementation', lambda: {'commit': self.COMMIT, 'dirty': True}), \
+                self.assertRaisesRegex(RuntimeError, 'with local edits'):
+            connector_vm.start('demo', 'boxa', self.COMMIT)
+        with self.assertRaisesRegex(RuntimeError, 'invalid application name'):
+            connector_vm.start('../x', 'boxa', self.COMMIT)
+
+    def test_one_job_of_an_application_on_a_box_at_a_time(self):
+        first = connector_vm.start('demo', 'boxa', self.COMMIT)
+        with self.assertRaisesRegex(RuntimeError, 'the apply job %s of demo on boxa runs' % first['operation']):
+            connector_vm.start('demo', 'boxa', self.COMMIT)
+        connector_vm.start('other', 'boxa', self.COMMIT)
+        # A job whose worker never took its lock is interrupted after the grace time; then a new one starts.
+        with mock.patch.object(connector_vm.time, 'time', return_value=first['created_at'] + 61):
+            self.assertEqual(connector_vm.status(first['operation'])['state'], 'interrupted')
+            connector_vm.start('demo', 'boxa', self.COMMIT)
+
+    def run_worker(self, applied=0, build=None):
+        operation = connector_vm.start('demo', 'boxa', self.COMMIT)['operation']
+        seen = []
+        def run(argv, **options):
+            seen.append((argv[1:], connector_vm.status(operation)['step']))
+            return subprocess.CompletedProcess(argv, applied)
+        with mock.patch.object(connector_vm.subprocess, 'run', run), \
+                mock.patch.object(connector_vm, 'build', build or (lambda app, box: seen.append(('build', app, box)))):
+            try:
+                connector_vm.worker(operation)
+            except (RuntimeError, SystemExit):
+                pass
+        return json.loads((self.jobs / operation / 'job.json').read_text()), seen
+
+    def test_the_worker_applies_the_router_rules_then_builds_the_vm(self):
+        record, seen = self.run_worker()
+        self.assertEqual(seen, [(['--app', 'demo', '--approved-commit', self.COMMIT, 'apply'], 'router rules'), ('build', 'demo', 'boxa')])
+        self.assertEqual((record['state'], record['step']), ('complete', 'VM build'))
+
+    def test_a_failed_step_records_its_reason_and_the_end_of_the_log(self):
+        record, seen = self.run_worker(applied=2)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((record['state'], record['step'], record['error']),
+                         ('failed', 'router rules', 'platform-resources --app demo apply failed with exit status 2'))
+        def refused(app, box):
+            running = [p.parent for p in self.jobs.glob('*/job.json') if json.loads(p.read_text())['state'] == 'running']
+            with open(running[0] / 'job.log', 'a') as log:
+                log.write('platform-resources: the native reason\n')
+            raise SystemExit(1)
+        record, _ = self.run_worker(build=refused)
+        self.assertEqual((record['state'], record['step'], record['error']), ('failed', 'VM build', 'the step stopped with exit status 1'))
+        self.assertEqual(record['log_tail'], ['platform-resources: the native reason'])
+
+    def test_a_running_job_without_its_worker_is_interrupted(self):
+        operation = connector_vm.start('demo', 'boxa', self.COMMIT)['operation']
+        directory = self.jobs / operation
+        connector_vm.save(directory, dict(json.loads((directory / 'job.json').read_text()), state='running', step='VM build'))
+        self.assertEqual(connector_vm.status(operation)['state'], 'interrupted')
+        with open(directory / 'worker.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with mock.patch.object(connector_vm, 'worker_alive', lambda directory: True):
+                self.assertEqual(connector_vm.status(operation)['state'], 'running')
+        with self.assertRaisesRegex(RuntimeError, 'invalid apply operation'):
+            connector_vm.status('../x')
 
 
 if __name__ == '__main__':

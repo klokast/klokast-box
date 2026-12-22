@@ -208,7 +208,9 @@ controller. `stop` (reason as JSON on stdin) and `start` are the
 
 `ansible/bin/platform-connector-vm build|health|retire --app NAME --box BOX` runs
 on the owning controller as `smith`. It builds and replaces, checks, or removes
-the VM of a connector without guest shell access. `retire` removes the VMs that
+the VM of a connector without guest shell access. `apply --app NAME --box BOX
+--commit ID` starts the apply job of `kk connector`, and `status --operation ID`
+shows it. `retire` removes the VMs that
 earlier builds recorded on this controller, also after `kk connector remove`.
 `health` is read-only and needs any controller. See the [image recipe](connectors.md#image-recipe).
 

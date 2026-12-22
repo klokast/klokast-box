@@ -6,16 +6,22 @@ A build records what it installed; a retirement reads only that record, so it al
 that the Instance no longer declares.
 """
 import argparse
+import fcntl
 import ipaddress
 import json
+import os
 from pathlib import Path
+import secrets
 import subprocess
+import sys
 import time
 
 import appliance_build
 import connector_source
 from health_checks import check, tailnet_devices, tailnet_identity, xen_checks
+import klokast_instance
 import machine_status
+import platform_resource_runtime
 import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
@@ -133,13 +139,123 @@ def health(app, box):
     return {'checks': found}
 
 
+# An apply job: the router rules of the application, then its VM. kk connector starts it after a
+# publication and follows it, so a closed MacBook connection does not stop the build.
+JOBS = Path('/var/lib/klokast/connector-jobs')
+STEPS = ('router rules', 'VM build')
+# A started worker takes its lock within this time; after it, a job without its worker was interrupted.
+START_GRACE = 60
+
+
+def job_directory(operation):
+    if len(operation) != 24 or any(c not in '0123456789abcdef' for c in operation):
+        raise RuntimeError('invalid apply operation: ' + operation)
+    return JOBS / operation
+
+
+def save(directory, record):
+    temporary = directory / '.job.json.tmp'
+    temporary.write_text(json.dumps(record, sort_keys=True) + '\n')
+    temporary.chmod(0o600)
+    temporary.replace(directory / 'job.json')
+
+
+def worker_alive(directory):
+    with (directory / 'worker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def status(operation):
+    directory = job_directory(operation)
+    if not (directory / 'job.json').is_file():
+        raise RuntimeError('no apply job ' + operation + ' on this controller')
+    record = json.loads((directory / 'job.json').read_text())
+    if record['state'] in ('starting', 'running') and not worker_alive(directory) and (
+            record['state'] == 'running' or time.time() - record['created_at'] > START_GRACE):
+        record.update(state='interrupted', error='the worker stopped before the end of the step ' + str(record['step']))
+    return record
+
+
+def start(app, box, commit):
+    """Check the request, then start the detached worker. The commit is the implementation that checked the change."""
+    if not klokast_instance.IDENTIFIER.fullmatch(app):
+        raise RuntimeError('invalid application name: ' + app)
+    platform_resource_runtime.require_box_owner(box)
+    implementation = platform_source.implementation()
+    if implementation['dirty'] or implementation['commit'] != commit:
+        raise RuntimeError('%s-ops runs the implementation %s%s, and the change was checked with %s; update its checkout '
+                           'with `ansible/bin/controller-checkout-update`' % (
+                               box, implementation['commit'][:12], ' with local edits' if implementation['dirty'] else '', commit[:12]))
+    context(app, box)
+    with (JOBS / 'launch.lock').open('a') as launch:
+        fcntl.flock(launch, fcntl.LOCK_EX)
+        for path in JOBS.glob('*/job.json'):
+            other = status(path.parent.name)
+            if (other['app'], other['box']) == (app, box) and other['state'] in ('starting', 'running'):
+                raise RuntimeError('the apply job %s of %s on %s runs; follow it with `platform-connector-vm status --operation %s`'
+                                   % (other['operation'], app, box, other['operation']))
+        operation = secrets.token_hex(12)
+        directory = job_directory(operation)
+        directory.mkdir(mode=0o700)
+        record = dict(operation=operation, app=app, box=box, commit=commit, state='starting', step=STEPS[0],
+                      created_at=time.time(), log=str(directory / 'job.log'))
+        save(directory, record)
+        with (directory / 'job.log').open('ab') as log:
+            subprocess.Popen([sys.executable, str(REPO / 'ansible/bin/platform-connector-vm'), 'worker', '--operation', operation],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    return record
+
+
+def worker(operation):
+    directory = job_directory(operation)
+    with (directory / 'worker.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = json.loads((directory / 'job.json').read_text())
+        app, box = record['app'], record['box']
+        try:
+            record.update(state='running', step=STEPS[0], step_at=time.time()); save(directory, record)
+            # The approved commit makes platform-resources refuse a checkout that moved after the start.
+            applied = subprocess.run([str(REPO / 'ansible/bin/platform-resources'), '--app', app,
+                                      '--approved-commit', record['commit'], 'apply'], stdin=subprocess.DEVNULL)
+            if applied.returncode:
+                raise RuntimeError('platform-resources --app %s apply failed with exit status %d' % (app, applied.returncode))
+            record.update(step=STEPS[1], step_at=time.time()); save(directory, record)
+            build(app, box)
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, SystemExit) as error:
+            # A tool that exits with its reason on stderr wrote it to the log; the record keeps its last lines.
+            sys.stdout.flush(); sys.stderr.flush()
+            tail = (directory / 'job.log').read_bytes()[-3000:].decode(errors='replace').splitlines()[-25:]
+            reason = str(error) if not isinstance(error, SystemExit) else 'the step stopped with exit status ' + str(error.code)
+            record.update(state='failed', error=reason[-2000:], log_tail=tail, ended_at=time.time())
+            save(directory, record)
+            raise
+        record.update(state='complete', ended_at=time.time())
+        save(directory, record)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('build', 'health', 'retire'))
-    parser.add_argument('--app', required=True)
-    parser.add_argument('--box', required=True)
+    parser.add_argument('command', choices=('build', 'health', 'retire', 'apply', 'status', 'worker'))
+    parser.add_argument('--app')
+    parser.add_argument('--box')
+    parser.add_argument('--commit', help='apply: the implementation commit that checked the change')
+    parser.add_argument('--operation', help='status: the apply job')
     args = parser.parse_args()
-    if args.command == 'build':
+    needs = {'apply': ('app', 'box', 'commit'), 'status': ('operation',), 'worker': ('operation',)}.get(args.command, ('app', 'box'))
+    missing = [name for name in needs if not getattr(args, name)]
+    if missing:
+        parser.error(args.command + ' needs ' + ', '.join('--' + name for name in missing))
+    if args.command == 'apply':
+        print(json.dumps(start(args.app, args.box, args.commit)))
+    elif args.command == 'status':
+        print(json.dumps(status(args.operation)))
+    elif args.command == 'worker':
+        worker(args.operation)
+    elif args.command == 'build':
         build(args.app, args.box)
     elif args.command == 'health':
         print(json.dumps(health(args.app, args.box)))

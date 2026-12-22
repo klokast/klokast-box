@@ -247,19 +247,23 @@ def publish(request, root, approval, repo):
         else:
             del instance['apps'][name]
         path.write_text(json.dumps(instance, indent=2) + '\n')
-        if not git(candidate, 'status', '--porcelain'):
-            return dict(shown, commit=git(root, 'rev-parse', 'HEAD'), changed=False)
-        git(candidate, 'commit', '-q', '-m', 'Connector ' + request['action'] + ' ' + name, '--', klokast_instance.INSTANCE_PATH)
+        changed = bool(git(candidate, 'status', '--porcelain'))
+        if changed:
+            git(candidate, 'commit', '-q', '-m', 'Connector ' + request['action'] + ' ' + name, '--', klokast_instance.INSTANCE_PATH)
         snapshot, check = klokast_instance.load(candidate)
         if snapshot is None:
             raise ChangeError('the changed Instance is invalid; nothing was published: ' +
                               '; '.join(d['path'] + ' ' + d['message'] for d in check['diagnostics']))
         rendered = klokast_instance.resolve_registry(snapshot)
         # The compiler prints its reason and exits when it refuses the registry.
-        platform_resource_compiler.compile_registry(
+        compiled = platform_resource_compiler.compile_registry(
             path, [], repo_root=repo, registry_input=dict(rendered, registry_path=str(path)))
+        # The boxes whose owner builds a VM of the application in the apply after the publication.
+        boxes = sorted({spec['node'] for spec in compiled['app_vm_specs'] if spec['app'] == name and 'image' in spec})
+        if not changed:
+            return dict(shown, commit=git(root, 'rev-parse', 'HEAD'), changed=False, vm_boxes=boxes)
         git(root, 'fetch', '-q', candidate, 'HEAD')
         commit = git(root, 'rev-parse', 'FETCH_HEAD')
     git(root, 'push', '-q', 'origin', commit + ':refs/heads/main')
     git(root, 'merge', '-q', '--ff-only', commit)
-    return dict(shown, commit=commit, changed=True)
+    return dict(shown, commit=commit, changed=True, vm_boxes=boxes)
