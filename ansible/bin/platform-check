@@ -14,8 +14,7 @@ TARGET="all"
 INVENTORY="$ANSIBLE_DIR/execution-inventory/hosts"
 MAGICDNS_SUFFIX=""
 TARGET_DISK_DEVICE="/dev/nvme0n1"
-RESOURCES_REGISTRY="auto"
-COMPATIBILITY_REGISTRY=0
+RESOURCES_REGISTRY="/home/smith/private/klokast/platform-resources.yml"
 REMOTE_SCOPE="full"
 STRICT=0
 PROBE_OOB_SSH=0
@@ -38,14 +37,6 @@ Options:
   --target-disk-device DEV
                           Device used when rendering temporary node inventory.
                           Default: /dev/nvme0n1
-  --resources-registry auto|none|PATH
-                          Private Platform resource registry for app-VM and
-                          app-resource expectations. Default: auto, which uses
-                          /home/smith/private/klokast/platform-resources.yml as
-                          the active source selector
-  --compatibility-registry
-                          Read an alternate legacy registry only for this
-                          read-only check
   --remote-scope SCOPE    platform-map remote scope for --target map/all.
                           Supported: full, dom0, none. Default: full
   --strict                Make platform-map warning findings fail validation
@@ -77,23 +68,6 @@ quote_command() {
     printf '%q ' "$arg"
   done
   printf '\n'
-}
-
-expand_path() {
-  case "$1" in
-    "~")
-      printf '%s\n' "$HOME"
-      ;;
-    "~/"*)
-      printf '%s/%s\n' "$HOME" "${1#"~/"}"
-      ;;
-    /*)
-      printf '%s\n' "$1"
-      ;;
-    *)
-      printf '%s/%s\n' "$PWD" "$1"
-      ;;
-  esac
 }
 
 validate_box_name() {
@@ -131,24 +105,6 @@ validate_remote_scope() {
   case "$REMOTE_SCOPE" in
     full|dom0|none) ;;
     *) die "unsupported --remote-scope $REMOTE_SCOPE; supported scopes: full, dom0, none" ;;
-  esac
-}
-
-resolve_resources_registry() {
-  local default_path
-  case "$RESOURCES_REGISTRY" in
-    auto)
-      default_path="/home/smith/private/klokast/platform-resources.yml"
-      printf '%s\n' "$default_path"
-      ;;
-    none)
-      ;;
-    "")
-      die "--resources-registry must not be empty"
-      ;;
-    *)
-      expand_path "$RESOURCES_REGISTRY"
-      ;;
   esac
 }
 
@@ -260,11 +216,9 @@ warn_extra_args_ignored() {
 }
 
 run_map_check() {
-  local registry
   local -a refresh_cmd validate_cmd show_cmd
 
   warn_extra_args_ignored "map"
-  registry="$(resolve_resources_registry)"
   mkdir -p "$MAP_DIR"
 
   refresh_cmd=(
@@ -276,13 +230,8 @@ run_map_check() {
     --artifact-dir "$MAP_DIR"
     --output "$MAP_STATE_FILE"
     --remote-scope "$REMOTE_SCOPE"
+    --resources-registry "$RESOURCES_REGISTRY"
   )
-  if [ -n "$registry" ]; then
-    refresh_cmd+=(--resources-registry "$registry")
-    if [ "$COMPATIBILITY_REGISTRY" -eq 1 ]; then
-      refresh_cmd+=(--compatibility-registry)
-    fi
-  fi
   if [ "$PROBE_OOB_SSH" -eq 1 ]; then
     refresh_cmd+=(--probe-oob-ssh)
   fi
@@ -306,24 +255,15 @@ run_map_check() {
 }
 
 run_resources_check() {
-  local registry
   local -a resources_cmd
 
   warn_extra_args_ignored "resources"
-  registry="$(resolve_resources_registry)"
-  if [ -z "$registry" ]; then
-    printf 'platform-check: no resources registry is available; pass --resources-registry PATH or use --resources-registry auto on the controller\n' >&2
-    return 1
-  fi
   resources_cmd=(
     "$PLATFORM_RESOURCES"
-    --registry "$registry"
+    --registry "$RESOURCES_REGISTRY"
     --magicdns-suffix "$MAGICDNS_SUFFIX"
+    verify
   )
-  if [ "$COMPATIBILITY_REGISTRY" -eq 1 ]; then
-    resources_cmd+=(--compatibility-registry)
-  fi
-  resources_cmd+=(verify)
   printf 'Command: '
   quote_command "${resources_cmd[@]}"
   "${resources_cmd[@]}"
@@ -397,15 +337,6 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || die "--target-disk-device requires a value"
       TARGET_DISK_DEVICE="$2"
       shift 2
-      ;;
-    --resources-registry)
-      [ "$#" -ge 2 ] || die "--resources-registry requires a value"
-      RESOURCES_REGISTRY="$2"
-      shift 2
-      ;;
-    --compatibility-registry)
-      COMPATIBILITY_REGISTRY=1
-      shift
       ;;
     --remote-scope)
       [ "$#" -ge 2 ] || die "--remote-scope requires a value"
@@ -485,12 +416,7 @@ case "$TARGET" in
     if machine_expected_from_map air; then
       run_required_step "air" "$SCRIPT_DIR/airunner" verify --box "$BOX"
     fi
-    if [ -n "$(resolve_resources_registry)" ]; then
-      run_required_step "resources" run_resources_check
-    else
-      printf '\n==> resources\n'
-      printf 'platform-check: skipping resources; no registry found for --resources-registry auto\n'
-    fi
+    run_required_step "resources" run_resources_check
     if machine_expected_from_map ops; then
       run_required_step "ops" run_direct_check ops
     else

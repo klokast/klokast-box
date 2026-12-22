@@ -19,6 +19,7 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ansible/lib"))
 import vm_template_inputs as v
+import xen_build_runtime
 from platform_updates import UpdateError, digest
 
 
@@ -531,7 +532,7 @@ class HostBoundaryTests(unittest.TestCase):
 
     def test_wrong_uuid_prevents_cleanup_of_another_guest(self):
         with self.assertRaisesRegex(RuntimeError, "UUID changed"):
-            self.host.require_identity({"config": {"c_info": {"uuid": "other"}}}, "expected")
+            xen_build_runtime.require_identity({"config": {"c_info": {"uuid": "other"}}}, "expected")
 
     def test_failed_xen_inventory_cannot_be_mistaken_for_shutdown(self):
         with patch("xen_build_runtime.run", side_effect=RuntimeError("xl failed")):
@@ -545,7 +546,7 @@ class HostBoundaryTests(unittest.TestCase):
 
     def test_dom0_is_never_a_cleanup_target_even_with_a_matching_uuid(self):
         with self.assertRaisesRegex(RuntimeError, "UUID changed"):
-            self.host.require_identity({"domid": 0, "config": {"c_info": {"uuid": "expected"}}}, "expected")
+            xen_build_runtime.require_identity({"domid": 0, "config": {"c_info": {"uuid": "expected"}}}, "expected")
 
     def test_native_dom0_record_has_no_uuid(self):
         records = [{"domid": 0, "config": {"c_info": {"type": "pv", "name": "Domain-0"}}}]
@@ -589,7 +590,7 @@ class HostBoundaryTests(unittest.TestCase):
                                 (json.dumps({**result, "operation_id": "c" * 24}).encode(), False),
                                 (json.dumps(result).encode() + b"\0", True)):
                 (root / "result.slot").write_bytes(data)
-                self.assertEqual(self.host.completion_ready(root, request), ready)
+                self.assertEqual(xen_build_runtime.completion_ready(root, request), ready)
 
     def test_failed_boot_test_never_publishes_a_candidate_and_cleans_build_slots_and_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:

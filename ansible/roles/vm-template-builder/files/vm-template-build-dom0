@@ -13,13 +13,11 @@ from pathlib import Path
 import re
 import signal
 import socket
-import subprocess
-import time
 import uuid
 
-from xen_build_runtime import (attach_loop, boot_guest, checksum, completion_ready,
-                               detach_loop, domain, duplicate_fields, read_slot,
-                               require_identity, run, safe_directory, safe_file, write)
+from xen_build_runtime import (attach_loop, boot_guest, checksum, detach_loop, domain,
+                               duplicate_fields, read_slot, run, safe_directory, safe_file,
+                               write)
 
 BASE = Path("/mnt/dom0_data/klokast-vm-templates")
 MIB = 1024 * 1024

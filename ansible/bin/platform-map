@@ -490,14 +490,10 @@ def load_remote_facts(artifact_dir: Path, warnings: list[str]) -> dict[str, dict
     return facts
 
 
-def compile_platform_resources_registry(
-    registry: Path, warnings: list[str], *, compatibility: bool = False
-) -> dict[str, Any]:
+def compile_platform_resources_registry(registry: Path, warnings: list[str]) -> dict[str, Any]:
     if not registry:
         return {}
     command = [str(PLATFORM_RESOURCES), "--registry", str(registry)]
-    if compatibility:
-        command.append("--compatibility-registry")
     result = run_command(
         [*command, "show"],
         cwd=REPO_DIR,
@@ -912,11 +908,7 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     remote_facts = load_remote_facts(artifact_dir, warnings)
     overrides = load_overrides(args.overrides, warnings)
     platform_resources_plan = (
-        compile_platform_resources_registry(
-            args.resources_registry,
-            warnings,
-            compatibility=args.compatibility_registry,
-        )
+        compile_platform_resources_registry(args.resources_registry, warnings)
         if args.resources_registry
         else {}
     )
@@ -1128,11 +1120,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=DEFAULT_RESOURCES_REGISTRY,
         help="registry selector used to expect dynamic app VMs",
-    )
-    refresh.add_argument(
-        "--compatibility-registry",
-        action="store_true",
-        help="read an alternate legacy registry for a read-only comparison",
     )
     refresh.add_argument("--skip-ansible", action="store_true", help="only collect local/Tailscale/provider facts")
     refresh.add_argument(

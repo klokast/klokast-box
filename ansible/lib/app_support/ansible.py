@@ -122,7 +122,7 @@ def _invoke(*, playbook, repo_root, config, role_paths, inventories, boxes,
         environment["ANSIBLE_CONFIG"] = absolute(config)
         environment["ANSIBLE_ROLES_PATH"] = os.pathsep.join(absolute(path) for path in role_paths)
         with _interruptions() as interrupted:
-            with tempfile.TemporaryDirectory(prefix="platform-ansible-") as directory:
+            with tempfile.TemporaryDirectory(prefix="klokast-ansible-") as directory:
                 work = Path(directory)
                 inventory_args = []
                 for path in inventories:

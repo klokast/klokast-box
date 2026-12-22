@@ -40,7 +40,8 @@ class PlatformCheckWrapperTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("all, dom0, router, ops", result.stdout)
-        self.assertIn("--resources-registry auto|none|PATH", result.stdout)
+        self.assertNotIn("--resources-registry", result.stdout)
+        self.assertNotIn("--compatibility-registry", result.stdout)
         self.assertIn("--remote-scope SCOPE", result.stdout)
 
     def test_platform_check_rejects_unknown_target_before_preflight(self):
@@ -60,15 +61,15 @@ class PlatformCheckWrapperTest(unittest.TestCase):
                 "boxa",
                 "--target",
                 "all",
-                "--resources-registry",
-                "none",
+                "--remote-scope",
+                "dom0",
             ]
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ansible/bin/platform-check", result.stdout)
         self.assertIn("--target all", result.stdout)
-        self.assertIn("--resources-registry none", result.stdout)
+        self.assertIn("--remote-scope dom0", result.stdout)
         self.assertNotIn("git pull", result.stdout)
 
         pulling = self.run_command(
@@ -112,8 +113,6 @@ class PlatformCheckWrapperTest(unittest.TestCase):
                     "boxa",
                     "--target",
                     "dom0",
-                    "--resources-registry",
-                    "none",
                     "--magicdns-suffix",
                     "example.ts.net",
                 ],
