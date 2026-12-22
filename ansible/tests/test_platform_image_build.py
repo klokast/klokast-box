@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import importlib.util
+import tempfile
 import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -91,6 +92,30 @@ class AppControlImageBuildTest(unittest.TestCase):
         self.assertEqual(commands[1][-1], "load")
         self.assertIn("platform-image-build", commands[0][0])
         self.assertIn("music", commands[0])
+
+
+
+class ControllerGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.mod = load_module(SCRIPT, "platform_image_build_guard")
+
+    def test_build_refuses_without_the_controller_guard(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(self.mod, "CONTROLLER_GUARD", Path(temporary) / "missing-guard"), \
+                patch.object(self.mod, "run") as run:
+            with self.assertRaises(SystemExit):
+                self.mod.ensure_controller("boxa")
+            run.assert_not_called()
+
+    def test_build_asks_the_guard_for_the_owner_of_the_box(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            guard = Path(temporary) / "guard"
+            guard.write_text("#!/bin/sh\nexit 0\n")
+            guard.chmod(0o700)
+            with patch.object(self.mod, "CONTROLLER_GUARD", guard), patch.object(self.mod, "run") as run, \
+                    patch.object(self.mod.getpass, "getuser", return_value="smith"):
+                self.mod.ensure_controller("boxa")
+            run.assert_called_once_with([str(guard), "--require-box", "boxa"])
 
 
 if __name__ == "__main__":

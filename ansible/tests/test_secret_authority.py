@@ -136,5 +136,14 @@ class SecretAuthorityTest(unittest.TestCase):
         self.assertEqual(calls["permissions"], {"metadata": "read"})
 
 
+    def test_static_site_refuses_without_the_controller_guard(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(self.mod, "CONTROLLER_GUARD", str(Path(temporary) / "missing-guard")), \
+                mock.patch.object(self.mod.subprocess, "run") as run:
+            with self.assertRaisesRegex(self.mod.SecretAuthorityError, "guard is missing"):
+                self.mod.require_controller()
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

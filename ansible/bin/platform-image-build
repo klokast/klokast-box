@@ -191,13 +191,15 @@ def selected_specs(app_dir, manifest, upstream, selected):
     return result
 
 
+CONTROLLER_GUARD = Path("/usr/local/sbin/klokast-controller-guard")
+
+
 def ensure_controller(box=None):
     """Require a declared controller, and the owner of BOX when the build targets a box."""
-    if os.environ.get("KLOKAST_IMAGE_BUILD_SKIP_CONTROLLER_GUARD") == "1":
-        return
-    guard = Path("/usr/local/sbin/klokast-controller-guard")
-    if guard.exists():
-        run([str(guard), *(["--require-box", box] if box else ["--require-controller"])])
+    guard = CONTROLLER_GUARD
+    if not os.access(guard, os.X_OK):
+        die(f"the controller authority guard is missing: {guard}")
+    run([str(guard), *(["--require-box", box] if box else ["--require-controller"])])
     if getpass.getuser() != "smith":
         die("platform image builds must run from a controller automation account")
 

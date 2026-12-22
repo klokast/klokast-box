@@ -164,10 +164,13 @@ def require_root():
         raise SecretAuthorityError("this command must run as root through the checked sudo wrapper")
 
 
+CONTROLLER_GUARD = "/usr/local/sbin/klokast-controller-guard"
+
+
 def require_controller():
-    guard = os.environ.get("KLOKAST_CONTROLLER_GUARD", "/usr/local/sbin/klokast-controller-guard")
-    if not os.path.exists(guard) or not os.access(guard, os.X_OK):
-        return
+    guard = CONTROLLER_GUARD
+    if not os.access(guard, os.X_OK):
+        raise SecretAuthorityError(f"the controller authority guard is missing: {guard}")
     result = subprocess.run([guard, "--require-controller"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip()
