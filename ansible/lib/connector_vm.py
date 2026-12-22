@@ -20,6 +20,8 @@ import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network', 'app-selftest')
+# The seconds that a started VM has to enroll and connect to the Tailscale control server.
+ENROLL_DEADLINE = 300
 
 
 def context(app, box):
@@ -90,6 +92,32 @@ def build(app, box):
                                     sort_keys=True) + '\n')
     temporary.chmod(0o600)
     temporary.replace(path)
+    # The record comes first: a VM that does not enroll is installed, and retire must find it.
+    wait_enrolled(app, box, config['hostname'], config['tag'])
+
+
+def wait_enrolled(app, box, hostname, tag):
+    """Wait, with a deadline, until the new VM has one Tailnet identity that the control server reports connected."""
+    start = time.monotonic()
+    while True:
+        try:
+            devices = tailnet_devices()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            raise RuntimeError('cannot read the Tailnet devices while ' + hostname + ' enrolls: ' + str(error)) from error
+        found = [d for d in devices if str(d.get('hostname', '')).split('.')[0] == hostname]
+        waited = round(time.monotonic() - start)
+        if len(found) > 1:
+            raise RuntimeError('%d Tailnet identities are named %s after its build; delete the unknown ones' % (len(found), hostname))
+        if found and sorted(found[0].get('tags') or []) != [tag]:
+            raise RuntimeError(hostname + ' enrolled with the tags ' + ', '.join(found[0].get('tags') or ['none']) + ', not ' + tag)
+        if found and found[0].get('connectedToControl') is True:
+            print(hostname + ': Tailnet identity ' + tag + ' connected after ' + str(waited) + ' seconds', flush=True)
+            return
+        if waited >= ENROLL_DEADLINE:
+            state = 'has no identity' if not found else 'has an identity that is not connected to the control server'
+            raise RuntimeError('%s %s %d seconds after the VM started. The VM is installed and recorded. Inspect it with '
+                               '`ansible/bin/platform-connector-vm health --app %s --box %s`' % (hostname, state, waited, app, box))
+        time.sleep(10)
 
 
 def health(app, box):

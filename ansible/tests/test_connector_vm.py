@@ -30,9 +30,14 @@ class ConnectorVmRecordTest(unittest.TestCase):
                 mock.patch.object(connector_vm.appliance_build, 'build', self.fake_build),
                 mock.patch.object(connector_vm.appliance_build, 'retire',
                                   lambda kind, box, hostname, tag, vm: self.calls.append(('retire', box, hostname, tag, vm['name']))),
-                mock.patch.object(connector_vm.connector_source, 'copy_path', lambda app, source: self.root)):
+                mock.patch.object(connector_vm.connector_source, 'copy_path', lambda app, source: self.root),
+                mock.patch.object(connector_vm, 'wait_enrolled', self.fake_wait)):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def fake_wait(self, app, box, hostname, tag):
+        # The record exists before the wait, so a VM that does not enroll can be retired.
+        self.calls.append(('wait', hostname, tag, (self.root / hostname.removeprefix('boxa-') / 'installed.json').exists()))
 
     def fake_build(self, kind, box, config, spec, tag, files, vm, packages):
         (self.root / vm['name']).mkdir(exist_ok=True)
@@ -67,7 +72,8 @@ class ConnectorVmRecordTest(unittest.TestCase):
         self.build('demo')
         self.calls.clear()
         self.build('web')
-        self.assertEqual(self.calls, [('retire', 'boxa', 'boxa-demo', 'tag:app-demo', 'demo'), ('build', 'boxa', 'web')])
+        self.assertEqual(self.calls, [('retire', 'boxa', 'boxa-demo', 'tag:app-demo', 'demo'), ('build', 'boxa', 'web'),
+                                      ('wait', 'boxa-web', 'tag:app-demo', True)])
         self.assertEqual(sorted(p.parent.name for p in self.root.glob('*/installed.json')), ['web'])
 
     def test_a_failed_build_keeps_the_previous_record(self):
@@ -120,6 +126,49 @@ class RevokeTest(unittest.TestCase):
     def test_the_wait_has_a_deadline(self):
         with self.assertRaisesRegex(RuntimeError, 'not revoked after 120 seconds .*native refusal 5'):
             self.revoke([5] * 40)
+
+
+def device(tags=('tag:app-demo',), connected=True, hostname='boxa-demo.example.ts.net'):
+    return {'hostname': hostname, 'tags': list(tags), 'connectedToControl': connected}
+
+
+class EnrollmentWaitTest(unittest.TestCase):
+    def wait(self, answers, deadline=300):
+        """Run the wait with one device list for each read; return the sleeps."""
+        clock, sleeps = [0], []
+        def sleep(seconds):
+            sleeps.append(seconds); clock[0] += seconds
+        def read():
+            answer = answers.pop(0)
+            if isinstance(answer, Exception): raise answer
+            return answer
+        with mock.patch.object(connector_vm, 'tailnet_devices', read), \
+                mock.patch.object(connector_vm.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(connector_vm.time, 'sleep', sleep), \
+                mock.patch.object(connector_vm, 'ENROLL_DEADLINE', deadline), \
+                mock.patch('sys.stdout'):
+            connector_vm.wait_enrolled('demo', 'boxa', 'boxa-demo', 'tag:app-demo')
+        return sleeps
+
+    def test_the_build_ends_when_the_control_server_reports_the_identity_connected(self):
+        self.assertEqual(self.wait([[], [device(connected=False)], [device(hostname='boxa-other'), device()]]), [10, 10])
+        self.assertEqual(self.wait([[device()]]), [])
+
+    def test_no_connected_identity_at_the_deadline_fails_with_the_state_and_how_to_inspect(self):
+        for answers, state in (([[]] * 40, 'has no identity'),
+                               ([[device(connected=False)]] * 40, 'not connected to the control server')):
+            with self.subTest(state=state), self.assertRaises(RuntimeError) as raised:
+                self.wait(answers)
+            self.assertIn('boxa-demo ' + state if state == 'has no identity' else state, str(raised.exception))
+            self.assertIn('300 seconds', str(raised.exception))
+            self.assertIn('platform-connector-vm health --app demo --box boxa', str(raised.exception))
+
+    def test_a_wrong_identity_or_an_unreadable_list_fails_at_once(self):
+        for answers, message in (([[device(tags=('tag:vm',))]], 'enrolled with the tags tag:vm, not tag:app-demo'),
+                                 ([[device(), device()]], '2 Tailnet identities are named boxa-demo'),
+                                 ([OSError('doas: not permitted')], 'cannot read the Tailnet devices while boxa-demo enrolls: doas: not permitted')):
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                self.wait(answers)
 
 
 if __name__ == '__main__':

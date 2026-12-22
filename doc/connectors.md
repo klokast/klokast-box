@@ -117,8 +117,11 @@ approves its route and lets operators and family members use it. The Tailnet
 grants of a manifest are not implemented; the compiler refuses them.
 
 On the controller that owns the box, `ansible/bin/platform-connector-vm build`
-stops the previous VM, then builds, qualifies and starts the new one. There is
-no rollback. If an update renamed the VM, the build first removes the VM of the
+stops the previous VM, then builds, qualifies and starts the new one. It
+reports success only when the Tailscale API shows the one new identity of the
+VM, with its tag, connected to the control server. It waits for that up to 5
+minutes, then fails with the state that it saw; the VM stays installed and
+recorded, so `retire` can remove it. There is no rollback. If an update renamed the VM, the build first removes the VM of the
 old name. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
 and its identity.
 
