@@ -257,13 +257,11 @@ class CreatedIdentity(unittest.TestCase):
 
 
 class StorageQualification(unittest.TestCase):
-    def test_new_and_old_image_storage_tests_qualify_and_nothing_else(self):
+    def test_only_the_image_storage_test_of_this_source_qualifies(self):
         sys.path.insert(0,str(ROOT/'ansible/lib'))
         import platform_updates
         import vm_control_storage_test
-        self.assertIn(dict(vm_control_storage_test.CHECKS),platform_updates.STORAGE_QUALIFICATIONS)
-        self.assertNotIn(dict.fromkeys(('creation_seed','no_reseed'),True),platform_updates.STORAGE_QUALIFICATIONS)
-        self.assertEqual(len(platform_updates.STORAGE_QUALIFICATIONS),2)
+        self.assertEqual(dict(vm_control_storage_test.CHECKS),platform_updates.STORAGE_QUALIFICATION)
 
 
 class CreatedInstanceKey(unittest.TestCase):

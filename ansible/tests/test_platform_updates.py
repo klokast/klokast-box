@@ -112,9 +112,7 @@ class SafetyRulesTests(unittest.TestCase):
                      'boot_test': {'success': True, 'tests': dict.fromkeys((
                          'boot', 'kernel_modules', 'tailscale_offline', 'rootless_podman',
                          'nftables_kernel'), True),
-                         'infrastructure_storage': dict.fromkeys((
-                             'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
-                             'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+                         'infrastructure_storage': dict(u.STORAGE_QUALIFICATION)}}
         normal = {'success': True, 'tests': dict.fromkeys((
             'openrc_boot', 'cgroup_v2', 'kernel_modules', 'tailscale_offline',
             'default_rootless_podman'), True)}
@@ -139,6 +137,13 @@ class SafetyRulesTests(unittest.TestCase):
                 u.validate_no_application_release({**release, **change}, inputs, candidate, normal)
         with self.assertRaises(u.UpdateError):
             u.validate_no_application_release(release, {**inputs, 'branch': 'v3.23'}, candidate, normal)
+        # Images built before 2026-12-20 tested the removed copy from an old root.
+        old_storage = copy.deepcopy(candidate)
+        old_storage['boot_test']['infrastructure_storage'] = dict.fromkeys((
+            'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks', 'hardlinks', 'resume',
+            'no_reseed', 'wrong_volume_refused'), True)
+        with self.assertRaisesRegex(u.UpdateError, 'retained-state qualification'):
+            u.no_application_release(inputs, old_storage, normal)
         failed_boot = copy.deepcopy(candidate)
         failed_boot['boot_test']['tests']['kernel_modules'] = False
         with self.assertRaises(u.UpdateError):
@@ -177,9 +182,7 @@ class SafetyRulesTests(unittest.TestCase):
                          'boot_test': {'success': True, 'tests': tests(u.BASE_BOOT_TESTS),
                                        'native_tools': {'codex_version': '1.2.3', 'codex_sha256': 'f' * 64,
                                                         'sandbox': True, 'native_tools': True},
-                                       'infrastructure_storage': dict.fromkeys((
-                                           'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
-                                           'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+                                       'infrastructure_storage': dict(u.STORAGE_QUALIFICATION)}}
             return inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS)}
         release = u.no_application_release(*evidence('air-alpine-v1', False))
         self.assertFalse(u.CONTAINER_TESTS & set(release['tests']))
@@ -207,9 +210,7 @@ class SafetyRulesTests(unittest.TestCase):
                                        'service_reboot_test': {'success': True, 'operation_id': 'b' * 24,
                                                                'inputs_sha512': inputs['inputs_sha512'],
                                                                'service_replacement': dict(proof, boot_id=second)},
-                                       'infrastructure_storage': dict.fromkeys((
-                                           'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
-                                           'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+                                       'infrastructure_storage': dict(u.STORAGE_QUALIFICATION)}}
             return inputs, candidate, {'success': True, 'tests': tests(u.OPENRC_TESTS),
                                        'service_replacement': dict(proof, boot_id=first)}
         checks = dict.fromkeys(('numeric_identity', 'file_access', 'openrc_service', 'state_copy'), True)
@@ -268,9 +269,7 @@ class ControllerTests(unittest.TestCase):
                                      'boot_test': {'kind': 'klokast.vm-template-test-result.v1', 'success': True,
                                          'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
                                          'kernel_release': 'test-kernel', 'tested_root_sha512': 'c' * 128,
-                                         'tests': tests, 'infrastructure_storage': dict.fromkeys((
-                                             'copy_verified', 'numeric_ownership', 'sqlite', 'symlinks',
-                                             'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+                                         'tests': tests, 'infrastructure_storage': dict(u.STORAGE_QUALIFICATION)}}
                         normal = {'kind': 'klokast.vm-template-openrc-test.v1', 'success': mode != 'failed-openrc',
                                   'operation_id': operation, 'inputs_sha512': inputs['inputs_sha512'],
                                   'kernel_release': 'test-kernel', 'tests': dict.fromkeys(('openrc_boot', 'cgroup_v2',

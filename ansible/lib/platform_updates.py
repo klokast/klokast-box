@@ -14,16 +14,9 @@ class UpdateError(Exception):
 
 
 
-# The checks of the retained-storage test in an ops or air image. Images built
-# before 2026-12-20 tested the removed copy from an old root; their receipts stay
-# valid until no accepted or selectable image has them (doc/cryptography.md#digest-removal
-# describes the same phases for record fields).
-STORAGE_QUALIFICATIONS = (
-    dict.fromkeys(('creation_seed', 'numeric_ownership', 'growth', 'no_reseed', 'no_marker_refused',
-                   'wrong_volume_refused'), True),
-    dict.fromkeys(('copy_verified', 'numeric_ownership', 'sqlite', 'symlinks', 'hardlinks', 'resume', 'no_reseed',
-                   'wrong_volume_refused'), True),
-)
+# The checks of the retained-storage test in an ops or air image.
+STORAGE_QUALIFICATION = dict.fromkeys(('creation_seed', 'numeric_ownership', 'growth', 'no_reseed',
+                                       'no_marker_refused', 'wrong_volume_refused'), True)
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -144,7 +137,7 @@ def no_application_release(inputs, candidate, normal):
                 claude is not None and (not claude.get('version') or not claude.get('sha512')) or
                 candidate.get('boot_test', {}).get('native_tools') != expected):
             raise UpdateError('runner image lacks matching native Codex, Claude Code and sandbox qualification')
-    if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and candidate.get('boot_test', {}).get('infrastructure_storage') not in STORAGE_QUALIFICATIONS:
+    if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and candidate.get('boot_test', {}).get('infrastructure_storage') != STORAGE_QUALIFICATION:
         raise UpdateError('infrastructure image lacks retained-state qualification')
     router = inputs.get('profile') == 'router-alpine-v3'
     if router:

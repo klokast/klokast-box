@@ -17,7 +17,7 @@ def load_cli():
 from router_release_fixtures import branch
 import platform_update_metadata as metadata
 from platform_updates import (UpdateError, digest, no_application_release, BASE_BUILD_TESTS,
-                              BASE_BOOT_TESTS, OPENRC_TESTS)
+                              BASE_BOOT_TESTS, OPENRC_TESTS, STORAGE_QUALIFICATION)
 
 NOW = dt.datetime(2026, 10, 7, 12, tzinfo=dt.timezone.utc)
 
@@ -155,8 +155,7 @@ class TemplateReuseTests(unittest.TestCase):
             'artifacts': {name: {'sha512': 'c' * 128, 'bytes': 100} for name in ('root', 'kernel', 'initramfs')},
             'boot_test': {**component, 'tests': dict.fromkeys(BASE_BOOT_TESTS, True),
                 'openrc_test': {**component, 'tests': dict.fromkeys(OPENRC_TESTS, True)},
-                'infrastructure_storage': dict.fromkeys(('copy_verified', 'numeric_ownership', 'sqlite',
-                    'symlinks', 'hardlinks', 'resume', 'no_reseed', 'wrong_volume_refused'), True)}}
+                'infrastructure_storage': dict(STORAGE_QUALIFICATION)}}
         boot = self.candidate['boot_test']
         release = no_application_release(self.inputs, self.candidate, boot['openrc_test'])
         self.outcome = {'state': 'candidate-built', 'operation_id': self.old, 'accepted': False,
