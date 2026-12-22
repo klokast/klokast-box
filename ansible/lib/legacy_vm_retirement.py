@@ -138,8 +138,7 @@ def plan(app, name):
     lv = disk.rsplit('/', 1)[1]
     running = [line.split()[0] for line in run('xl', 'list').splitlines()[1:] if line.strip()]
     require(name not in running, name + ' is running; its disk is preserved')
-    links = [link for link in (XEN / 'auto' / (name + '.cfg'), XEN / 'auto.disabled' / (name + '.cfg'))
-             if os.path.lexists(link)]
+    links = [link for link in (XEN / 'auto' / (name + '.cfg'),) if os.path.lexists(link)]
     for link in links:
         require(config is not None and link.is_symlink() and link.resolve() == config,
                 str(link) + ' is not an autostart link to ' + str(config))
