@@ -1,5 +1,6 @@
 """Compile resource plans, ownership ledgers, and application grants."""
 import platform_vpn_egress
+import copy
 import hashlib
 import json
 
@@ -797,7 +798,9 @@ def resource_hosts_for_scope(compiled, scope_apps=None):
         for app_name in sorted(scope):
             app = (compiled.get("apps") or {}).get(app_name)
             if not app:
-                model.die(f"compiled resources do not include app: {app_name}")
+                # An undeclared application in scope has only its cleanup hosts, added above.
+                removal_boxes(compiled, app_name)
+                continue
             for box in app.get("boxes") or []:
                 add_host(hosts, seen, f"{box}-router")
     for spec in compiled["app_vm_specs"]:
@@ -822,10 +825,34 @@ def boxes_for_scope(compiled, scope_apps=None):
     boxes = set()
     for app_name in scope:
         app = (compiled.get("apps") or {}).get(app_name)
-        if not app:
-            model.die(f"compiled resources do not include app: {app_name}")
-        boxes.update(app.get("boxes") or [])
+        boxes.update(app.get("boxes") or [] if app else removal_boxes(compiled, app_name))
     return sorted(boxes)
+
+
+def removal_boxes(compiled, app_name):
+    """The boxes of the undeclared-app cleanup scopes of APP_NAME; an app in scope must have a plan or these."""
+    boxes = sorted({cleanup["node"] for cleanup in compiled.get("app_resource_cleanup_scopes") or []
+                    if cleanup["app"] == app_name and cleanup["reason"] == "undeclared-app"})
+    if not boxes:
+        model.die(f"compiled resources do not include app: {app_name}")
+    return boxes
+
+
+def undeclared_app_removal(compiled, app_name, box):
+    """Return the plan that removes the router resources of an application that the registry no longer declares.
+
+    kk connector remove deletes the declaration of an application without data, so no plan names it any more;
+    the router reconcile removes each resource that names it as an owner and that the plan does not keep.
+    """
+    model.validate_app_id(app_name)
+    if app_name in (compiled.get("apps") or {}):
+        model.die(f"apps.{app_name} is declared; apply-removal is only for an application that the registry no longer declares")
+    if box not in set(compiled["boxes"]) | set(compiled.get("box_configs") or {}):
+        model.die(f"registry has no box {box}")
+    result = copy.deepcopy(compiled)
+    result["app_resource_cleanup_scopes"] = [*(compiled.get("app_resource_cleanup_scopes") or []),
+                                             build_app_resource_cleanup_scope(app_name, box, "undeclared-app")]
+    return result
 
 
 def selected_box_access_box(compiled, requested_boxes):

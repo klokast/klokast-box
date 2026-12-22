@@ -163,6 +163,28 @@ class ResourceCompilerTest(ResourceTestCase):
             [("boxb-exit", "tag:app-exit-node")],
         )
 
+    def test_the_removal_of_an_undeclared_app_selects_only_its_router(self):
+        path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}}, "apps": {}})
+        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+        box = "boxa"
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            compiler.boxes_for_scope(compiled, ["exit-node"])
+        removal = compiler.undeclared_app_removal(compiled, "exit-node", box)
+        self.assertEqual(compiler.boxes_for_scope(removal, ["exit-node"]), [box])
+        self.assertEqual(compiler.resource_hosts_for_scope(removal, ["exit-node"]), [box + "-router"])
+        self.assertEqual(removal["app_resource_cleanup_scopes"][-1]["reason"], "undeclared-app")
+        self.assertNotIn("app_resource_cleanup_scopes", set(compiled) - set(removal))
+        self.assertEqual(compiled["app_resource_cleanup_scopes"], [])
+        for app, where, message in (("exit-node", "nowhere", "registry has no box nowhere"), ("../x", box, "")):
+            stderr = io.StringIO()
+            with self.subTest(app=app), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiler.undeclared_app_removal(compiled, app, where)
+            self.assertIn(message, stderr.getvalue())
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiler.undeclared_app_removal(dict(compiled, apps={"print-server": {}}), "print-server", box)
+        self.assertIn("apps.print-server is declared", stderr.getvalue())
+
     def test_apps_that_need_a_shared_zone_vm_are_refused(self):
         # These apps ran in the removed bak, dmz and iot VMs; see apps/README.md.
         capabilities = ["overlay", "edge-ingress", "local-lan"]

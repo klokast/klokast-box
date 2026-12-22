@@ -242,6 +242,9 @@ def publish(request, root, approval, repo):
         platform_source.command(['git', 'clone', '-q', '--no-hardlinks', root, candidate])
         path = candidate / klokast_instance.INSTANCE_PATH
         instance = json.loads(path.read_bytes(), object_pairs_hook=platform_source.unique)
+        before = instance.get('apps', {}).get(name) or {}
+        # The owner of each box of the previous placement retires the VMs and the router rules of a removal.
+        previous_boxes = klokast_instance.placement_boxes(before['placement']) if before.get('placement') else []
         if after:
             instance.setdefault('apps', {})[name] = after
         else:
@@ -261,9 +264,9 @@ def publish(request, root, approval, repo):
         # The boxes whose owner builds a VM of the application in the apply after the publication.
         boxes = sorted({spec['node'] for spec in compiled['app_vm_specs'] if spec['app'] == name and 'image' in spec})
         if not changed:
-            return dict(shown, commit=git(root, 'rev-parse', 'HEAD'), changed=False, vm_boxes=boxes)
+            return dict(shown, commit=git(root, 'rev-parse', 'HEAD'), changed=False, vm_boxes=boxes, previous_boxes=previous_boxes)
         git(root, 'fetch', '-q', candidate, 'HEAD')
         commit = git(root, 'rev-parse', 'FETCH_HEAD')
     git(root, 'push', '-q', 'origin', commit + ':refs/heads/main')
     git(root, 'merge', '-q', '--ff-only', commit)
-    return dict(shown, commit=commit, changed=True, vm_boxes=boxes)
+    return dict(shown, commit=commit, changed=True, vm_boxes=boxes, previous_boxes=previous_boxes)

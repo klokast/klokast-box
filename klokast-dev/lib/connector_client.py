@@ -34,8 +34,10 @@ def show(report):
         client.bullet('The application becomes %s. ' % report['desired_state'] + (
             'Its data stays: ' + ', '.join(report['data']) if report['data'] else 'It declares no data to keep.'))
         return
-    client.bullet('Placement: ' + ' '.join(str(v) if not isinstance(v, list) else ', '.join(v)
-                                            for v in report['placement'].values()))
+    placement = report['placement']
+    where = {'single-box': [placement.get('box', '')],
+             'active-passive': ['%s (active)' % placement.get('active', ''), '%s (passive)' % placement.get('passive', '')]}
+    client.bullet('Placement: %s on %s' % (placement['mode'], ', '.join(where.get(placement['mode'], placement.get('boxes', [])))))
     print('New capabilities:' if report['added'] else 'No new capability.')
     for line in report['added']:
         client.bullet(line)
@@ -82,20 +84,25 @@ def change(instance, request):
 
 
 def apply(owner, request, result):
-    """Apply the published declaration: the Tailnet policy, then a job on the owner of each box with a VM."""
-    name = request['name']
-    if request['action'] == 'remove':
-        client.bullet('Remove its VMs: `ansible/bin/platform-connector-vm retire --app %s --box BOX` on the owner of each box, '
-                      'then `ansible/bin/platform-apply network` on %s-ops.' % (name, owner))
-        return
+    """Apply the published declaration: the Tailnet policy, then a job on the owner of each box with a VM.
+
+    A removal runs its jobs first: the controller revokes a VM identity only while the policy declares its tag.
+    """
+    name, remove = request['name'], request['action'] == 'remove'
+    program = client.REMOTE_REPO + '/ansible/bin/platform-connector-vm'
+    def jobs(boxes):
+        for box in boxes:
+            job = client.remote('smith', box + '-ops', [program, 'apply', '--app', name, '--box', box, '--commit',
+                                                        result['implementation'], *(['--remove'] if remove else [])],
+                                timeout=600, show=True)
+            follow(box, name, job, program)
+    if remove:
+        jobs(result['previous_boxes'])
     client.remote('smith', owner + '-ops', [client.REMOTE_REPO + '/ansible/bin/platform-apply', 'network', '--json'],
                   timeout=900, last_json=True, show=True)
     client.bullet('The Tailnet policy of the published Instance is applied.')
-    program = client.REMOTE_REPO + '/ansible/bin/platform-connector-vm'
-    for box in result['vm_boxes']:
-        job = client.remote('smith', box + '-ops', [program, 'apply', '--app', name, '--box', box,
-                                                    '--commit', result['implementation']], timeout=600, show=True)
-        follow(box, name, job, program)
+    if not remove:
+        jobs(result['vm_boxes'])
 
 
 def follow(box, name, job, program):
@@ -109,7 +116,8 @@ def follow(box, name, job, program):
             client.bullet('%s: %s' % (host, job['step']))
             shown = job['step']
         if job['state'] == 'complete':
-            client.bullet('%s: the VM of %s runs and its Tailnet identity is connected.' % (host, name))
+            client.bullet('%s: %s.' % (host, 'the VMs and the router rules of %s are removed' % name if job.get('action') == 'remove'
+                                       else 'the VM of %s runs and its Tailnet identity is connected' % name))
             return
         if job['state'] in ('failed', 'interrupted'):
             for line in job.get('log_tail') or ():

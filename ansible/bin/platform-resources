@@ -79,6 +79,10 @@ def parse_args():
         help="Print the closed router variable document for exactly one box.",
     )
     subparsers.add_parser(
+        "apply-removal",
+        help="Remove the router resources of one --app that the registry no longer declares, on one --box.",
+    )
+    subparsers.add_parser(
         "apply-box-access",
         help="Apply access intent on exactly one selected router.",
     )
@@ -142,7 +146,10 @@ def assert_command_scope(args):
         model.die("--check is accepted only with apply-box-access")
     if args.command == "grant" and len(args.app) != 1:
         model.die("grant requires exactly one --app")
-    if args.command in {
+    if args.command == "apply-removal":
+        if len(args.app) != 1 or len(args.box) != 1:
+            model.die("apply-removal requires exactly one --app and one --box")
+    elif args.command in {
         "show-box-access-vars", "apply-box-access", "verify-box-access"
     }:
         if len(args.box) != 1:
@@ -205,8 +212,17 @@ def main():
     compiled = (
         compiler.compile_box_registry_plan(registry_path, registry_input=registry_input, repo_root=REPO_ROOT)
         if args.command in box_only_commands
-        else compiler.compile_registry(registry_path, args.app, registry_input=registry_input, repo_root=REPO_ROOT)
+        else compiler.compile_registry(registry_path, [] if args.command == "apply-removal" else args.app,
+                                       registry_input=registry_input, repo_root=REPO_ROOT)
     )
+    if args.command == "apply-removal":
+        compiled = compiler.undeclared_app_removal(compiled, args.app[0], args.box[0])
+        runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
+        runtime.require_box_owner(args.box[0])
+        with runtime.vm_update_installation_lock():
+            runtime.run_ansible("apply", compiled, magicdns_suffix(args), args.approved_commit,
+                                scope_apps=args.app, repo_root=REPO_ROOT)
+        return
     requested_apps_present(compiled, args.app)
     if args.command == "lint":
         print("platform-resources: lint ok")

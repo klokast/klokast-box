@@ -139,10 +139,11 @@ def health(app, box):
     return {'checks': found}
 
 
-# An apply job: the router rules of the application, then its VM. kk connector starts it after a
-# publication and follows it, so a closed MacBook connection does not stop the build.
+# An apply job: the router rules of the application, then its VM; a removal job: its VMs, then its
+# router rules. kk connector starts it after a publication and follows it, so a closed MacBook
+# connection does not stop the build.
 JOBS = Path('/var/lib/klokast/connector-jobs')
-STEPS = ('router rules', 'VM build')
+STEPS = {'apply': ('router rules', 'VM build'), 'remove': ('VM retirement', 'router rules')}
 # A started worker takes its lock within this time; after it, a job without its worker was interrupted.
 START_GRACE = 60
 
@@ -180,7 +181,7 @@ def status(operation):
     return record
 
 
-def start(app, box, commit):
+def start(app, box, commit, action='apply'):
     """Check the request, then start the detached worker. The commit is the implementation that checked the change."""
     if not klokast_instance.IDENTIFIER.fullmatch(app):
         raise RuntimeError('invalid application name: ' + app)
@@ -190,7 +191,11 @@ def start(app, box, commit):
         raise RuntimeError('%s-ops runs the implementation %s%s, and the change was checked with %s; update its checkout '
                            'with `ansible/bin/controller-checkout-update`' % (
                                box, implementation['commit'][:12], ' with local edits' if implementation['dirty'] else '', commit[:12]))
-    context(app, box)
+    if action == 'apply':
+        context(app, box)
+    elif platform_source.snapshot()['instance'].get('apps', {}).get(app, {}).get('desired-state') == 'present':
+        # A removal follows the publication; it never removes the VM of a present application.
+        raise RuntimeError(app + ' is present in the Instance; publish its removal first with `kk connector remove ' + app + '`')
     with (JOBS / 'launch.lock').open('a') as launch:
         fcntl.flock(launch, fcntl.LOCK_EX)
         for path in JOBS.glob('*/job.json'):
@@ -201,8 +206,8 @@ def start(app, box, commit):
         operation = secrets.token_hex(12)
         directory = job_directory(operation)
         directory.mkdir(mode=0o700)
-        record = dict(operation=operation, app=app, box=box, commit=commit, state='starting', step=STEPS[0],
-                      created_at=time.time(), log=str(directory / 'job.log'))
+        record = dict(operation=operation, app=app, box=box, commit=commit, action=action, state='starting',
+                      step=STEPS[action][0], created_at=time.time(), log=str(directory / 'job.log'))
         save(directory, record)
         with (directory / 'job.log').open('ab') as log:
             subprocess.Popen([sys.executable, str(REPO / 'ansible/bin/platform-connector-vm'), 'worker', '--operation', operation],
@@ -215,16 +220,19 @@ def worker(operation):
     with (directory / 'worker.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         record = json.loads((directory / 'job.json').read_text())
-        app, box = record['app'], record['box']
+        app, box, steps = record['app'], record['box'], STEPS[record['action']]
         try:
-            record.update(state='running', step=STEPS[0], step_at=time.time()); save(directory, record)
-            # The approved commit makes platform-resources refuse a checkout that moved after the start.
-            applied = subprocess.run([str(REPO / 'ansible/bin/platform-resources'), '--app', app,
-                                      '--approved-commit', record['commit'], 'apply'], stdin=subprocess.DEVNULL)
-            if applied.returncode:
-                raise RuntimeError('platform-resources --app %s apply failed with exit status %d' % (app, applied.returncode))
-            record.update(step=STEPS[1], step_at=time.time()); save(directory, record)
-            build(app, box)
+            for step in steps:
+                record.update(state='running', step=step, step_at=time.time()); save(directory, record)
+                if step == 'router rules':
+                    router_rules(app, box, record['commit'])
+                elif step == 'VM build':
+                    build(app, box)
+                else:
+                    found = records(app, box)
+                    for old in found:
+                        retire(old)
+                    print('%d recorded VM of %s on %s retired' % (len(found), app, box), flush=True)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, SystemExit) as error:
             # A tool that exits with its reason on stderr wrote it to the log; the record keeps its last lines.
             sys.stdout.flush(); sys.stderr.flush()
@@ -237,6 +245,17 @@ def worker(operation):
         save(directory, record)
 
 
+def router_rules(app, box, commit):
+    """Apply the router rules of APP; for an application that the Instance no longer declares, remove them."""
+    declared = app in platform_source.snapshot()['instance'].get('apps', {})
+    command = ['apply'] if declared else ['--box', box, 'apply-removal']
+    # The approved commit makes platform-resources refuse a checkout that moved after the start.
+    applied = subprocess.run([str(REPO / 'ansible/bin/platform-resources'), '--app', app, '--approved-commit', commit, *command],
+                             stdin=subprocess.DEVNULL)
+    if applied.returncode:
+        raise RuntimeError('platform-resources --app %s %s failed with exit status %d' % (app, command[-1], applied.returncode))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('build', 'health', 'retire', 'apply', 'status', 'worker'))
@@ -244,13 +263,14 @@ def main():
     parser.add_argument('--box')
     parser.add_argument('--commit', help='apply: the implementation commit that checked the change')
     parser.add_argument('--operation', help='status: the apply job')
+    parser.add_argument('--remove', action='store_true', help='apply: retire the VMs and remove the router rules')
     args = parser.parse_args()
     needs = {'apply': ('app', 'box', 'commit'), 'status': ('operation',), 'worker': ('operation',)}.get(args.command, ('app', 'box'))
     missing = [name for name in needs if not getattr(args, name)]
     if missing:
         parser.error(args.command + ' needs ' + ', '.join('--' + name for name in missing))
     if args.command == 'apply':
-        print(json.dumps(start(args.app, args.box, args.commit)))
+        print(json.dumps(start(args.app, args.box, args.commit, 'remove' if args.remove else 'apply')))
     elif args.command == 'status':
         print(json.dumps(status(args.operation)))
     elif args.command == 'worker':

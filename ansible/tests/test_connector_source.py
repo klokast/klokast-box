@@ -214,8 +214,11 @@ class ChangeTests(Case):
         with self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
             change.prepare(self.request('update', rotated, key=None), self.live)
 
-        self.run_change(self.request('remove'))
+        self.assertEqual(result['previous_boxes'], [])
+        _, removed = self.run_change(self.request('remove'))
         self.assertNotIn('demo', self.document().get('apps', {}))
+        # The owners of the previous placement retire the VMs and the router rules.
+        self.assertEqual((removed['previous_boxes'], removed['vm_boxes']), ([self.box], []))
 
     def test_remove_keeps_declared_data_and_add_returns_to_it(self):
         text = MANIFEST + 'datasets:\n  - {id: library, type: durable_user_data, rationale: Files.}\n'
@@ -328,13 +331,14 @@ class ClientTests(unittest.TestCase):
 
     JOB = {'operation': 'e' * 24, 'app': 'demo', 'box': 'boxa', 'state': 'starting', 'step': 'router rules', 'log': '/x/job.log'}
 
-    def run_client(self, answer, terminal=True, ends=None):
+    def run_client(self, answer, terminal=True, ends=None, action='add'):
         calls = []
         states = list(ends or [dict(self.JOB, state='running', step='VM build'), dict(self.JOB, state='complete', step='VM build')])
         def remote(user, host, argv, **options):
             calls.append((host, argv[0].rsplit('/', 1)[1], *argv[1:]))
             return {'inspect': self.REPORT, 'sync': {}, 'network': {'result': 'success'}, 'apply': self.JOB,
-                    'publish': {'changed': True, 'commit': 'c' * 40, 'vm_boxes': ['boxa'], 'implementation': 'f' * 40},
+                    'publish': {'changed': True, 'commit': 'c' * 40, 'vm_boxes': [] if action == 'remove' else ['boxa'],
+                                'previous_boxes': ['boxa'], 'implementation': 'f' * 40},
                     'status': states.pop(0) if argv[1] == 'status' else None}[argv[1]]
         out, err = io.StringIO(), io.StringIO()
         with patch.object(kk.client, 'authority', return_value={'platform_owner': 'boxb'}), \
@@ -342,7 +346,8 @@ class ClientTests(unittest.TestCase):
                 patch.object(kk.client, 'remote', side_effect=remote), patch.object(kk.sys.stdin, 'isatty', return_value=terminal), \
                 patch.object(kk.time, 'sleep'), \
                 patch('builtins.input', return_value=answer), redirect_stdout(out), redirect_stderr(err):
-            code = kk.main(['--instance', 'x', 'add', 'demo', '--repository', URL, '--commit', 'a' * 40, '--box', 'boxa'])
+            code = kk.main(['--instance', 'x', 'remove', 'demo'] if action == 'remove' else
+                           ['--instance', 'x', 'add', 'demo', '--repository', URL, '--commit', 'a' * 40, '--box', 'boxa'])
         return code, out.getvalue() + err.getvalue(), calls
 
     def test_only_a_confirmed_report_is_published_and_the_other_controllers_follow(self):
@@ -355,6 +360,7 @@ class ClientTests(unittest.TestCase):
                                              ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
                                              ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24)]))
         self.assertIn('Network web', text)
+        self.assertIn('Placement: multi-box on boxa, boxb', text)
         self.assertIn('boxa-ops: VM build', text)
         self.assertIn('its Tailnet identity is connected', text)
         failed = dict(self.JOB, state='failed', step='VM build', error='the step stopped with exit status 1',
@@ -366,6 +372,17 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.run_client('')[::2], (1, [inspect]))
         code, text, calls = self.run_client('y', terminal=False)
         self.assertEqual((code, calls), (2, [inspect])); self.assertIn('needs a confirmation', text)
+
+    def test_a_removal_retires_before_the_policy_changes(self):
+        report = dict(self.REPORT, request={'action': 'remove', 'name': 'demo'}, desired_state='undeclared')
+        done = dict(self.JOB, action='remove', state='complete', step='router rules')
+        with patch.object(self, 'REPORT', report):
+            code, text, calls = self.run_client('y', ends=[done], action='remove')
+        self.assertEqual(code, 0, text)
+        self.assertEqual(calls[3:], [('boxa-ops', 'platform-connector-vm', 'apply', '--app', 'demo', '--box', 'boxa', '--commit', 'f' * 40, '--remove'),
+                                     ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
+                                     ('boxb-ops', 'platform-apply', 'network', '--json')])
+        self.assertIn('the VMs and the router rules of demo are removed', text)
 
     def test_a_key_file_loses_its_comment(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -188,11 +188,17 @@ of the application stays; see
 The Instance has no absent state for an application without data: the command
 removes its declaration.
 
-`kk connector remove` does not apply. After the publication, remove the VMs
-by hand: `platform-connector-vm retire --app NAME --box BOX` on the owner of
-each box, then `platform-apply network` on the platform owner. Keep this order: the
+After the publication and the sync, `kk connector remove` starts a removal
+job on the owner of each box of the previous placement, then applies
+`platform-apply network` on the platform owner. Keep this order: the
 controller sees a connector VM, and can revoke its identity, only while the
-Tailnet policy declares its tag.
+Tailnet policy declares its tag. The job retires the VMs that the
+[build records](#image-recipe) name, then removes the router rules of the
+application. For an absent application that keeps data, the normal apply
+removes them; for a removed declaration,
+`platform-resources --app NAME --box BOX apply-removal` removes each router
+rule that names the application as its owner. A removal job refuses an
+application that the Instance declares present.
 
 ## Interface version
 

@@ -219,6 +219,8 @@ class ApplyJobTest(unittest.TestCase):
             seen.append((argv[1:], connector_vm.status(operation)['step']))
             return subprocess.CompletedProcess(argv, applied)
         with mock.patch.object(connector_vm.subprocess, 'run', run), \
+                mock.patch.object(connector_vm.platform_source, 'snapshot',
+                                  lambda: {'instance': {'apps': {'demo': {'desired-state': 'present'}}}}), \
                 mock.patch.object(connector_vm, 'build', build or (lambda app, box: seen.append(('build', app, box)))):
             try:
                 connector_vm.worker(operation)
@@ -256,6 +258,32 @@ class ApplyJobTest(unittest.TestCase):
                 self.assertEqual(connector_vm.status(operation)['state'], 'running')
         with self.assertRaisesRegex(RuntimeError, 'invalid apply operation'):
             connector_vm.status('../x')
+
+    def test_a_removal_retires_the_recorded_vms_then_removes_the_router_rules(self):
+        retired, ran = [], []
+        def run(argv, **options):
+            ran.append(argv[1:]); return subprocess.CompletedProcess(argv, 0)
+        for apps, command in (({}, ['--box', 'boxa', 'apply-removal']), ({'demo': {'desired-state': 'absent'}}, ['apply'])):
+            retired.clear(); ran.clear()
+            with mock.patch.object(connector_vm.platform_source, 'snapshot', lambda: {'instance': {'apps': apps}}), \
+                    mock.patch.object(connector_vm, 'records', lambda app, box: [{'vm': {'name': 'demo'}}]), \
+                    mock.patch.object(connector_vm, 'retire', lambda record: retired.append((record, list(ran)))), \
+                    mock.patch.object(connector_vm.subprocess, 'run', run), mock.patch('sys.stdout'):
+                operation = connector_vm.start('demo', 'boxa', self.COMMIT, 'remove')['operation']
+                connector_vm.worker(operation)
+            with self.subTest(apps=apps):
+                # The VM goes first, while no router step has run.
+                self.assertEqual(retired, [({'vm': {'name': 'demo'}}, [])])
+                self.assertEqual(ran, [['--app', 'demo', '--approved-commit', self.COMMIT, *command]])
+                record = connector_vm.status(operation)
+                self.assertEqual((record['action'], record['state'], record['step']), ('remove', 'complete', 'router rules'))
+
+    def test_a_removal_never_starts_for_a_present_application(self):
+        with mock.patch.object(connector_vm.platform_source, 'snapshot',
+                               lambda: {'instance': {'apps': {'demo': {'desired-state': 'present'}}}}), \
+                self.assertRaisesRegex(RuntimeError, 'demo is present in the Instance; publish its removal first'):
+            connector_vm.start('demo', 'boxa', self.COMMIT, 'remove')
+        self.assertEqual(list(self.jobs.glob('*/job.json')), [])
 
 
 if __name__ == '__main__':
