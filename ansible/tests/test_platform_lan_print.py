@@ -29,6 +29,8 @@ class LANPrintTest(unittest.TestCase):
         self.assertIn('host-name=boxa-print', files[lan.CONFIG])
         self.assertIn('allow-interfaces=eth0', files[lan.CONFIG])
         self.assertIn('enable-reflector=no', files[lan.CONFIG])
+        # Only IPv4 is forwarded to the VM: an AAAA record would send clients to the router's IPv6 address.
+        self.assertIn('use-ipv6=no\n', files[lan.CONFIG]);self.assertIn('publish-aaaa-on-ipv4=no\n', files[lan.CONFIG])
         self.assertIn('ip saddr 192.168.1.0/24 fib daddr type local', files[lan.NAT])
         self.assertIn('dnat to 192.168.100.30:631', files[lan.NAT])
         self.assertEqual(router['ports'], vm['ports'])

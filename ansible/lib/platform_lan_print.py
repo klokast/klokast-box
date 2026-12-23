@@ -93,6 +93,7 @@ enable-dbus=no
 allow-point-to-point=no
 [publish]
 publish-addresses=yes
+publish-aaaa-on-ipv4=no
 publish-hinfo=no
 publish-workstation=no
 publish-domain=no
