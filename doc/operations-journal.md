@@ -38,22 +38,13 @@ No rule deletes journal entries: the files named
 journal is deleted after 14 days. `kk log files` audits the journal of each
 controller.
 
-Write each entry as a new file. Use an owner-only temporary file in the final
-case directory and rename it after the write succeeds. Never edit an existing
-entry. This POSIX shell example works for either `cases` or `forum`:
+Write each entry with `~/src/klokast/plans/bin/journal-add` on the runner,
+never by hand. It writes the entry on the controller and saves the
+[copy of the journal](#copy-of-the-journal) in the same command, so the
+loss of a box loses no entry:
 
 ```sh
-umask 077
-journal=/var/lib/klokast/operations-journal
-kind=cases
-case_id=example-case
-case "$kind" in cases|forum) ;; *) exit 2 ;; esac
-case "$case_id" in ''|*[!a-z0-9-]*) exit 2 ;; esac
-entry_dir="$journal/$kind/$case_id"
-mkdir -m 700 -p "$entry_dir"
-entry_tmp="$(mktemp "$entry_dir/.entry.XXXXXXXX")" || exit 1
-trap 'rm -f "$entry_tmp"' EXIT HUP INT TERM
-cat >"$entry_tmp" <<'NOTE'
+~/src/klokast/plans/bin/journal-add BOX cases CASE-ID NAME <<'NOTE'
 UTC: 2026-09-19T10:00:00Z
 Status: open
 Goal: Example goal.
@@ -61,14 +52,17 @@ Done: Example result.
 Next: Example next action.
 Evidence: /path/to/protected/record, SHA-512: ...
 NOTE
-entry_time="$(date -u +%Y%m%dT%H%M%SZ)"
-entry_suffix="${entry_tmp##*.}"
-mv "$entry_tmp" "$entry_dir/$entry_time-$entry_suffix.md"
-trap - EXIT HUP INT TERM
 ```
 
-Use the actual UTC time and case content. The unique temporary suffix lets
-agents write concurrently. Read entries in filename order; a newer entry
+It refuses entry text that looks like a secret. Through
+`tailscale ssh smith@BOX-ops`, it writes the text to an owner-only temporary
+file in the case directory, then links it to the new entry
+`<UTC-time>-NAME.md`. The link refuses a name that exists, so an entry is
+never edited. Then it runs `bin/save` and checks that the copy is committed.
+If the save fails, the entry stays on the controller and the next save
+copies it.
+
+Use the actual UTC time and case content. Read entries in filename order; a newer entry
 supersedes old status but does not erase the old record. Keep messages short.
 Do not use the forum as an exclusive task claim or lease. If agents may change
 the same files, coordinate in the forum and use Git. If they may change the
@@ -89,7 +83,7 @@ development runner with a clone of the private development repository
 there a copy of the entries of each controller, with the development plan.
 This is not the public or the Instance repository.
 
-- After you write an entry, run `~/src/klokast/plans/bin/save` on the runner.
+- `bin/journal-add` runs `~/src/klokast/plans/bin/save` after each entry.
   It reads the entries through `tailscale ssh smith@BOX-ops`, copies only
   the entry files of `cases/` and `forum/` to `journal/<box>/`, refuses a
   file that looks like a secret, then fetches the commits that another

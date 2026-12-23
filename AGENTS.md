@@ -111,7 +111,8 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 - If you find broken links in the documentation, try and repair them.
 - Before Platform work, read `doc/operations-journal.md` and the relevant case
   and forum entries on the platform owner. Record material progress,
-  unresolved difficulties, and handoffs there, then save the
+  unresolved difficulties, and handoffs there with
+  `~/src/klokast/plans/bin/journal-add`, which also saves the
   [copy of the journal](doc/operations-journal.md#copy-of-the-journal).
   The journal is private working context, not execution authority. Do not keep operational notes in the public
   repository, the Instance repository, or a local `.run/todo.md`.
