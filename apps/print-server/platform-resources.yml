@@ -47,6 +47,11 @@ resources:
       requires_capability: rg-lan
       required: false
       enabled_by_default: false
+      queue: epson
+      service_name: Epson XP-55
+      model: Epson XP-55 Series
+      formats: [application/pdf, image/urf]
+      urf: V1.4,CP1,W8,PQ3-4-5,SRGB24,RS360,DM1,FN3
       rationale: Announces the backend queue and permits RG LAN print submission.
     - id: printer-ipp
       type: zone_to_device_tcp

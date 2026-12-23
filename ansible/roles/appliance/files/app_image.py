@@ -10,6 +10,15 @@ RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': 
 RUNTIME = ['alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
 
 
+def app_conf(config):
+    """The shell variables of the connector service; the controller validated each value."""
+    values = [('HOSTNAME', config['hostname']), ('DNS_NAME', config['dns_name']), ('TAG', config['tag']),
+              ('GATEWAY', config['gateway']), ('EXIT_NODE', str(int(config['exit_node']))), ('SERVICE', config['service']),
+              ('LAN_SUBNET', config['lan_subnet'])]
+    values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
+    return ''.join('KLOKAST_%s=%s\n' % value for value in values)
+
+
 def base_files(config, inputs):
     """The boot, network and identity of the VM belong to the Platform. Return name: (content, mode)."""
     hostname, text = config['hostname'], lambda name: (inputs/name).read_text()
@@ -24,8 +33,7 @@ def base_files(config, inputs):
         'etc/inittab': ('::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\n'
                         '::shutdown:/sbin/openrc shutdown\n', 0o644),
         'etc/conf.d/hostname': ('hostname="'+hostname+'"\n', 0o644),
-        'etc/klokast-app.conf': ('KLOKAST_HOSTNAME='+hostname+'\nKLOKAST_TAG='+config['tag']+'\nKLOKAST_GATEWAY='+config['gateway'] +
-                                 '\nKLOKAST_EXIT_NODE='+str(int(config['exit_node']))+'\nKLOKAST_SERVICE='+config['service']+'\n', 0o644),
+        'etc/klokast-app.conf': (app_conf(config), 0o644),
         'etc/init.d/klokast-storage': (text('klokast-storage.openrc'), 0o755),
         'etc/init.d/klokast-network': (text('klokast-network.openrc'), 0o755),
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),

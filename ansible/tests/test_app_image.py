@@ -9,7 +9,8 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 
 
 class ConnectorImageTest(unittest.TestCase):
-    CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],
+    CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
+                devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',
                 files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
     def configure(self,**change):
@@ -26,8 +27,10 @@ class ConnectorImageTest(unittest.TestCase):
     def test_the_platform_owns_the_boot_and_starts_one_connector_service(self):
         root=self.configure()
         self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','demo'})
-        self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit','KLOKAST_TAG=tag:app-demo',
-                         'KLOKAST_GATEWAY=192.168.200.1','KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo'])
+        self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit',
+                         'KLOKAST_DNS_NAME=boxb-exit.example.ts.net','KLOKAST_TAG=tag:app-demo','KLOKAST_GATEWAY=192.168.200.1',
+                         'KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo','KLOKAST_LAN_SUBNET=192.168.1.0/24',
+                         'KLOKAST_DEVICE_PRINTER=192.168.150.78','KLOKAST_DEVICE_SCAN_UNIT=192.168.150.79'])
         self.assertEqual((root/'etc/init.d/demo').stat().st_mode&0o777,0o755)
         for target in ('/etc/init.d/klokast-network','/usr/local/libexec/app-selftest','/etc/runlevels/default/x'):
             with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):

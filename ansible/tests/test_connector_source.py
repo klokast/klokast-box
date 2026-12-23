@@ -236,10 +236,10 @@ class ChangeTests(Case):
         with self.assertRaisesRegex(change.ChangeError, 'changed after the confirmation'):
             change.publish(request, self.live, 'f' * 128, REPO_ROOT)
         granted = MANIFEST + ("  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo', "
-                              "grants: [{src: 'group:family', tcp_ports: [443]}]}\n")
+                              "grants: [{src: 'tag:ops', tcp_ports: [443]}]}\n")
         request = self.request('add', self.release(manifest=granted))
         report = change.prepare(request, self.live)[0]
-        # This release does not render the Tailnet grants of a connector, so the compiler refuses the candidate.
+        # A connector cannot grant a machine tag access to its VM, so the compiler refuses the candidate.
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             change.publish(request, self.live, report['approval'], REPO_ROOT)
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
@@ -288,7 +288,10 @@ class ChangeTests(Case):
                          ('tag:app-demo', ['tag:app-demo'], True, 'demo'))
         self.assertEqual((spec['guest_spec']['lv_size'], spec['guest_spec']['memory_mb'], spec['user']['system_user']), ('4G', 512, ''))
         for bad, message in ((text.replace('tailnet: node', 'tailnet: other'), 'unknown Tailnet resource'),
-                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'group:family', tcp_ports: [443]}]}"), 'Tailnet grants')):
+                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'tag:ops', tcp_ports: [443]}]}"),
+                              'a connector grant comes only from group:family or group:operators'),
+                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'group:family', udp_ports: [443]}]}"),
+                              'a connector grant reaches only its own VM, on TCP ports')):
             stderr = io.StringIO()
             with self.subTest(message=message), redirect_stderr(stderr), self.assertRaises(SystemExit):
                 compiled(bad)

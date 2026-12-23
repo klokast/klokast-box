@@ -31,7 +31,9 @@ def personalization_fixture(repo, manifest):
     # Exercise the actual optional publisher in the isolated qualification guest.
     from platform_lan_print import router_files
     files.update(router_files({'lan_print_services': [dict(node='boxa', hostname='boxa-bak-printer',
-        queue='epson', interface='eth0', subnet='198.19.0.0/24', backend='198.18.2.2', port=18631)]}, 'boxa'))
+        queue='epson', name='Epson XP-55', model='Epson XP-55 Series', formats=['application/pdf', 'image/urf'],
+        urf='V1.4,CP1,W8,PQ3-4-5,SRGB24,RS360,DM1,FN3', interface='eth0', subnet='198.19.0.0/24',
+        backend='198.18.2.2', port=18631)]}, 'boxa'))
     for target, source in (('etc/network/interfaces', 'interfaces.j2'), ('etc/dhcpcd.conf', 'dhcpcd.conf.j2'),
                            ('etc/dnsmasq.conf', 'dnsmasq.conf.j2'), ('etc/nftables.nft', 'nftables.nft.j2')):
         files[target] = env.from_string((Path(repo) / 'ansible/roles/router/templates' / source).read_text()).render(variables)

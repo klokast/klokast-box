@@ -263,7 +263,12 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "type"
+        "type",
+        "queue",
+        "service_name",
+        "model",
+        "formats",
+        "urf"
       ],
       "properties": {
         "id": {
@@ -289,6 +294,35 @@
         },
         "type": {
           "const": "rg_lan_ipp"
+        },
+        "queue": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+        },
+        "service_name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"
+        },
+        "formats": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "application/pdf",
+              "image/urf",
+              "image/pwg-raster",
+              "image/jpeg"
+            ]
+          }
+        },
+        "urf": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]+(?:[-.][A-Z0-9]+)*(?:,[A-Z0-9]+(?:[-.][A-Z0-9]+)*){0,15}$"
         }
       }
     },

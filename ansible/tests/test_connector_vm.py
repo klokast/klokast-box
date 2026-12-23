@@ -22,6 +22,24 @@ def declared(name):
 
 
 class ConnectorVmRecordTest(unittest.TestCase):
+    def test_the_guest_gets_only_the_compiled_values_of_its_app_on_its_box(self):
+        compiled = {'managed_iot_devices': [
+            {'app': 'demo', 'node': 'boxa', 'resource': 'printer', 'ipv4_address': '192.168.150.78'},
+            {'app': 'demo', 'node': 'boxb', 'resource': 'printer', 'ipv4_address': '192.168.150.79'},
+            {'app': 'other', 'node': 'boxa', 'resource': 'camera', 'ipv4_address': '192.168.150.80'}],
+            'lan_print_services': [{'app': 'demo', 'node': 'boxa', 'subnet': '192.168.1.0/24'},
+                                   {'app': 'other', 'node': 'boxb', 'subnet': '192.168.2.0/24'}]}
+        suffix = subprocess.CompletedProcess([], 0, stdout='example.ts.net\n', stderr='')
+        with mock.patch.object(connector_vm.subprocess, 'run', return_value=suffix):
+            self.assertEqual(connector_vm.guest_values('demo', 'boxa', 'boxa-demo', compiled),
+                             {'dns_name': 'boxa-demo.example.ts.net', 'devices': {'printer': '192.168.150.78'},
+                              'lan_subnet': '192.168.1.0/24'})
+            self.assertEqual(connector_vm.guest_values('demo', 'boxb', 'boxb-demo', compiled)['lan_subnet'], '')
+        broken = subprocess.CompletedProcess([], 1, stdout='', stderr='tailscale: not running')
+        with mock.patch.object(connector_vm.subprocess, 'run', return_value=broken), \
+                self.assertRaisesRegex(RuntimeError, 'tailscale: not running'):
+            connector_vm.guest_values('demo', 'boxa', 'boxa-demo', compiled)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

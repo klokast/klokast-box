@@ -130,8 +130,26 @@ def load_instance(path):
     }
 
 
+CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+CONNECTOR_GRANT_PORT_RE = re.compile(r"^tcp:([1-9][0-9]{0,4})$")
+
+
+def connector_grant(grant):
+    """Return (sources, ports) of one compiled connector grant, or None if it is invalid."""
+    if not isinstance(grant, dict) or set(grant) != {"src", "ip"}:
+        return None
+    sources, ports = grant["src"], grant["ip"]
+    if (not isinstance(sources, list) or not sources or any(s not in CONNECTOR_GRANT_SOURCES for s in sources)
+            or not isinstance(ports, list) or not ports):
+        return None
+    numbers = [CONNECTOR_GRANT_PORT_RE.fullmatch(p) if isinstance(p, str) else None for p in ports]
+    if any(n is None or int(n.group(1)) > 65535 for n in numbers):
+        return None
+    return tuple(sorted(set(sources))), tuple(sorted({int(n.group(1)) for n in numbers}))
+
+
 def load_connectors(path):
-    """Read the compiled identity of each connector VM: its derived tag, and whether it is an exit node."""
+    """Read the compiled identity of each connector VM: its derived tag, whether it is an exit node, and its grants."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -142,20 +160,25 @@ def load_connectors(path):
     for entry in data:
         if (
             not isinstance(entry, dict)
-            or set(entry) != {"tag", "exit_node"}
+            or set(entry) != {"tag", "exit_node", "grants"}
             or not isinstance(entry["tag"], str)
             or not CONNECTOR_TAG_RE.fullmatch(entry["tag"])
             or not isinstance(entry["exit_node"], bool)
+            or not isinstance(entry["grants"], list)
         ):
-            die("a connector identity needs a tag:app-NAME tag and a Boolean exit_node")
-        result[entry["tag"]] = result.get(entry["tag"], False) or entry["exit_node"]
-    return sorted(result.items())
+            die("a connector identity needs a tag:app-NAME tag, a Boolean exit_node and a list of grants")
+        grants = [connector_grant(grant) for grant in entry["grants"]]
+        if None in grants:
+            die("a connector grant needs src from " + " or ".join(CONNECTOR_GRANT_SOURCES) + " and ip as tcp:PORT")
+        exit_node, known = result.get(entry["tag"], (False, set()))
+        result[entry["tag"]] = (exit_node or entry["exit_node"], known | set(grants))
+    return [(tag, exit_node, sorted(grants)) for tag, (exit_node, grants) in sorted(result.items())]
 
 
 def connector_replacements(connectors):
     """Without a connector every marker is empty. Without an exit node there is no exit grant."""
-    tags = [tag for tag, _ in connectors]
-    exits = ", ".join(f'"{tag}"' for tag, exit_node in connectors if exit_node)
+    tags = [tag for tag, _, _ in connectors]
+    exits = ", ".join(f'"{tag}"' for tag, exit_node, _ in connectors if exit_node)
     ports = [f"{tag}:{port}" for tag in tags for port in (22, 443, 60010)]
     # Web exit: public destinations only; the VM and the box router enforce the same web
     # ports. tcp:53 is not forwarded: an exit node answers the DNS of a client only if the
@@ -165,11 +188,21 @@ def connector_replacements(connectors):
     # The route of a new exit identity needs no manual approval: only the controller
     # enrolls a connector tag.
     approvers = '\t"autoApprovers": {\n\t\t"exitNode": [' + exits + '],\n\t},\n\n'
+    # A connector grant lets a group reach TCP ports of the connector's own VM, nothing else.
+    grants = "".join(
+        '\t\t{\n\t\t\t"src": [' + ", ".join(f'"{s}"' for s in sources) + f'],\n\t\t\t"dst": ["{tag}"],\n'
+        '\t\t\t"ip":  [' + ", ".join(f'"tcp:{port}"' for port in numbers) + '],\n\t\t},\n'
+        for tag, _, entries in connectors for sources, numbers in entries)
+    # The operator test login is in both groups; the machine tags are in neither.
+    granted = sorted({f"{tag}:{port}" for tag, _, entries in connectors for _, numbers in entries for port in numbers})
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
         "{{ connector_exit_grant }}": (grant if exits else "", 1),
+        "{{ connector_grants }}": (grants, 1),
         "{{ connector_auto_approvers }}": (approvers if exits else "", 1),
         "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 3),
+        "{{ connector_granted_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 1),
+        "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 6),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
     }
 

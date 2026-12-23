@@ -406,8 +406,11 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
             if resource["type"] == "rg_lan_ipp":
                 from platform_lan_print import compile_service
                 if len(box_app_vm_specs) != 1:
-                    model.die("LAN printing requires exactly one dedicated print VM")
-                service, router_rule, vm_rule = compile_service(box, box_config, topology, box_app_vm_specs[0])
+                    model.die(f"apps.{app_name}: LAN printing requires exactly one VM of the application on {box}")
+                try:
+                    service, router_rule, vm_rule = compile_service(box, box_config, topology, box_app_vm_specs[0], resource)
+                except ValueError as error:
+                    model.die(f"apps.{app_name}.{resource['id']} on {box}: {error}")
                 plan["lan_print_services"].append(service)
                 plan["router_rules"].append(router_rule)
                 # Guest policy is sealed in the headless appliance image.
@@ -502,8 +505,10 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
         else []
     )
     tailnet_candidates = model.selected_tailnet_resources(manifest, entry) if app_enabled else []
-    if "source" in entry and any(resource.get("grants") for resource in tailnet_candidates):
-        model.die(f"apps.{app_name}: this release does not render the Tailnet grants of a connector")
+    if "source" in entry:
+        for resource in tailnet_candidates:
+            for grant in resource.get("grants") or []:
+                model.validate_connector_grant(app_name, resource["id"], grant)
     plan["managed_devices"].extend(app_managed_devices)
 
     if not app_enabled:

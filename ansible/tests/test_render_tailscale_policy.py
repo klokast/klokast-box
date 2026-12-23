@@ -26,8 +26,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "324f315f1eebca26fb50e149eadfbc8ce3199cb9ec5ebd0c6dbfe0923552a5b5"
-            "e0b94e5815e8d7f9a11f76195be0de67b531015395a4bbedda595a52dc317053",
+            "d9f2aee3dcac0dbbc7f6907a59d8918ae64ad55d1fe45f0042f29586965da38f"
+            "80f569aa3f720a24732edc66ab0e3dfb3ed908f2ca61b42fc6336ff07daf01f6",
         )
 
 
@@ -197,7 +197,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertNotIn("tag:exit", plain)
             self.assertNotIn("autogroup:internet", plain)
             self.assertNotIn("autoApprovers", plain)
-            path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true}, {"tag": "tag:app-demo", "exit_node": false}]')
+            path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true, "grants": []}, '
+                            '{"tag": "tag:app-demo", "exit_node": false, "grants": []}]')
             deployment["connectors"] = MODULE.load_connectors(path)
             rendered = MODULE.render(TEMPLATE, deployment)
             self.assertIn('"tag:app-demo": ["tag:ops"],', rendered)
@@ -210,9 +211,40 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
             self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
             self.assertEqual(rendered.count('"tag:app-demo"'), 2)
-            for bad in ('[{"tag": "tag:ops", "exit_node": true}]', '[{"tag": "tag:app-x\\"", "exit_node": true}]',
-                        '[{"tag": "tag:app-x"}]', '{}'):
+            for bad in ('[{"tag": "tag:ops", "exit_node": true, "grants": []}]',
+                        '[{"tag": "tag:app-x\\"", "exit_node": true, "grants": []}]',
+                        '[{"tag": "tag:app-x", "exit_node": true}]', '[{"tag": "tag:app-x"}]', '{}'):
                 path.write_text(bad)
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    MODULE.load_connectors(path)
+
+    def test_a_connector_grant_reaches_only_its_own_tag_and_gets_its_tests(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            deployment = MODULE.load_deployment(self.deployment(root))
+            path = root / "connectors.json"
+            grant = '{"src": ["group:family"], "ip": ["tcp:631"]}'
+            # The same identity on two boxes gives one grant.
+            path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}, '
+                            '{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}]' % (grant, grant))
+            deployment["connectors"] = MODULE.load_connectors(path)
+            rendered = MODULE.render(TEMPLATE, deployment)
+            self.assertEqual(rendered.count('\t\t\t"src": ["group:family"],\n\t\t\t"dst": ["tag:app-print"],\n'
+                                            '\t\t\t"ip":  ["tcp:631"],'), 1)
+            # The operator test login is in the group and reaches the port; the machine tags do not.
+            self.assertEqual(rendered.count('"tag:app-print:631"'), 7)
+            # The rendered policy stays valid HuJSON: without comments and final commas it is JSON.
+            import json, re
+            policy = json.loads(re.sub(r",(\s*[\]}])", r"\1", re.sub(r"(?m)^\s*//.*$", "", rendered)))
+            self.assertIn({"src": ["group:family"], "dst": ["tag:app-print"], "ip": ["tcp:631"]}, policy["grants"])
+            login = deployment["operator_test_login"]
+            self.assertIn("tag:app-print:631", next(t for t in policy["tests"] if t["src"] == login and "accept" in t)["accept"])
+            for tag in ("tag:ops", "tag:infra", "tag:infra-agent", "tag:airunner", "tag:vm", "tag:back"):
+                self.assertIn("tag:app-print:631", next(t for t in policy["tests"] if t["src"] == tag)["deny"], tag)
+            for bad in ('{"src": ["tag:ops"], "ip": ["tcp:631"]}', '{"src": ["group:family"], "ip": ["udp:631"]}',
+                        '{"src": ["group:family"], "ip": ["tcp:65536"]}', '{"src": [], "ip": ["tcp:631"]}',
+                        '{"src": ["group:family"], "ip": ["tcp:631"], "dst": ["tag:ops"]}'):
+                path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}]' % bad)
                 with self.subTest(bad=bad), self.assertRaises(SystemExit):
                     MODULE.load_connectors(path)
 

@@ -104,8 +104,16 @@ The Platform owns the boot, the network and the Tailnet identity of the VM. Its
 service `klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
 network and Tailscale. The connector service declares `need klokast-storage`,
 and `before klokast-network` or `need net`. `/etc/klokast-app.conf` gives it
-`KLOKAST_HOSTNAME`, `KLOKAST_GATEWAY` (the router of the zone, also its DNS
-resolver) and `KLOKAST_TAG`.
+these shell variables, from the compiled plan:
+
+- `KLOKAST_HOSTNAME`, `KLOKAST_DNS_NAME` (the MagicDNS name of the VM) and
+  `KLOKAST_TAG`.
+- `KLOKAST_GATEWAY`: the router of the zone, also its DNS resolver.
+- `KLOKAST_DEVICE_NAME`: the address of each managed device of the
+  application on that box. `NAME` is the device id in capitals, with `_`
+  for `-`.
+- `KLOKAST_LAN_SUBNET`: the home LAN that reaches the VM through an
+  `rg_lan_ipp` resource; empty without one.
 
 The qualification of an image starts the connector service in a VM without a
 network. A service that cannot start there is refused.
@@ -113,8 +121,18 @@ network. A service that cannot start there is refused.
 In this release, an application has one VM on each box, with a disk of 4 GiB
 and no data disk. A rebuild makes a new Tailnet identity. The resource type
 `tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
-approves its route and lets operators and family members use it. The Tailnet
-grants of a manifest are not implemented; the compiler refuses them.
+approves its route and lets operators and family members use it. A Tailnet
+grant of a manifest lets `group:family` or `group:operators` reach TCP ports
+of the VM, and nothing else: the compiler refuses another source, a `dst` and
+UDP ports. The renderer adds the policy tests: the operator test login
+reaches the port, and the machine tags do not.
+
+The resource type `rg_lan_ipp` makes the box router announce one IPP queue of
+the VM to the home LAN and forward TCP 631 to it. The VM must be in the zone
+`bak`. The manifest gives the announcement: `queue`, `service_name` (shown as
+`NAME (BOX)`), `model`, `formats` and `urf`. They enter the Avahi file of the
+router, so the compiler accepts only the patterns of the
+[manifest schema](../schemas/klokast-connector-manifest-v1.schema.json).
 
 On the controller that owns the box, `ansible/bin/platform-connector-vm build`
 stops the previous VM, then builds, qualifies and starts the new one. It

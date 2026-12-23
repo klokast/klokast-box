@@ -165,7 +165,7 @@ NETWORK_COMMON_FIELDS = {
 
 
 NETWORK_FIELDS_BY_TYPE = {
-    "rg_lan_ipp": NETWORK_COMMON_FIELDS,
+    "rg_lan_ipp": NETWORK_COMMON_FIELDS | {"queue", "service_name", "model", "formats", "urf"},
     "interzone_tcp": NETWORK_COMMON_FIELDS
     | {"from_zone", "to_zone", "ports", "port"},
     "realm_to_zone_tcp": NETWORK_COMMON_FIELDS
@@ -204,6 +204,39 @@ TAILNET_GRANT_FIELDS = {
     "tcp_ports",
     "udp_ports",
 }
+# The router announces a LAN print queue with these values; they enter its Avahi file.
+LAN_PRINT_PATTERNS = {
+    "queue": re.compile(r"[a-z][a-z0-9_-]{0,31}"),
+    "service_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,47}"),
+    "model": re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}"),
+    "urf": re.compile(r"[A-Z0-9]+(?:[-.][A-Z0-9]+)*(?:,[A-Z0-9]+(?:[-.][A-Z0-9]+)*){0,15}"),
+}
+LAN_PRINT_FORMATS = ("application/pdf", "image/urf", "image/pwg-raster", "image/jpeg")
+
+
+def validate_lan_print_announcement(field, resource):
+    for name, pattern in LAN_PRINT_PATTERNS.items():
+        value = resource.get(name)
+        if not isinstance(value, str) or not pattern.fullmatch(value) or value != value.strip():
+            die(f"{field}.{name} must match {pattern.pattern}")
+    formats = resource.get("formats")
+    if (not isinstance(formats, list) or not formats or len(set(formats)) != len(formats)
+            or any(value not in LAN_PRINT_FORMATS for value in formats)):
+        die(f"{field}.formats must list formats from {', '.join(LAN_PRINT_FORMATS)}")
+
+
+# The groups of the Instance that a connector can grant access to its own VM.
+CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+
+
+def validate_connector_grant(app_name, resource_id, grant):
+    """A connector grant lets a group of the Instance reach TCP ports of the connector's own VM."""
+    field = f"apps.{app_name}.{resource_id}.grants"
+    sources = [grant.get("src")] if isinstance(grant.get("src"), str) else grant.get("src")
+    if not isinstance(sources, list) or not sources or any(source not in CONNECTOR_GRANT_SOURCES for source in sources):
+        die(f"{field}: a connector grant comes only from {' or '.join(CONNECTOR_GRANT_SOURCES)}")
+    if "dst" in grant or "udp_ports" in grant or not (grant.get("ports") or grant.get("tcp_ports")):
+        die(f"{field}: a connector grant reaches only its own VM, on TCP ports")
 
 
 ARTIFACT_COMMON_FIELDS = {
@@ -1033,8 +1066,9 @@ def validate_network_resource_shape(app_name, resource, topology):
     validate_resource_access(resource, f"{app_name}.{resource_id}")
 
     if resource_type == "rg_lan_ipp":
-        if app_name != "print-server" or resource.get("requires_capability") != "rg-lan":
-            die("rg_lan_ipp requires print-server and the rg-lan capability")
+        if resource.get("requires_capability") != "rg-lan":
+            die(f"{app_name}.{resource_id}: rg_lan_ipp requires the rg-lan capability")
+        validate_lan_print_announcement(f"{app_name}.{resource_id}", resource)
         return
 
     if resource_type == "interzone_tcp":

@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -43,6 +44,7 @@ def context(app, box):
     if len(specs) != 1:
         raise RuntimeError('the Instance must declare exactly one VM of ' + app + ' on ' + box + ', not ' + str(len(specs)))
     spec = specs[0]
+    compiled = json.loads(shown.stdout)
     guest = spec['guest_spec']
     gateway = next(line.split()[1] for line in guest['network_interfaces'].splitlines() if line.strip().startswith('gateway '))
     ipaddress.IPv4Address(gateway)
@@ -50,10 +52,31 @@ def context(app, box):
           'memory': guest['memory_mb'], 'vcpus': guest['vcpus']}
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
+              **guest_values(app, box, spec['node_hostname'], compiled),
               'packages': spec['image']['packages'],
               'files': [{'name': 'connector-file-%d' % index, 'target': entry['target'], 'mode': entry['mode']}
                         for index, entry in enumerate(spec['image'].get('files', ()))]}
     return spec, declared['source'], vm, config
+
+
+DEVICE_ID = re.compile('[a-z][a-z0-9-]{0,30}')
+DNS_SUFFIX = re.compile(r'[a-z0-9-]+(\.[a-z0-9-]+)+')
+
+
+def guest_values(app, box, hostname, compiled):
+    """The compiled facts that the connector service reads in /etc/klokast-app.conf (doc/connectors.md#image-recipe)."""
+    shown = subprocess.run([str(REPO / 'ansible/bin/magicdns-suffix')], capture_output=True, text=True)
+    suffix = shown.stdout.strip()
+    if shown.returncode or not DNS_SUFFIX.fullmatch(suffix):
+        raise RuntimeError('ansible/bin/magicdns-suffix gave no Tailnet DNS name: ' + (shown.stderr.strip() or suffix)[-300:])
+    devices = {}
+    for device in compiled['managed_iot_devices']:
+        if (device['app'], device['node']) == (app, box):
+            if not DEVICE_ID.fullmatch(device['resource']):
+                raise RuntimeError('invalid device name of ' + app + ': ' + repr(device['resource'])[:80])
+            devices[device['resource']] = str(ipaddress.IPv4Address(device['ipv4_address']))
+    lan = [str(ipaddress.IPv4Network(s['subnet'])) for s in compiled['lan_print_services'] if (s['app'], s['node']) == (app, box)]
+    return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else ''}
 
 
 RECORD_FIELDS = {'app', 'box', 'vm', 'hostname', 'tag'}

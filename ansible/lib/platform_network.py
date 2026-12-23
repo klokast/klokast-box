@@ -58,9 +58,17 @@ def recovery(record, work):
 
 
 def connectors():
-    """The Tailnet identity of each declared connector VM, from the compiled plan."""
+    """The Tailnet identity and the grants of each declared connector VM, from the compiled plan."""
     plan = json.loads(source.as_controller([RESOURCES, 'show']))
-    return [{'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node']}
+    grants = {}
+    for resource in plan['tailnet_resources']:
+        for grant in resource['grants']:
+            sources = [grant['src']] if isinstance(grant['src'], str) else grant['src']
+            ports = [*grant.get('ports', ()), *grant.get('tcp_ports', ())]
+            grants.setdefault((resource['app'], resource['node']), []).append(
+                {'src': sorted(sources), 'ip': ['tcp:%d' % port for port in ports]})
+    return [{'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'],
+             'grants': grants.get((spec['app'], spec['node']), []) + grants.get((spec['app'], ''), [])}
             for spec in plan['app_vm_specs'] if 'image' in spec]
 
 
