@@ -1,11 +1,14 @@
 """Declare the connector of an application in the Instance, after a confirmation."""
 import argparse
 import base64
+import getpass
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -28,6 +31,62 @@ def key_text(value):
     if len(text.strip().splitlines()) != 1 or len(fields) < 2:
         raise ValueError('--key needs one ecdsa-sha2-nistp384 public key or the path of its .pub file')
     return ' '.join(fields[:2])
+
+
+# The user of a Bitcoin Core rpcauth line; the service of the Bitcoin connector checks the same characters.
+RPC_USER = re.compile(r'[A-Za-z0-9._-]{1,64}')
+
+
+def new_rpcauth(values):
+    """The parameter ID and the user of each --new-rpcauth ID=USER; at most one."""
+    if len(values) > 1:
+        raise ValueError('give --new-rpcauth once')
+    if not values:
+        return None
+    name, sep, user = values[0].partition('=')
+    if not sep or not name or not RPC_USER.fullmatch(user):
+        raise ValueError('--new-rpcauth needs ID=USER, with a USER of 1-64 characters A-Z a-z 0-9 . _ -')
+    return name, user
+
+
+def rpcauth_line(user, password, salt=None):
+    """The rpcauth line of Bitcoin Core (share/rpcauth/rpcauth.py): USER:SALT$HMAC; it does not contain the password."""
+    salt = salt or secrets.token_hex(16)
+    digest = hmac.new(salt.encode(), password.encode(), hashlib.sha256).hexdigest()  # SHA-256 upstream: Bitcoin Core rpcauth
+    return '%s:%s$%s' % (user, salt, digest)
+
+
+def clipboard(text):
+    """Put TEXT on the clipboard of the Mac through stdin, so that it is in no argument list."""
+    if not shutil.which('pbcopy'):
+        raise RuntimeError('pbcopy is missing: --new-rpcauth needs macOS')
+    result = subprocess.run(['pbcopy'], input=text, text=True, capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError('pbcopy failed with exit status %d: %s' % (result.returncode, result.stderr.strip()[-500:]))
+
+
+def save_password(password, title, user):
+    """Let the family admin save PASSWORD in Apple Passwords, then check the saved copy.
+
+    Apple Passwords has no command line, so the family admin pastes the password into a new entry.
+    The clipboard is cleared before the check: the pasted value comes from Passwords.
+    """
+    if not sys.stdin.isatty():
+        raise ValueError('--new-rpcauth needs a terminal')
+    clipboard(password)
+    print('A new password is on the clipboard. Save it in Passwords before the publication:')
+    client.bullet('Open Passwords, click the + button (New Password).')
+    client.bullet('Title: %s. User name: %s. Password: paste it (Command-V).' % (title, user))
+    client.bullet('To give it to your Sparrow users, put it in a shared group. Then save.')
+    try:
+        input('Press Return when it is saved. ')
+    finally:
+        clipboard('')
+    check = getpass.getpass('Copy the password from Passwords and paste it here (it does not show): ')
+    if not hmac.compare_digest(check.encode(), password.encode()):
+        raise ValueError('the pasted password differs from the new one; nothing was published. '
+                         'Delete the entry "%s" in Passwords; a new run makes a new password' % title)
+    client.bullet('The password in Passwords is correct. The Instance gets only its rpcauth line.')
 
 
 def show(report):
@@ -63,7 +122,7 @@ def confirm(question):
     return input(question + ' [y/N] ').strip().lower() in ('y', 'yes')
 
 
-def change(instance, request):
+def change(instance, request, before_publish=None):
     owner = client.authority(instance)['platform_owner']
     data = json.dumps(request).encode()
     program = client.REMOTE_REPO + '/ansible/bin/platform-connector'
@@ -73,6 +132,8 @@ def change(instance, request):
                                          if request['action'] != 'remove' else 'Remove this application?'):
         print('Nothing was changed.')
         return 1
+    if before_publish:
+        before_publish()
     result = client.remote('smith', owner + '-ops', [program, 'publish', '--approval', report['approval']],
                            data=data, timeout=600, show=True)
     print('The Instance ' + ('is published: ' if result['changed'] else 'did not change: ') + result['commit'][:12])
@@ -297,6 +358,9 @@ def main(argv=None):
                              'without it, only a development deployment accepts a new connector')
         command.add_argument('--set', action='append', dest='parameters', metavar='ID=VALUE', default=[],
                              help='a parameter of the connector; an empty VALUE returns it to its default')
+        command.add_argument('--new-rpcauth', action='append', dest='rpcauth', metavar='ID=USER', default=[],
+                             help='make a new password for the Bitcoin Core RPC user USER, save it in Apple Passwords, '
+                             'and set the parameter ID to its rpcauth line')
     args = parser.parse_args(argv)
     if args.action == 'repo':
         try:
@@ -317,7 +381,17 @@ def main(argv=None):
             if any(not sep or not name for name, sep, _ in pairs):
                 raise ValueError('--set needs ID=VALUE')
             request['features'] = {name: value for name, _, value in pairs}
-        return change(args.instance, request)
+        before_publish = None
+        rpcauth = new_rpcauth(args.rpcauth) if args.action != 'remove' else None
+        if rpcauth:
+            name, user = rpcauth
+            if name in request.get('features', {}):
+                raise ValueError('give the parameter %s with --set or with --new-rpcauth, not both' % name)
+            password = secrets.token_urlsafe(32)
+            request.setdefault('features', {})[name] = rpcauth_line(user, password)
+            title = 'Klokast %s %s' % (args.name, name)
+            before_publish = lambda: save_password(password, title, user)
+        return change(args.instance, request, before_publish)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print('kk connector ' + args.action + ': ' + str(error), file=sys.stderr)
         return 2

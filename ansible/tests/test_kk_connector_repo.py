@@ -164,3 +164,63 @@ class RepoCommandTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NewRpcauthTest(unittest.TestCase):
+    """kk connector --new-rpcauth: the password stays on the Mac and in Apple Passwords."""
+
+    def test_the_line_is_the_one_of_bitcoin_core(self):
+        # The vector of test/functional/rpc_users.py of Bitcoin Core v32.1.
+        self.assertEqual(cc.rpcauth_line('rt', 'cA773lm788buwYe4g4WT+05pKyNruVKjQ25x3n0DQcM=', '93648e835a54c573682c2eb19f882535'),
+                         'rt:93648e835a54c573682c2eb19f882535$7681e9c5b74bdd85e78166031d2058e1069b3ed7ed967c93fc63abba06f31144')
+
+    def run_add(self, pasted, confirmed=True, extra=()):
+        clips, remote = [], []
+        def fake_remote(user, host, argv, data=None, **_):
+            remote.append((argv[-1] if argv[-1] in ('inspect',) else argv[1], json.loads(data) if data else None))
+            if argv[1] == 'inspect':
+                return {'confirm': True, 'approval': 'a', 'source': {}, 'request': json.loads(data)}
+            raise RuntimeError('published')
+        argv = ['add', 'bitcoin', '--repository', 'https://example.com/b', '--commit', 'c' * 40, '--box', 'k002',
+                '--new-rpcauth', 'rpcauth=sparrow', *extra]
+        with mock.patch.object(cc.client, 'authority', return_value={'platform_owner': 'k002'}), \
+                mock.patch.object(cc.client, 'remote', side_effect=fake_remote), \
+                mock.patch.object(cc, 'show'), mock.patch.object(cc, 'confirm', return_value=confirmed), \
+                mock.patch.object(cc, 'clipboard', side_effect=clips.append), \
+                mock.patch.object(cc.sys.stdin, 'isatty', return_value=True), \
+                mock.patch('builtins.input', return_value=''), \
+                mock.patch.object(cc.getpass, 'getpass', side_effect=lambda prompt: pasted(clips)), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            code = cc.main(argv)
+        return code, clips, remote, err.getvalue()
+
+    def test_a_correct_copy_publishes_only_the_rpcauth_line(self):
+        code, clips, remote, err = self.run_add(lambda clips: clips[0])
+        # The fake publication fails after the check: the request was sent to publish.
+        self.assertIn('published', err)
+        password = clips[0]
+        self.assertEqual((len(password), clips[1:]), (43, ['']))
+        request = remote[0][1]
+        line = request['features']['rpcauth']
+        self.assertRegex(line, r'^sparrow:[0-9a-f]{32}\$[0-9a-f]{64}$')
+        self.assertNotIn(password, json.dumps(request))
+        salt = line.split(':')[1].split('$')[0]
+        self.assertEqual(cc.rpcauth_line('sparrow', password, salt), line)
+
+    def test_a_wrong_copy_or_a_refusal_publishes_nothing(self):
+        code, clips, remote, err = self.run_add(lambda clips: 'other')
+        self.assertEqual(code, 2)
+        self.assertIn('the pasted password differs from the new one; nothing was published', err)
+        self.assertEqual([step for step, _ in remote], ['inspect'])
+        self.assertEqual(clips[1:], [''])
+        code, clips, remote, _ = self.run_add(lambda clips: clips[0], confirmed=False)
+        self.assertEqual((code, clips, [step for step, _ in remote]), (1, [], ['inspect']))
+
+    def test_bad_arguments_make_no_password(self):
+        for extra, message in ((('--set', 'rpcauth=x'), 'with --set or with --new-rpcauth, not both'),
+                               (('--new-rpcauth', 'other=b'), 'give --new-rpcauth once')):
+            code, clips, remote, err = self.run_add(lambda clips: clips[0], extra=extra)
+            self.assertEqual((code, clips, remote), (2, [], []))
+            self.assertIn(message, err)
+        with self.assertRaisesRegex(ValueError, 'ID=USER'):
+            cc.new_rpcauth(['rpcauth=a b'])

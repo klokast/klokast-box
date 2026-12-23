@@ -213,7 +213,15 @@ else its default; a boolean without either is `false`. The service reads it as
 secret store: the Instance, the compiled plan and the VM image hold it.
 
 `kk connector add` and `update` set a value with `--set ID=VALUE`, which the
-report shows; an empty `VALUE` returns the feature to its default. A changed
+report shows; an empty `VALUE` returns the feature to its default.
+`--new-rpcauth ID=USER` sets a text parameter to the `rpcauth` line of a new
+Bitcoin Core RPC password. `kk` makes the password on the Mac. After the trust
+confirmation, it puts the password on the clipboard (through stdin) and waits
+until the family admin saves it in Apple Passwords, which has no command line.
+It clears the clipboard, and the family admin pastes the saved copy back; a
+copy that differs stops the command before the publication. The password is
+in no argument list, file or request; the Instance gets only its `rpcauth`
+line. A changed
 value needs a confirmation and applies at the next build of the VM, which the
 same command starts.
 
