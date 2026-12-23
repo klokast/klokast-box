@@ -46,6 +46,8 @@ def show(report):
     client.bullet('Placement: %s on %s' % (placement['mode'], ', '.join(where.get(placement['mode'], placement.get('boxes', [])))))
     for line in report.get('vm_addresses') or ():
         client.bullet('VM ' + line)
+    for line in report.get('parameters') or ():
+        client.bullet('Parameter ' + line)
     print('New capabilities:' if report['added'] else 'No new capability.')
     for line in report['added']:
         client.bullet(line)
@@ -293,6 +295,8 @@ def main(argv=None):
         command.add_argument('--commit', required=True, metavar='ID', help='the full commit ID')
         command.add_argument('--key', metavar='KEY', help='the public key of the maintainer or its .pub file; '
                              'without it, only a development deployment accepts a new connector')
+        command.add_argument('--set', action='append', dest='parameters', metavar='ID=VALUE', default=[],
+                             help='a parameter of the connector; an empty VALUE returns it to its default')
     args = parser.parse_args(argv)
     if args.action == 'repo':
         try:
@@ -308,6 +312,11 @@ def main(argv=None):
                 request['maintainer-key'] = key_text(args.key)
         if args.action == 'add':
             request.update({'repository': args.repository, 'boxes': args.boxes})
+        if args.action != 'remove' and args.parameters:
+            pairs = [item.partition('=') for item in args.parameters]
+            if any(not sep or not name for name, sep, _ in pairs):
+                raise ValueError('--set needs ID=VALUE')
+            request['features'] = {name: value for name, _, value in pairs}
         return change(args.instance, request)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print('kk connector ' + args.action + ': ' + str(error), file=sys.stderr)

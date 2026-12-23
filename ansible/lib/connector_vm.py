@@ -56,6 +56,7 @@ def context(app, box):
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
+              'features': spec.get('features', {}),
               **guest_values(app, box, spec['node_hostname'], compiled),
               'packages': spec['image']['packages'],
               'files': [{'name': 'connector-file-%d' % index, 'target': entry['target'], 'mode': entry['mode']}

@@ -119,7 +119,8 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
     if not resources:
         return []
     images = {resource["id"]: model.app_vm_image(app_name, entry, resource) for resource in resources}
-    data_disks = {resource["id"]: model.app_vm_data_disk(app_name, manifest, resource, images[resource["id"]])
+    features = model.feature_values(manifest, entry) if "source" in entry else {}
+    data_disks = {resource["id"]: model.app_vm_data_disk(app_name, manifest, resource, images[resource["id"]], features)
                   for resource in resources}
     if app_name not in model.APPLIANCE_APPS and None in images.values():
         # The Podman template clone that built these VMs is retired.
@@ -227,6 +228,8 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     # The Tailnet policy and the image build read these two facts of a connector VM.
                     **({} if images[resource_id] is None else {"image": images[resource_id], "exit_node": False}),
                     **({"data": data_disks[resource_id]} if data_disks[resource_id] else {}),
+                    # The parameters of a connector reach its VMs (doc/connectors.md#parameters).
+                    **({"features": features} if features and images[resource_id] is not None else {}),
                 }
             )
     return specs

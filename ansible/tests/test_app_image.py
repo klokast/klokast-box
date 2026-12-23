@@ -10,7 +10,7 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
-                devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',
+                devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
                 files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
     def configure(self,**change):
@@ -30,12 +30,16 @@ class ConnectorImageTest(unittest.TestCase):
         self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit',
                          'KLOKAST_DNS_NAME=boxb-exit.example.ts.net','KLOKAST_TAG=tag:app-demo','KLOKAST_GATEWAY=192.168.200.1',
                          'KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo','KLOKAST_LAN_SUBNET=192.168.1.0/24','KLOKAST_DATA_DIR=/var/lib/data/chain',
-                         'KLOKAST_DEVICE_PRINTER=192.168.150.78','KLOKAST_DEVICE_SCAN_UNIT=192.168.150.79'])
+                         'KLOKAST_DEVICE_PRINTER=192.168.150.78','KLOKAST_DEVICE_SCAN_UNIT=192.168.150.79',
+                         "KLOKAST_FEATURE_LAN_RPC='false'","KLOKAST_FEATURE_PRUNE_MIB='10000'","KLOKAST_FEATURE_RPCAUTH='u:s$h'"])
         self.assertEqual((root/'etc/init.d/demo').stat().st_mode&0o777,0o755)
         for target in ('/etc/init.d/klokast-network','/usr/local/libexec/app-selftest','/etc/runlevels/default/x'):
             with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
                 self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')])
         with self.assertRaisesRegex(RuntimeError,'/etc/init.d/other'):self.configure(service='other')
+        for features in ({'a':"x'y"},{'a':'x y'},{'A':'x'}):
+            with self.subTest(features=features),self.assertRaisesRegex(RuntimeError,'invalid connector parameter'):
+                self.configure(features=features)
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.

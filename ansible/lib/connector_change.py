@@ -22,7 +22,7 @@ import platform_source
 REPO = Path(__file__).resolve().parents[2]
 
 ACTIONS = ('add', 'update', 'remove')
-FIELDS = {'action', 'name', 'repository', 'commit', 'maintainer-key', 'boxes'}
+FIELDS = {'action', 'name', 'repository', 'commit', 'maintainer-key', 'boxes', 'features'}
 
 
 class ChangeError(RuntimeError):
@@ -97,9 +97,41 @@ def capabilities(manifest):
         disk = ' on a data disk of %s GiB of the VM %s' % (entry['size'][:-1], entry['vm']) if 'vm' in entry else ''
         lines.append('Stores user data %s%s: %s' % (entry['id'], disk, entry['rationale']))
     for entry in manifest.get('features', ()):
-        lines.append('Feature %s: %s' % (entry['id'], ' or '.join(entry.get('values') or ['on', 'off'])))
+        kind = {'integer': 'an integer from %s to %s' % (entry.get('minimum'), entry.get('maximum')),
+                'text': 'a text of at most %s characters' % entry.get('max_length'),
+                'enum': ' or '.join(entry.get('values') or ()), 'boolean': 'true or false'}[entry['type']]
+        lines.append('Parameter %s: %s%s' % (entry['id'], kind, ', default %s' % json.dumps(entry['default']) if 'default' in entry else ''))
     # The text of a manifest is untrusted: it must not add a line or control the terminal.
     return [command_failure.redact(line) for line in lines]
+
+
+def parameters(manifest, current, requested):
+    """The feature values after kk connector --set ID=VALUE; an empty VALUE removes the value of the Instance.
+
+    The client sends text; the type of the feature in the manifest gives the value. The check of the
+    changed Instance refuses a value outside the feature before the publication.
+    """
+    if not isinstance(requested, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in requested.items()):
+        raise ChangeError('invalid parameters')
+    kinds = {entry['id']: entry['type'] for entry in manifest.get('features', ())}
+    values = dict(current)
+    for name, text in requested.items():
+        if name not in kinds:
+            raise ChangeError('the connector has no parameter ' + command_failure.redact(name[:64]) +
+                              '; it has: ' + (', '.join(sorted(kinds)) or 'none'))
+        if text == '':
+            values.pop(name, None)
+        elif kinds[name] == 'boolean':
+            if text not in ('true', 'false'):
+                raise ChangeError('the parameter %s is true or false' % name)
+            values[name] = text == 'true'
+        elif kinds[name] == 'integer':
+            if not text.isascii() or not text.isdigit() or len(text) > 10:
+                raise ChangeError('the parameter %s is an integer' % name)
+            values[name] = int(text)
+        else:
+            values[name] = text
+    return values
 
 
 def placement(mode, boxes):
@@ -163,6 +195,10 @@ def requested(request, instance, load):
         return ({'desired-state': 'absent', 'source': old, 'data': data} if data else None), previous, None
     manifest = load(name, source, True)
     after.update({'desired-state': 'present', 'source': source})
+    if request.get('features'):
+        after['features'] = parameters(manifest, after.get('features') or {}, request['features'])
+        if not after['features']:
+            del after['features']
     if boxes:
         if action == 'update':
             raise ChangeError('update does not change the placement')
@@ -225,9 +261,11 @@ def report(request, instance, instance_sha512, after, previous, manifest):
              'vm_addresses': sorted('%s on %s: %s' % (vm, box, value['vm-ipv4-address'])
                                     for vm, by_box in ((after or {}).get('app-vms') or {}).items() for box, value in by_box.items()),
              'data': sorted((after or {}).get('data') or {}),
+             'parameters': ['%s = %s' % (key, json.dumps(value)) for key, value in sorted(((after or {}).get('features') or {}).items())],
              'capabilities': new, 'added': [line for line in new if not running or line not in old],
              'removed': [line for line in old if line not in new] if running else []}
-    value['confirm'] = request['action'] != 'update' or value['new_key'] or bool(value['added'])
+    value['confirm'] = (request['action'] != 'update' or value['new_key'] or bool(value['added']) or
+                        (before.get('features') or {}) != ((after or {}).get('features') or {}))
     value['approval'] = klokast_instance.digest(value)
     return value
 

@@ -268,6 +268,9 @@ def manifests():
     return result
 
 
+# The characters of a text parameter; the manifest schema $defs.text-value has the same pattern.
+TEXT_VALUE = re.compile(r'[A-Za-z0-9._:$/+=@-]{1,256}')
+
 def _summary(value):
     """The parts of a manifest that the Instance rules use."""
     placement = value.get('placement_mode')
@@ -279,6 +282,7 @@ def _summary(value):
             manifest['features'][entry['id']] = {
                 'kind': entry.get('type') if isinstance(entry.get('type'), str) else '',
                 'values': set(_strings(entry.get('values'))),
+                'minimum': entry.get('minimum'), 'maximum': entry.get('maximum'), 'max_length': entry.get('max_length'),
                 'resources': {key: _strings(item) for key, item in bindings.items()}
                 if isinstance(bindings, dict) else {}}
     for entry in value.get('datasets') if isinstance(value.get('datasets'), list) else ():
@@ -697,6 +701,16 @@ class _Checker:
             elif definition['kind'] == 'boolean':
                 if not isinstance(value, bool):
                     self.add(path + '.features.' + feature, 'feature.type', 'feature must be Boolean')
+            elif definition['kind'] == 'integer':
+                low, high = definition['minimum'], definition['maximum']
+                if type(value) is not int or not isinstance(low, int) or not isinstance(high, int) or not low <= value <= high:
+                    self.add(path + '.features.' + feature, 'feature.value',
+                             'feature must be an integer from %s to %s' % (low, high))
+            elif definition['kind'] == 'text':
+                if (not isinstance(value, str) or not TEXT_VALUE.fullmatch(value) or
+                        not isinstance(definition['max_length'], int) or len(value) > definition['max_length']):
+                    self.add(path + '.features.' + feature, 'feature.value',
+                             'feature must be at most %s characters of A-Z a-z 0-9 . _ : $ / + = @ -' % definition['max_length'])
             elif not isinstance(value, str) or value not in definition['values']:
                 self.add(path + '.features.' + feature, 'feature.value', 'feature must use one declared value')
         if app.get('desired-state') == 'present' and placement is not None:
@@ -1068,6 +1082,10 @@ def resolve_registry(snapshot):
             if 'devices' in app:
                 entry['devices'] = _rename_bindings(app['devices'], 2, {'ipv4-address': 'ipv4_address'})
                 scopes.append('apps.' + app_id + '.devices')
+            if 'source' in app and app.get('features'):
+                # The values of the parameters of a connector reach its VMs (doc/connectors.md#parameters).
+                entry['features'] = dict(app['features'])
+                scopes.append('apps.' + app_id + '.features')
             if 'public-ingress' in (app.get('features') or {}):
                 entry['ingress_mode'] = app['features']['public-ingress']
             apps[app_id] = entry

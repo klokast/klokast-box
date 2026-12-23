@@ -230,6 +230,34 @@ class ChangeTests(Case):
         self.run_change(self.request('add', commit))
         self.assertEqual(self.document()['apps']['demo']['data'], kept)
 
+    def test_parameters_are_set_checked_shown_and_reset(self):
+        text = MANIFEST + """features:
+  - {id: prune-mib, type: integer, minimum: 550, maximum: 100000, default: 10000}
+  - {id: rpcauth, type: text, max_length: 200}
+  - {id: lan-rpc, type: boolean, default: false}
+"""
+        commit = self.release(manifest=text)
+        report, _ = self.run_change(self.request('add', commit, features={'prune-mib': '20000', 'rpcauth': 'sparrow:a1$b2'}))
+        self.assertIn('Parameter prune-mib: an integer from 550 to 100000, default 10000', report['capabilities'])
+        self.assertIn('Parameter lan-rpc: true or false, default false', report['capabilities'])
+        self.assertEqual(report['parameters'], ['prune-mib = 20000', 'rpcauth = "sparrow:a1$b2"'])
+        self.assertEqual(self.document()['apps']['demo']['features'], {'prune-mib': 20000, 'rpcauth': 'sparrow:a1$b2'})
+        registry = instance.registry(self.live)['projection']['registry']['apps']['demo']
+        self.assertEqual(registry['features'], {'prune-mib': 20000, 'rpcauth': 'sparrow:a1$b2'})
+        # A changed parameter needs a confirmation, also with the same commit.
+        report, _ = self.run_change(self.request('update', commit, key='maintainer', features={'lan-rpc': 'true', 'prune-mib': ''}))
+        self.assertTrue(report['confirm'])
+        self.assertEqual(self.document()['apps']['demo']['features'], {'lan-rpc': True, 'rpcauth': 'sparrow:a1$b2'})
+        for values, message in (({'other': '1'}, 'no parameter other; it has: lan-rpc, prune-mib, rpcauth'),
+                                ({'lan-rpc': 'yes'}, 'true or false'), ({'prune-mib': '-5'}, 'is an integer')):
+            with self.subTest(values=values), self.assertRaisesRegex(change.ChangeError, message):
+                change.prepare(self.request('update', commit, features=values), self.live)
+        for values, message in (({'prune-mib': '100'}, 'integer from 550 to 100000'), ({'rpcauth': 'a b'}, 'at most 200 characters')):
+            request = self.request('update', commit, features=values)
+            report = change.prepare(request, self.live)[0]
+            with self.subTest(values=values), self.assertRaisesRegex(change.ChangeError, message):
+                change.publish(request, self.live, report['approval'], REPO_ROOT)
+
     def test_a_stale_approval_and_a_refused_candidate_publish_nothing(self):
         before = git(self.origin, 'rev-parse', 'main')
         request = self.request('add', self.release())

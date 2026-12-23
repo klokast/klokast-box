@@ -1,6 +1,7 @@
 """Image content of a connector VM; executes only in the isolated builder."""
 import json
 from pathlib import Path
+import re
 import shutil
 import appliance_common
 from appliance_common import put
@@ -16,7 +17,14 @@ def app_conf(config):
               ('GATEWAY', config['gateway']), ('EXIT_NODE', str(int(config['exit_node']))), ('SERVICE', config['service']),
               ('LAN_SUBNET', config['lan_subnet']), ('DATA_DIR', config['data_dir'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
-    return ''.join('KLOKAST_%s=%s\n' % value for value in values)
+    lines = ''.join('KLOKAST_%s=%s\n' % value for value in values)
+    # A text parameter can hold $ or =: single quotes keep it literal when the service sources this file.
+    for name, value in sorted(config.get('features', {}).items()):
+        text = ('true' if value else 'false') if isinstance(value, bool) else str(value)
+        if not re.fullmatch('[a-z0-9-]{1,63}', name) or not re.fullmatch('[A-Za-z0-9._:$/+=@-]{0,256}', text):
+            raise RuntimeError('invalid connector parameter '+repr(name)[:80])
+        lines += "KLOKAST_FEATURE_%s='%s'\n" % (name.upper().replace('-', '_'), text)
+    return lines
 
 
 def base_files(config, inputs):

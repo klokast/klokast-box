@@ -412,7 +412,11 @@
                 "type": "boolean"
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 256
+              },
+              {
+                "type": "integer"
               }
             ]
           }

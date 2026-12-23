@@ -37,6 +37,11 @@ edit, commit, push, and synchronize it. Observations cannot replace the
 Instance as desired state. Retained data declarations remain
 binding when an application is absent. Omission does not permit data deletion.
 
+`apps.<app>.features` gives the value of each feature that the manifest
+declares: a Boolean, one declared value, an integer in its range, or a short
+text. For a connector, the values are its
+[parameters](connectors.md#parameters).
+
 Active application entries accept only the fields in the Instance schema.
 They can bind manifest-declared managed IoT devices with
 `apps.<app>.devices.<resource>.<box>`. Each binding contains `hostname`,

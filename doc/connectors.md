@@ -116,6 +116,8 @@ these shell variables, from the compiled plan:
   `rg_lan_ipp` resource; empty without one.
 - `KLOKAST_DATA_DIR`: the mount point of the [data disk](#data-disk); empty
   without one.
+- `KLOKAST_FEATURE_ID`: the value of each [parameter](#parameters), in
+  single quotes. `ID` is the feature id in capitals, with `_` for `-`.
 
 The qualification of an image starts the connector service in a VM without a
 network. A service that cannot start there is refused.
@@ -154,7 +156,8 @@ Instance no longer declares.
 ## Data disk
 
 A VM loses its disk at each rebuild. For data that must stay, a dataset of the
-manifest names the VM and a size from `1G` to `9999G`:
+manifest names the VM and a size from `1G` to `9999G`, or an integer
+[parameter](#parameters) whose value is the size in GiB (`size_feature`):
 
 ```yaml
 datasets:
@@ -181,6 +184,29 @@ renamed VM keeps its data.
   [application presence and retained data](architecture.md#application-presence-and-retained-data).
   A data destruction operation is not implemented.
 
+## Parameters
+
+A manifest feature is a choice of the family admin. Its `type` is one of:
+
+- `boolean`: `true` or `false`. It can enable optional resources
+  (`resource_bindings`).
+- `enum`: one of its `values`. It can enable optional resources.
+- `integer`: from `minimum` to `maximum`, with a required `default`.
+- `text`: at most `max_length` characters (at most 256) of
+  `A-Z a-z 0-9 . _ : $ / + = @ -`.
+
+Each feature can have a `default`. The Instance gives the value in
+`apps.NAME.features.ID`; the Instance check refuses a value outside its
+feature. The compiler gives each VM of the connector the value of each feature,
+else its default; a boolean without either is `false`. The service reads it as
+`KLOKAST_FEATURE_ID` in `/etc/klokast-app.conf`. A text parameter is not a
+secret store: the Instance, the compiled plan and the VM image hold it.
+
+`kk connector add` and `update` set a value with `--set ID=VALUE`, which the
+report shows; an empty `VALUE` returns the feature to its default. A changed
+value needs a confirmation and applies at the next build of the VM, which the
+same command starts.
+
 ## Declaration and lifecycle
 
 The family admin uses these `kk` commands. They do not use the
@@ -188,7 +214,7 @@ The family admin uses these `kk` commands. They do not use the
 does the work with `ansible/bin/platform-connector`; the MacBook only shows
 the report and asks for the confirmation.
 
-`kk connector add NAME --repository URL --commit ID --key KEY --box BOX`:
+`kk connector add NAME --repository URL --commit ID --key KEY --box BOX [--set ID=VALUE]...`:
 
 1. Fetch the connector at the commit and verify the signature with the key.
    `KEY` is the public key or its `.pub` file. An unconfirmed connector stays
@@ -230,9 +256,9 @@ Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or
 that is absent, can keep its declared placement or data.
 
-`kk connector update NAME --commit ID [--key KEY]` does the same checks. It
-shows only what changes. A new capability or a new key needs a new
-confirmation.
+`kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]...` does
+the same checks. It shows only what changes. A new capability, a new key or a
+changed [parameter](#parameters) needs a new confirmation.
 
 `kk connector remove NAME` sets `desired-state` to `absent`. The retained data
 of the application stays; see

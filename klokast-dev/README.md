@@ -19,8 +19,8 @@ kk update --list [-n N]
 kk reboot BOX-dom0 [--detach]
 kk restart BOX-ROLE
 kk vpn list [--box BOX]
-kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
-kk connector update NAME --commit ID [--key KEY]
+kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]... [--set ID=VALUE]...
+kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]...
 kk connector remove NAME
 kk connector repo create OWNER/NAME --runner BOX-air [--private] [--description TEXT]
 kk connector repo grant OWNER/NAME --runner BOX-air

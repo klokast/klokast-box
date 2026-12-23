@@ -837,6 +837,11 @@
           "const": true
         }
       }
+    },
+    "text-value": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:$/+=@-]{1,256}$",
+      "description": "The characters that a text parameter can have; klokast_instance.TEXT_VALUE has the same pattern."
     }
   },
   "type": "object",
@@ -896,15 +901,37 @@
             "type": "string",
             "pattern": "^[1-9][0-9]{0,3}G$",
             "description": "The size of the data disk in GiB."
+          },
+          "size_feature": {
+            "$ref": "#/$defs/id",
+            "description": "An integer feature whose value is the size of the data disk in GiB; it replaces size."
           }
         },
-        "dependentRequired": {
-          "vm": [
-            "size"
-          ],
-          "size": [
-            "vm"
-          ]
+        "dependentSchemas": {
+          "vm": {
+            "oneOf": [
+              {
+                "required": [
+                  "size"
+                ]
+              },
+              {
+                "required": [
+                  "size_feature"
+                ]
+              }
+            ]
+          },
+          "size": {
+            "required": [
+              "vm"
+            ]
+          },
+          "size_feature": {
+            "required": [
+              "vm"
+            ]
+          }
         }
       }
     },
@@ -924,7 +951,9 @@
           "type": {
             "enum": [
               "boolean",
-              "enum"
+              "enum",
+              "integer",
+              "text"
             ]
           },
           "values": {
@@ -947,8 +976,198 @@
                 "$ref": "#/$defs/id"
               }
             }
+          },
+          "default": {
+            "type": [
+              "boolean",
+              "string",
+              "integer"
+            ],
+            "description": "The value when the Instance gives none."
+          },
+          "minimum": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "maximum": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          },
+          "rationale": {
+            "$ref": "#/$defs/rationale"
           }
-        }
+        },
+        "description": "A choice of the family admin in the Instance. boolean and enum features can enable resources; each feature value reaches the VMs of the connector: doc/connectors.md#parameters.",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "boolean"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "default": {
+                  "type": "boolean"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "values"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "minimum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "maximum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max_length"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "enum"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "values"
+              ],
+              "properties": {
+                "default": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "minimum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "maximum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max_length"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "integer"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "minimum",
+                "maximum",
+                "default"
+              ],
+              "properties": {
+                "default": {
+                  "type": "integer"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "values"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "resource_bindings"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "max_length"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "text"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "max_length"
+              ],
+              "properties": {
+                "default": {
+                  "$ref": "#/$defs/text-value"
+                }
+              },
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "values"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "resource_bindings"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "minimum"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "maximum"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
       }
     },
     "resources": {

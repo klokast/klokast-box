@@ -88,10 +88,11 @@ MANIFEST_TOP_LEVEL_FIELDS = {
 }
 
 
-FEATURE_FIELDS = {"id", "type", "values", "resource_bindings"}
+FEATURE_FIELDS = {"id", "type", "values", "resource_bindings", "default", "minimum", "maximum", "max_length", "rationale"}
 
 
-FEATURE_TYPES = {"boolean", "enum"}
+# integer and text features are parameters only; boolean and enum features can also enable resources.
+FEATURE_TYPES = {"boolean", "enum", "integer", "text"}
 
 
 DATASET_FIELDS = {
@@ -100,6 +101,7 @@ DATASET_FIELDS = {
     "rationale",
     "vm",
     "size",
+    "size_feature",
 }
 
 
@@ -1242,6 +1244,8 @@ def validate_manifest_resources(app_name, manifest, topology):
         bindings = feature.get("resource_bindings") or {}
         if not isinstance(bindings, dict):
             die(f"{field}.resource_bindings must be a mapping")
+        if bindings and feature_type in ("integer", "text"):
+            die(f"{field}: an {feature_type} feature is a parameter and enables no resource")
         allowed_values = set(values) if feature_type == "enum" else {"true"}
         unknown_values = sorted(set(bindings) - allowed_values)
         if unknown_values:
@@ -1273,6 +1277,9 @@ def validate_manifest_resources(app_name, manifest, topology):
         # The schema checks the size and that vm and size come together.
         if "vm" in dataset and dataset["vm"] not in {r.get("id") for r in app_vm_resources(manifest)}:
             die(f"{field}.vm names no app_vm of {app_name}: {dataset['vm']}")
+        if "size_feature" in dataset and dataset["size_feature"] not in {
+                f.get("id") for f in features if isinstance(f, dict) and f.get("type") == "integer"}:
+            die(f"{field}.size_feature names no integer feature of {app_name}: {dataset['size_feature']}")
     resources = manifest.get("resources") or {}
     if not isinstance(resources, dict):
         die(f"{manifest['_manifest_path']} resources must be a mapping")
@@ -1419,7 +1426,24 @@ def app_vm_image(app_name, entry, resource):
     return image
 
 
-def app_vm_data_disk(app_name, manifest, resource, image):
+def feature_values(manifest, entry):
+    """The value of each feature of a connector: from the Instance, else the manifest default (doc/connectors.md#parameters).
+
+    The Instance check validated each value against its feature; a boolean without a value or default is false.
+    """
+    chosen = entry.get("features") or {}
+    values = {}
+    for feature in manifest.get("features") or ():
+        if feature["id"] in chosen:
+            values[feature["id"]] = chosen[feature["id"]]
+        elif "default" in feature:
+            values[feature["id"]] = feature["default"]
+        elif feature["type"] == "boolean":
+            values[feature["id"]] = False
+    return values
+
+
+def app_vm_data_disk(app_name, manifest, resource, image, features=None):
     """The data disk of a connector VM: None, or its dataset, LV and size."""
     datasets = [d for d in manifest.get("datasets") or () if isinstance(d, dict) and d.get("vm") == resource["id"]]
     if not datasets:
@@ -1429,8 +1453,14 @@ def app_vm_data_disk(app_name, manifest, resource, image):
     if len(datasets) > 1:
         die(f"{app_name}.{resource['id']}: a VM can have one data disk, not {len(datasets)}")
     dataset = datasets[0]
+    size = dataset.get("size")
+    if "size_feature" in dataset:
+        gib = (features or {}).get(dataset["size_feature"])
+        if type(gib) is not int or not 1 <= gib <= 9999:
+            die(f"{app_name}.{dataset['id']}: the feature {dataset['size_feature']} must give 1 to 9999 GiB, not {gib!r}")
+        size = f"{gib}G"
     # The dots keep the data LV apart from each VM disk lv_<app>_<vm>; a renamed VM keeps its data.
-    return {"dataset": dataset["id"], "lv": f"lv_data.{app_name}.{dataset['id']}", "size": dataset["size"],
+    return {"dataset": dataset["id"], "lv": f"lv_data.{app_name}.{dataset['id']}", "size": size,
             "mount": f"/var/lib/data/{dataset['id']}"}
 
 

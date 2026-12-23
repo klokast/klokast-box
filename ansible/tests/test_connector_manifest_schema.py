@@ -79,6 +79,27 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(missing=missing):
                 self.assertTrue(errors(broken))
 
+    def test_a_parameter_has_its_type_rules_and_can_size_the_data_disk(self):
+        good = [{'id': 'prune-mib', 'type': 'integer', 'minimum': 550, 'maximum': 100000, 'default': 10000},
+                {'id': 'rpcauth', 'type': 'text', 'max_length': 200},
+                {'id': 'lan', 'type': 'boolean', 'default': False},
+                {'id': 'mode', 'type': 'enum', 'values': ['a', 'b'], 'default': 'a'}]
+        manifest = self.pilot()
+        manifest['features'] = good
+        manifest['datasets'] = [{'id': 'chain', 'type': 'durable_user_data', 'rationale': 'C.', 'vm': 'exit', 'size_feature': 'prune-mib'}]
+        self.assertEqual(errors(manifest), [])
+        for index, change in ((0, {'default': None}), (0, {'resource_bindings': {'true': ['exit-egress']}}), (0, {'values': ['a']}),
+                              (1, {'max_length': 300}), (1, {'default': 'a b'}), (1, {'minimum': 1}),
+                              (2, {'default': 'no'}), (3, {'max_length': 5})):
+            broken = copy.deepcopy(manifest)
+            broken['features'][index].update(change)
+            broken['features'][index] = {k: v for k, v in broken['features'][index].items() if v is not None}
+            with self.subTest(index=index, change=change):
+                self.assertTrue(errors(broken))
+        both = copy.deepcopy(manifest)
+        both['datasets'][0]['size'] = '40G'
+        self.assertTrue(errors(both))
+
     def test_only_a_connector_can_declare_an_image_and_its_vm_has_one_safe_name(self):
         vm = self.pilot()['resources']['compute'][0]
         self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit-node')

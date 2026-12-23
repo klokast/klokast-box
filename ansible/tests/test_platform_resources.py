@@ -218,6 +218,36 @@ class ResourceCompilerTest(ResourceTestCase):
             model.app_vm_data_disk("demo", manifest, {"id": "exit"}, None)
         self.assertIn("only a connector VM with an image", stderr.getvalue())
 
+    def test_connector_parameters_reach_the_vm_spec_and_can_size_the_data_disk(self):
+        import connector_source
+        from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
+        manifest = yaml.safe_load(EXIT_MANIFEST)
+        manifest["features"] = [{"id": "disk-gib", "type": "integer", "minimum": 10, "maximum": 100, "default": 40},
+                                {"id": "auth", "type": "text", "max_length": 100},
+                                {"id": "lan", "type": "boolean"}]
+        manifest["datasets"] = [{"id": "chain", "type": "durable_user_data", "rationale": "Chain.",
+                                 "vm": "exit", "size_feature": "disk-gib"}]
+
+        def spec(features):
+            entry = {"enabled": True, "placement": {"boxes": ["boxb"]}, "resources": {}, "features": features,
+                     "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT},
+                     "app_vms": {"exit": {"boxb": {"vm_ipv4_address": "192.168.200.50"}}}}
+            registry = {"registry": {"schema_version": 1, "apps": {"exit-node": entry}},
+                        "registry_path": "x", "registry_sha512": "0" * 128}
+            with patch.object(connector_source, "copy_text", return_value=yaml.safe_dump(manifest)):
+                compiled = compiler.compile_registry(Path("x"), [], repo_root=REPO_ROOT, registry_input=registry)
+            return next(s for s in compiled["app_vm_specs"] if s["app"] == "exit-node")
+
+        found = spec({})
+        self.assertEqual((found["features"], found["data"]["size"]), ({"disk-gib": 40, "lan": False}, "40G"))
+        found = spec({"disk-gib": 60, "auth": "u:s$h", "lan": True})
+        self.assertEqual((found["features"], found["data"]["size"]), ({"disk-gib": 60, "auth": "u:s$h", "lan": True}, "60G"))
+        manifest["datasets"][0]["size_feature"] = "auth"
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            spec({})
+        self.assertIn("names no integer feature", stderr.getvalue())
+
     def test_the_removal_of_an_undeclared_app_selects_only_its_router(self):
         path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}}, "apps": {}})
         compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
