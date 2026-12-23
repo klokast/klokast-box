@@ -1231,10 +1231,12 @@ def power_cuts(machine):
     """Return (start, end) of each dom0 boot without a clean stop, oldest first.
 
     The start is the last time when that boot was known to run, or None when no record gives it.
-    The end is the start of the next boot.
+    The end is the start of the next boot. A next boot of the same update operation is the watchdog
+    return of a dom0 update candidate, not a power cut; see doc/dom0-updates.md.
     """
     boots=machine['boots'];cuts=[]
     for boot,later in zip(boots,boots[1:]):
+        if boot.get('operation') and boot.get('operation')==later.get('operation'):continue
         if boot.get('end')=='no stop record' and type(later.get('at')) is int:
             start=boot.get('last_alive')
             cuts.append((start if type(start) is int else None,later['at']))
@@ -1281,7 +1283,8 @@ def power_cut_list(args):
         if rows:table([POWER_CUT_HEADER,*rows])
         else:bullet('No power cut is recorded.')
     section('Help')
-    bullet('A power cut is a boot of the box without a clean stop. A crash or a forced reset gives the same record.')
+    bullet('A power cut is a boot of the box without a clean stop. A crash or a forced reset gives the same record; '
+           'the watchdog return of a dom0 update does not show here.')
     bullet('START is the last time when the box was known to run; dom0 notes it about every 11 minutes. END is the start of the next boot.')
     summary(issues)
     report_footer()

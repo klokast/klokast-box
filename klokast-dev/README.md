@@ -403,7 +403,9 @@ record proves. The exit status is `1` when a source cannot be read.
 
 Use `kk powercuts` to list the power cuts of each box, oldest first, or
 `kk powercuts BOX...` for selected boxes. A power cut is a dom0 boot without a
-clean stop; a crash or a forced reset gives the same record. The times are in
+clean stop; a crash or a forced reset gives the same record. The list omits
+a boot whose next boot records the same update operation: that is the
+[watchdog return](../doc/dom0-updates.md#trial-guard) of a dom0 update candidate. The times are in
 the local time of the box: the first zone that `/usr/share/zoneinfo/zone.tab`
 lists for the declared `country` of the box. DAY is the day of the start.
 START is the last time when the box was known to run, from the `ntpd` alive

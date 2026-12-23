@@ -315,6 +315,9 @@ class KkPowerCuts(unittest.TestCase):
                  dict(at=s('2026-11-28T19:52:51+00:00'), end='clean', source='boot'),
                  dict(at=s('2026-12-02T05:23:26+00:00'), end='no stop record', source='boot', last_alive=s('2026-12-07T22:58:00+00:00')),
                  dict(at=s('2026-12-07T23:25:37+00:00'), end='running', source='live')]
+        # The watchdog return of an update candidate: the next boot records the same operation.
+        boots[2:2] = [dict(at=s('2026-12-01T10:46:21+00:00'), end='no stop record', source='boot', operation='a' * 24, work='update'),
+                      dict(at=s('2026-12-01T11:46:44+00:00'), end='clean', source='boot', operation='a' * 24, work='update')]
         code, out, calls = self.run_kk({'boxa-dom0': boots}, 'boxa')
         self.assertEqual((code, calls), (0, [('boxa-ops', [client.REMOTE_REPO + '/ansible/bin/boot-history', 'show', 'boxa-dom0'])]))
         self.assertIn('# boxa (Europe/Paris)', out)
