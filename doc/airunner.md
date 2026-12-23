@@ -129,6 +129,20 @@ no Git credentials. Same-runner replacement retains the key with the home
 volume; a new runner generates a new key. No command copies keys between
 runners.
 
+A runner that develops a connector also has one Ed25519 key for each
+connector repository, in `/home/agent/.ssh/klokast-connectors/OWNER/NAME`. The
+family admin creates the repository and grants the key with
+`kk connector repo create` or `grant` on the MacBook, with their own GitHub
+login: the runner gives only the public key, and GitHub has it as a
+write-enabled deploy key titled `klokast runner BOX-air`, on that repository
+only. A runner that misuses the key can change that connector repository, but
+cannot deploy it: a deploy still needs `kk connector add` or `update` with the
+exact commit and the family admin's
+[trust confirmation](connectors.md#trust). `kk connector repo revoke` deletes
+the deploy key, then the runner key; run it after each release. For a
+compromised runner, delete each deploy key with that title on GitHub: the
+runner's own list is not evidence.
+
 The active development controller registers the public key as a write-enabled
 deploy key on `klokast/klokast-box` through the root-owned `ksa-air-git` command.
 It checks validated Instance runner placement before registration. The command
@@ -349,7 +363,7 @@ earlier boot into such a save, so the next login restores it.
 Replacement retains `/home/agent`, same-machine Tailscale state, and the runner
 archive copy. Keep the archive bind read-only. The runner home keeps only
 declared state: the work in `src`, the Codex and Claude Code discussions and
-logins, the workspace saves, the runner Git key, the plan key and known hosts, the GitHub CLI
+logins, the workspace saves, the runner Git key, the plan key, the connector repository keys and known hosts, the GitHub CLI
 login, the controller contacts, the shell history and the terminal
 descriptions. `AIR_HOME` in `vm_infrastructure_storage.py` is the exact list. At
 each boot, before any login, the storage service removes every other home entry

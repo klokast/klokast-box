@@ -99,7 +99,8 @@ class StorageTests(unittest.TestCase):
         home=self.root/'home';outside=self.root/'outside';outside.mkdir();(outside/'keep').write_text('root data')
         for relative in ('src/repo/file','.codex/auth.json','.claude/x','.claude.json','.local/state/klokast/handoffs/a',
                          '.ssh/github-klokast-codex','.ssh/github-klokast-codex.pub','.ssh/github-klokast-plan',
-                         '.ssh/github-klokast-plan.pub','.ssh/known_hosts','.config/gh/hosts.yml',
+                         '.ssh/github-klokast-plan.pub','.ssh/klokast-connectors/klokast/klokast-print',
+                         '.ssh/known_hosts','.config/gh/hosts.yml',
                          '.config/klokast/controller-ha.yml','.bash_history','.terminfo/x/xterm-ghostty',
                          '.bashrc','.profile','.tmux.conf','.gitconfig','.ssh/config','.ssh/other_key',
                          '.config/gh/config.yml','.config/git/ignore','.local/bin/codex','.local/share/x','go/pkg/m',

@@ -22,6 +22,9 @@ kk vpn list [--box BOX]
 kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
 kk connector update NAME --commit ID [--key KEY]
 kk connector remove NAME
+kk connector repo create OWNER/NAME --runner BOX-air [--private] [--description TEXT]
+kk connector repo grant OWNER/NAME --runner BOX-air
+kk connector repo revoke OWNER/NAME --runner BOX-air
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
@@ -86,6 +89,21 @@ in-tree clients stay until their applications move to connector repositories.
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
 [declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
+
+`kk connector repo` manages the GitHub repository of a connector that a runner
+develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
+`gh auth login`), with the right to create repositories in `OWNER`.
+
+- `create OWNER/NAME --runner BOX-air` asks for a confirmation, creates the
+  repository (public, or private with `--private`), then grants.
+- `grant OWNER/NAME --runner BOX-air` gives the runner push access with a
+  deploy key titled `klokast runner BOX-air`. The runner makes the key; its
+  private key stays there. A second grant with the same key changes nothing;
+  another key with that title is refused until you revoke it.
+- `revoke OWNER/NAME --runner BOX-air` deletes that deploy key on GitHub, then
+  the key on the runner. Run it after a release.
+
+The rules of these keys are in [runner Git credentials](../doc/airunner.md#git-credentials).
 
 An application exposes its MacBook commands through this executable:
 

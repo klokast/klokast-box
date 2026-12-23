@@ -1,12 +1,18 @@
 """Declare the connector of an application in the Instance, after a confirmation."""
 import argparse
+import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
 
+import air
 import platform_client as client
 
 # An apply job builds a VM in about 8 minutes; kk follows it this long, then names the command that follows it.
@@ -137,6 +143,119 @@ def follow(box, name, job, program):
                 operation, error, host, watch)) from error
 
 
+# The repository of a connector: its runner key (doc/airunner.md#git-credentials).
+RUNNER_TOOL = '/home/agent/src/klokast/klokast-box/klokast-dev/bin/runner-connector-key'
+REPOSITORY = re.compile(r'([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_][A-Za-z0-9_.-]{0,99})')
+RUNNER_KEY = re.compile(r'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48}')
+KEY_TITLE = 'klokast runner %s'
+
+
+def repository_name(value):
+    if not REPOSITORY.fullmatch(value) or value.endswith('.git'):
+        raise ValueError('the repository must be OWNER/NAME, for example klokast/klokast-print, not ' + repr(value)[:120])
+    return value
+
+
+def runner_name(instance, runner):
+    _, boxes = air.declarations(instance)
+    if not runner.endswith('-air') or runner[:-4] not in boxes:
+        raise ValueError('%s is not a declared runner; the Instance declares %s'
+                         % (runner[:63], ', '.join(box + '-air' for box in boxes)))
+    return runner
+
+
+def runner_key(runner, action, repository):
+    """Run the key helper of the runner as agent; the private key stays there."""
+    result = subprocess.run([*air.SSH, 'agent@' + runner, shlex.join(['python3', '-I', '-B', RUNNER_TOOL, action, repository])],
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise RuntimeError('%s: %s' % (runner, (result.stderr.strip() or 'the key helper failed with exit status %d'
+                                                 % result.returncode)[-1500:]))
+    return json.loads(result.stdout)
+
+
+def gh(*argv):
+    """Run the GitHub CLI with the login of this MacBook; keep its native error."""
+    if not shutil.which('gh'):
+        raise RuntimeError('the GitHub CLI is missing: run `brew install gh`, then `gh auth login`')
+    result = subprocess.run(['gh', *argv], capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError('`gh %s` failed with exit status %d: %s' % (
+            ' '.join(argv[:3]), result.returncode, (result.stderr or result.stdout).strip()[-1500:]))
+    return result.stdout
+
+
+def fingerprint(public_key):
+    digest = hashlib.sha256(base64.b64decode(public_key.split()[1])).digest()  # SHA-256 upstream: GitHub shows deploy keys so
+    return 'SHA256:' + base64.b64encode(digest).decode().rstrip('=')
+
+
+def deploy_keys(repository, title):
+    return [key for key in json.loads(gh('api', 'repos/%s/keys' % repository)) if key['title'] == title]
+
+
+def grant_key(repository, runner):
+    """Give RUNNER push access to REPOSITORY with its own deploy key; return the fingerprint."""
+    value = runner_key(runner, 'public', repository)
+    public_key = value['public_key']
+    if not RUNNER_KEY.fullmatch(public_key):
+        raise RuntimeError(runner + ' gave no valid ssh-ed25519 public key for ' + repository)
+    title = KEY_TITLE % runner
+    found = deploy_keys(repository, title)
+    same = [key for key in found if key['key'].split()[:2] == public_key.split()]
+    if found and not same:
+        raise RuntimeError('%s has another deploy key titled "%s" (ID %s). Revoke it first: kk connector repo revoke %s --runner %s'
+                           % (repository, title, ', '.join(str(key['id']) for key in found), repository, runner))
+    if same and same[0]['read_only']:
+        raise RuntimeError('the deploy key "%s" of %s is read-only. Revoke it first: kk connector repo revoke %s --runner %s'
+                           % (title, repository, repository, runner))
+    if not same:
+        gh('api', '--method', 'POST', 'repos/%s/keys' % repository, '-f', 'title=' + title, '-f', 'key=' + public_key,
+           '-F', 'read_only=false')
+    client.bullet('%s can push to %s with its deploy key %s%s.' % (
+        runner, repository, fingerprint(public_key), ' (already granted)' if same else ''))
+    client.bullet('After the release: kk connector repo revoke %s --runner %s' % (repository, runner))
+
+
+def repo(args):
+    repository, runner = repository_name(args.repository), runner_name(args.instance, args.runner)
+    if args.repo_action == 'revoke':
+        found = deploy_keys(repository, KEY_TITLE % runner)
+        for key in found:
+            gh('api', '--method', 'DELETE', 'repos/%s/keys/%d' % (repository, key['id']))
+        client.bullet('%s: %s' % (repository, 'the deploy key of %s is deleted' % runner if found else
+                                  'no deploy key is titled "%s"' % (KEY_TITLE % runner)))
+        # GitHub first: the access ends even if the runner cannot be reached.
+        try:
+            deleted = runner_key(runner, 'delete', repository)['deleted']
+        except (RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            raise RuntimeError('%s, but %s did not delete its key: %s' % (
+                'the GitHub access is revoked' if found else 'GitHub had no deploy key of ' + runner, runner, error)) from error
+        client.bullet('%s: %s' % (runner, 'its key for %s is deleted' % repository if deleted else 'it had no key for ' + repository))
+        return 0
+    if args.repo_action == 'create':
+        print('Create the connector repository ' + repository)
+        client.bullet('Visibility: ' + ('private' if args.private else 'public'))
+        client.bullet('Description: ' + args.description)
+    else:
+        print('Give %s push access to %s' % (runner, repository))
+    client.bullet('Push access: a deploy key of %s, titled "%s"; its private key stays on %s' % (runner, KEY_TITLE % runner, runner))
+    if not confirm('Continue?'):
+        print('Nothing was changed.')
+        return 1
+    if args.repo_action == 'create':
+        gh('repo', 'create', repository, '--private' if args.private else '--public', '--description', args.description)
+        client.bullet('https://github.com/%s is created.' % repository)
+        try:
+            grant_key(repository, runner)
+        except (RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            raise RuntimeError('%s is created, but %s has no push access: %s. Give it with: kk connector repo grant %s --runner %s'
+                               % (repository, runner, error, repository, runner)) from error
+        return 0
+    grant_key(repository, runner)
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='kk connector', description=__doc__)
     parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''), help=argparse.SUPPRESS)
@@ -145,6 +264,16 @@ def main(argv=None):
     add.add_argument('--repository', required=True, metavar='URL')
     add.add_argument('--box', action='append', dest='boxes', metavar='BOX', default=[],
                      help='a box of the placement; repeat it for more boxes (active, then passive)')
+    repos = sub.add_parser('repo', help='create a connector repository on GitHub and give a runner push access to it')
+    repo_sub = repos.add_subparsers(dest='repo_action', required=True)
+    create = repo_sub.add_parser('create', help='create the repository with your gh login, then grant')
+    create.add_argument('--private', action='store_true', help='a private repository; the default is public')
+    create.add_argument('--description', default='Klokast connector', metavar='TEXT')
+    grant = repo_sub.add_parser('grant', help='give the runner push access to an existing repository')
+    revoke = repo_sub.add_parser('revoke', help='delete the deploy key of the runner, then its private key')
+    for command in (create, grant, revoke):
+        command.add_argument('repository', metavar='OWNER/NAME')
+        command.add_argument('--runner', required=True, metavar='BOX-air')
     update = sub.add_parser('update', help='select another commit or maintainer key')
     remove = sub.add_parser('remove', help='make the application absent and keep its data')
     for command in (add, update, remove):
@@ -154,6 +283,12 @@ def main(argv=None):
         command.add_argument('--key', metavar='KEY', help='the public key of the maintainer or its .pub file; '
                              'without it, only a development deployment accepts a new connector')
     args = parser.parse_args(argv)
+    if args.action == 'repo':
+        try:
+            return repo(args)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+            print('kk connector repo ' + args.repo_action + ': ' + str(error), file=sys.stderr)
+            return 2
     try:
         request = {'action': args.action, 'name': args.name}
         if args.action != 'remove':

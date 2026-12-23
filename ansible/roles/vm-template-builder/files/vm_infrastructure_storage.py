@@ -30,12 +30,12 @@ DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith('home/smith/private/klokast/logs/'))}
 
 
-# The runner home keeps only work, discussions, logins and its own Git key. The
+# The runner home keeps only work, discussions, logins and its own Git keys. The
 # image and the finalizer own shell, tmux, Git and SSH behavior, so each
 # boot removes every other home entry, for example an edited ~/.bashrc.
 AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.local/state/klokast',
             '.ssh/github-klokast-codex', '.ssh/github-klokast-codex.pub',
-            '.ssh/github-klokast-plan', '.ssh/github-klokast-plan.pub', '.ssh/known_hosts',
+            '.ssh/github-klokast-plan', '.ssh/github-klokast-plan.pub', '.ssh/klokast-connectors', '.ssh/known_hosts',
             '.config/gh/hosts.yml', '.bash_history', '.terminfo')
 
 

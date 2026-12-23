@@ -69,6 +69,7 @@ KNOWN_VIOLATIONS = {
         'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
         'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
+        'klokast-dev/bin/runner-connector-key', 'klokast-dev/lib/connector_client.py',
         'klokast-ops/secret-authority/bin/ksa-air-git', 'klokast-ops/secret-authority/bin/ksa-instance-key',
     },
 }
