@@ -326,12 +326,6 @@ class RenderedFileTests(unittest.TestCase):
             self.assertEqual(len(calls), 7)
             self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
 
-    def test_the_role_runs_the_checks_of_the_finalizer(self):
-        tasks = ROOT / 'ansible/roles/ops-controller/tasks'
-        tools = (tasks / 'development-tools.yml').read_text() + (tasks / 'nightly.yml').read_text()
-        for check in guest.CHECKS.values():
-            self.assertIn(' '.join(check) + ' %s', tools)
-
     def test_the_declared_entry_point_is_valid_shell(self):
         import subprocess
         for name in ('platform-print-appliance', 'ops-controller-nightly'):
@@ -424,8 +418,6 @@ class TreeFileTests(unittest.TestCase):
                 copy = task.get('ansible.builtin.copy')
                 if isinstance(copy, dict) and copy.get('dest') in listed:
                     self.fail(path.name + ' installs ' + copy['dest'] + ' outside the tree file list')
-        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
-        self.assertIn("roles/ops-controller/files/tree-files.json') | from_json).files", tools)
 
 
 class DirectoryTests(unittest.TestCase):

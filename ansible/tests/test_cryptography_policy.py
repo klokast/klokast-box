@@ -168,13 +168,10 @@ class PolicyInstallation(unittest.TestCase):
         self.assertIn('ansible/lib/ssh-crypto-policy.conf', static_site)
 
     def test_rsa_host_keys_have_3072_bits_before_clients_require_them(self):
-        # doc/cryptography.md#rollout: the controller checks every peer before it
-        # installs the host key source and the client policy.
-        tools = (ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text()
-        # The tree file list installs both; a new root gets them from its finalizer, after
-        # the rollout check passed on the controller that it replaces.
-        check = tools.index('platform-known-hosts --check')
-        self.assertLess(check, tools.index('- name: Install the static controller files of the public tree'))
+        # doc/cryptography.md#rollout: the rollout ended 2026-12-07; the probe of each
+        # new controller root checks every peer key with the installed policy.
+        probe = (ROOT / 'ansible/lib/vm_control_probe.py').read_text()
+        self.assertIn("'/usr/local/bin/platform-known-hosts','--check'", probe)
         # tailscaled makes a 2048-bit RSA key on a host without one: dom0 gets
         # a 3072-bit key at its first boot and from each Tailscale converge.
         dom0 = yaml.safe_load((ROOT / 'ansible/roles/dom0-tailscale/tasks/main.yml').read_text())

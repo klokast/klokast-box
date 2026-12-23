@@ -45,7 +45,7 @@ RECIPES = {
         'files': ('ansible/roles/ops-controller/tasks/rendered-files.yml',
                   'ansible/roles/ops-controller/tasks/nightly-schedule.yml',
                   'ansible/roles/ops-controller/files/tree-files.json'),
-        # Each source of this list; the finalizer and ops-controller install them.
+        # Each source of this list; the finalizer of a new root installs them.
         'tree': 'ansible/roles/ops-controller/files/tree-files.json',
     },
     'vpn-egress': {

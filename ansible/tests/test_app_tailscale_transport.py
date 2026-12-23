@@ -97,25 +97,21 @@ class ControllerDeliveryTest(unittest.TestCase):
         copy_adapter = next(entry for entry in json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files']
                             if entry['destination'] == '/usr/local/bin/platform-tailscale-ssh')
         self.assertEqual((copy_adapter['source'], copy_adapter['mode']), ('ansible/bin/platform-tailscale-ssh', '0755'))
-        # The finalizer and the role install each listed file as root:root.
-        tasks = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        loop = next(task for task in tasks if task.get('name') == 'Install the static controller files of the public tree')
-        self.assertEqual((loop['ansible.builtin.copy']['owner'], loop['ansible.builtin.copy']['group']), ('root', 'root'))
-        self.assertTrue(any(task.get('ansible.builtin.import_tasks') == 'development-modules.yml' for task in tasks))
-        module_task = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-modules.yml')
-                                     .read_text())[0]['ansible.builtin.command']['argv']
-        self.assertEqual(module_task[4:], ['/home/smith/src/klokast/klokast-box/ansible/lib', '/usr/local/lib/klokast'])
-        namespace = {'__name__': 'fixture'}
-        exec(module_task[3], namespace)
+        # The finalizer installs each listed file and module as root:root.
+        tree = json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())
         dirs = json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['directories']
         self.assertIn({'path': '/usr/local/lib/klokast/app_support', 'owner': 'root', 'group': 'root', 'mode': '0755'}, dirs)
 
         # Reproduce the declared source selection in a temporary install root.
         with tempfile.TemporaryDirectory() as directory:
-            install_root = Path(directory)
-            (install_root / 'app_support').mkdir()
-            installed = namespace['install'](ROOT / 'ansible/lib', install_root, (os.getuid(), os.getgid()))
-            self.assertIn('app_support/tailscale_ssh.py', installed)
+            base = Path(directory)
+            for entry in tree['modules']:
+                target = base / entry['destination'][1:]
+                target.mkdir(parents=True, exist_ok=True)
+                for module in (ROOT / entry['source']).glob('*.py'):
+                    shutil.copy2(module, target / module.name)
+            install_root = base / 'usr/local/lib/klokast'
+            self.assertTrue((install_root / 'app_support/tailscale_ssh.py').is_file())
             adapter = install_root / 'platform-tailscale-ssh'
             shutil.copy2(ROOT / copy_adapter['source'], adapter)
             result = subprocess.run([sys.executable, '-B', '-I', '-c',

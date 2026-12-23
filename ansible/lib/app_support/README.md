@@ -92,11 +92,10 @@ env["ANSIBLE_ROLES_PATH"] = app_role_path
 subprocess.run(app_playbook_command, env=env, check=True)
 ```
 
-The controller role's `development-tools.yml` tasks install the executable
-as root-owned mode `0755` and Python modules under
-`/usr/local/lib/klokast/app_support` as mode `0644`, in a mode `0755` directory.
-Controller creation and development setup use these tasks; a replacement
-installs the same files from `tree-files.json`. Controller
+The finalizer of each new controller root installs the executable from
+`ansible/roles/ops-controller/files/tree-files.json` as root-owned mode `0755`
+and the Python modules under `/usr/local/lib/klokast/app_support` as mode
+`0644`, in a mode `0755` directory. Controller
 verification checks the installed command and module without a connection.
 Source identity follows the repository commit and Platform release; there is
 no independent helper version. Converge controller tooling before using updated
@@ -179,8 +178,8 @@ nonzero status, `2` for invalid inputs or local setup failures, or
 `128 + signal` for interruption. Failure to render an inventory prevents Ansible from starting. No operation
 is retried automatically.
 
-The controller's existing `development-tools.yml` tasks install the module as
-mode `0644` under `/usr/local/lib/klokast/app_support`.
+The controller tree file list installs the module as mode `0644` under
+`/usr/local/lib/klokast/app_support`.
 
 Consumers: Local Ingress's `local-ingressctl` uses the repository Python
 module and keeps its SSH settings explicit.

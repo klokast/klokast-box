@@ -44,8 +44,6 @@ class KnownHostsTest(unittest.TestCase):
                              path + ' names a retained known_hosts file')
 
     def test_controller_ssh_reads_tailnet_keys_from_the_network_map(self):
-        tools = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        names = [t['name'] for t in tools]
         rendered = yaml.safe_load((ROOT / 'ansible/roles/ops-controller/tasks/rendered-files.yml').read_text())
         self.assertIn("platform_magicdns_suffix is match('^[a-z0-9-]+(\\.[a-z0-9-]+)+$')",
                       rendered[0]['ansible.builtin.assert']['that'])
@@ -59,9 +57,7 @@ class KnownHostsTest(unittest.TestCase):
                      '    UpdateHostKeys no', '    UserKnownHostsFile none', '    GlobalKnownHostsFile none',
                      '    KnownHostsCommand /usr/local/bin/platform-known-hosts %H'):
             self.assertIn(line, content)
-        # The rule uses the installed key source.
-        self.assertLess(names.index('Install the static controller files of the public tree'),
-                        names.index('Install the rendered controller files'))
+        # The rule uses the key source of the tree file list.
         import json
         self.assertIn('/usr/local/bin/platform-known-hosts', {entry['destination'] for entry in json.loads(
             (ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files']})

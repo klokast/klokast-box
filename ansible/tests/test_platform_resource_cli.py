@@ -18,23 +18,6 @@ import platform_resource_runtime as runtime
 
 
 class ResourceCliTest(ResourceTestCase):
-    def test_controller_install_checks_modules_before_copying_entrypoint(self):
-        tasks = yaml.safe_load((REPO_ROOT / 'ansible/roles/ops-controller/tasks/development-tools.yml').read_text())
-        check = next(task for task in tasks if task.get('name') ==
-                     'Check the resource compiler modules in the controller checkout')
-        # The tree file list installs the entry point /usr/local/sbin/platform-resources.
-        install = next(task for task in tasks if task.get('name') ==
-                       'Install the static controller files of the public tree')
-        self.assertLess(tasks.index(check), tasks.index(install))
-        code = check['ansible.builtin.command']['argv'][-1]
-        with tempfile.TemporaryDirectory() as empty:
-            for checkout, expected in ((REPO_ROOT, 0), (Path(empty), 1)):
-                with self.subTest(checkout=checkout):
-                    relocated = code.replace('/home/smith/src/klokast/klokast-box', str(checkout))
-                    result = subprocess.run([sys.executable, '-I', '-B', '-c', relocated],
-                                            capture_output=True, text=True)
-                    self.assertEqual(result.returncode, expected, result.stderr)
-
     def test_entrypoint_help_in_checkout_and_installed_layout(self):
         resolve = Path.resolve
         for installed in (False, True):

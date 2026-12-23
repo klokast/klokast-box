@@ -20,8 +20,7 @@ import vm_infrastructure_storage as storage
 SOURCE_DEVICE = Path('/dev/xvdf')
 SOURCE_READONLY = Path('/sys/class/block/xvdf/ro')
 SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2, 'collection.tar.gz': 16 * 1024**2}
-# The frozen community.general collection (vm_control_toolchains); the ops-controller
-# role installs it the same way (ansible-toolchain.yml).
+# The frozen community.general collection (vm_control_toolchains).
 COLLECTIONS = Path('/usr/local/share/klokast/ansible')
 COLLECTION_CACHE = Path('/var/cache/klokast/ansible')
 VERSION = re.compile(r'[0-9]+[.][0-9]+[.][0-9]+')
@@ -186,7 +185,7 @@ def retained_private(state):
     finally: base.run(['umount', str(target)])
 
 
-# The static controller files of the public tree; the ops-controller role installs the same list.
+# The static controller files of the public tree.
 TREE_FILES = 'ansible/roles/ops-controller/files/tree-files.json'
 TREE_PREFIXES = ('/usr/local/sbin/', '/usr/local/bin/', '/usr/local/libexec/klokast/', '/usr/local/lib/klokast/',
                  '/usr/local/share/klokast/', '/etc/init.d/', '/etc/ssh/ssh_config.d/', '/usr/local/libexec/alpine_mirrors.py')

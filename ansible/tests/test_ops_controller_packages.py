@@ -18,9 +18,6 @@ CONTROLLER_TASKS = REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" 
 VERIFY_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "ops-controller-verification" / "tasks" / "main.yml"
 )
-DEVELOPMENT_TOOLS_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "ops-controller" / "tasks" / "development-tools.yml"
-)
 
 
 AUTHORIZED_PACKAGES = [
@@ -96,7 +93,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
             ["ksa-static-site", "ksa-instance-key", "ksa-air-git"],
         )
 
-        tasks = yaml.safe_load(DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8"))
         import json
         tree = OPS_VARS.parents[2] / "roles/ops-controller/files/tree-files.json"
         installed_destinations = {entry["destination"] for entry in json.loads(tree.read_text())["files"]}
@@ -104,7 +100,7 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
                          "/usr/local/sbin/ksa-air-git", "/usr/local/sbin/platform-resources"} <= installed_destinations)
         self.assertIn("/usr/local/libexec/klokast/ts-policy-mutate-internal", installed_destinations)
         self.assertIn("/usr/local/sbin/render-tailscale-policy", installed_destinations)
-        self.assertFalse(any("tailscale-policy.env" in str(task) for task in tasks))
+        self.assertNotIn("tailscale-policy.env", tree.read_text())
 
         checks = yaml.safe_load(VERIFY_TASKS.read_text(encoding="utf-8"))
         check = next(task for task in checks if task.get("name") == "Inspect checked and installed Apply toolchain components")
@@ -122,37 +118,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertEqual(variables["ops_controller_packages"], AUTHORIZED_PACKAGES)
         self.assertNotIn("ops_controller_removed_packages", variables)
 
-    def test_controller_role_audits_before_install_and_never_prunes(self):
-        tasks = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/packages.yml").read_text(encoding="utf-8"))
-        names = [task.get("name") for task in tasks]
-        self.assertLess(
-            names.index("Refuse unauthorized APK world entries"),
-            names.index("Ensure ops controller packages are installed"),
-        )
-        package_tasks = [
-            task
-            for task in tasks
-            if "community.general.apk" in task
-            and task["community.general.apk"].get("state") == "present"
-        ]
-        self.assertEqual(len(package_tasks), 1)
-        self.assertEqual(
-            package_tasks[0]["community.general.apk"]["name"],
-            "{{ ops_controller_packages }}",
-        )
-        text = (REPO_ROOT / "ansible/roles/ops-controller/tasks/packages.yml").read_text(encoding="utf-8")
-        self.assertNotIn("prune_package_drift", text)
-        self.assertNotIn("'del'", text)
-        self.assertIn("ops_controller_apk_world_after_packages", text)
-        self.assertIn("[@<>=~].*$", text)
-        absent_package_tasks = [
-            task
-            for task in tasks
-            if "community.general.apk" in task
-            and task["community.general.apk"].get("state") == "absent"
-        ]
-        self.assertEqual(absent_package_tasks, [])
-
     def test_verification_requires_exact_world_and_runtime_tools(self):
         text = VERIFY_TASKS.read_text(encoding="utf-8")
         self.assertIn("ops_controller_check_apk_world_packages", text)
@@ -165,35 +130,9 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         self.assertFalse((REPO_ROOT / "ansible/roles/ops-controller/tasks/tailscale-distsign.yml").exists())
         self.assertFalse((REPO_ROOT / "tools/tailscale-distsign").exists())
         self.assertNotIn("tailscale-distsign", VERIFY_TASKS.read_text(encoding="utf-8"))
-        # No controller has the compiled verifier or its build account (checked 2026-12-15).
-        tools = DEVELOPMENT_TOOLS_TASKS.read_text(encoding="utf-8")
-        self.assertNotIn("tailscale-distsign", tools)
-        self.assertNotIn("tailscale-build", tools)
         checks = yaml.safe_load(VERIFY_TASKS.read_text(encoding="utf-8"))
         module = next(t for t in checks if t.get("name") == "Verify the installed Tailscale signature verifier module without connecting")
         self.assertIn("import tailscale_distsign", module["ansible.builtin.command"]["argv"][-1])
-
-    def test_public_tool_download_runs_once_as_smith_and_root_installs_after_the_hash(self):
-        source = yaml.safe_load((REPO_ROOT / "ansible/roles/ops-controller/tasks/public-tool-download.yml").read_text())
-        block = next(t for t in source if "block" in t)
-        names = [t.get("name") for t in block["block"]]
-        fetch = next(t for t in block["block"] if t.get("name") == "Download the public HTTPS artifact")
-        # One attempt: a failure keeps the native curl error and stops the run.
-        self.assertFalse({"retries", "delay", "until", "ignore_errors"} & set(fetch))
-        # The network transfer runs unprivileged; the router of the box selects the path.
-        self.assertEqual(fetch["become_user"], "smith")
-        self.assertNotIn("environment", fetch)
-        argv = fetch["ansible.builtin.command"]["argv"]
-        self.assertEqual((argv[0], argv[-1]), ("curl", "{{ ops_public_tool_url }}"))
-        self.assertIn("--show-error", argv)
-        self.assertLess(names.index("Download the public HTTPS artifact"),
-                        names.index("Copy the download into the root-owned temporary file"))
-        self.assertLess(names.index("Copy the download into the root-owned temporary file"),
-                        names.index("Hash the downloaded public artifact"))
-        self.assertLess(names.index("Require the published SHA-256 identity before installation"),
-                        names.index("Publish the verified public artifact atomically"))
-        cleanup = [t.get("name") for t in block["always"]]
-        self.assertEqual(cleanup, ["Remove any incomplete public download", "Remove the unprivileged download staging"])
 
 class VmBasePackagesTest(unittest.TestCase):
     def test_vm_base_requests_only_controller_policy_packages(self):
