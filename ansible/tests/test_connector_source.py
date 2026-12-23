@@ -240,6 +240,8 @@ class ChangeTests(Case):
         report, _ = self.run_change(self.request('add', commit, features={'prune-mib': '20000', 'rpcauth': 'sparrow:a1$b2'}))
         self.assertIn('Parameter prune-mib: an integer from 550 to 100000, default 10000', report['capabilities'])
         self.assertIn('Parameter lan-rpc: true or false, default false', report['capabilities'])
+        sized = {'resources': {}, 'datasets': [{'id': 'chain', 'vm': 'node', 'size_feature': 'disk-gib', 'rationale': 'C.'}]}
+        self.assertEqual(change.capabilities(sized), ['Stores user data chain on a data disk of the parameter disk-gib in GiB of the VM node: C.'])
         self.assertEqual(report['parameters'], ['prune-mib = 20000', 'rpcauth = "sparrow:a1$b2"'])
         self.assertEqual(self.document()['apps']['demo']['features'], {'prune-mib': 20000, 'rpcauth': 'sparrow:a1$b2'})
         registry = instance.registry(self.live)['projection']['registry']['apps']['demo']

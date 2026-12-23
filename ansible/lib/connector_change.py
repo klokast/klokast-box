@@ -95,7 +95,8 @@ def capabilities(manifest):
         lines.append('Artifact %s: %s%s' % (entry['id'], entry['type'],
                                           ' ' + entry['package'] + ' ' + entry['version'] if 'package' in entry else ''))
     for entry in manifest.get('datasets', ()):
-        disk = ' on a data disk of %s GiB of the VM %s' % (entry['size'][:-1], entry['vm']) if 'vm' in entry else ''
+        size = entry['size'][:-1] if 'size' in entry else 'the parameter %s in' % entry.get('size_feature')
+        disk = ' on a data disk of %s GiB of the VM %s' % (size, entry['vm']) if 'vm' in entry else ''
         lines.append('Stores user data %s%s: %s' % (entry['id'], disk, entry['rationale']))
     for entry in manifest.get('features', ()):
         kind = {'integer': 'an integer from %s to %s' % (entry.get('minimum'), entry.get('maximum')),
