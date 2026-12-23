@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -304,13 +305,23 @@ def saved_configuration(value):
 
 
 def printer(value):
+    from connector_fixture import source
     value['apps']['print-server'] = {
-        'desired-state': 'present', 'placement': {'mode': 'multi-box', 'boxes': ['boxa']},
+        'desired-state': 'present', 'source': source('print-server'), 'placement': {'mode': 'multi-box', 'boxes': ['boxa']},
         'devices': {'printer': {'boxa': {'hostname': 'boxa-printer', 'ipv4-address': '192.168.150.78',
                                          'mac': '02:00:00:00:00:78'}}}}
 
 
+def connector_manifests(case):
+    """Give the Instance checks of CASE the fixture manifest of each connector."""
+    import connector_fixture
+    import connector_source
+    case.enterContext(patch.object(connector_source, 'copy_text', side_effect=connector_fixture.copy_text))
+
+
 class RegistrySettingsTests(Case):
+    connector_manifests = connector_manifests
+
     def test_saved_inactive_configuration_is_accepted(self):
         snapshot, report = instance.load(self.prepare('two', saved_configuration))
         self.assertTrue(report['valid'], report)
@@ -364,6 +375,7 @@ class RegistrySettingsTests(Case):
                 self.require(self.prepare('two', lambda v: (saved_configuration(v), change(v))), code)
 
     def test_active_device_and_vm_bindings(self):
+        self.connector_manifests()
         snapshot, report = instance.load(self.prepare('two', printer))
         self.assertTrue(report['valid'], report)
         devices = ('apps', 'print-server', 'devices')
@@ -486,8 +498,11 @@ class ProjectionTests(Case):
         def cups(value):
             printer(value)
             value['apps']['print-server']['app-vms'] = {'cups': {'boxa': {'vm-ipv4-address': '192.168.100.30'}}}
+        connector_manifests(self)
         app = instance.registry(self.prepare('two', registry_fixture(cups)))['projection']['registry']['apps']['print-server']
+        from connector_fixture import source
         self.assertEqual(app, {'enabled': True, 'placement': {'boxes': ['boxa']}, 'resources': {},
+                               'source': source('print-server'),
                                'app_vms': {'cups': {'boxa': {'vm_ipv4_address': '192.168.100.30'}}},
                                'devices': {'printer': {'boxa': {'hostname': 'boxa-printer',
                                                                 'ipv4_address': '192.168.150.78',

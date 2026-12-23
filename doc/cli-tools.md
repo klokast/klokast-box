@@ -191,7 +191,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `immich-private-ingress-converge` | Immich target | Converges Immich private Tailnet ingress. |
 | `immich-image-source-preflight` | Immich target | Checks Immich image source/pin expectations before install. |
 | `music-backend-deploy` | music target | Starts or refreshes the music backend container service. |
-| `print-server-deploy` | print-server target | Starts or refreshes the print server container service. |
 
 See [Development controller operations](platform-syscalls.md) for the current Apply, source, maintenance, and credential broker interfaces.
 

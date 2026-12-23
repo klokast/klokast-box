@@ -813,8 +813,7 @@ Application manifests describe requirements. Instance state provides deployment-
 The compiler converts these inputs into enforceable state.
 
 The compiler contains no application name: the identity and the grants of each
-application come from its Instance name and its compiled manifest. Not
-implemented: the compiler names `print-server` and `exit-node` today.
+application come from its Instance name and its compiled manifest.
 
 ### Mapper and verifier
 
@@ -1864,8 +1863,11 @@ on IoT and cannot change these permissions.
 
 The Platform compiler owns Avahi configuration and narrow IPP forwarding on
 `<box>-router`. Avahi runs only when requested, publishes on the residential
-gateway interface, and does not reflect multicast between networks. The
-compiler targets the print-server connector VM on TCP 631. CUPS accepts the
+gateway interface, and does not reflect multicast between networks. It
+publishes only the IPv4 address, because only IPv4 is forwarded. The compiler
+targets the print-server connector VM on TCP 631. The LAN files of a router
+serve all applications, so a plan for one application also builds them from
+the others. CUPS accepts the
 declared LAN subnet; administrative endpoints remain local. Existing family
 Tailnet grants authorize overlay printing.
 
@@ -1887,10 +1889,9 @@ describes it. Their health check reports only; it never stops or starts a VM.
 
 The controller sits behind the router and has no path to the home LAN; see
 [controller network](#controller-network).
-`apps/print-server/bin/print-lan-check --box BOX --subnet CIDR` runs the
-Bonjour and IPP check of [RG LAN printing](#rg-lan-printing) from a computer in
-that LAN. A malicious LAN advertiser can send false replies to the probe. The
-checker requires the declared service and LAN subnet.
+The print-server connector, `github.com/klokast/klokast-print`, has
+`bin/print-lan-check`: it runs the Bonjour and IPP check of
+[RG LAN printing](#rg-lan-printing) from a computer in that LAN.
 
 ### Exit node
 

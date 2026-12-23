@@ -4,7 +4,7 @@ import copy
 import io
 import unittest
 import yaml
-from connector_fixture import EXIT_MANIFEST
+from connector_fixture import EXIT_MANIFEST, MANIFESTS
 from platform_resource_test_support import REPO_ROOT
 import platform_resource_model as model
 
@@ -21,7 +21,10 @@ def errors(manifest):
 class ManifestSchema(unittest.TestCase):
     def test_the_schema_accepts_exactly_the_deployable_manifests(self):
         apps = sorted(p.parent.name for p in (REPO_ROOT / 'apps').glob('*/platform-resources.yml'))
-        self.assertIn('print-server', apps)
+        self.assertIn('torrent', apps)
+        for app, text in MANIFESTS.items():
+            with self.subTest(connector=app):
+                self.assertEqual(errors(yaml.safe_load(text)), [])
         for app in apps:
             manifest = model.app_manifest(app, repo_root=REPO_ROOT)
             with self.subTest(app=app):
@@ -112,14 +115,14 @@ class ManifestSchema(unittest.TestCase):
             self.assertIn(message, stderr.getvalue())
 
     def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
-        manifest = model.app_manifest('print-server', repo_root=REPO_ROOT)
-        model.validate_manifest_schema('print-server', manifest)
+        manifest = model.app_manifest('torrent', repo_root=REPO_ROOT)
+        model.validate_manifest_schema('torrent', manifest)
         manifest['resources']['compute'][0]['shell'] = '/bin/sh'
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            model.validate_manifest_schema('print-server', manifest)
+            model.validate_manifest_schema('torrent', manifest)
         self.assertIn('refuses $.resources.compute.0', stderr.getvalue())
-        self.assertIn('apps/print-server/platform-resources.yml', stderr.getvalue())
+        self.assertIn('apps/torrent/platform-resources.yml', stderr.getvalue())
 
 
 if __name__ == '__main__':

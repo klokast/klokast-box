@@ -163,7 +163,7 @@ class ResourceRuntimeTest(ResourceTestCase):
             with self.subTest(app=app), redirect_stderr(error), self.assertRaises(SystemExit):
                 compiler.compile_registry(path, [app], repo_root=REPO_ROOT)
             self.assertIn(f"apps.{app}: its Alpine app VM ", error.getvalue())
-            self.assertIn("only the appliance image workflow builds an app VM", error.getvalue())
+            self.assertIn("only the image of a connector builds an app VM", error.getvalue())
 
     def test_platform_resources_inventory_does_not_override_dom0_remote_tmp(self):
         with tempfile.TemporaryDirectory() as tmpdir:

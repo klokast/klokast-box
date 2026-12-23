@@ -436,17 +436,6 @@ def applications(instance):
     return rows
 
 
-def application_name(name):
-    """Use the dedicated VM suffix when the application has one VM resource."""
-    import yaml
-    path=Path(__file__).resolve().parents[2]/'apps'/name/'platform-resources.yml'
-    if not path.is_file():return name
-    manifest=yaml.safe_load(path.read_text())
-    guests=[r.get('hostname_suffix',r['id']) for r in manifest.get('resources',{}).get('compute',[])
-            if r.get('type')=='app_vm']
-    return guests[0] if len(guests)==1 else name
-
-
 def show_applications(instance):
     """Show declared placement for each application, with one column per box."""
     value=air.read_json(Path(instance).expanduser()/'klokast-instance.json')
@@ -461,7 +450,7 @@ def show_applications(instance):
         states=['present' if box in present else
                 'passive' if state=='present' and placement.get('mode')=='active-passive' and box==placement.get('passive') else
                 'absent' for box in boxes]
-        rows.append((application_name(name),*states,'kk app '+name if client else '-'))
+        rows.append((name,*states,'kk app '+name if client else '-'))
     if not rows:bullet('No declared application.');return
     table([('NAME',*boxes,'COMMAND'),(),*sorted(rows)])
     print(flush=True)
@@ -523,7 +512,7 @@ def status_command(instance,target):
     if target not in STATUS_SECTIONS:return target_status(instance,target)
     # A section name never matches BOX-ROLE. An application with that name would be unreachable, so refuse it.
     for name,_state,_client in applications(instance):
-        if target in (name,application_name(name)):
+        if target==name:
             raise ValueError('the Instance application '+name+' has the name of the status section '+target+
                              '; rename the application. Sections: '+', '.join(STATUS_SECTIONS))
     return platform_status(instance,target)
@@ -532,7 +521,7 @@ def status_command(instance,target):
 def target_status(instance,target):
     """Print the details of one application or one machine."""
     for name,state,client in applications(instance):
-        if target not in (name,application_name(name)):continue
+        if target!=name:continue
         banner(name);section('Application')
         bullet('Application: '+name);bullet('Declared state: '+state)
         bullet('MacBook command: '+('kk app '+name if client else 'none'))

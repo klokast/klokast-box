@@ -152,7 +152,7 @@ print(status['controllers']['platform_owner']+'-ops')
                 raise ValueError('the platform-owner resolution differs from the checked control plane')
             consumers['routers']={box:invoke([compiler,'--box',box,'show-box-access-vars'],'router-'+box) for box in inventory['boxes']}
             app_views={}
-            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud-v2','static-site','immich'):
+            for app in ('household-vpn','local-ingress','music','torrent','nextcloud-v2','static-site','immich'):
                 if app not in registry.get('projection', {}).get('registry', {}).get('apps', {}):
                     app_views[app]={'source':'instance','status':'absent'}
                 else:
@@ -167,7 +167,7 @@ print(status['controllers']['platform_owner']+'-ops')
             settings_results.append(settings)
             commands = run_commands(view, registry, inventory, control_plane, tailnet, env=env)
             consumers['controller-commands'] = commands
-            for app in ('household-vpn','local-ingress','music','print-server','torrent','nextcloud-v2','static-site','immich','platform-check'):
+            for app in ('household-vpn','local-ingress','music','torrent','nextcloud-v2','static-site','immich','platform-check'):
                 consumers[app] = {name: record for name, record in commands['commands'].items()
                                   if name.startswith(app + '/')}
             consumers['tailnet-rendering'] = commands['commands']['tailnet/render']

@@ -258,11 +258,6 @@ ARTIFACT_FIELDS_BY_TYPE = {
 }
 
 
-# Headless app VMs built only by the fixed appliance workflow. They have no
-# guest management account, SSH listener or generic clone.
-APPLIANCE_APPS = frozenset({"print-server"})
-
-
 RESERVED_APP_TAILNET_TAGS = {
     "tag:bootstrap",
     "tag:dom0",
@@ -1417,7 +1412,7 @@ PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", 
 
 
 def app_vm_image(app_name, entry, resource):
-    """The image recipe of a connector VM, or None for the fixed appliances of apps/."""
+    """The image recipe of a connector VM, or None for an app VM without one, which is not deployable."""
     image = resource.get("image")
     if image is None:
         return None

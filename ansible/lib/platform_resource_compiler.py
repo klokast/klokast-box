@@ -550,6 +550,29 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     }
 
 
+def _lan_services(apps, requested, plan, repo_root, box_configs, topology):
+    """The home LAN services of all applications, in registry order.
+
+    The LAN files of a box router serve all its applications, so a plan for selected applications also
+    builds them from the others: without them, an apply of one application would remove the LAN
+    services of another one.
+    """
+    if not requested:
+        return plan["lan_print_services"], plan["lan_tcp_services"]
+    printing, tcp = [], []
+    for app_name, entry in sorted(apps.items()):
+        found = plan
+        if app_name not in requested:
+            if not isinstance(entry, dict):
+                model.die(f"apps.{app_name} must be a mapping")
+            found = {key: set() if isinstance(value, set) else {} if isinstance(value, dict) else []
+                     for key, value in plan.items()}
+            _compile_app(app_name, entry, repo_root=repo_root, box_configs=box_configs, topology=topology, plan=found)
+        printing += [service for service in found["lan_print_services"] if service["app"] == app_name]
+        tcp += [service for service in found["lan_tcp_services"] if service["app"] == app_name]
+    return printing, tcp
+
+
 def compile_registry(registry_path, app_filter, *, registry_input=None, repo_root):
     topology = model.load_topology(repo_root=repo_root)
     registry = model.load_yaml(registry_path) if registry_input is None else registry_input["registry"]
@@ -606,7 +629,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
     for box, name in sorted({item for item in guest_names if guest_names.count(item) > 1}):
         model.die(f"two applications declare the VM {name} on {box}")
     managed_devices = plan["managed_devices"]
-    lan_print_services = plan["lan_print_services"]
+    lan_print_services, lan_tcp_services = _lan_services(apps, requested, plan, repo_root, box_configs, topology)
     for rule in router_rules:
         if rule["node"] in redirected:
             platform_vpn_egress.through_gateway(rule, topology)
@@ -617,7 +640,6 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         for box in sorted(set(plan["boxes"]) | set(box_configs))
     }
     from platform_lan_print import router_files
-    lan_tcp_services = plan["lan_tcp_services"]
     try:
         lan_print_router_files = {box: router_files({'lan_print_services': lan_print_services, 'lan_tcp_services': lan_tcp_services}, box)
                                   for box in sorted(effective_box_configs)}

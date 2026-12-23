@@ -5,9 +5,8 @@
 - name: Converge declared LAN print resources
   ansible.builtin.import_tasks: lan-print.yml
   become: true
-  when:
-    - node_domain_role == 'router'
-    - not (platform_resources_apply_scope_apps | default([])) or 'print-server' in platform_resources_apply_scope_apps
+  # The compiler builds the LAN files of a router from all applications, also in a scoped plan.
+  when: node_domain_role == 'router'
 
 # Each apply and verification stages its own copy of the helper, so a
 # replaced guest root needs no installed helper.

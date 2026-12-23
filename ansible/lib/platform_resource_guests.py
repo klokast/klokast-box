@@ -81,7 +81,6 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         f"    address {vm_ip}/{zone['router_ipv4_prefix']}\n"
         f"    gateway {zone['router_ipv4_address']}\n"
     )
-    appliance = app_name in model.APPLIANCE_APPS or image is not None
     return {
         "guest_name": guest_name,
         "guest_os": "alpine",
@@ -92,14 +91,14 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         "runtime_state": runtime_state,
         "memory_mb": int(resource.get("memory_mb", 1024)),
         "vcpus": int(resource.get("vcpus", 1)),
-        "lv_size": str(resource.get("lv_size", model.IMAGE_LV_SIZE if image is not None else "20G")),
+        "lv_size": str(resource.get("lv_size", model.IMAGE_LV_SIZE)),
         "network_interfaces": network_interfaces,
         "installed": {
             # The VM disk comes first; the data disk of a connector VM follows it.
             "required_lvs": [f"/dev/vg0/{lv_name}", *([f"/dev/vg0/{data['lv']}"] if data else [])],
             "kernel_path": f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-kernel",
             "initramfs_path": f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-initramfs",
-            "extra": "console=hvc0 root=/dev/xvda1 ro modules=ext4" if appliance else "console=hvc0 root=/dev/xvda3 rw modules=ext4",
+            "extra": "console=hvc0 root=/dev/xvda1 ro modules=ext4",
             "required_paths": [
                 f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-kernel",
                 f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-initramfs",
@@ -122,11 +121,11 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
     features = model.feature_values(manifest, entry) if "source" in entry else {}
     data_disks = {resource["id"]: model.app_vm_data_disk(app_name, manifest, resource, images[resource["id"]], features)
                   for resource in resources}
-    if app_name not in model.APPLIANCE_APPS and None in images.values():
-        # The Podman template clone that built these VMs is retired.
+    if None in images.values():
+        # The Podman template clone that built in-tree app VMs is retired; a connector image builds each app VM.
         model.die(
-            f"apps.{app_name}: its Alpine app VM {resources[0]['id']} is not deployable; only the "
-            f"appliance image workflow builds an app VM. See apps/{app_name}/README.md"
+            f"apps.{app_name}: its Alpine app VM {resources[0]['id']} is not deployable; only the image of a "
+            f"connector builds an app VM. See doc/connectors.md"
         )
 
     registry = model.registry_app_vms(entry)
@@ -196,7 +195,6 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                 image=images[resource_id],
                 data=data_disks[resource_id],
             )
-            headless = app_name in model.APPLIANCE_APPS or images[resource_id] is not None
             specs.append(
                 {
                     "node": box,
@@ -212,7 +210,7 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     "box_scoped_hostname": hostname,
                     "tailnet_hostname": hostname,
                     "tailnet_tag": tailnet_tag,
-                    "advertised_tags": [tailnet_tag] if headless else ["tag:vm", tailnet_tag],
+                    "advertised_tags": [tailnet_tag],
                     "zone": zone_name,
                     "vm_ipv4_address": vm_ip,
                     "vm_interface": zone["vm_interface"],
@@ -222,11 +220,11 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     "user": {
                         "slug": resource_id,
                         "tailscale_login": "",
-                        "system_user": "" if headless else "neo",
+                        "system_user": "",
                         "vm_ipv4_address": vm_ip,
                     },
                     # The Tailnet policy and the image build read these two facts of a connector VM.
-                    **({} if images[resource_id] is None else {"image": images[resource_id], "exit_node": False}),
+                    "image": images[resource_id], "exit_node": False,
                     **({"data": data_disks[resource_id]} if data_disks[resource_id] else {}),
                     # The parameters of a connector reach its VMs (doc/connectors.md#parameters).
                     **({"features": features} if features and images[resource_id] is not None else {}),

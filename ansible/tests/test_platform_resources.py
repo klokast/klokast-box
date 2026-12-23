@@ -12,20 +12,27 @@ from pathlib import Path
 
 
 class ResourceCompilerTest(ResourceTestCase):
+    def compile_connectors(self, registry, apps=()):
+        import connector_fixture
+        import connector_source
+        with patch.object(connector_source, 'copy_text', side_effect=connector_fixture.copy_text):
+            return compiler.compile_registry(self.write_registry(registry), list(apps), repo_root=REPO_ROOT)
+
     def test_lan_printing_requires_capability_and_compiles_reconstructable_files(self):
+        from connector_fixture import source
         registry = {'schema_version': 1, 'boxes': {'boxa': {
             'rg_lan': {'ipv4_cidr': '192.168.1.0/24'},
             'access': {'available_capabilities': ['overlay', 'rg-lan'], 'enabled_capabilities': ['overlay', 'rg-lan']}}},
-            'apps': {'print-server': {'enabled': True, 'placement': {'boxes': ['boxa']},
+            'apps': {'print-server': {'enabled': True, 'placement': {'boxes': ['boxa']}, 'source': source('print-server'),
                 'app_vms': {'cups': {'boxa': {'vm_ipv4_address': '192.168.100.30'}}},
-                'resources': {'lan-printing': True}, 'devices': {'printer': {'boxa': {
+                # The Instance projection gives a feature and the resource that it binds.
+                'resources': {'lan-printing': True}, 'features': {'lan-printing': True}, 'devices': {'printer': {'boxa': {
                     'hostname': 'boxa-iot-printer', 'ipv4_address': '192.168.150.78', 'mac': '02:00:00:00:00:78'}}}}}}
         registry['boxes']['boxb'] = {}
-        path = self.write_registry(registry)
-        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+        compiled = self.compile_connectors(registry)
         self.assertEqual(compiled['lan_print_services'][0]['hostname'], 'boxa-print')
         self.assertFalse(any(r.get('resource') == 'app-vm-bootstrap-ssh' for r in compiled['app_resource_claims']))
-        self.assertEqual(compiled['app_vm_specs'][0]['advertised_tags'], ['tag:print'])
+        self.assertEqual(compiled['app_vm_specs'][0]['advertised_tags'], ['tag:app-print-server'])
         self.assertEqual(compiled['app_vm_specs'][0]['user']['system_user'], '')
         self.assertEqual(set(compiled['lan_print_router_files']), {'boxa', 'boxb'})
         self.assertNotIn('etc/avahi/services/klokast-printer.service', compiled['lan_print_router_files']['boxb'])
@@ -42,16 +49,25 @@ class ResourceCompilerTest(ResourceTestCase):
         self.assertIn('URF=V1.4,CP1,W8,PQ3-4-5,SRGB24,RS360,DM1,FN3', advertisement)
         self.assertIn('dnat to 192.168.100.30:631', files['etc/klokast/app-resources/lan-print-nat.nft'])
         self.assertTrue(any(row['normalized']['ports'] == [631] for row in compiled['app_resource_claims']))
+        # A plan for another application keeps the LAN files of the print server: the router files serve all applications.
+        registry['apps']['exit-node'] = {'enabled': True, 'placement': {'boxes': ['boxa']}, 'resources': {},
+                                         'source': source('exit-node'),
+                                         'app_vms': {'exit': {'boxa': {'vm_ipv4_address': '192.168.200.50'}}}}
+        scoped = self.compile_connectors(registry, ['exit-node'])
+        self.assertEqual(list(scoped['apps']), ['exit-node'])
+        self.assertEqual(scoped['lan_print_router_files'], compiled['lan_print_router_files'])
+        self.assertEqual(scoped['lan_print_services'], compiled['lan_print_services'])
+        del registry['apps']['exit-node']
+        registry['apps']['print-server']['features']['lan-printing'] = False
         registry['apps']['print-server']['resources']['lan-printing'] = False
-        path = self.write_registry(registry)
-        disabled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+        disabled = self.compile_connectors(registry)
         self.assertEqual(disabled['lan_print_services'], [])
         self.assertNotIn('etc/avahi/services/klokast-printer.service', disabled['lan_print_router_files']['boxa'])
+        registry['apps']['print-server']['features']['lan-printing'] = True
         registry['apps']['print-server']['resources']['lan-printing'] = True
         registry['boxes']['boxa']['access']['enabled_capabilities'] = ['overlay']
-        path = self.write_registry(registry)
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+            self.compile_connectors(registry)
 
     def test_usr_network_requires_a_dedicated_source(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
@@ -69,13 +85,15 @@ class ResourceCompilerTest(ResourceTestCase):
             compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], model.load_topology(repo_root=REPO_ROOT))
 
     def test_print_server_compiles_backend_to_iot_printer_resources(self):
-        path = self.write_registry(
+        from connector_fixture import source
+        compiled = self.compile_connectors(
             {
                 "schema_version": 1,
                 "apps": {
                     "print-server": {
                         "enabled": True,
                         "placement": {"boxes": ["boxb"]},
+                        "source": source("print-server"),
                         "app_vms": {"cups": {"boxb": {"vm_ipv4_address": "192.168.100.30"}}},
                         "devices": {
                             "printer": {
@@ -89,9 +107,9 @@ class ResourceCompilerTest(ResourceTestCase):
                         "resources": {},
                     }
                 },
-            }
+            },
+            ["print-server"],
         )
-        compiled = compiler.compile_registry(path, ["print-server"], repo_root=REPO_ROOT)
         self.assertEqual(compiled["apps"]["print-server"]["boxes"], ["boxb"])
         self.assertEqual(compiled["apps"]["print-server"]["resources"], ["print-transport", "printer-ipp"])
         self.assertEqual(
@@ -129,7 +147,7 @@ class ResourceCompilerTest(ResourceTestCase):
         self.assertEqual(router_claims[0]["normalized"]["ports"], [631])
         self.assertEqual(
             [(item["hostname"], item["tag"]) for item in compiled["tailnet_resources"]],
-            [("boxb-print", "tag:print")],
+            [("boxb-print", "tag:app-print-server")],
         )
 
     def test_exit_node_connector_compiles_public_only_dmz_web_egress(self):

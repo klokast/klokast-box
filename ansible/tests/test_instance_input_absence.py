@@ -126,13 +126,10 @@ class InputAbsenceTest(unittest.TestCase):
     def test_effective_settings_are_equal_without_legacy_tree_or_yaml(self):
         self.check_fixture({'schema_version': 1, 'apps': {}, 'boxes': {'boxa': {}, 'boxb': {}}})
 
-    def test_all_supported_wrappers_with_enabled_app_intent(self):
-        # Only an application on its own app VM is deployable. The compiler refuses the
-        # applications that need a shared zone VM, so their wrappers run undeclared.
-        apps = {'print-server': {'enabled': True, 'placement': {'boxes': ['boxa']},
-                                 'devices': {'printer': {'boxa': {'ipv4_address': '192.168.150.78', 'mac': '02:00:00:00:00:02',
-                                                                  'hostname': 'boxa-printer'}}},
-                                 'app_vms': {'cups': {'boxa': {'vm_ipv4_address': '192.168.100.30'}}}}}
+    def test_all_supported_wrappers_with_box_capabilities(self):
+        # Only a connector is deployable, and its manifest is in the controller copy, which a test does not have.
+        # The compiler refuses the in-tree applications, so their wrappers run undeclared.
+        apps = {}
         capabilities = ['overlay', 'local-lan', 'vpn-egress', 'edge-ingress']
         value = {'schema_version': 1, 'apps': apps, 'boxes': {
             box: {'access': {'available_capabilities': capabilities, 'enabled_capabilities': capabilities}}
@@ -170,7 +167,5 @@ class InputAbsenceTest(unittest.TestCase):
                 self.assertIn(app + '/verify', commands)
                 self.assertIn(app + '/install', commands)
             self.assertIn('nextcloud-v2/infra-prepare', commands)
-            # print-server is a connector now: no in-tree command reads its settings.
-            self.assertEqual([name for name in commands if name.startswith('print-server/')], [])
 
 if __name__=='__main__':unittest.main()

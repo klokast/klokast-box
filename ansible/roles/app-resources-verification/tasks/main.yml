@@ -75,9 +75,7 @@
       when: app_resources_verify_work.path is defined
 
 - name: Verify compiler-owned LAN print configuration
-  when:
-    - node_domain_role == 'router'
-    - not (platform_resources_apply_scope_apps | default([])) or 'print-server' in platform_resources_apply_scope_apps
+  when: node_domain_role == 'router'
   block:
     - name: Read exact LAN print files
       ansible.builtin.slurp:

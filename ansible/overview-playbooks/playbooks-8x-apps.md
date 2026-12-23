@@ -44,8 +44,8 @@ formed it are removed. See the
 # Dedicated App VMs
 
 An application requests a dedicated VM through the `app_vm` resource type. An
-`app_vm` is deployable only as an appliance (`print-server`, `exit-node`)
-through its fixed image workflow. The compiler renders its firewall grants and
+`app_vm` is deployable only from the image of a
+[connector](../../doc/connectors.md). The compiler renders its firewall grants and
 Tailnet tags from the app manifest plus the private deployment registry.
 App-specific automation then consumes the approved grant; it does not mutate
 dom0/router/firewall baselines directly.

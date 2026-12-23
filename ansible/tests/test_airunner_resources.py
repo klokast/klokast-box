@@ -69,11 +69,12 @@ class RunnerResourcesTests(ResourceTestCase):
                 compiler.compile_airunners({'boxes': {'boxa': {}}, 'airunners': runners}, topology)
 
     def test_reserved_runner_address_cannot_be_an_app_vm(self):
-        manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr', 'guest_os': 'alpine'}]}}
-        entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.11'}}}}
+        manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr', 'guest_os': 'alpine',
+                                               'image': {'packages': [], 'files': [], 'service': 'demo'}}]}}
+        entry = {'enabled': True, 'source': {'repository': 'https://github.com/klokast/demo', 'commit': '0' * 40}, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.11'}}}}
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
-            guests.selected_app_vms('print-server', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+            guests.selected_app_vms('demo', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
         self.assertIn('is reserved: 192.168.175.11', stderr.getvalue())
 
 

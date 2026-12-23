@@ -20,11 +20,12 @@ class ResourceModelTest(ResourceTestCase):
 
     def test_dedicated_app_cannot_recreate_fixed_usr_name(self):
         manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr',
-                                             'hostname_suffix': 'usr', 'guest_os': 'alpine'}]}}
-        entry = {'enabled': True, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.20'}}}}
+                                             'hostname_suffix': 'usr', 'guest_os': 'alpine', 'lv_size': model.IMAGE_LV_SIZE,
+                                             'image': {'packages': [], 'files': [], 'service': 'demo'}}]}}
+        entry = {'enabled': True, 'source': {'repository': 'https://github.com/klokast/demo', 'commit': '0' * 40}, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.20'}}}}
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            guests.selected_app_vms('print-server', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
+            guests.selected_app_vms('demo', manifest, entry, ['boxa'], model.load_topology(repo_root=REPO_ROOT))
         self.assertIn('cannot recreate the retired shared usr VM', stderr.getvalue())
 
     def test_legacy_raw_topology_fields_are_rejected(self):

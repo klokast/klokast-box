@@ -307,10 +307,8 @@ command refuses it.
 Applications shows one column per declared box, from Instance placement.
 `present` identifies an active placement; `passive` identifies a standby in an
 active-passive placement. Other boxes show `absent`. These are declarations,
-not live health checks. An application with one dedicated VM uses that VM's
-hostname suffix as its display name, such as `print` for `print-server`.
-Other applications keep their Instance name. `kk status NAME` accepts either
-name; `kk app` still uses the Instance name. Machines names each VM that runs
+not live health checks. Each application shows its Instance name, which
+`kk status NAME` and `kk app` take. Machines names each VM that runs
 on a dom0 but that the Platform does not declare. An application that the
 Instance does not declare shows only in this list. COMMAND names the MacBook command,
 `kk app NAME`, of a present application that supplies a client; otherwise it is `-`.
