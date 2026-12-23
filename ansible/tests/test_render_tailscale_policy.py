@@ -26,8 +26,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "d9f2aee3dcac0dbbc7f6907a59d8918ae64ad55d1fe45f0042f29586965da38f"
-            "80f569aa3f720a24732edc66ab0e3dfb3ed908f2ca61b42fc6336ff07daf01f6",
+            "fe87917dd99d41903879c107c5df47c9897e48da389540beb3ea386e076f7f75"
+            "92061b88518d93b1bcb16755a1a481de62b344cdf68c9e1abbcfcb6d6bfaac94",
         )
 
 

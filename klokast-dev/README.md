@@ -17,7 +17,6 @@ kk update --cancel ID
 kk update --all
 kk update --list [-n N]
 kk reboot BOX-dom0 [--detach]
-kk restart BOX-ROLE
 kk vpn list [--box BOX]
 kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]... [--set ID=VALUE]...
 kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]...
@@ -327,7 +326,7 @@ checkout.
 Runners shows each runner, if its `main` workspace is present, its attached
 clients, its running work and the operation that closed it. A failed or
 interrupted update job, a failed nightly run and a failed nightly
-[role health check](../doc/platform-updates.md#health-stop) need attention. A
+[role health check](../doc/platform-updates.md#role-health-checks) need attention. A
 nightly run that started outside its
 [maintenance window](../doc/architecture.md#schedule-and-locks), or that ended
 after it, gives a warning. Help contains
@@ -377,15 +376,11 @@ declared state and if it supplies a client. For each stopped operation it prints
 it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
-`BOX-air`, the [connector VM health](../doc/connectors.md#image-recipe) of
-`BOX-exit` and the [print appliance health](../apps/print-server/README.md#health) of
-`BOX-print`. An appliance such as `BOX-print`, or a connector VM such as `BOX-exit`, has no login: its
+`BOX-air` and the [connector VM health](../doc/connectors.md#image-recipe) of
+a connector VM such as `BOX-exit` or `BOX-print`. A connector VM has no login: its
 status shows the declared state, the Health section and the packages of the
-[image build record](../doc/platform-updates.md#appliance-image-lifecycle).
-When the health check finds that an appliance cannot work until you act, for
-example a print appliance whose printer was off at boot, it stops the VM. The
-status then names the action. Do it, then run `kk restart BOX-ROLE`; see the
-[health stop](../doc/platform-updates.md#health-stop). Each check is `OK`, `WARNING`, `FAILED` or `SKIPPED`; a
+[image build record](../doc/platform-updates.md#connector-vm-image-lifecycle).
+A health check only reports; it never stops a VM. Each check is `OK`, `WARNING`, `FAILED` or `SKIPPED`; a
 failed check needs attention. The exit status is `0` when no item needs attention and `1` when an item
 needs attention or a source cannot be read. The update jobs come from
 `vm-image-update list` on each controller: the latest job of each target.

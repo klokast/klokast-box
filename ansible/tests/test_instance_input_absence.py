@@ -166,12 +166,11 @@ class InputAbsenceTest(unittest.TestCase):
             self.assertEqual(data['controller'],'boxb-ops')
             self.assertEqual(data['inventory']['hostvars']['boxa-ops']['ansible_memtotal_mb'],123)
             commands = data['controller-commands']['commands']
-            self.assertIn('print-server/preflight', commands)
             for app in ('household-vpn', 'local-ingress', 'music', 'torrent', 'static-site', 'immich'):
                 self.assertIn(app + '/verify', commands)
                 self.assertIn(app + '/install', commands)
             self.assertIn('nextcloud-v2/infra-prepare', commands)
-            if value['apps']:
-                self.assertEqual(commands['print-server/preflight']['result'], 'success')
+            # print-server is a connector now: no in-tree command reads its settings.
+            self.assertEqual([name for name in commands if name.startswith('print-server/')], [])
 
 if __name__=='__main__':unittest.main()

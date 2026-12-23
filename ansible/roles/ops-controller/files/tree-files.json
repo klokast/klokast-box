@@ -88,11 +88,6 @@
    "mode": "0755"
   },
   {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-print",
-   "destination": "/usr/local/sbin/ts-authkey-print",
-   "mode": "0755"
-  },
-  {
    "source": "klokast-ops/tailscale/bin/ts-authkey-app",
    "destination": "/usr/local/sbin/ts-authkey-app",
    "mode": "0755"
@@ -424,12 +419,6 @@
   },
   {
    "path": "/var/lib/klokast/platform-map",
-   "owner": "smith",
-   "group": "smith",
-   "mode": "0700"
-  },
-  {
-   "path": "/var/lib/klokast/print-appliance",
    "owner": "smith",
    "group": "smith",
    "mode": "0700"

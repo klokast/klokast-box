@@ -45,7 +45,6 @@ OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
              'etc/sudoers.d/20-minion-immich': (0o440, 'root', 'root'),
              'etc/sudoers.d/20-minion-nextcloud': (0o440, 'root', 'root'),
              'etc/doas.d/20-klokast-controller.conf': (0o600, 'root', 'root'),
-             'usr/local/sbin/platform-print-appliance': (0o755, 'root', 'root'),
              'etc/crontabs/smith': (0o600, 'root', 'root'),
              'usr/local/sbin/ops-controller-nightly': (0o755, 'root', 'root'),
              'etc/subuid': (0o644, 'root', 'root'),
@@ -57,7 +56,6 @@ OPS_FILES = {'etc/conf.d/ntpd': (0o644, 'root', 'root'),
 # The syntax check of each rendered file that has one; the role uses the same checks.
 CHECKS = {**{name: ['/usr/sbin/visudo', '-cf'] for name in OPS_FILES if name.startswith('etc/sudoers.d/')},
           'etc/doas.d/20-klokast-controller.conf': ['/usr/bin/doas', '-C'],
-          'usr/local/sbin/platform-print-appliance': ['/bin/sh', '-n'],
           'usr/local/sbin/ops-controller-nightly': ['/bin/sh', '-n']}
 
 

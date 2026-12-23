@@ -391,11 +391,8 @@ def nightly_health(run,box):
     issues,notes=[],[]
     for machine in health.get('machines') or []:
         target=str(machine.get('target'))
-        for problem in [*(machine.get('failed') or []),*[str(machine[k]) for k in ('error','health_error','health_stop_error') if machine.get(k)]]:
+        for problem in [*(machine.get('failed') or []),*[str(machine[k]) for k in ('error','health_error') if machine.get(k)]]:
             issues.append('Nightly health check of '+target+': '+str(problem)[-200:])
-        stop=machine.get('health_stop')
-        if isinstance(stop,dict):
-            notes.append(target+' is stopped until you '+str(stop.get('restart_requires'))+'. Then run `kk restart '+target+'`')
     return issues,notes
 
 
@@ -547,25 +544,14 @@ def target_status(instance,target):
     if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError('status needs a machine or application name. '+LIST_HINT)
     box=machine_box(instance,target)
     banner(target)
-    # A role health check can include Ansible runs and public requests through the machine. It can
-    # also stop an appliance that it finds unusable, so the owner of the box runs it.
+    # A role health check can include Ansible runs and public requests through the machine, so the
+    # owner of the box runs it.
     owner=authority(instance)['owners'][box]
     machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','show','--target',target],timeout=480)
     # The guardian runs the jobs of the ops VM, the router and the dom0; the owner runs the other jobs.
     role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
     jobs=authority(instance)['guardians'][box] if role in GUARDED else None
     return machine_report(owner,target,machine,jobs=jobs)
-
-
-def restart(args):
-    """Start a VM that its health check stopped, then show its status after its boot work."""
-    target=args.target
-    if not re.fullmatch('[a-z][a-z0-9-]{0,62}',target):raise ValueError('restart needs a BOX-ROLE machine name. '+LIST_HINT)
-    owner=authority(args.instance)['owners'][machine_box(args.instance,target)]
-    say('starting '+target+' through '+owner+'-ops. Its boot work and the health check take up to 6 minutes.')
-    machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','restart','--target',target],timeout=900)
-    banner(target)
-    return machine_report(owner,target,machine)
 
 
 VPN_LIST_TIMEOUT=180  # the gateway tests all servers at once for 5 seconds at most; Ansible and SSH add time
@@ -652,20 +638,12 @@ def machine_report(controller,target,machine,jobs=None):
     if not isinstance(machine,dict):raise RuntimeError('invalid machine status')
     state=machine.get('state');issues=[target+' is unreachable.'] if state=='unreachable' else [];help_lines=[];notes=[]
     section('Machine')
-    shown={'stopped-health':'stopped by its health check'}.get(state,state)
-    # Only an appliance has a declared state: a declared VM runs.
+    # Only a connector VM has a declared state: a declared VM runs.
     for line in ('Machine: '+target,*(('Declared state: '+str(machine['declared']),) if 'declared' in machine else ()),
-                 'State: '+str(shown)):bullet(line)
+                 'State: '+str(state)):bullet(line)
     if state=='unreachable':bullet('Cause: '+str(machine.get('error'))[-300:])
-    if state=='stopped-health':
-        stop=machine.get('health_stop') or {}
-        bullet('Stopped at '+utc(stop.get('at'))+' because it cannot work: '+str(stop.get('check'))+': '+str(stop.get('detail')))
-        if machine.get('restarted'):bullet('The restart did not make it usable, so the health check stopped it again.')
-        action=str(stop.get('restart_requires'))
-        help_lines.append(action[:1].upper()+action[1:]+', then run: `kk restart '+target+'`')
-        notes.append(target+' is stopped until you '+action+'. Then run `kk restart '+target+'`')
     packages=machine.get('packages') if isinstance(machine.get('packages'),list) else []
-    if state in ('appliance','stopped-health'):
+    if state=='appliance':
         bullet('Login: none. The packages come from the record of the image build on the dom0.')
         if machine.get('image_error'):bullet('Image record: not read. Cause: '+str(machine['image_error'])[-300:])
         else:
@@ -682,17 +660,13 @@ def machine_report(controller,target,machine,jobs=None):
         bullet('Alpine release: '+str(machine.get('alpine')));bullet('Packages: %d'%len(packages))
     if packages:
         section('Packages')
-        # An appliance record has no build time for each package.
+        # A connector VM image record has no build time for each package.
         if any('built_at' in p for p in packages):
             table([('PACKAGE','VERSION','BUILT'),*[(str(p.get('name')),str(p.get('version')),utc(p.get('built_at'))) for p in packages]])
         else:table([('PACKAGE','VERSION'),*[(str(p.get('name')),str(p.get('version'))) for p in packages]])
     if machine.get('health') or machine.get('health_error'):
         section('Health')
         issues+=show_health(machine,target)
-        if machine.get('health_stop_deferred'):bullet('Not stopped yet: '+str(machine['health_stop_deferred']))
-        if machine.get('health_stop_error'):
-            bullet('The health check could not stop it. Cause: '+str(machine['health_stop_error'])[-300:])
-            issues.append('The health check could not stop '+target+'.')
     if machine.get('updates') or machine.get('history_error'):
         section('Update history')
         show_history(machine)
@@ -1315,8 +1289,6 @@ def main(argv=None):
     t.prog='kk status';t.add_argument('target',nargs='?',metavar='SECTION | TARGET',
                                       help='a section ('+', '.join(STATUS_SECTIONS)+'), a machine (BOX-ROLE or BOX-dom0) or an application')
     t.add_argument('--update-time',action='store_true')
-    s=sub.add_parser('restart',help='start a VM that its health check stopped, after you fixed its cause')
-    s.prog='kk restart';s.add_argument('target',metavar='BOX-ROLE')
     b=sub.add_parser('boots',help='show when the machines started and how the previous boots ended')
     b.prog='kk boots';b.add_argument('machines',nargs='*',metavar='MACHINE',help='a machine (BOX-ROLE or BOX-dom0); all machines without it')
     c=sub.add_parser('powercuts',help='list the power cuts of each box, in the local time of the box')
@@ -1347,7 +1319,6 @@ def main(argv=None):
         if args.action=='status':return status_command(args.instance,args.target)
         if args.action=='boots':return boot_history(args)
         if args.action=='powercuts':return power_cut_list(args)
-        if args.action=='restart':return restart(args)
         if args.action=='vpn':return vpn_list(args)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
         print('kk '+(args.action if args.action!='setup' else 'platform setup')+': '+str(error),file=sys.stderr);return 2

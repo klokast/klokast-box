@@ -63,7 +63,7 @@ Source: `ansible/bin/`.
 | `nanokvm-virtual-media` | controller/deployment server | Operates NanoKVM media, HID paste, token/password recovery, reboot, service restart, and USB reset over root SSH/API. |
 | `controller-credentials` | controller | `status` reports the presence and the provider acceptance of the independent credentials of this controller as JSON, with the public keys and no secret. Exit status `3` means that a required item is missing. The MacBook [`kk setup --controller`](../klokast-dev/README.md#controller-credentials) command calls it. |
 | `boot-history` | controller | `show [MACHINE...]` prints the recorded and current boots as JSON and changes no state. `check` records the current boot of each running machine on the dom0 of its box, as the nightly run does. The MacBook [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls `show`. See [boot history](platform-updates.md#boot-history). |
-| `machine-status` | controller | Reads the last update time, the Alpine release and the installed packages of each declared machine as JSON: `list`, or `show --target BOX-ROLE` with each package version, the [update history](platform-updates.md#update-history) and, for a role in its `HEALTH` table, the health checks of that role's tool. It changes no state, except the [health stop](platform-updates.md#health-stop) of an unusable appliance; `restart --target BOX-ROLE` starts such an appliance again. It does not contact an appliance that is declared stopped. The MacBook [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) and `kk restart` commands call it. |
+| `machine-status` | controller | Reads the last update time, the Alpine release and the installed packages of each declared machine as JSON: `list`, or `show --target BOX-ROLE` with each package version, the [update history](platform-updates.md#update-history) and, for a role in its `HEALTH` table, the health checks of that role's tool. It changes no state. It does not contact a connector VM that is declared stopped. The MacBook [`kk status`](../klokast-dev/README.md#runner-and-maintenance-commands) command calls it. |
 | `platform-check` | controller | Runs read-only Platform health checks for dom0, router, ops, air, map, resources, and Tailnet paths. |
 | `platform-tailnet-paths` | controller | `--box BOX [--json]` pings each Tailnet machine of the box and reports each path that goes [via-DERP](architecture.md#via-derp) where the [path rule](architecture.md#overlay-management-plane) requires not-via-DERP. The last reply decides; a Tailscale peer relay on a Klokast machine counts as not-via-DERP. Exit status `1` means a via-DERP or failed path. `platform-check --target paths` calls it. |
 | `platform-tailnet-perf` | controller | `--to BOX-ROLE [--pings N] [--mib N] [--json]` measures latency, loss, path changes and Tailscale SSH throughput to one dom0, router or ops, and fails a path that misses a [performance limit](architecture.md#path-performance). Read-only. |
@@ -103,7 +103,6 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-authkey-immich` | root wrapper | Calls `ts-authkey-mint --purpose immich` for Immich private ingress. |
 | `ts-authkey-music` | root wrapper | Calls `ts-authkey-mint --purpose music` for music private ingress. |
 | `ts-authkey-music-upload` | root wrapper | Calls `ts-authkey-mint --purpose music-upload` for music upload ingress. |
-| `ts-authkey-print` | root wrapper | Calls `ts-authkey-mint --purpose print` for print ingress. |
 | `ts-authkey-app` | root wrapper | Calls `ts-authkey-mint --purpose app` for one VM of a connector application, with only `tag:app-<name>`. |
 | `ts-authkey-streamer` | root wrapper | Calls `ts-authkey-mint --purpose streamer` for Raspberry Pi streamer identities. |
 | `ts-policy-pull` | root wrapper | Downloads the live Tailscale policy to the approved repo policy path. |
@@ -146,7 +145,6 @@ Source: `apps/*/bin/`.
 | `local-ingressctl` | controller | Deploys, installs, verifies, and checks status for local HTTPS ingress. |
 | `torrentctl` | controller | Deploys, installs, verifies, and checks status for the torrent app VM. |
 | `musicctl` | controller | Runs Music preflight, backend install, Pi endpoint install, full install, verification, and guarded removal. |
-| `print-serverctl` | controller | Runs print-server preflight, install, verify and the read-only `health` of `kk status BOX-print`. |
 | `nextcloud-v2ctl` | controller | Grant-based Nextcloud v2 image build, infra-prepare, install/start/stop/verify/backup/promote/remove wrapper. |
 | `immichctl` | controller | Immich active/passive preflight, image checks, private ingress identity, install, verify, backup, promote/failback, and remove wrapper. |
 | `static-sitectl` | controller | Static-site bootstrap-repo, preflight, install, verify, and remove wrapper. |
@@ -196,14 +194,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `print-server-deploy` | print-server target | Starts or refreshes the print server container service. |
 
 See [Development controller operations](platform-syscalls.md) for the current Apply, source, maintenance, and credential broker interfaces.
-
-## Print appliance
-
-`ansible/bin/platform-print-appliance preflight|build|health|stop|start --box BOX` runs on the
-active, owning controller as `smith`. It builds and replaces the fixed native
-print appliance without guest shell access. `health` is read-only and needs any
-controller. `stop` (reason as JSON on stdin) and `start` are the
-[health stop](platform-updates.md#health-stop) actions; `machine-status` runs them. See [printing](../apps/print-server/README.md).
 
 ## Connector VM
 

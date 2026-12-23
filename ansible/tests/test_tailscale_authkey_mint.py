@@ -246,35 +246,11 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("music-upload hostname must end in -music-upload", result.stderr)
 
-    def test_print_enrollment_uses_only_print_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "print",
-            "--hostname",
-            "boxb-print",
-            "--tags",
-            "tag:print",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:print"],
-        )
-
-    def test_print_rejects_unscoped_hostname(self):
-        result = self.run_mint(
-            "--purpose",
-            "print",
-            "--hostname",
-            "printer",
-            "--tags",
-            "tag:print",
-            "--dry-run",
-        )
+    def test_the_print_purpose_is_removed(self):
+        # The print server is a connector VM: it enrolls with the app purpose and tag:app-print-server.
+        result = self.run_mint("--purpose", "print", "--hostname", "boxb-print", "--tags", "tag:print", "--dry-run")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("print hostname must end in -print", result.stderr)
+        self.assertIn("unknown purpose: print", result.stderr)
 
     def test_app_purpose_mints_one_derived_tag_and_no_platform_name(self):
         def app(hostname, tags, purpose='app'):

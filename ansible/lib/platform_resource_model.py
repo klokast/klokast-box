@@ -1413,7 +1413,7 @@ def render_tailnet_resource_value(value, box):
 IMAGE_LV_SIZE = "4G"
 # Guest names of the Platform on each box; an application VM cannot take one.
 # appliance-dom0.py RESERVED holds the same names; a test compares them.
-PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob", "print"})
+PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob"})
 
 
 def app_vm_image(app_name, entry, resource):

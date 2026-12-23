@@ -48,10 +48,7 @@
 		"tag:music": ["tag:ops"],
 
 		// The stable private Tailscale upload ingress for local music libraries.
-		"tag:music-upload": ["tag:ops"],
-
-		// The stable private Tailscale ingress for local printing.
-		"tag:print": ["tag:ops"],{{ connector_tag_owners }}
+		"tag:music-upload": ["tag:ops"],{{ connector_tag_owners }}
 
 		// The Raspberry Pi streamer endpoint attached to the local USB DAC.
 		"tag:streamer": ["tag:ops"],
@@ -145,11 +142,6 @@
 			"dst": ["tag:music-upload"],
 			"ip":  ["tcp:22"],
 		},
-		{
-			"src": ["group:family"],
-			"dst": ["tag:print"],
-			"ip":  ["tcp:631"],
-		},
 {{ connector_exit_grant }}{{ connector_grants }}		{
 			"src": ["group:family"],
 			"dst": ["tag:torrent"],
@@ -184,11 +176,6 @@
 			"src": ["tag:ops"],
 			"dst": ["tag:music-upload"],
 			"ip":  ["tcp:22"],
-		},
-		{
-			"src": ["tag:ops"],
-			"dst": ["tag:print"],
-			"ip":  ["tcp:631"],
 		},
 		{
 			"src": ["tag:ops"],
@@ -462,10 +449,7 @@
 				"tag:music:60010",
 				"tag:music-upload:80",
 				"tag:music-upload:443",
-				"tag:music-upload:60010",
-				"tag:print:22",
-				"tag:print:443",
-				"tag:print:60010",{{ connector_denied_ports }}
+				"tag:music-upload:60010",{{ connector_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",
@@ -511,7 +495,6 @@
 				"tag:immich:443",
 				"tag:music:443",
 				"tag:music-upload:22",
-				"tag:print:631",
 				"tag:torrent:443",
 				"tag:ops:22",
 				"tag:infra:22",
@@ -562,10 +545,7 @@
 				"tag:music:60010",
 				"tag:music-upload:80",
 				"tag:music-upload:443",
-				"tag:music-upload:60010",
-				"tag:print:22",
-				"tag:print:443",
-				"tag:print:60010",{{ connector_denied_ports }}{{ connector_grant_denied_ports }}
+				"tag:music-upload:60010",{{ connector_denied_ports }}{{ connector_grant_denied_ports }}
 				"tag:torrent:22",
 				"tag:torrent:80",
 				"tag:torrent:60010",
@@ -607,8 +587,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -636,8 +615,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -665,8 +643,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -689,8 +666,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -715,8 +691,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}
 			],
 		},
 		{
@@ -737,8 +712,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",
-				"tag:print:631",{{ connector_granted_ports }}
+				"tag:music-upload:22",{{ connector_granted_ports }}
 				"tag:streamer:22",
 				"tag:torrent:443",
 			],
@@ -755,10 +729,7 @@
 				"tag:music:60010",
 				"tag:music-upload:80",
 				"tag:music-upload:443",
-				"tag:music-upload:60010",
-				"tag:print:22",
-				"tag:print:443",
-				"tag:print:60010",{{ connector_denied_ports }}
+				"tag:music-upload:60010",{{ connector_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",
@@ -857,8 +828,7 @@
 				"tag:usr",
 				"tag:nextcloud",
 				"tag:immich",
-				"tag:music",
-				"tag:print",{{ connector_ssh_hosts }}
+				"tag:music",{{ connector_ssh_hosts }}
 				"tag:torrent",
 			],
 

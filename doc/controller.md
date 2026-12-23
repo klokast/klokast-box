@@ -151,7 +151,7 @@ finalizer reads it from the read-only disk `xvdf`:
   inventory values, in `ansible/roles/ops-controller/tasks/rendered-files.yml`:
   the SSH host key rules and the pinned GitHub host key, the sudoers and doas rules, the NTP source, the
   subordinate IDs of `smith`, the README of the approved state, the Git
-  defaults of `smith` and the print appliance entry point; and the nightly
+  defaults of `smith`; and the nightly
   schedule and its entry point, in `nightly-schedule.yml`. Before the freeze,
   the guardian renders them with `ansible/playbooks/74-ops-candidate-render.yml`,
   which does not connect to the controller, and sends them in the
@@ -419,6 +419,6 @@ That command runs one fixed script on each declared machine, through the
 existing Tailscale SSH path and without privilege escalation. The script reads
 the package database and the modification time of public files. The controller
 validates each returned line; a machine can state only its own values.
-`kk status BOX-ROLE` for one appliance is the exception: it runs on the owner of
-the box, and its health check can stop an appliance that cannot work; see the
-[health stop](platform-updates.md#health-stop).
+`kk status BOX-ROLE` for one connector VM is the exception: it runs on the owner
+of the box, which reads the image record on the dom0 and runs the
+[health check](platform-updates.md#role-health-checks) of the VM.

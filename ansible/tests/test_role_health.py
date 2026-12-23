@@ -69,150 +69,85 @@ class Runner(unittest.TestCase):
 
 
 OPERATION='8fddb1f889560300d38c842f';IMAGE='4a59'*16
-INSTALLED=json.dumps({'hostname':'k002-print','image':IMAGE,'operation_id':OPERATION,'state':'installed'})
+INSTALLED=json.dumps({'hostname':'k002-exit','image':IMAGE,'operation_id':OPERATION,'state':'installed'})
 RESULT={'success':True,'operation_id':OPERATION,'inputs_sha512':IMAGE,'packages':{'busybox':'1.37.0-r30','python3':'3.14.10-r2'}}
 RECORD='installed\n'+INSTALLED+'\nbuilt\n1763192562\nresult\n'+json.dumps(RESULT)+'\n'
+UPTIME='uptime\nexit 4  0:10:00\n'
+SPEC={'app':'exit-node','node':'k002','node_hostname':'k002-exit','runtime_state':'running','image':{},'guest_spec':{'guest_name':'exit'}}
 
 
 class ApplianceImage(unittest.TestCase):
     def test_a_newer_build_records_the_sealed_packages(self):
         sealed=RECORD.replace(json.dumps(RESULT),json.dumps(dict(RESULT,runtime_packages={'busybox':'1.37.0-r30','tailscale':'1.104.7'})))
-        value=machine_status.appliance_image('k002-print',sealed)
+        value=machine_status.appliance_image('k002-exit',sealed,'exit')
         self.assertEqual(value['package_source'],'sealed image')
         self.assertEqual(value['packages'],[{'name':'busybox','version':'1.37.0-r30'},{'name':'tailscale','version':'1.104.7'}])
         self.assertEqual((value['image'],value['operation']),(IMAGE[:24],OPERATION))
 
     def test_the_record_must_name_the_installed_image_and_valid_packages(self):
-        for output in (RECORD.replace('k002-print','k002-exit'),RECORD.replace('"success": true','"success": false'),
+        for output in (RECORD.replace('k002-exit','k002-other'),RECORD.replace('"success": true','"success": false'),
                        RECORD.replace('"installed"}','"installing"}'),RECORD.replace('python3','python3;id'),
                        RECORD.replace('1763192562','soon'),RECORD.replace(json.dumps(RESULT),json.dumps(dict(RESULT,operation_id='0'*24))),'',
                        RECORD.replace(json.dumps(RESULT),json.dumps(dict(RESULT,packages={})))):
-            with self.subTest(output=output[-60:]),self.assertRaises(RuntimeError):machine_status.appliance_image('k002-print',output)
+            with self.subTest(output=output[-60:]),self.assertRaises(RuntimeError):machine_status.appliance_image('k002-exit',output,'exit')
 
     def test_the_error_names_the_failed_check(self):
         # An install of 2026-12-08 recorded a 64-hex image beside a SHA-512 build result.
         old=RECORD.replace(IMAGE,'9243'*16,1)
         with self.assertRaisesRegex(RuntimeError,'names image 9243.* \\(64 hex digits\\) and its build result 4a59.*reinstall'):
-            machine_status.appliance_image('k002-print',old)
-        with self.assertRaisesRegex(RuntimeError,'not an installed record of k002-print'):
-            machine_status.appliance_image('k002-print',RECORD.replace('k002-print','k002-exit'))
+            machine_status.appliance_image('k002-exit',old,'exit')
+        with self.assertRaisesRegex(RuntimeError,'not an installed record of k002-exit'):
+            machine_status.appliance_image('k002-exit',RECORD.replace('k002-exit','k002-other'),'exit')
         with self.assertRaisesRegex(RuntimeError,'record: JSONDecodeError: '):
-            machine_status.appliance_image('k002-print','')
+            machine_status.appliance_image('k002-exit','','exit')
 
-    def test_the_probe_reads_only_the_fixed_files_of_the_kind(self):
-        script=machine_status.APPLIANCE_PROBE.replace('@DIRECTORY@','print').replace('@KIND@','print')
-        self.assertEqual(script.count('doas -n'),6);self.assertIn('base=/mnt/dom0_data/klokast-print\n',script)
+    def test_the_probe_reads_only_the_fixed_files_of_the_vm(self):
+        script=machine_status.APPLIANCE_PROBE.replace('@DIRECTORY@','app-exit').replace('@KIND@','exit')
+        self.assertEqual(script.count('doas -n'),4);self.assertIn('base=/mnt/dom0_data/klokast-app-exit\n',script)
+        self.assertNotIn('health-stop',script)
 
-
-STOP={'check':'CUPS queue','detail':'queue epson is absent','restart_requires':'power on the printer','at':1795000000,
-      'operation_id':'c'*24,'hostname':'k002-print','image':IMAGE}
-UNUSABLE=dict(health_checks.check('CUPS queue','warning','queue epson is absent'),restart_requires='power on the printer')
+    def test_the_uptime_parser(self):
+        self.assertEqual(machine_status.uptime('exit 7  1 day, 2:16:29','exit'),86400+2*3600+16*60+29)
+        self.assertIsNone(machine_status.uptime('','exit'))
+        with self.assertRaises(ValueError):machine_status.uptime('router 8 0:01:00','exit')
+        self.assertIsNone(machine_status.appliance_image('k002-exit',RECORD+'uptime\n\n','exit')['uptime'])
 
 
 class ConnectorVm(unittest.TestCase):
-    def test_status_uses_the_connector_tool_and_directory_and_restart_refuses(self):
-        plan={'app_vm_specs':[{'app':'exit-node','node':'k002','node_hostname':'k002-exit','runtime_state':'running','image':{},'guest_spec':{'guest_name':'exit'}}]}
+    def test_status_uses_the_connector_tool_and_directory(self):
+        plan={'app_vm_specs':[SPEC]}
         checks=[health_checks.check('Xen guest','ok','exit runs')]
         with patch.object(machine_status,'resource_plan',return_value=plan), \
-                patch.object(machine_status,'run_probe',return_value=RECORD.replace('k002-print','k002-exit')+'uptime\nexit 4  0:10:00\nstop\n') as probe, \
+                patch.object(machine_status,'run_probe',return_value=RECORD+UPTIME) as probe, \
                 patch.object(machine_status,'command_checks',return_value=checks) as tool:
             row=machine_status.appliance('k002-exit')
-            with self.assertRaisesRegex(RuntimeError,'kk restart starts only'):machine_status.restart('k002-exit')
         self.assertEqual((row['health'],row['uptime']),(checks,600))
         self.assertEqual(tool.call_args[0][0][1:],['health','--app','exit-node','--box','k002'])
         self.assertEqual(probe.call_args[0][0],'k002-dom0');self.assertIn('base=/mnt/dom0_data/klokast-app-exit\n',probe.call_args[0][1])
         self.assertEqual(machine_status.health_targets({'boxes':{}},plan),['k002-exit'])
 
-    def test_an_unusable_connector_vm_is_reported_and_never_stopped(self):
-        plan={'app_vm_specs':[{'app':'exit-node','node':'k002','node_hostname':'k002-exit','runtime_state':'running','image':{},'guest_spec':{'guest_name':'exit'}}]}
-        with patch.object(machine_status,'resource_plan',return_value=plan), \
-                patch.object(machine_status,'run_probe',return_value=RECORD.replace('k002-print','k002-exit')+'uptime\nexit 4  0:10:00\nstop\n'), \
-                patch.object(machine_status,'command_checks',return_value=[UNUSABLE]), \
-                patch.object(machine_status,'appliance_power') as power:
+    def test_a_failed_check_is_reported_and_the_vm_keeps_running(self):
+        failed=health_checks.check('Service','failed','print is stopped')
+        with patch.object(machine_status,'resource_plan',return_value={'app_vm_specs':[SPEC]}), \
+                patch.object(machine_status,'run_probe',return_value=RECORD+UPTIME), \
+                patch.object(machine_status,'command_checks',return_value=[failed]):
             row=machine_status.appliance('k002-exit')
-        power.assert_not_called()
-        self.assertEqual((row['state'],row['health']),('appliance',[UNUSABLE]))
-
-
-class HealthStop(unittest.TestCase):
-    PLAN={'app_vm_specs':[{'app':'print-server','node_hostname':'k002-print','runtime_state':'running'}]}
-
-    def record(self,up='print 4  0:10:00',stop=None):
-        return RECORD+'uptime\n'+up+'\nstop\n'+(json.dumps(STOP) if stop else '')+'\n'
-
-    def run_appliance(self,records,checks,function='appliance'):
-        calls=[]
-        with patch.object(machine_status,'resource_plan',return_value=self.PLAN), \
-                patch.object(machine_status,'run_probe',side_effect=lambda host,script:records.pop(0)), \
-                patch.object(machine_status,'health',side_effect=lambda target:checks.pop(0)), \
-                patch.object(machine_status,'appliance_power',side_effect=lambda *a:calls.append(a)), \
-                patch.object(machine_status.time,'sleep'):
-            return getattr(machine_status,function)('k002-print'),calls
-
-    def test_parsers_read_the_uptime_and_the_stop_record(self):
-        self.assertEqual(machine_status.uptime('print 7  1 day, 2:16:29',  'print'),86400+2*3600+16*60+29)
-        self.assertIsNone(machine_status.uptime('','print'))
-        with self.assertRaises(ValueError):machine_status.uptime('router 8 0:01:00','print')
-        value=machine_status.appliance_image('k002-print',self.record(stop=True))
-        self.assertEqual((value['uptime'],value['health_stop']['restart_requires']),(600,'power on the printer'))
-        self.assertIsNone(machine_status.appliance_image('k002-print',self.record(up=''))['uptime'])
-        with self.assertRaises(RuntimeError):
-            machine_status.appliance_image('k002-print',self.record().replace('stop\n','stop\n'+json.dumps(dict(STOP,hostname='k002-exit'))))
-
-    def test_an_unusable_appliance_is_stopped_after_its_boot_grace(self):
-        row,calls=self.run_appliance([self.record(),self.record(up='',stop=True)],[[UNUSABLE]])
-        self.assertEqual(calls,[('k002-print','stop',UNUSABLE)])
-        self.assertEqual((row['state'],row['health_stop']['check']),('stopped-health','CUPS queue'))
-        self.assertEqual(row['health'],[UNUSABLE])
-
-    def test_a_recent_boot_or_a_usable_appliance_is_not_stopped(self):
-        row,calls=self.run_appliance([self.record(up='print 4  0:02:00')],[[UNUSABLE]])
-        self.assertEqual(calls,[]);self.assertEqual(row['state'],'appliance');self.assertIn('120 seconds',row['health_stop_deferred'])
-        row,calls=self.run_appliance([self.record()],[[health_checks.check('CUPS queue','failed','no answer')]])
-        self.assertEqual((calls,row['state']),([],'appliance'))
-
-    def test_a_stopped_appliance_is_reported_without_a_health_run(self):
-        row,calls=self.run_appliance([self.record(up='',stop=True)],[])
-        self.assertEqual((row['state'],calls,'health' in row),('stopped-health',[],False))
-
-    def test_restart_starts_only_a_health_stopped_appliance_and_checks_it_again(self):
-        with self.assertRaisesRegex(RuntimeError,'was not stopped by the health check'):
-            self.run_appliance([self.record()],[],'restart')
-        ok=[health_checks.check('CUPS queue','ok','epson')]
-        row,calls=self.run_appliance([self.record(up='',stop=True),self.record()],[[UNUSABLE],ok,ok],'restart')
-        self.assertEqual(calls,[('k002-print','start')]);self.assertEqual((row['state'],row['restarted']),('appliance',True))
-        with self.assertRaisesRegex(RuntimeError,'kk restart starts only'):machine_status.restart('k001-air')
-
-    def test_health_results_may_name_the_action_that_a_restart_needs(self):
-        good=json.dumps({'checks':[UNUSABLE]})
-        with patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,good,'')):
-            self.assertEqual(machine_status.health('k002-print'),[UNUSABLE])
-        bad=json.dumps({'checks':[dict(UNUSABLE,other='x')]})
-        with patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,bad,'')), \
-                self.assertRaises(RuntimeError):machine_status.health('k002-print')
-
-    def test_the_stop_reason_is_bounded_before_any_controller_action(self):
-        import appliance_build
-        with patch.object(appliance_build.platform_resource_runtime,'require_box_owner') as guard:
-            for reason in (None,{'check':'x'},dict(check='x',detail='y\n',restart_requires='z'),
-                           dict(check='x',detail='y'*401,restart_requires='z')):
-                with self.subTest(reason=str(reason)[:30]),self.assertRaises(RuntimeError):appliance_build.power('print','k002','stop',reason)
-            with self.assertRaises(RuntimeError):appliance_build.power('print','k002','start',{'check':'x'})
-        guard.assert_not_called()
+        self.assertEqual((row['state'],row['health']),('appliance',[failed]))
+        self.assertFalse(hasattr(machine_status,'restart'))
 
 
 class Nightly(unittest.TestCase):
     def test_the_targets_are_the_running_machines_whose_role_has_a_health_check(self):
         instance={'boxes':{'k001':{'vpn-egress':{'clients':[]}},'k002':{}},'controllers':['k001','k002'],'airunners':['k001-air','k002-air']}
-        plan={'app_vm_specs':[{'app':'print-server','node_hostname':'k002-print','runtime_state':'running'},
-                              {'app':'exit-node','node_hostname':'k002-exit','runtime_state':'stopped'},
+        # An in-tree application VM has no image record of a connector, so it has no health check here.
+        plan={'app_vm_specs':[dict(SPEC),dict(SPEC,node_hostname='k001-exit',runtime_state='stopped'),
                               {'app':'music','node_hostname':'k001-music','runtime_state':'running'}]}
-        self.assertEqual(machine_status.health_targets(instance,plan),['k001-air','k001-vpn-egress','k002-air','k002-print'])
+        self.assertEqual(machine_status.health_targets(instance,plan),['k001-air','k001-vpn-egress','k002-air','k002-exit'])
 
     def test_each_machine_is_checked_in_turn_and_summarized(self):
         rows={'k001-air':dict(target='k001-air',state='reachable',health=[health_checks.check('Disk /','warning','91% used'),
                                                                          health_checks.check('Workspace','failed','tmux is missing')]),
-              'k002-print':dict(target='k002-print',state='stopped-health',health_stop={'check':'CUPS queue','restart_requires':'power on the printer'})}
+              'k002-exit':dict(target='k002-exit',state='appliance',health=[health_checks.check('Service','failed','exit is stopped')])}
         order=[]
         def report(target):
             order.append(target)
@@ -223,25 +158,25 @@ class Nightly(unittest.TestCase):
                 patch.object(machine_status.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'','')), \
                 patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k001',('k001',))), \
                 patch.object(machine_status,'resource_plan',return_value={}), \
-                patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
+                patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-exit']), \
                 patch.object(machine_status,'report',side_effect=report):
             value=machine_status.nightly(['k001','k002'])
             # Each check records its start, so kk log -f shows the work after the last update.
             events=[line.split(' ',2)[2] for line in (Path(directory)/'events.log').read_text().splitlines()]
-        self.assertEqual(events,['k001-air: health check started','k001-vpn-egress: health check started','k002-print: health check started'])
-        self.assertEqual(order,['k001-air','k001-vpn-egress','k002-print'])
-        air,vpn,printer=value['machines']
+        self.assertEqual(events,['k001-air: health check started','k001-vpn-egress: health check started','k002-exit: health check started'])
+        self.assertEqual(order,['k001-air','k001-vpn-egress','k002-exit'])
+        air,vpn,exit_vm=value['machines']
         self.assertEqual((air['failed'],air['warnings']),(['Workspace: tmux is missing'],['Disk /: 91% used']))
         self.assertEqual((vpn['state'],vpn['error']),('unknown','no answer'))
-        self.assertEqual(printer['health_stop']['restart_requires'],'power on the printer')
+        self.assertEqual((exit_vm['failed'],'health_stop' in exit_vm),(['Service: exit is stopped'],False))
         # With two controllers, each one checks only the machines of the box of the run that it owns.
         order.clear()
         with patch.object(machine_status.platform_source,'snapshot',return_value=self.view('k002',('k001','k002'))), \
                 patch.object(machine_status,'resource_plan',return_value={}), \
-                patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-print']), \
+                patch.object(machine_status,'health_targets',return_value=['k001-air','k001-vpn-egress','k002-exit']), \
                 patch.object(machine_status,'report',side_effect=report):
-            self.assertEqual([m['target'] for m in machine_status.nightly(['k001','k002'])['machines']],['k002-print'])
-            self.assertEqual(order,['k002-print'])
+            self.assertEqual([m['target'] for m in machine_status.nightly(['k001','k002'])['machines']],['k002-exit'])
+            self.assertEqual(order,['k002-exit'])
             order.clear()
             self.assertEqual(machine_status.nightly(['k001'])['machines'],[])
         self.assertEqual(order,[])
@@ -270,19 +205,19 @@ class Appliance(unittest.TestCase):
                          {'Xen guest':'failed','Xen autostart':'warning'})
 
     def test_status_of_an_appliance_reads_only_its_declaration_and_health(self):
-        plan={'app_vm_specs':[{'app':'print-server','node_hostname':'k002-print','runtime_state':'running'}]}
-        checks=[health_checks.check('Xen guest','ok','print runs')]
-        with patch.object(machine_status,'resource_plan',return_value=plan),patch.object(machine_status,'health',return_value=checks), \
+        plan={'app_vm_specs':[SPEC]}
+        checks=[health_checks.check('Xen guest','ok','exit runs')]
+        with patch.object(machine_status,'resource_plan',return_value=plan),patch.object(machine_status,'command_checks',return_value=checks), \
                 patch.object(machine_status,'probe') as probe, \
-                patch.object(machine_status,'run_probe',return_value=RECORD) as dom0, \
+                patch.object(machine_status,'run_probe',return_value=RECORD+UPTIME) as dom0, \
                 patch.object(machine_status.platform_source,'snapshot',return_value={'instance':{'boxes':{},'controllers':[]}}):
-            row=machine_status.report('k002-print')
+            row=machine_status.report('k002-exit')
             probe.assert_not_called()
             self.assertEqual({k:row[k] for k in ('target','declared','state','health')},
-                             {'target':'k002-print','declared':'running','state':'appliance','health':checks})
-            self.assertEqual(dom0.call_args[0][0],'k002-dom0');self.assertIn('/mnt/dom0_data/klokast-print',dom0.call_args[0][1])
+                             {'target':'k002-exit','declared':'running','state':'appliance','health':checks})
+            self.assertEqual(dom0.call_args[0][0],'k002-dom0');self.assertIn('/mnt/dom0_data/klokast-app-exit',dom0.call_args[0][1])
             self.assertEqual((row['package_source'],row['image_built_at'],len(row['packages'])),('build closure',1763192562,2))
-            with self.assertRaisesRegex(RuntimeError,'not a declared machine'):machine_status.report('k001-print')
+            with self.assertRaisesRegex(RuntimeError,'not a declared machine'):machine_status.report('k001-exit')
 
 
 if __name__=='__main__':unittest.main()

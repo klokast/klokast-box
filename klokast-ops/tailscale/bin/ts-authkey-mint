@@ -17,7 +17,7 @@ usage() {
   cat >&2 <<'EOF'
 usage: ts-authkey-mint --purpose PURPOSE --hostname HOSTNAME --tags TAGS [--check-config|--dry-run]
 
-PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, print, app.
+PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, app.
 TAGS is a comma-separated list such as tag:vm,tag:myapp-alice.
 EOF
 }
@@ -199,10 +199,6 @@ case "$purpose" in
   music-upload)
     [[ "$hostname" == *-music-upload ]] || die "music-upload hostname must end in -music-upload"
     require_exact_tags tag:music-upload
-    ;;
-  print)
-    [[ "$hostname" == *-print ]] || die "print hostname must end in -print"
-    require_exact_tags tag:print
     ;;
   app)
     # One identity for one application VM. Tailscale refuses the key unless the

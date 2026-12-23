@@ -450,68 +450,49 @@ state, probe the same root without a key before requesting one. Normal boots and
 replacements preserve identity and do not enroll again. Legacy unfinished
 operations keep their original frozen source.
 
-## Appliance image lifecycle
+## Connector VM image lifecycle
 
-The [print appliance](architecture.md#print-appliance) has this lifecycle. It
-shares one dom0 driver and build workflow with the VMs of
-[connectors](connectors.md#image-recipe). The driver takes the name, disk and
-size of a connector VM from the compiled plan and refuses the name of a Platform
-guest. The [health stop](#health-stop) exists only for the print appliance.
+The VMs of [connectors](connectors.md#image-recipe) have this lifecycle. They
+share one dom0 driver and build workflow. The driver takes the name, disk and
+size of each VM from the compiled plan and refuses the name of a Platform
+guest.
 
-The Platform-owned `platform-print-appliance` command builds on the owning controller, with
-verified versioned APK inputs and the existing networkless Xen build transport.
-Package installation and filesystem interpretation happen inside a disposable
-builder VM. Qualified images are cloned onto dom0 LVM; dom0 never mounts the
-guest filesystem. The new appliance boots a read-only OS root. Bounded temporary
-storage holds jobs and logs. A small writable partition on the same disposable
-disk holds only its Tailscale state across reboots.
+The owning controller builds the image with verified versioned APK inputs and
+the existing networkless Xen build transport. Package installation and
+filesystem interpretation happen inside a disposable builder VM. Qualified
+images are cloned onto dom0 LVM; dom0 never mounts the guest filesystem. The
+new VM boots a read-only OS root. A small writable partition on the same
+disposable disk holds only its Tailscale state across reboots. A connector can
+also declare one retained [data disk](connectors.md#data-disk).
 
-The controller manages the appliance through Xen and external checks, without
-guest shell access. Rebuilding discards all runtime state and enrolls a fresh
-identity after it revokes the old offline registration. Superseded and failed
-image bytes are removed after their Xen and loop references are gone; only
-diagnostic logs, manifests and operation metadata remain. There is no image
-rollback. A failed replacement stays unavailable until a corrected new image is
-built.
+The controller manages the VM through Xen and external checks, without guest
+shell access. Rebuilding discards all runtime state of the disposable disk and
+enrolls a fresh identity after it revokes the old offline registration.
+Superseded and failed image bytes are removed after their Xen and loop
+references are gone; only diagnostic logs, manifests and operation metadata
+remain. There is no image rollback. A failed replacement stays unavailable
+until a corrected new image is built.
 
 The dom0 keeps `installed.json` and the `build-result.json` of the installed
-operation under `/mnt/dom0_data/klokast-<kind>`, or
-`/mnt/dom0_data/klokast-app-<name>` for a connector VM. This record survives a
-controller replacement. `kk status BOX-print` and `kk status BOX-exit` read it
-through `machine-status show`, as `neo` with its existing `doas` access, because
-the appliance has no login. The build result lists the build closure, which the
-seal step reduces. Newer builds also record `runtime_packages`: the packages of
-the sealed image and the upstream Tailscale version. Status shows that list
-when it exists; else it shows the build closure and says so.
+operation under `/mnt/dom0_data/klokast-app-<name>`. This record survives a
+controller replacement. `kk status BOX-exit` reads it through
+`machine-status show`, as `neo` with its existing `doas` access, because the VM
+has no login. The build result lists the build closure, which the seal step
+reduces. Newer builds also record `runtime_packages`: the packages of the
+sealed image and the upstream Tailscale version. Status shows that list when it
+exists; else it shows the build closure and says so.
 
-### Health stop
-
-A role health check can mark a check with `restart_requires`: the VM cannot
-work until a person does that action. Now only the print check "queue `epson`
-absent" does this, with "power on the printer": the queue setup runs only at
-boot. When `kk status BOX-ROLE` or the nightly run finds such a check on an
-appliance that has run for at least 5 minutes, the owner of the box stops the appliance, under the
-installation lock, through the fixed dom0 driver. The 5 minutes let the boot
-work end first. The dom0 writes `health-stop.json` next to `installed.json`,
-with the check, its detail and the action, then removes the Xen autostart link
-and shuts the guest down. The Instance still declares the VM running.
-
-`kk status` then shows the VM as stopped by its health check, with the action
-and the command `kk restart BOX-ROLE`. This is a warning; the exit status stays
-`0`. A dom0 update or reboot leaves the VM stopped and names it in its result.
-`kk restart BOX-ROLE` starts only a VM with this record: it removes the record,
-restores the autostart link, starts the VM, waits up to 5.5 minutes for its boot
-work and runs the health check again. If the cause remains, the check stops the
-VM again. A rebuild or a retirement also removes the record.
+## Role health checks
 
 The owner run of a box runs the
 [VPN relay check](vpn-egress.md#relay-check) of the declared gateway of that
 box after its updates, then the role health checks: each declared running
-machine of that box whose role has one, one machine at a time. The run record keeps, for each machine, the failed checks, the warnings,
-the errors and a health stop. A failure there needs attention but does not
-change the update result. In the `kk status` Summary, a failed check is an
-item that needs attention, and a health stop is a warning with its
-`kk restart` command.
+machine of that box whose role has one, and each connector VM, one machine at
+a time. A health check reads state only and reports; it never stops or starts
+a VM. The run record keeps, for each machine, the failed checks, the warnings
+and the errors. A failure there needs attention but does not change the update
+result. In the `kk status` Summary, a failed check is an item that needs
+attention.
 
 ## Replacement contract
 

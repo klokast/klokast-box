@@ -133,7 +133,6 @@ ops_controller_tailscale_wrappers:
   - ts-authkey-immich
   - ts-authkey-music
   - ts-authkey-music-upload
-  - ts-authkey-print
   - ts-authkey-app
   - ts-policy-pull
   - ts-policy-validate

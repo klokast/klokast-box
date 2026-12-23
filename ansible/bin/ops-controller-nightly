@@ -573,7 +573,7 @@ def relay_check(box):
 
 
 def health_check(box):
-    """Run the role health checks of BOX after its updates; see doc/platform-updates.md#health-stop."""
+    """Run the role health checks of BOX after its updates; see doc/platform-updates.md#role-health-checks."""
     import machine_status
     return machine_status.nightly([box])
 

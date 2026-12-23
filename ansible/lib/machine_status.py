@@ -76,15 +76,11 @@ LIMIT = 4 * 1024 * 1024
 # It runs read-only on the controller and prints one JSON line:
 # {"checks": [{"name": ..., "state": "ok|warning|failed|skipped", "detail": ...}]}.
 HEALTH = {'vpn-egress': lambda box: [str(REPO / 'ansible/bin/platform-vpn-egress'), 'health', '--box', box],
-          'air': lambda box: [str(REPO / 'ansible/bin/airunner'), 'health', '--box', box],
-          'print': lambda box: [str(REPO / 'apps/print-server/bin/print-serverctl'), 'health', '--box', box]}
+          'air': lambda box: [str(REPO / 'ansible/bin/airunner'), 'health', '--box', box]}
 HEALTH_SECONDS = 400
-# Appliance roles have no login, so the package probe cannot read them. The application
-# that declares each one. `show` reports their declared state, health and image build record.
-APPLIANCES = {'print': 'print-server'}
-# The VM of a connector has the same dom0 record under another directory. Its health check never stops it.
-# The dom0 keeps the record of the installed appliance image and of its build, readable
-# by root only. neo reads these fixed files with its existing doas access.
+# A connector VM has no login, so the package probe cannot read it. `show` reports its declared
+# state, health and image build record. The dom0 keeps the record of the installed image and of
+# its build, readable by root only. neo reads these fixed files with its existing doas access.
 APPLIANCE_PROBE = r'''set -eu
 base=/mnt/dom0_data/klokast-@DIRECTORY@
 record=$(doas -n cat "$base/installed.json")
@@ -98,17 +94,6 @@ echo result
 doas -n cat "$base/staging/$operation/build-result.json"
 echo uptime
 doas -n /usr/sbin/xl uptime @KIND@ 2>/dev/null | tail -n 1 || true
-echo stop
-if doas -n test -f "$base/health-stop.json"; then doas -n cat "$base/health-stop.json"; fi
-'''
-# Appliance tools stop a VM that its health check found unusable and start it again for kk restart.
-APPLIANCE_TOOLS = {'print': REPO / 'ansible/bin/platform-print-appliance'}
-# Boot work can follow the Tailscale start, for example the print queue setup. A check that makes
-# a VM unusable stops it only after this uptime, and kk restart waits this long before it decides.
-BOOT_GRACE = 300
-HEALTH_STOPPED_PROBE = r'''for kind in print; do
-    if doas -n test -f "/mnt/dom0_data/klokast-$kind/health-stop.json"; then echo "$kind"; fi
-done
 '''
 
 
@@ -243,7 +228,7 @@ def role_of(target):
 
 
 def box_of(target):
-    """Return the box of a <box>-<role> machine name, also an appliance name such as <box>-print."""
+    """Return the box of a <box>-<role> machine name, also a connector VM name such as <box>-exit."""
     role = role_of(target) or target.rsplit('-', 1)[-1]
     return target[:-len(role) - 1]
 
@@ -335,35 +320,23 @@ def command_checks(argv):
 
 
 def uptime(line, kind):
-    """Read the seconds of `xl uptime KIND`, for example `print 7 1 day, 2:16:29`. None: the VM does not run."""
+    """Read the seconds of `xl uptime KIND`, for example `app-exit 7 1 day, 2:16:29`. None: the VM does not run."""
     match = re.fullmatch(r'(\S+)\s+\d+\s+(?:(\d+) days?, )?(\d+):(\d\d):(\d\d)', line.strip())
     if not line.strip(): return None
     if not match or match[1] != kind: raise ValueError()
     return int(match[2] or 0) * 86400 + int(match[3]) * 3600 + int(match[4]) * 60 + int(match[5])
 
 
-def health_stop(target, text):
-    """Validate the stop record that the dom0 keeps when the health check stopped the appliance."""
-    if not text.strip(): return None
-    value = json.loads(text)
-    if (set(value) != {'check', 'detail', 'restart_requires', 'at', 'operation_id', 'hostname', 'image'} or
-            value['hostname'] != target or type(value['at']) is not int or not re.fullmatch('[0-9a-f]{24}', value['operation_id']) or
-            any(not isinstance(value[k], str) or not value[k].isprintable() for k in ('check', 'detail', 'restart_requires'))):
-        raise ValueError()
-    return {key: value[key] for key in ('check', 'detail', 'restart_requires', 'at')}
-
-
-def appliance_image(target, output, name=None):
-    """Validate the dom0 record of the installed appliance image. Return its build time, packages,
-    uptime and health stop record.
+def appliance_image(target, output, name):
+    """Validate the dom0 record of the installed connector VM image. Return its build time, packages
+    and uptime.
 
     A newer build records the packages of the sealed image. An older build records only the
     build closure, which includes the build-only packages that the seal removed.
     """
     head, _, rest = output.partition('\nresult\n')
     installed, _, built = head.partition('\nbuilt\n')
-    result, _, rest = rest.partition('\nuptime\n')
-    running, _, stop = rest.partition('stop\n') if rest.startswith('stop\n') else rest.partition('\nstop\n')
+    result, _, running = rest.partition('\nuptime\n')
     try:
         record, value = json.loads(installed.removeprefix('installed\n')), json.loads(result)
         if record['state'] != 'installed' or record['hostname'] != target:
@@ -380,18 +353,18 @@ def appliance_image(target, output, name=None):
             raise ValueError('the build result has an invalid package list')
         return {'image_built_at': int(built.strip()), 'image': record['image'][:24], 'operation': record['operation_id'],
                 'packages': rows, 'package_source': 'sealed image' if value.get('runtime_packages') else 'build closure',
-                'uptime': uptime(running, name or target.rsplit('-', 1)[-1]), 'health_stop': health_stop(target, stop)}
+                'uptime': uptime(running, name)}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         detail = str(error) if type(error) is ValueError and str(error) else type(error).__name__ + ': ' + str(error)
         raise RuntimeError('the dom0 returned an invalid appliance image record: ' + detail) from None
 
 
 def is_appliance(spec):
-    return 'image' in spec or APPLIANCES.get(spec['node_hostname'].rsplit('-', 1)[-1]) == spec['app']
+    """A connector VM: the Platform built its image from the connector."""
+    return 'image' in spec
 
 
-def appliance_health(target, spec):
-    if 'image' not in spec: return health(target)
+def appliance_health(spec):
     return command_checks([str(REPO / 'ansible/bin/platform-connector-vm'), 'health', '--app', spec['app'], '--box', spec['node']])
 
 
@@ -402,32 +375,15 @@ def appliance_spec(target):
 
 
 def appliance_record(target, spec):
-    name = spec['guest_spec']['guest_name'] if 'image' in spec else target.rsplit('-', 1)[-1]
-    probe = APPLIANCE_PROBE.replace('@DIRECTORY@', 'app-' + name if 'image' in spec else name).replace('@KIND@', name)
-    return appliance_image(target, run_probe(target[:-len(name) - 1] + '-dom0', probe), name)
-
-
-def appliance_power(target, action, check=None):
-    """Run the stop or start command of the appliance tool on the controller that owns its box."""
-    role = target.rsplit('-', 1)[-1]
-    reason = None if check is None else json.dumps(
-        {'check': check['name'], 'detail': check['detail'], 'restart_requires': check['restart_requires']})
-    try: result = subprocess.run([str(APPLIANCE_TOOLS[role]), action, '--box', target[:-len(role) - 1]], input=reason or '',
-                                 capture_output=True, text=True, timeout=300)
-    except subprocess.TimeoutExpired: raise RuntimeError('the appliance %s did not end in 300 seconds' % action) from None
-    if result.returncode: raise RuntimeError(result.stderr.strip()[-300:] or 'the appliance ' + action + ' failed')
-
-
-def unusable(checks):
-    """The checks that make the VM unusable until a person acts."""
-    return [c for c in checks if c.get('restart_requires') and c['state'] in ('warning', 'failed')]
+    name = spec['guest_spec']['guest_name']
+    probe = APPLIANCE_PROBE.replace('@DIRECTORY@', 'app-' + name).replace('@KIND@', name)
+    return appliance_image(target, run_probe(spec['node'] + '-dom0', probe), name)
 
 
 def appliance(target):
-    """Return the declared state, the image record and the health of an appliance without a login.
+    """Return the declared state, the image record and the health of a connector VM without a login.
 
-    A check that makes the appliance unusable stops it, after BOOT_GRACE seconds of uptime. The
-    dom0 record keeps it stopped until kk restart. The Instance still declares it running.
+    The health check reports; it never stops the VM.
     """
     spec = appliance_spec(target)
     declared = spec.get('runtime_state', 'running')
@@ -435,42 +391,9 @@ def appliance(target):
     if declared != 'running': return row
     try: row.update(appliance_record(target, spec))
     except (RuntimeError, OSError) as error: row['image_error'] = str(error)[-300:]
-    if row.get('health_stop'): return dict(row, state='stopped-health')
-    try: row['health'] = appliance_health(target, spec)
+    try: row['health'] = appliance_health(spec)
     except (RuntimeError, OSError) as error: return dict(row, health_error=str(error)[-300:])
-    # The health check of a connector VM reports; it never stops the VM.
-    found = [] if 'image' in spec else unusable(row['health'])
-    if not found or 'image_error' in row: return row
-    if row.get('uptime') is None or row['uptime'] < BOOT_GRACE:
-        return dict(row, health_stop_deferred='the VM started %s seconds ago; the health check stops it only after %d seconds'
-                    % (row.get('uptime', 'unknown'), BOOT_GRACE))
-    try:
-        appliance_power(target, 'stop', found[0])
-        row.update(appliance_record(target, spec))
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        return dict(row, health_stop_error=str(error)[-300:])
-    return dict(row, state='stopped-health' if row.get('health_stop') else row['state'])
-
-
-def restart(target):
-    """Start an appliance that the health check stopped, wait for its boot work, and check it again."""
-    role = target.rsplit('-', 1)[-1]
-    spec = appliance_spec(target) if role in APPLIANCES else None
-    if spec is None or 'image' in spec:
-        raise RuntimeError('kk restart starts only a VM that its health check can stop: ' +
-                           ', '.join('BOX-' + name for name in sorted(APPLIANCES)))
-    if spec.get('runtime_state', 'running') != 'running':
-        raise RuntimeError(target + ' is declared stopped in the Instance')
-    if not appliance_record(target, spec)['health_stop']:
-        raise RuntimeError(target + ' was not stopped by the health check, so `kk restart` does not start it. See `kk status ' + target + '`')
-    appliance_power(target, 'start')
-    deadline = time.monotonic() + BOOT_GRACE + 30
-    while time.monotonic() < deadline:
-        time.sleep(15)
-        try: checks = health(target)
-        except (RuntimeError, OSError): continue
-        if not any(c['state'] == 'failed' for c in checks) and not unusable(checks): break
-    return dict(appliance(target), restarted=True, observed_at=int(time.time()))
+    return row
 
 
 def health_targets(instance, plan):
@@ -482,12 +405,12 @@ def health_targets(instance, plan):
 
 
 def health_summary(row):
-    """Keep what the nightly record needs from one machine status: the problems, the warnings and a stop."""
+    """Keep what the nightly record needs from one machine status: the problems and the warnings."""
     checks = row.get('health') or []
     value = {'target': row['target'], 'state': row.get('state'),
              'failed': [c['name'] + ': ' + c['detail'] for c in checks if c['state'] == 'failed'],
              'warnings': [c['name'] + ': ' + c['detail'] for c in checks if c['state'] == 'warning']}
-    for key in ('error', 'health_error', 'health_stop_error', 'health_stop'):
+    for key in ('error', 'health_error'):
         if row.get(key): value[key] = row[key]
     return value
 
@@ -496,7 +419,7 @@ def nightly(boxes):
     """Run the health check of each machine that has one on BOXES that this controller owns.
 
     The nightly owner run of a box calls it after the updates of that box. The machines are checked one at a time, so their probes
-    never overlap. A check that finds an appliance unusable stops it, as kk status does. Each check records
+    never overlap. Each check records
     its start in the event log, so kk log -f shows the work after the last update.
     """
     view = platform_source.snapshot()
@@ -508,14 +431,6 @@ def nightly(boxes):
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             results.append({'target': target, 'state': 'unknown', 'failed': [], 'warnings': [], 'error': str(error)[-300:]})
     return {'state': 'complete', 'machines': results}
-
-
-def health_stopped(box):
-    """Name the Xen guests of the box that the health check stopped. A dom0 update leaves them stopped."""
-    output = run_probe(box + '-dom0', HEALTH_STOPPED_PROBE)
-    names = set(output.split())
-    if not names <= set(APPLIANCES): raise RuntimeError('the dom0 returned an invalid health stop list')
-    return names
 
 
 def report(target=None):

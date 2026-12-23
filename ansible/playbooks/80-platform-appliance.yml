@@ -1,19 +1,19 @@
 ---
-- name: Build and replace a disposable appliance through isolated Xen guests
+- name: Build and replace a disposable connector VM through isolated Xen guests
   hosts: dom0
   gather_facts: false
   become: true
   vars:
-    # A connector VM has its name, disk and size from the compiled plan; a fixed appliance has none of them.
-    appliance_base: "/mnt/dom0_data/klokast-{{ ('app-' ~ appliance_vm.name) if appliance_kind == 'app' else appliance_kind }}"
+    # A connector VM has its name, disk and size from the compiled plan.
+    appliance_base: "/mnt/dom0_data/klokast-app-{{ appliance_vm.name }}"
     appliance_staging: '{{ appliance_base }}/staging/{{ appliance_operation }}'
   tasks:
-    - name: Require a fixed appliance kind, the selected box and a bounded operation identity
+    - name: Require the connector VM kind, the selected box and a bounded operation identity
       ansible.builtin.assert:
         that:
-          - appliance_kind in ['print', 'app']
-          - appliance_kind != 'app' or appliance_vm.name is match('^[a-z0-9][a-z0-9-]{0,40}$')
-          - appliance_action | default('build') in ['build', 'retire', 'stop', 'start']
+          - appliance_kind == 'app'
+          - appliance_vm.name is match('^[a-z0-9][a-z0-9-]{0,40}$')
+          - appliance_action | default('build') in ['build', 'retire']
           - inventory_hostname == appliance_box ~ '-dom0'
           - appliance_operation is match('^[0-9a-f]{24}$')
           - appliance_input_dir is match('^/var/lib/klokast/updates/discovery/cache/' ~ appliance_kind ~ '-[A-Za-z0-9_-]+$')
@@ -22,14 +22,12 @@
       delegate_to: localhost
       become: false
       changed_when: false
-    # A health stop or start changes no image, so the owner of the box runs it.
     - name: Verify matching local image authority
       ansible.builtin.command:
         argv: [/usr/local/sbin/klokast-controller-guard, --status, --json, --require-local-image-box, '{{ appliance_box }}']
       delegate_to: localhost
       become: false
       changed_when: false
-      when: appliance_action | default('build') in ['build', 'retire']
     - name: Allocate private staging on persistent dom0 storage
       ansible.builtin.file:
         path: '{{ item }}'
@@ -65,12 +63,6 @@
           ansible.builtin.file:
             path: '/mnt/dom0_data/.ansible-{{ appliance_kind }}-{{ appliance_operation }}'
             state: absent
-    - name: Stage the health stop reason
-      ansible.builtin.copy:
-        src: '{{ appliance_input_dir }}/health-stop.json'
-        dest: '{{ appliance_staging }}/health-stop.json'
-        mode: '0600'
-      when: appliance_action | default('build') == 'stop'
     - name: Stage the fixed appliance driver
       ansible.builtin.copy:
         src: '{{ playbook_dir }}/../roles/appliance/files/appliance-dom0.py'
@@ -81,9 +73,9 @@
         src: '{{ playbook_dir }}/../lib/xen_build_runtime.py'
         dest: '{{ appliance_staging }}/xen_build_runtime.py'
         mode: '0600'
-    - name: Build, qualify and start the appliance without mounting its filesystem on dom0
+    - name: Build, qualify and start the VM without mounting its filesystem on dom0
       ansible.builtin.command:
-        argv: [/usr/bin/python3, '{{ appliance_staging }}/appliance-dom0.py', '{{ appliance_box }}', '{{ appliance_kind }}', '{{ appliance_operation }}', '{{ appliance_action | default("build") }}', '{{ appliance_vm | default(none) | to_json }}']
+        argv: [/usr/bin/python3, '{{ appliance_staging }}/appliance-dom0.py', '{{ appliance_box }}', '{{ appliance_kind }}', '{{ appliance_operation }}', '{{ appliance_action | default("build") }}', '{{ appliance_vm | to_json }}']
       async: 1500
       poll: 10
       vars:

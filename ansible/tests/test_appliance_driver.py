@@ -22,19 +22,19 @@ def load_driver():
 
 
 class ApplianceDriverTest(unittest.TestCase):
-    def test_kinds_are_a_closed_set_with_fixed_print_names(self):
+    def test_the_only_kind_is_a_compiled_connector_vm(self):
         driver=load_driver()
-        self.assertEqual(set(driver.APPLIANCES),{'print'})
-        driver.select('print')
-        self.assertEqual((str(driver.BASE),driver.LV),('/mnt/dom0_data/klokast-print','/dev/vg0/lv_print_server_print'))
-        for kind in ('../print','exit'):
-            with self.subTest(kind=kind),self.assertRaises(RuntimeError):driver.select(kind)
+        self.assertFalse(hasattr(driver,'APPLIANCES'))
         vm=dict(name='exit',lv='lv_exit_node_exit',memory=512,vcpus=2)
+        for kind in ('print','../print','exit'):
+            with self.subTest(kind=kind),self.assertRaises(RuntimeError):driver.select(kind,vm)
         driver.select('app',vm)
         self.assertEqual((driver.KIND,str(driver.BASE),driver.LV),('exit','/mnt/dom0_data/klokast-app-exit','/dev/vg0/lv_exit_node_exit'))
         for change in ({'name':'ops'},{'name':'../x'},{'lv':'root'},{'memory':'512'},{'disk':'x'}):
             with self.subTest(change=change),self.assertRaises(RuntimeError):driver.select('app',dict(vm,**change))
-        with self.assertRaises(RuntimeError):driver.select('print',vm)
+        # The name of the earlier print appliance is free for the print-server connector.
+        driver.select('app',dict(vm,name='print',lv='lv_print_server_print'))
+        self.assertEqual(str(driver.BASE),'/mnt/dom0_data/klokast-app-print')
         driver.select('app',dict(vm,data={'lv':'lv_data.exit-node.chain','size':'40G'}))
         for data in ({'lv':'lv_exit_node_exit','size':'40G'},{'lv':'lv_data.a.b','size':'40'},{'lv':'lv_data.a.b'},
                      {'lv':'lv_data.a.b','size':'4G','path':'/dev/sda'},'lv_data.a.b'):

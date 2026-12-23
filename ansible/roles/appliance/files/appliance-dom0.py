@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed disposable appliance build and replacement. Never mounts guest filesystems."""
+"""Build and replacement of the disposable VMs of connectors. Never mounts guest filesystems."""
 import fcntl
 import json
 import os
@@ -15,12 +15,9 @@ from xen_build_runtime import (attach_loop, boot_guest, checksum, detach_loop, d
 
 MIB=1024*1024
 SLOTS={'root':4096*MIB,'kernel':32*MIB,'initramfs':128*MIB,'result':MIB}
-# Closed set. The kind selects only these fixed names; the Xen domain is named
-# after the kind. The print names stay unchanged.
-APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048)}
-# The kind app is one VM of a connector. The compiled plan names it; these names belong to Platform guests.
+# The only kind is app: one VM of a connector. The compiled plan names it; these names belong to Platform guests.
 # platform_resource_model.PLATFORM_GUEST_NAMES holds the same names; a test compares them.
-RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob','print')
+RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob')
 KIND=BASE=LV=TEST=VM=None
 # The data disks of the connector VMs: one record for each LV, kept when a VM is rebuilt or retired.
 DATA=Path('/mnt/dom0_data/klokast-app-data')
@@ -34,16 +31,13 @@ def valid_data(data):
 
 def select(kind,vm=None):
     global KIND,BASE,LV,TEST,VM
-    if kind=='app':
-        if (not isinstance(vm,dict) or set(vm)-{'data'}!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
-                not re.fullmatch('[a-z0-9][a-z0-9-]{0,40}',str(vm['name'])) or not re.fullmatch('lv_[a-z0-9_]{1,100}',str(vm['lv'])) or
-                type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16 or
-                ('data' in vm and not valid_data(vm['data']))):
-            raise RuntimeError('invalid compiled application VM')
-        KIND,BASE,TEST,VM=vm['name'],Path('/mnt/dom0_data/klokast-app-'+vm['name']),'app',vm
-    else:
-        if kind not in APPLIANCES or vm is not None:raise RuntimeError('unsupported appliance kind')
-        KIND,BASE,TEST,VM=kind,Path('/mnt/dom0_data/klokast-'+kind),kind,dict(APPLIANCES[kind],vcpus=2)
+    if kind!='app':raise RuntimeError('unsupported appliance kind')
+    if (not isinstance(vm,dict) or set(vm)-{'data'}!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
+            not re.fullmatch('[a-z0-9][a-z0-9-]{0,40}',str(vm['name'])) or not re.fullmatch('lv_[a-z0-9_]{1,100}',str(vm['lv'])) or
+            type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16 or
+            ('data' in vm and not valid_data(vm['data']))):
+        raise RuntimeError('invalid compiled application VM')
+    KIND,BASE,TEST,VM=vm['name'],Path('/mnt/dom0_data/klokast-app-'+vm['name']),'app',vm
     LV='/dev/vg0/'+VM['lv']
 
 
@@ -87,63 +81,9 @@ def stop_appliance():
             if not path.is_file() or path.is_symlink():raise RuntimeError('unsafe installed '+KIND+' artifact')
             path.unlink()
         (BASE/'installed.json').unlink(missing_ok=True)
-        # A build or a retirement ends a stop by the health check.
-        (BASE/'health-stop.json').unlink(missing_ok=True)
     finally:
         # Save on every path: the unlinks, and lvremove's LVM backup and archive, change /etc.
         persist()
-
-
-# The controller's health check stops an installed appliance that cannot work until a person acts,
-# for example a print appliance whose printer was off at boot. The record keeps it stopped,
-# also across a dom0 reboot, until the controller starts it again.
-REASON_FIELDS=('check','detail','restart_requires')
-
-
-def installed_record(hostname):
-    marker=BASE/'installed.json'
-    if not marker.is_file():raise RuntimeError('no installed '+KIND+' appliance')
-    installed=json.loads(marker.read_text())
-    if installed.get('state')!='installed' or installed.get('hostname')!=hostname:
-        raise RuntimeError('the installed '+KIND+' record does not match '+hostname)
-    return installed
-
-
-def health_stop(hostname,operation,work):
-    installed=installed_record(hostname)
-    safe_file(work/'health-stop.json',4096)
-    reason=json.loads((work/'health-stop.json').read_text())
-    if (not isinstance(reason,dict) or set(reason)!=set(REASON_FIELDS) or
-            any(not isinstance(reason[k],str) or not 0<len(reason[k])<=400 or not reason[k].isprintable() for k in REASON_FIELDS)):
-        raise RuntimeError('invalid '+KIND+' health stop reason')
-    # Record first: an interrupted stop still keeps the appliance stopped at the next boot.
-    write(BASE/'health-stop.json',dict(reason,at=int(time.time()),operation_id=operation,hostname=hostname,image=installed['image']))
-    Path('/etc/xen/auto/'+KIND+'.cfg').unlink(missing_ok=True)
-    persist()
-    current=domain(KIND)
-    if current:
-        require_identity(current,installed['uuid'])
-        run(['xl','shutdown',KIND])
-        deadline=time.monotonic()+60
-        while domain(KIND) is not None and time.monotonic()<deadline:time.sleep(1)
-        current=domain(KIND)
-        if current:require_identity(current,installed['uuid']);run(['xl','destroy',str(current['domid'])])
-    if domain(KIND) is not None:raise RuntimeError(KIND+' domain is still running')
-    print(json.dumps(dict(state='stopped',hostname=hostname,operation_id=operation)))
-
-
-def health_start(hostname,operation):
-    installed_record(hostname)
-    if not (BASE/'health-stop.json').is_file():
-        raise RuntimeError(hostname+' was not stopped by the health check; refusing to start it')
-    config=Path('/etc/xen/'+KIND+'.cfg')
-    if not config.is_file() or config.is_symlink():raise RuntimeError('the '+KIND+' Xen configuration is missing')
-    link=Path('/etc/xen/auto/'+KIND+'.cfg')
-    if not link.is_symlink():link.symlink_to(config)
-    (BASE/'health-stop.json').unlink()
-    persist()
-    if domain(KIND) is None:run(['xl','create',str(config)])
-    print(json.dumps(dict(state='started',hostname=hostname,operation_id=operation)))
 
 
 def data_disk(operation):
@@ -200,12 +140,6 @@ def main(box,operation,action):
         print(json.dumps(dict(state='retired',hostname=hostname)))
         return
     if socket.gethostname().split('.')[0] != box+'-dom0':raise RuntimeError(KIND+' target is not the selected dom0')
-    if action == 'stop':
-        health_stop(hostname,operation,BASE/'staging'/operation)
-        return
-    if action == 'start':
-        health_start(hostname,operation)
-        return
     if action != 'build':raise RuntimeError('unsupported '+KIND+' action')
     work=BASE/'staging'/operation
     safe_directory(work)

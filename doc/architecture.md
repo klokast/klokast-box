@@ -1865,7 +1865,7 @@ on IoT and cannot change these permissions.
 The Platform compiler owns Avahi configuration and narrow IPP forwarding on
 `<box>-router`. Avahi runs only when requested, publishes on the residential
 gateway interface, and does not reflect multicast between networks. The
-compiler targets the dedicated print appliance on TCP 631. CUPS accepts the
+compiler targets the print-server connector VM on TCP 631. CUPS accepts the
 declared LAN subnet; administrative endpoints remain local. Existing family
 Tailnet grants authorize overlay printing.
 
@@ -1874,43 +1874,23 @@ Print service identities use `<box>-print` on Tailscale and
 Router replacement reconstructs discovery, forwarding and DHCP configuration
 from frozen Platform and Instance inputs.
 
-### Print appliance
+### Connector VMs
 
-The print service runs as native CUPS in a dedicated backend-zone PVH VM.
-The named attackers are compromised print clients, hostile documents, and the
-low-trust printer. Xen separates a compromised print guest kernel from other
-backend guests. This does not add same-zone bridge isolation or claim to
-contain hypervisor compromise.
-
-The appliance has no maintenance account, SSH service, Tailscale SSH, privilege
-escalation tool, container runtime, or runtime package manager. CUPS uses its
-supported scheduler and filter privilege separation. All password logins are
-locked. Required boot and service scripts use standard Alpine BusyBox/OpenRC.
-Tailscale is present only for print transport, with `tag:print` and family IPP
-access. Its router-enforced WAN transport grant excludes private, loopback,
-link-local, shared-address, multicast and reserved destinations; it cannot
-authorize household HTTPS access after print guest compromise. Enrollment
-credentials are single-use and remain controller-owned
-until offline personalization; the runtime removes its key after enrollment.
-
-The print appliance and the VMs of [connectors](connectors.md#image-recipe),
-for example the [exit node](#exit-node), share one disposable
-lifecycle: an owning-controller build in a networkless Xen builder, a read-only
-OS root, management through Xen and external checks only, a fresh identity at
-each rebuild, and no image rollback. Dom0 never mounts the guest filesystem.
-The [appliance image lifecycle](platform-updates.md#appliance-image-lifecycle)
-describes it. The owner of the box has the authority to stop the print appliance when
-its health check finds it unusable, and to start it again on `kk restart`; see the
-[health stop](platform-updates.md#health-stop). This authority starts and
-stops the installed image only; it changes no image, disk or identity.
+The VMs of [connectors](connectors.md#image-recipe), for example the
+[exit node](#exit-node) and the print server `klokast/klokast-print`, share one
+disposable lifecycle: an owning-controller build in a networkless Xen builder,
+a read-only OS root, management through Xen and external checks only, a fresh
+identity at each rebuild, and no image rollback. Dom0 never mounts the guest
+filesystem. The
+[connector VM image lifecycle](platform-updates.md#connector-vm-image-lifecycle)
+describes it. Their health check reports only; it never stops or starts a VM.
 
 The controller sits behind the router and has no path to the home LAN; see
-[controller network](#controller-network). `print-serverctl verify` and
-`test-page` therefore say that they did not run the LAN check.
+[controller network](#controller-network).
 `apps/print-server/bin/print-lan-check --box BOX --subnet CIDR` runs the
-Bonjour and IPP check from a computer in that LAN. A malicious LAN advertiser
-can send false replies to the probe. The checker requires the declared service
-and LAN subnet.
+Bonjour and IPP check of [RG LAN printing](#rg-lan-printing) from a computer in
+that LAN. A malicious LAN advertiser can send false replies to the probe. The
+checker requires the declared service and LAN subnet.
 
 ### Exit node
 

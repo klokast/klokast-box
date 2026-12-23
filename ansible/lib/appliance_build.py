@@ -1,4 +1,4 @@
-"""Controller-owned build and retirement of the fixed disposable appliances."""
+"""Controller-owned build and retirement of the disposable VMs of connectors."""
 import fcntl
 import json
 import os
@@ -21,9 +21,8 @@ from platform_update_runtime import CACHE
 REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
-# Closed set: each kind has one image profile, one tag and one key wrapper.
-KINDS=('print',)
-# The kind app is one VM of a connector; VM is its compiled name, disk, memory and CPUs.
+# The only kind is app: one VM of a connector. VM is its compiled name, disk, memory and CPUs.
+# The kind names the image profile app-alpine-v1, the key wrapper ts-authkey-app and the image job.
 
 
 def cache():
@@ -33,15 +32,15 @@ def cache():
 
 
 def root(kind,vm=None):
-    return Path('/var/lib/klokast/connector-vms')/vm['name'] if kind=='app' else Path('/var/lib/klokast/'+kind+'-appliance')
+    return Path('/var/lib/klokast/connector-vms')/vm['name']
 
 
 def label(kind,vm=None):
-    return 'connector VM '+vm['name'] if kind=='app' else kind+'-appliance'
+    return 'connector VM '+vm['name']
 
 
 def require_controller(kind,box,vm=None):
-    if (kind not in KINDS and kind!='app') or (kind=='app')!=(vm is not None):raise RuntimeError('unsupported appliance kind')
+    if kind!='app' or vm is None:raise RuntimeError('unsupported appliance kind')
     if socket.gethostname().split('.')[0]!=box+'-ops':
         raise RuntimeError('build this image on the selected box controller as smith')
     platform_source.require_local_image(box)
@@ -55,7 +54,7 @@ def playbook(kind,box,operation,work,evidence,action,inventory,vm=None):
         result=subprocess.run(['ansible-playbook','-vv','-i',str(inventory),str(PLAYBOOK),
                               '--limit',box+'-dom0','-e','@'+str(work/'arguments.json')],cwd=REPO,
                              env=dict(os.environ,ANSIBLE_CONFIG=str(REPO/'ansible/ansible.cfg')),stdout=log,stderr=log)
-    title={'retire':'retirement','build':'build','stop':'health stop','start':'restart'}[action]
+    title={'retire':'retirement','build':'build'}[action]
     if result.returncode:raise RuntimeError(label(kind,vm)+' '+title+' failed; inspect '+str(evidence/(action+'.log')))
 
 
@@ -107,37 +106,6 @@ def retire(kind,box,hostname,tag,vm=None):
             playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(hostname,tag)
     print(label(kind,vm)+': retired; evidence '+str(evidence),flush=True)
-
-
-REASON_FIELDS=('check','detail','restart_requires')
-
-
-def power(kind,box,action,reason=None):
-    """Stop an appliance that the health check found unusable, or start it again after that stop.
-
-    The dom0 keeps the stop record. Only the owner of the box acts, under the installation lock,
-    through the execution inventory: no image changes, so the box need not be local.
-    """
-    if kind not in KINDS or action not in ('stop','start'):raise RuntimeError('unsupported appliance power action')
-    if (action=='stop')!=(reason is not None):raise RuntimeError('a health stop needs its reason; a start takes none')
-    if reason is not None and (not isinstance(reason,dict) or set(reason)!=set(REASON_FIELDS) or any(
-            not isinstance(reason[k],str) or not 0<len(reason[k])<=400 or not reason[k].isprintable() for k in REASON_FIELDS)):
-        raise RuntimeError('invalid health stop reason')
-    platform_resource_runtime.require_box_owner(box)
-    directory,operation,evidence=operation_context(kind)
-    with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with tempfile.TemporaryDirectory(prefix=kind+'-',dir=cache()) as temporary:
-            work=Path(temporary);work.chmod(0o700)
-            if reason is not None:(work/'health-stop.json').write_text(json.dumps(reason)+'\n')
-            playbook(kind,box,operation,work,evidence,action,REPO/'ansible/execution-inventory/hosts')
-    print(json.dumps(dict(state='stopped' if action=='stop' else 'started',kind=kind,box=box,operation=operation)),flush=True)
-
-
-def power_command(kind,box,action):
-    """The stop and start commands of the appliance tools. A stop reads its reason as JSON on stdin."""
-    import sys
-    power(kind,box,action,json.loads(sys.stdin.read(8192)) if action=='stop' else None)
 
 
 def build(kind,box,config,spec,tag,files,vm=None,packages=()):

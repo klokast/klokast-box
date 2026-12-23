@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 
-APPS = ('household-vpn', 'local-ingress', 'music', 'print-server', 'torrent',
+APPS = ('household-vpn', 'local-ingress', 'music', 'torrent',
         'nextcloud-v2', 'static-site', 'immich')
 CONTRACT = 'controller-wrapper-commands-v3'
 
@@ -76,7 +76,7 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
     for name, value in (('registry', registry), ('inventory', inventory), ('controller', control_plane)):
         (view / (name + '.json')).write_text(json.dumps(value))
     # All source/controller substitutions are scoped to disposable processes.
-    for name in ('platform-resources', 'platform-registry', 'platform-inventory', 'platform-print-appliance'):
+    for name in ('platform-resources', 'platform-registry', 'platform-inventory'):
         entrypoint = view / 'ansible/bin' / name
         if not entrypoint.exists():
             continue
@@ -226,10 +226,7 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
             if not enabled:
                 return
             common += ['--resource-grant', view / 'approved-state/apps/nextcloud-v2/grant.json']
-        # The print appliance commands verify and install probe the live
-        # appliance and build an image on the box controller. Preflight is
-        # the command that reads the Instance settings.
-        for operation in () if app == 'print-server' else ('verify', 'install'):
+        for operation in ('verify', 'install'):
             args = list(common)
             if operation == 'install' and app in ('torrent', 'household-vpn'):
                 args += ['--vpn-config', view / 'private/test-vpn.yml']
@@ -240,7 +237,7 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
             invoke(app + '/' + operation, [ctl, operation, *args], expectation, box)
         if app in ('household-vpn', 'local-ingress', 'torrent'):
             invoke(app + '/status', [ctl, 'status', *common], expectation, box)
-        if app in ('music', 'print-server'):
+        if app == 'music':
             invoke(app + '/preflight', [ctl, 'preflight', *common], expectation, box)
 
     with ThreadPoolExecutor(max_workers=3) as pool:

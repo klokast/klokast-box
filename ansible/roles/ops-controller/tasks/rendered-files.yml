@@ -108,13 +108,6 @@
           permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-static-site
           permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-instance-key
           permit nopass root as {{ ops_infra_user }}
-      /usr/local/sbin/platform-print-appliance:
-        mode: '0755'
-        owner: root
-        group: root
-        content: |
-          #!/bin/sh
-          exec /home/smith/src/klokast/klokast-box/ansible/bin/platform-print-appliance "$@"
       # The rootless OCI builder of smith; see oci-builder.yml.
       /etc/subuid:
         mode: '0644'

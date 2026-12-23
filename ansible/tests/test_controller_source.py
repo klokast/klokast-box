@@ -323,12 +323,12 @@ class RenderedFileTests(unittest.TestCase):
                 self.assertEqual((root / name).stat().st_mode & 0o777, mode, name)
             self.assertEqual(sorted(tuple(call[:-1]) for call in calls),
                              sorted(tuple(check) for check in guest.CHECKS.values()))
-            self.assertEqual(len(calls), 7)
+            self.assertEqual(len(calls), 6)
             self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
 
     def test_the_declared_entry_point_is_valid_shell(self):
         import subprocess
-        for name in ('platform-print-appliance', 'ops-controller-nightly'):
+        for name in ('ops-controller-nightly',):
             content = rendered_declaration()['/usr/local/sbin/' + name]['content']
             subprocess.run(['/bin/sh', '-n'], input=content, text=True, check=True)
 

@@ -18,7 +18,6 @@ Usage:
   kk update --all
   kk update --list [-n N]
   kk reboot BOX-dom0 [--detach]
-  kk restart BOX-ROLE
   kk vpn list [--box BOX]
   kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
   kk connector update NAME --commit ID [--key KEY]
@@ -50,7 +49,6 @@ Use update --list to list the update and reboot jobs of the last 4 days, newest 
 Use log to show the events of all boxes, or of one box or machine; log -f follows them, without a new request, and log --all saves them in one file.
 The controller of a box updates its VMs; the guardian of the box updates its ops VM and its dom0.
 Use reboot BOX-dom0 to reboot a box on its current boot generation, with the same checks as update.
-Use restart BOX-ROLE to start a VM that its health check stopped, after you fixed the cause that status names.
 Use vpn list to test the servers of the VPN gateway and select one when the connection is broken;
 the automatic selection continues. Name the box with --box when several boxes have a gateway.
 Use connector repo create to make a connector repository with your gh login and let a runner push to it;
@@ -473,7 +471,6 @@ main() {
       ;;
     update) shift; command_instance "$instance" "$@"; platform_interface "$instance" update "$@" ;;
     reboot) shift; command_instance "$instance" "$@"; platform_interface "$instance" reboot "$@" ;;
-    restart) shift; command_instance "$instance" "$@"; platform_interface "$instance" restart "$@" ;;
     vpn) shift; command_instance "$instance" "$@"; platform_interface "$instance" vpn "$@" ;;
     status) shift; command_instance "$instance" "$@"; platform_interface "$instance" status "$@" ;;
     boots) shift; command_instance "$instance" "$@"; platform_interface "$instance" boots "$@" ;;
