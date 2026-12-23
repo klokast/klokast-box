@@ -53,6 +53,24 @@ def progress(text):
         print('progress: cannot publish the stage to ' + path + ': ' + str(error), file=sys.stderr, flush=True)
 
 
+def lock_holder(inode, locks=Path('/proc/locks'), proc=Path('/proc')):
+    """The process that holds a flock on the file INODE, as 'PID N: COMMAND', for the error of a held lock."""
+    try:
+        lines = locks.read_text().splitlines()
+    except OSError as error:
+        return 'its holder is unknown: %s: %s' % (locks, error.strerror)
+    for line in lines:
+        fields = line.split()
+        # 1: FLOCK  ADVISORY  WRITE PID MAJOR:MINOR:INODE START END
+        if len(fields) >= 6 and fields[1] == 'FLOCK' and fields[5].rsplit(':', 1)[-1] == str(inode):
+            try:
+                command = (proc / fields[4] / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace').strip()
+            except OSError as error:
+                command = 'its command is unknown: ' + error.strerror
+            return 'PID %s: %s' % (fields[4], command[:300])
+    return 'no holder is listed in %s now' % locks
+
+
 @contextlib.contextmanager
 def operation_lock():
     info = LOCK.parent.lstat()
@@ -63,7 +81,12 @@ def operation_lock():
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1:
             raise source.SourceError('installation lock is unsafe')
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            # Each controller operation takes this lock, for example the nightly runs: name the one that runs.
+            raise source.SourceError('another operation holds the installation lock %s (%s): %s' % (
+                LOCK, error.strerror, lock_holder(info.st_ino))) from error
         yield
     finally:
         os.close(fd)

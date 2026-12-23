@@ -473,5 +473,45 @@ class DirectoryTests(unittest.TestCase):
 
 
 
+
+class OperationLockTests(unittest.TestCase):
+    """A held installation lock names its path and the operation that holds it."""
+
+    def test_the_error_names_the_lock_and_its_holder(self):
+        import fcntl
+        import platform_maintenance as maintenance
+        import platform_source
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / 'operation.lock'
+            lock.write_text('')
+            inode = lock.stat().st_ino
+            locks = root / 'locks'
+            locks.write_text('1: POSIX  ADVISORY  WRITE 11 ca:10:%d 0 EOF\n2: FLOCK  ADVISORY  WRITE 9226 ca:10:%d 0 EOF\n'
+                             % (inode + 1, inode))
+            (root / '9226').mkdir()
+            (root / '9226' / 'cmdline').write_bytes(b'/usr/bin/python3\0ops-controller-nightly\0--guardian\0--box\0k001\0')
+            self.assertEqual(maintenance.lock_holder(inode, locks, root),
+                             'PID 9226: /usr/bin/python3 ops-controller-nightly --guardian --box k001')
+            self.assertEqual(maintenance.lock_holder(inode + 5, locks, root), 'no holder is listed in %s now' % locks)
+            self.assertIn('its holder is unknown: %s' % (root / 'none'), maintenance.lock_holder(inode, root / 'none', root))
+            # A real held lock, with the checks of the lock directory stubbed: this test does not run as root.
+            held = os.open(lock, os.O_RDWR)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            try:
+                safe = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+                with patch.object(maintenance, 'LOCK', lock), \
+                        patch.object(maintenance.Path, 'lstat', return_value=safe), \
+                        patch.object(maintenance.os, 'fstat', return_value=os.stat_result((0o100600, inode, 0, 1, 0, 0, 0, 0, 0, 0))), \
+                        patch.object(maintenance, 'lock_holder', return_value='PID 1: nightly'):
+                    with self.assertRaisesRegex(platform_source.SourceError,
+                                                'another operation holds the installation lock .*operation.lock '
+                                                r'\(Resource temporarily unavailable\): PID 1: nightly'):
+                        with maintenance.operation_lock():
+                            pass
+            finally:
+                os.close(held)
+
+
 if __name__ == '__main__':
     unittest.main()

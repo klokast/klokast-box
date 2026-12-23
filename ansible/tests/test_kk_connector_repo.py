@@ -224,3 +224,29 @@ class NewRpcauthTest(unittest.TestCase):
             self.assertIn(message, err)
         with self.assertRaisesRegex(ValueError, 'ID=USER'):
             cc.new_rpcauth(['rpcauth=a b'])
+
+
+class ApplyStopTest(unittest.TestCase):
+    def test_a_stopped_apply_names_the_publication_and_the_remaining_steps(self):
+        def fake_remote(user, host, argv, data=None, **_):
+            if argv[1] == 'inspect':
+                return {'confirm': False, 'approval': 'a', 'source': {}, 'request': json.loads(data)}
+            if argv[1] == 'publish':
+                return {'changed': True, 'commit': '59fd2e655d37' + '0' * 28, 'implementation': 'd' * 40,
+                        'vm_boxes': ['k002'], 'previous_boxes': []}
+            raise RuntimeError('k002-ops: the command failed with exit status 1')
+        with mock.patch.object(cc.client, 'authority', return_value={'platform_owner': 'k002'}), \
+                mock.patch.object(cc.client, 'declared_controllers', return_value=['k002']), \
+                mock.patch.object(cc.client, 'remote', side_effect=fake_remote), mock.patch.object(cc, 'show'), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            code = cc.main(['update', 'bitcoin', '--commit', 'c' * 40])
+        self.assertEqual(code, 2)
+        text = err.getvalue()
+        self.assertIn('the Instance is published (59fd2e655d37), but the apply stopped: k002-ops: the command failed', text)
+        network = text.index('platform-apply network --json')
+        job = text.index('platform-connector-vm apply --app bitcoin --box k002 --commit ' + 'd' * 40)
+        self.assertLess(network, job)
+        self.assertEqual(cc.apply_steps('k002', {'name': 'b', 'action': 'remove'},
+                                        {'implementation': 'e', 'previous_boxes': ['k001'], 'vm_boxes': []})[0],
+                         '`tailscale ssh smith@k001-ops %s/ansible/bin/platform-connector-vm apply --app b --box k001 --commit e --remove`'
+                         % cc.client.REMOTE_REPO)

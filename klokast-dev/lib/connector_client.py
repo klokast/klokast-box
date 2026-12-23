@@ -150,8 +150,26 @@ def change(instance, request, before_publish=None):
     if failed:
         # A controller with the previous Instance would apply the previous declaration.
         raise RuntimeError('. '.join(failed) + '. Nothing was applied')
-    apply(owner, request, result)
+    try:
+        apply(owner, request, result)
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        # No nightly run applies a connector: name what is published and the steps that remain.
+        raise RuntimeError('the Instance is published (%s), but the apply stopped: %s. No later run applies it. '
+                           'When the cause is gone, run these steps in this order: %s' % (
+                               result['commit'][:12], error, '; '.join(apply_steps(owner, request, result)))) from error
     return 0
+
+
+def apply_steps(owner, request, result):
+    """The commands of apply(), in its order, for an operator who finishes an apply that stopped."""
+    name, remove = request['name'], request['action'] == 'remove'
+    def job(box):
+        return '`tailscale ssh smith@%s-ops %s/ansible/bin/platform-connector-vm apply --app %s --box %s --commit %s%s`' % (
+            box, client.REMOTE_REPO, name, box, result['implementation'], ' --remove' if remove else '')
+    network = ['`tailscale ssh smith@%s-ops %s/ansible/bin/platform-apply network --json`' % (owner, client.REMOTE_REPO)]
+    if remove:
+        return [job(box) for box in result['previous_boxes']] + network
+    return network + [job(box) for box in result['vm_boxes']]
 
 
 def apply(owner, request, result):
