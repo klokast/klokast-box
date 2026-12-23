@@ -114,12 +114,15 @@ these shell variables, from the compiled plan:
   for `-`.
 - `KLOKAST_LAN_SUBNET`: the home LAN that reaches the VM through an
   `rg_lan_ipp` resource; empty without one.
+- `KLOKAST_DATA_DIR`: the mount point of the [data disk](#data-disk); empty
+  without one.
 
 The qualification of an image starts the connector service in a VM without a
 network. A service that cannot start there is refused.
 
 In this release, an application has one VM on each box, with a disk of 4 GiB
-and no data disk. A rebuild makes a new Tailnet identity. The resource type
+and at most one [data disk](#data-disk). A rebuild makes a new Tailnet
+identity. The resource type
 `tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
 approves its route and lets operators and family members use it. A Tailnet
 grant of a manifest lets `group:family` or `group:operators` reach TCP ports
@@ -141,12 +144,42 @@ VM, with its tag, connected to the control server. It waits for that up to 5
 minutes, then fails with the state that it saw; the VM stays installed and
 recorded, so `retire` can remove it. There is no rollback. If an update renamed the VM, the build first removes the VM of the
 old name. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
-and its identity.
+and its identity; its data disk stays.
 
 Each build records the VM that it installed in
 `/var/lib/klokast/connector-vms/VM/installed.json` on that controller. `retire`
 reads only these records, not the Instance, so it also removes a VM that the
 Instance no longer declares.
+
+## Data disk
+
+A VM loses its disk at each rebuild. For data that must stay, a dataset of the
+manifest names the VM and a size from `1G` to `9999G`:
+
+```yaml
+datasets:
+  - {id: chain, type: durable_user_data, vm: node, size: 40G, rationale: The pruned block chain.}
+```
+
+A VM can have one data disk. It is the LV `lv_data.APP.DATASET` on the
+dom0 of each box of the VM. Its name does not contain the VM name, so a
+renamed VM keeps its data.
+
+- A build creates the LV and its ext4 file system only when the LV is absent,
+  then records its LV UUID in `/mnt/dom0_data/klokast-app-data/LV.json` on
+  dom0. dom0 never formats an LV that exists and never mounts it.
+- A build refuses an LV without a record or with another UUID, a record
+  without its LV, and a size that is not the recorded size. A resize is not
+  implemented.
+- The VM gets the disk as `xvdb`. `klokast-storage` mounts it with
+  `nosuid,nodev,noexec` at `/var/lib/data/DATASET` (`KLOKAST_DATA_DIR`). The
+  disk holds data, never programs: the programs are in the sealed image.
+- The image qualification has no data disk: `KLOKAST_DATA_DIR` is then a
+  directory on its volatile `/var`.
+- A rebuild, `retire` and `kk connector remove` keep the disk. The Instance
+  keeps the dataset of an absent application; see
+  [application presence and retained data](architecture.md#application-presence-and-retained-data).
+  A data destruction operation is not implemented.
 
 ## Declaration and lifecycle
 

@@ -22,14 +22,23 @@ APPLIANCES={'print':dict(lv='lv_print_server_print',memory=2048)}
 # platform_resource_model.PLATFORM_GUEST_NAMES holds the same names; a test compares them.
 RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob','print')
 KIND=BASE=LV=TEST=VM=None
+# The data disks of the connector VMs: one record for each LV, kept when a VM is rebuilt or retired.
+DATA=Path('/mnt/dom0_data/klokast-app-data')
+
+
+def valid_data(data):
+    return (isinstance(data,dict) and set(data)=={'lv','size'} and
+            re.fullmatch(r'lv_data\.[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}',str(data['lv'])) is not None and
+            re.fullmatch('[1-9][0-9]{0,3}G',str(data['size'])) is not None)
 
 
 def select(kind,vm=None):
     global KIND,BASE,LV,TEST,VM
     if kind=='app':
-        if (not isinstance(vm,dict) or set(vm)!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
+        if (not isinstance(vm,dict) or set(vm)-{'data'}!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
                 not re.fullmatch('[a-z0-9][a-z0-9-]{0,40}',str(vm['name'])) or not re.fullmatch('lv_[a-z0-9_]{1,100}',str(vm['lv'])) or
-                type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16):
+                type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16 or
+                ('data' in vm and not valid_data(vm['data']))):
             raise RuntimeError('invalid compiled application VM')
         KIND,BASE,TEST,VM=vm['name'],Path('/mnt/dom0_data/klokast-app-'+vm['name']),'app',vm
     else:
@@ -137,6 +146,41 @@ def health_start(hostname,operation):
     print(json.dumps(dict(state='started',hostname=hostname,operation_id=operation)))
 
 
+def data_disk(operation):
+    """Return the data disk of the VM, or None. Create and format it only when its LV is absent.
+
+    An LV that exists is never formatted or resized: it holds the retained data of the application.
+    """
+    if 'data' not in VM:return None
+    lv,size=VM['data']['lv'],VM['data']['size']
+    path,record=Path('/dev/vg0/'+lv),DATA/(lv+'.json')
+    DATA.mkdir(mode=0o700,exist_ok=True)
+    if not path.exists():
+        if record.exists():raise RuntimeError('the data disk '+lv+' is missing, but '+str(record)+' records it; refusing a new empty disk')
+        try:
+            created=run(['lvcreate','--yes','--wipesignatures','y','-L',size,'-n',lv,'vg0'],check=False)
+            if created.returncode:raise RuntimeError('data disk '+lv+' allocation of '+size+' failed: '+created.stderr[-1000:])
+            write(record,dict(lv_uuid=run(['lvs','--noheadings','-o','lv_uuid',str(path)]).stdout.strip(),size=size,
+                              state='formatting',operation_id=operation,vm=KIND))
+        finally:
+            persist()
+    if not record.is_file():raise RuntimeError('unrecorded data disk '+lv+'; refusing to attach it')
+    installed=json.loads(record.read_text())
+    if run(['lvs','--noheadings','-o','lv_uuid',str(path)]).stdout.strip()!=installed.get('lv_uuid'):
+        raise RuntimeError('data disk '+lv+' identity changed; refusing to attach it')
+    if installed.get('size')!=size:
+        raise RuntimeError('the data disk '+lv+' has '+str(installed.get('size'))+', and the manifest asks for '+size+
+                           '; a size change is not implemented')
+    if installed.get('state')=='formatting':
+        # No guest used the LV yet: the format before the record of its end is safe to repeat.
+        formatted=run(['mkfs.ext4','-q','-F','-m','0',str(path)],check=False,timeout=300)
+        if formatted.returncode:raise RuntimeError('data disk '+lv+' format failed: '+(formatted.stderr or formatted.stdout)[-1000:])
+        write(record,dict(installed,state='formatted'))
+    elif installed.get('state')!='formatted':
+        raise RuntimeError('invalid data disk record '+str(record))
+    return path
+
+
 def persist():
     # EFI is a maintenance write window, never the steady-state writable disk.
     record=next((line.split() for line in Path('/proc/mounts').read_text().splitlines()
@@ -179,6 +223,8 @@ def main(box,operation,action):
         path=work/name;safe_file(path,2100*MIB)
         if path.stat().st_size!=record['bytes'] or checksum(path)!=record['sha512']:raise RuntimeError(KIND+' input bytes changed')
     request['capsule']=request['files']['capsule.tar']
+    # Before the long build: a full volume group fails at once. A data disk without a VM is retained data.
+    data=data_disk(operation)
     loops={}
     try:
         for name,size in SLOTS.items():
@@ -229,7 +275,7 @@ def main(box,operation,action):
     for name in ('kernel','initramfs'):shutil.copyfile(work/(name+'.slot'),BASE/('current-'+name))
     public=request['public']
     config=configuration(work,KIND,identity,BASE/'current-kernel',BASE/'current-initramfs',
-            'console=hvc0 root=/dev/xvda1 ro modules=ext4', [f'phy:{LV},xvda,w'],
+            'console=hvc0 root=/dev/xvda1 ro modules=ext4', [f'phy:{LV},xvda,w',*([f'phy:{data},xvdb,w'] if data else [])],
             [f'bridge={public["bridge"]},mac={public["mac"]}'],memory=VM['memory'],vcpus=VM['vcpus'])
     shutil.copyfile(config,'/etc/xen/'+KIND+'.cfg')
     Path('/etc/xen/auto').mkdir(exist_ok=True)

@@ -10,3 +10,9 @@ ln -s /run /var/run
 # The identity lives only on the disposable state partition, never on the root disk.
 mkdir -p /var/lib/tailscale
 mount -o nosuid,nodev,noexec /dev/xvda2 /var/lib/tailscale
+# The data disk of the connector outlives the VM. It holds data, never programs.
+. /etc/klokast-app.conf
+if [ -n "${KLOKAST_DATA_DIR:-}" ]; then
+    mkdir -p "$KLOKAST_DATA_DIR"
+    mount -t ext4 -o nosuid,nodev,noexec /dev/xvdb "$KLOKAST_DATA_DIR"
+fi

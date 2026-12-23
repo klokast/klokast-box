@@ -64,6 +64,21 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIn('$.resources.compute.0.image.files.0.source', errors(manifest))
 
+    def test_a_data_disk_needs_its_vm_and_its_size(self):
+        manifest = self.pilot()
+        manifest['datasets'] = [{'id': 'chain', 'type': 'durable_user_data', 'rationale': 'Chain.', 'vm': 'exit', 'size': '40G'}]
+        self.assertEqual(errors(manifest), [])
+        for change in ({'size': '40GiB'}, {'size': '0G'}, {'vm': 'Exit'}):
+            broken = self.pilot()
+            broken['datasets'] = [dict(manifest['datasets'][0], **change)]
+            with self.subTest(change=change):
+                self.assertTrue(errors(broken))
+        for missing in ('vm', 'size'):
+            broken = self.pilot()
+            broken['datasets'] = [{k: v for k, v in manifest['datasets'][0].items() if k != missing}]
+            with self.subTest(missing=missing):
+                self.assertTrue(errors(broken))
+
     def test_only_a_connector_can_declare_an_image_and_its_vm_has_one_safe_name(self):
         vm = self.pilot()['resources']['compute'][0]
         self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit-node')

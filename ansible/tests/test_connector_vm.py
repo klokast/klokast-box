@@ -40,6 +40,28 @@ class ConnectorVmRecordTest(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, 'tailscale: not running'):
             connector_vm.guest_values('demo', 'boxa', 'boxa-demo', compiled)
 
+    def test_the_driver_gets_the_data_disk_and_the_guest_its_directory(self):
+        guest = {'guest_name': 'node', 'memory_mb': 4096, 'vcpus': 2, 'installed': {'required_lvs': [
+                 '/dev/vg0/lv_demo_node', '/dev/vg0/lv_data.demo.chain']},
+                 'network_interfaces': 'iface eth0 inet static\n    gateway 192.168.200.1\n'}
+        spec = {'app': 'demo', 'node': 'boxa', 'image': {'service': 'demo', 'packages': []}, 'guest_spec': guest,
+                'node_hostname': 'boxa-node', 'tailnet_tag': 'tag:app-demo', 'exit_node': False,
+                'data': {'dataset': 'chain', 'lv': 'lv_data.demo.chain', 'size': '40G', 'mount': '/var/lib/data/chain'}}
+
+        def context(spec):
+            shown = subprocess.CompletedProcess([], 0, stdout=json.dumps({'app_vm_specs': [spec]}), stderr='')
+            with mock.patch.object(connector_vm.platform_source, 'snapshot',
+                                   return_value={'instance': {'apps': {'demo': {'source': SOURCE}}}}), \
+                    mock.patch.object(connector_vm.subprocess, 'run', return_value=shown), \
+                    mock.patch.object(connector_vm, 'guest_values', return_value={}):
+                return connector_vm.context('demo', 'boxa')
+
+        _, _, vm, config = context(spec)
+        self.assertEqual((vm['lv'], vm['data'], config['data_dir']),
+                         ('lv_demo_node', {'lv': 'lv_data.demo.chain', 'size': '40G'}, '/var/lib/data/chain'))
+        _, _, vm, config = context({k: v for k, v in spec.items() if k != 'data'})
+        self.assertEqual(('data' in vm, config['data_dir']), (False, ''))
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

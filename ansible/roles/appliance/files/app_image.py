@@ -14,7 +14,7 @@ def app_conf(config):
     """The shell variables of the connector service; the controller validated each value."""
     values = [('HOSTNAME', config['hostname']), ('DNS_NAME', config['dns_name']), ('TAG', config['tag']),
               ('GATEWAY', config['gateway']), ('EXIT_NODE', str(int(config['exit_node']))), ('SERVICE', config['service']),
-              ('LAN_SUBNET', config['lan_subnet'])]
+              ('LAN_SUBNET', config['lan_subnet']), ('DATA_DIR', config['data_dir'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
     return ''.join('KLOKAST_%s=%s\n' % value for value in values)
 

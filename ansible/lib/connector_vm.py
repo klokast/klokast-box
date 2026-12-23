@@ -50,8 +50,12 @@ def context(app, box):
     ipaddress.IPv4Address(gateway)
     vm = {'name': guest['guest_name'], 'lv': guest['installed']['required_lvs'][0].removeprefix('/dev/vg0/'),
           'memory': guest['memory_mb'], 'vcpus': guest['vcpus']}
+    # The data disk outlives the VM: dom0 creates it once and keeps it (doc/connectors.md#data-disk).
+    if spec.get('data'):
+        vm['data'] = {'lv': spec['data']['lv'], 'size': spec['data']['size']}
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
+              'data_dir': spec['data']['mount'] if spec.get('data') else '',
               **guest_values(app, box, spec['node_hostname'], compiled),
               'packages': spec['image']['packages'],
               'files': [{'name': 'connector-file-%d' % index, 'target': entry['target'], 'mode': entry['mode']}

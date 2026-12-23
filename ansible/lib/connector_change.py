@@ -94,7 +94,8 @@ def capabilities(manifest):
         lines.append('Artifact %s: %s%s' % (entry['id'], entry['type'],
                                           ' ' + entry['package'] + ' ' + entry['version'] if 'package' in entry else ''))
     for entry in manifest.get('datasets', ()):
-        lines.append('Stores user data %s: %s' % (entry['id'], entry['rationale']))
+        disk = ' on a data disk of %s GiB of the VM %s' % (entry['size'][:-1], entry['vm']) if 'vm' in entry else ''
+        lines.append('Stores user data %s%s: %s' % (entry['id'], disk, entry['rationale']))
     for entry in manifest.get('features', ()):
         lines.append('Feature %s: %s' % (entry['id'], ' or '.join(entry.get('values') or ['on', 'off'])))
     # The text of a manifest is untrusted: it must not add a line or control the terminal.

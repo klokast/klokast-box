@@ -163,6 +163,61 @@ class ResourceCompilerTest(ResourceTestCase):
             [("boxb-exit", "tag:app-exit-node")],
         )
 
+    def test_a_connector_dataset_on_its_vm_compiles_a_data_disk_that_the_vm_rename_keeps(self):
+        import connector_source
+        from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
+        manifest = yaml.safe_load(EXIT_MANIFEST)
+        manifest["datasets"] = [{"id": "chain", "type": "durable_user_data", "rationale": "Pruned chain.",
+                                 "vm": "exit", "size": "40G"}]
+        entry = {"enabled": True, "placement": {"boxes": ["boxb"]}, "resources": {},
+                 "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT},
+                 "app_vms": {"exit": {"boxb": {"vm_ipv4_address": "192.168.200.50"}}}}
+        registry = {"registry": {"schema_version": 1, "apps": {"exit-node": entry}},
+                    "registry_path": "x", "registry_sha512": "0" * 128}
+
+        def compiled_with(value):
+            with patch.object(connector_source, "copy_text", return_value=yaml.safe_dump(value)):
+                return compiler.compile_registry(Path("x"), [], repo_root=REPO_ROOT, registry_input=registry)
+
+        spec = next(s for s in compiled_with(manifest)["app_vm_specs"] if s["app"] == "exit-node")
+        self.assertEqual(spec["data"], {"dataset": "chain", "lv": "lv_data.exit-node.chain", "size": "40G",
+                                        "mount": "/var/lib/data/chain"})
+        installed = spec["guest_spec"]["installed"]
+        self.assertEqual(installed["required_lvs"], ["/dev/vg0/lv_exit_node_exit", "/dev/vg0/lv_data.exit-node.chain"])
+        self.assertEqual(installed["disks"], ["phy:/dev/vg0/lv_exit_node_exit,xvda,w",
+                                              "phy:/dev/vg0/lv_data.exit-node.chain,xvdb,w"])
+        renamed = yaml.safe_load(yaml.safe_dump(manifest))
+        renamed["resources"]["compute"][0]["hostname_suffix"] = "node"
+        renamed["resources"]["tailnet"][0]["hostname_pattern"] = "{box}-node"
+        spec = next(s for s in compiled_with(renamed)["app_vm_specs"] if s["app"] == "exit-node")
+        self.assertEqual((spec["guest_spec"]["guest_name"], spec["data"]["lv"]), ("node", "lv_data.exit-node.chain"))
+        without = yaml.safe_load(EXIT_MANIFEST)
+        spec = next(s for s in compiled_with(without)["app_vm_specs"] if s["app"] == "exit-node")
+        self.assertNotIn("data", spec)
+        self.assertEqual(spec["guest_spec"]["installed"]["required_lvs"], ["/dev/vg0/lv_exit_node_exit"])
+        for change, message in (({"size": None}, "refuses $.datasets.0"), ({"vm": "other"}, "names no app_vm"),
+                                ({"size": "40"}, "refuses $.datasets.0")):
+            broken = yaml.safe_load(yaml.safe_dump(manifest))
+            for key, value in change.items():
+                if value is None:
+                    del broken["datasets"][0][key]
+                else:
+                    broken["datasets"][0][key] = value
+            stderr = io.StringIO()
+            with self.subTest(message=message), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiled_with(broken)
+            self.assertIn(message, stderr.getvalue())
+        two = yaml.safe_load(yaml.safe_dump(manifest))
+        two["datasets"].append(dict(two["datasets"][0], id="index"))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiled_with(two)
+        self.assertIn("one data disk, not 2", stderr.getvalue())
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            model.app_vm_data_disk("demo", manifest, {"id": "exit"}, None)
+        self.assertIn("only a connector VM with an image", stderr.getvalue())
+
     def test_the_removal_of_an_undeclared_app_selects_only_its_router(self):
         path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}}, "apps": {}})
         compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)

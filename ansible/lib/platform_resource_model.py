@@ -98,6 +98,8 @@ DATASET_FIELDS = {
     "id",
     "type",
     "rationale",
+    "vm",
+    "size",
 }
 
 
@@ -1268,6 +1270,9 @@ def validate_manifest_resources(app_name, manifest, topology):
         rationale = dataset.get("rationale")
         if not isinstance(rationale, str) or not rationale.strip():
             die(f"{field}.rationale must be a non-empty string")
+        # The schema checks the size and that vm and size come together.
+        if "vm" in dataset and dataset["vm"] not in {r.get("id") for r in app_vm_resources(manifest)}:
+            die(f"{field}.vm names no app_vm of {app_name}: {dataset['vm']}")
     resources = manifest.get("resources") or {}
     if not isinstance(resources, dict):
         die(f"{manifest['_manifest_path']} resources must be a mapping")
@@ -1405,13 +1410,28 @@ def app_vm_image(app_name, entry, resource):
     if "source" not in entry:
         die(f"{app_name}.{resource['id']}: only a connector can declare an image recipe")
     if resource.get("lv_size", IMAGE_LV_SIZE) != IMAGE_LV_SIZE:
-        die(f"{app_name}.{resource['id']}.lv_size must be {IMAGE_LV_SIZE}: a connector VM has a sealed image and no data disk")
+        die(f"{app_name}.{resource['id']}.lv_size must be {IMAGE_LV_SIZE}, the size of the sealed image; a dataset with vm and size gives a data disk")
     name = resource.get("hostname_suffix") or resource["id"]
     if name in PLATFORM_GUEST_NAMES:
         die(f"{app_name}.{resource['id']} cannot use the name of a Platform guest")
     if "-" in name:
         die(f"{app_name}.{resource['id']}: the VM name {name} must have no dash, so that BOX-NAME has one meaning")
     return image
+
+
+def app_vm_data_disk(app_name, manifest, resource, image):
+    """The data disk of a connector VM: None, or its dataset, LV and size."""
+    datasets = [d for d in manifest.get("datasets") or () if isinstance(d, dict) and d.get("vm") == resource["id"]]
+    if not datasets:
+        return None
+    if image is None:
+        die(f"{app_name}.{resource['id']}: only a connector VM with an image can have a data disk")
+    if len(datasets) > 1:
+        die(f"{app_name}.{resource['id']}: a VM can have one data disk, not {len(datasets)}")
+    dataset = datasets[0]
+    # The dots keep the data LV apart from each VM disk lv_<app>_<vm>; a renamed VM keeps its data.
+    return {"dataset": dataset["id"], "lv": f"lv_data.{app_name}.{dataset['id']}", "size": dataset["size"],
+            "mount": f"/var/lib/data/{dataset['id']}"}
 
 
 def app_vm_resources(manifest):

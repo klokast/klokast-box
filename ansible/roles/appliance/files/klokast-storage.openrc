@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="Klokast application VM: read-only root, volatile /var and the Tailscale state disk"
+description="Klokast application VM: read-only root, volatile /var, the Tailscale state disk and the data disk"
 depend() {
     need localmount
 }

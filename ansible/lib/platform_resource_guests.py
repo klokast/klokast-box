@@ -64,7 +64,7 @@ def app_vm_lv_fragment(value):
     return re.sub(r"[^a-z0-9_]+", "_", value.replace("-", "_")).strip("_")
 
 
-def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runtime_state="running", image=None):
+def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runtime_state="running", image=None, data=None):
     resource_id = resource["id"]
     guest_name = resource.get("hostname_suffix") or resource_id
     model.validate_id(guest_name, f"{app_name}.{resource_id}.guest_name")
@@ -95,7 +95,8 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         "lv_size": str(resource.get("lv_size", model.IMAGE_LV_SIZE if image is not None else "20G")),
         "network_interfaces": network_interfaces,
         "installed": {
-            "required_lvs": [f"/dev/vg0/{lv_name}"],
+            # The VM disk comes first; the data disk of a connector VM follows it.
+            "required_lvs": [f"/dev/vg0/{lv_name}", *([f"/dev/vg0/{data['lv']}"] if data else [])],
             "kernel_path": f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-kernel",
             "initramfs_path": f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-initramfs",
             "extra": "console=hvc0 root=/dev/xvda1 ro modules=ext4" if appliance else "console=hvc0 root=/dev/xvda3 rw modules=ext4",
@@ -103,7 +104,7 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
                 f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-kernel",
                 f"{model.DOM0_XEN_IMAGES_PATH}/{guest_name}-initramfs",
             ],
-            "disks": [f"phy:/dev/vg0/{lv_name},xvda,w"],
+            "disks": [f"phy:/dev/vg0/{lv_name},xvda,w", *([f"phy:/dev/vg0/{data['lv']},xvdb,w"] if data else [])],
         },
         "vifs": [{"bridge": zone["bridge"], "mac": mac}],
         "hostname": hostname,
@@ -118,6 +119,8 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
     if not resources:
         return []
     images = {resource["id"]: model.app_vm_image(app_name, entry, resource) for resource in resources}
+    data_disks = {resource["id"]: model.app_vm_data_disk(app_name, manifest, resource, images[resource["id"]])
+                  for resource in resources}
     if app_name not in model.APPLIANCE_APPS and None in images.values():
         # The Podman template clone that built these VMs is retired.
         model.die(
@@ -190,6 +193,7 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                 zone,
                 runtime_state=runtime_state,
                 image=images[resource_id],
+                data=data_disks[resource_id],
             )
             headless = app_name in model.APPLIANCE_APPS or images[resource_id] is not None
             specs.append(
@@ -222,6 +226,7 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     },
                     # The Tailnet policy and the image build read these two facts of a connector VM.
                     **({} if images[resource_id] is None else {"image": images[resource_id], "exit_node": False}),
+                    **({"data": data_disks[resource_id]} if data_disks[resource_id] else {}),
                 }
             )
     return specs

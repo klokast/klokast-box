@@ -31,6 +31,8 @@ for directory in daemons exclusive failed hotplugged inactive options scheduled 
     mkdir -p "/run/openrc/$directory"
 done
 echo default >/run/openrc/softlevel
+# This guest has no data disk: the data directory is on the volatile /var.
+if [ -n "${KLOKAST_DATA_DIR:-}" ]; then mkdir -p "$KLOKAST_DATA_DIR"; fi
 "/etc/init.d/$KLOKAST_SERVICE" --nodeps start >/dev/console 2>&1 || fail "the service $KLOKAST_SERVICE does not start"
 printf '{"kind":"klokast.app-test.v1","operation_id":"%s","inputs_sha512":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
 sync
