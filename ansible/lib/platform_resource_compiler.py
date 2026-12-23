@@ -415,6 +415,18 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
                 plan["router_rules"].append(router_rule)
                 # Guest policy is sealed in the headless appliance image.
                 continue
+            if resource["type"] == "rg_lan_tcp":
+                from platform_lan_print import compile_tcp
+                connector_vms = [spec for spec in box_app_vm_specs if "image" in spec]
+                if len(connector_vms) != 1:
+                    model.die(f"apps.{app_name}: a home LAN port requires exactly one connector VM of the application on {box}")
+                try:
+                    service, router_rule = compile_tcp(box, box_config, topology, connector_vms[0], resource)
+                except ValueError as error:
+                    model.die(f"apps.{app_name}.{resource['id']} on {box}: {error}")
+                plan["lan_tcp_services"].append(service)
+                plan["router_rules"].append(router_rule)
+                continue
             if resource["type"] == "tailnet_exit_node":
                 _compile_exit_node(app_name, manifest, resource, box_app_vm_specs)
                 continue
@@ -562,6 +574,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "app_vm_specs": [],
         "managed_devices": [],
         "lan_print_services": [],
+        "lan_tcp_services": [],
         "cleanup_scopes": [],
         "boxes": {g["node"] for g in vpn_guests},
         "manifest_paths": {},
@@ -604,7 +617,12 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         for box in sorted(set(plan["boxes"]) | set(box_configs))
     }
     from platform_lan_print import router_files
-    lan_print_router_files = {box: router_files({'lan_print_services': lan_print_services}, box) for box in sorted(effective_box_configs)}
+    lan_tcp_services = plan["lan_tcp_services"]
+    try:
+        lan_print_router_files = {box: router_files({'lan_print_services': lan_print_services, 'lan_tcp_services': lan_tcp_services}, box)
+                                  for box in sorted(effective_box_configs)}
+    except ValueError as error:
+        model.die(f"home LAN ingress: {error}")
 
     return {
         **_plan_metadata(registry_path, registry_input),
@@ -613,6 +631,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "boxes": sorted(plan["boxes"]),
         "manifest_paths": plan["manifest_paths"],
         "lan_print_services": lan_print_services,
+        **({"lan_tcp_services": lan_tcp_services} if lan_tcp_services else {}),
         "lan_print_router_files": lan_print_router_files,
         "tailnet_resources": plan["tailnet_resources"],
         "app_vm_specs": app_vm_specs,

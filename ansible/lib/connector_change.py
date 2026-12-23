@@ -70,6 +70,7 @@ def capabilities(manifest):
             'zone_to_device_tcp': 'the zone %s connects to the device %s, %s' % (source, entry.get('device'), ports(entry)),
             'device_to_zone_tcp': 'the device %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
             'rg_lan_ipp': 'printing from the home LAN',
+            'rg_lan_tcp': 'the home LAN of the box connects to the VM, TCP %s' % entry.get('port'),
             'tailnet_tcp': 'TCP through the Tailnet',
             'tailnet_exit_node': 'an exit node: Tailnet members can send all their Internet traffic through %s'
                                  % entry.get('tailnet'),

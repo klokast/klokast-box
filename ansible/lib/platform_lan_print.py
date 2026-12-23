@@ -1,4 +1,7 @@
-"""Platform-owned RG LAN print ingress; no app-supplied router code or ports."""
+"""Platform-owned RG LAN ingress: printing (rg_lan_ipp) and one TCP port of a connector VM (rg_lan_tcp).
+
+The application gives no router code; the router gets only these compiled lines.
+"""
 import ipaddress
 
 INPUT = 'etc/klokast/app-resources/lan-print-input.nft'
@@ -7,14 +10,35 @@ CONFIG = 'etc/avahi/avahi-daemon.conf'
 SERVICE = 'etc/avahi/services/klokast-printer.service'
 
 
-def compile_service(box, config, topology, appliance, resource):
-    """The LAN print service of APPLIANCE, the one VM of an application; RESOURCE is its rg_lan_ipp entry."""
-    subnet = ipaddress.ip_network(config.get('rg_lan', {}).get('ipv4_cidr', ''))
-    if subnet.version != 4 or not subnet.is_private or not 16 <= subnet.prefixlen <= 30:
-        raise ValueError('LAN printing requires a declared private RG LAN IPv4 subnet')
+def rg_lan_subnet(config, topology, purpose):
+    try:
+        subnet = ipaddress.ip_network(config.get('rg_lan', {}).get('ipv4_cidr', ''))
+    except ValueError:
+        subnet = None
+    if subnet is None or subnet.version != 4 or not subnet.is_private or not 16 <= subnet.prefixlen <= 30:
+        raise ValueError(purpose + ' requires a declared private RG LAN IPv4 subnet')
     for zone in [*topology['zones'].values(), *topology.get('control_zones', {}).values()]:
         if subnet.overlaps(ipaddress.ip_network(zone['cidr'])):
             raise ValueError('RG LAN subnet overlaps a Platform workload zone')
+    return subnet
+
+
+def compile_tcp(box, config, topology, vm, resource):
+    """The home LAN port of VM, the one VM of an application on BOX; RESOURCE is its rg_lan_tcp entry."""
+    subnet = rg_lan_subnet(config, topology, 'A home LAN port')
+    zone = topology['zones'][vm['zone']]
+    app, port = vm['app'], int(resource['port'])
+    interface = topology['realms']['wan']['router_interface']
+    service = dict(node=box, app=app, resource=resource['id'], subnet=str(subnet), interface=interface,
+                   backend=vm['vm_ipv4_address'], port=port)
+    common = dict(node=box, app=app, resource=resource['id'], source=str(subnet),
+                  destination=vm['vm_ipv4_address'], ports=[port], comment=app + '-' + resource['id'])
+    return service, dict(common, in_interface=interface, out_interface=zone['router_interface'])
+
+
+def compile_service(box, config, topology, appliance, resource):
+    """The LAN print service of APPLIANCE, the one VM of an application; RESOURCE is its rg_lan_ipp entry."""
+    subnet = rg_lan_subnet(config, topology, 'LAN printing')
     backend = topology['zones']['bak']
     if appliance['zone'] != 'bak':
         raise ValueError('LAN printing requires the VM of the application in the backend zone')
@@ -31,11 +55,25 @@ def compile_service(box, config, topology, appliance, resource):
     return service, router, vm
 
 
+def tcp_chain(services):
+    """The NAT chain of the home LAN ports; the NAT file of LAN printing holds it, so the router image is unchanged."""
+    ports = [s['port'] for s in services]
+    if len(set(ports)) != len(ports) or 631 in ports:
+        raise ValueError('each home LAN port of a box belongs to one application, and 631 is the port of LAN printing')
+    rules = ''.join(f' iifname "{s["interface"]}" ip saddr {s["subnet"]} fib daddr type local tcp dport {s["port"]} '
+                    f'dnat to {s["backend"]}:{s["port"]} comment "klokast-lan-tcp-{s["app"]}-{s["resource"]}"\n'
+                    for s in sorted(services, key=lambda s: s['port']))
+    return 'chain lan_tcp_prerouting {\n type nat hook prerouting priority dstnat; policy accept;\n' + rules + '}\n'
+
+
 def router_files(compiled, box):
     services = [s for s in compiled.get('lan_print_services', []) if s['node'] == box]
+    tcp = [s for s in compiled.get('lan_tcp_services', []) if s['node'] == box]
     if len(services) > 1:
         raise ValueError('only one LAN print service per box is supported')
     files = {INPUT: '# LAN print discovery disabled.\n', NAT: '# LAN print forwarding disabled.\n'}
+    if tcp:
+        files[NAT] = tcp_chain(tcp)
     if not services:
         return files
     s = services[0]
@@ -45,7 +83,7 @@ def router_files(compiled, box):
                   ' type nat hook prerouting priority dstnat; policy accept;\n'
                   f' iifname "{s["interface"]}" ip saddr {s["subnet"]} fib daddr type local '
                   f'tcp dport 631 dnat to {s["backend"]}:{s["port"]} comment "klokast-lan-print-ipp"\n'
-                  '}\n')
+                  '}\n' + (tcp_chain(tcp) if tcp else ''))
     files[CONFIG] = f'''[server]
 host-name={s['hostname']}
 use-ipv4=yes

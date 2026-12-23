@@ -842,6 +842,46 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9._:$/+=@-]{1,256}$",
       "description": "The characters that a text parameter can have; klokast_instance.TEXT_VALUE has the same pattern."
+    },
+    "network-rg_lan_tcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "port",
+        "requires_capability"
+      ],
+      "description": "The box router forwards this TCP port of its home LAN address, for the rg-lan subnet only, to the one VM of the application on that box: doc/connectors.md#home-lan-port.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "enabled_by_default": {
+          "type": "boolean"
+        },
+        "exclusive": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        },
+        "requires_capability": {
+          "const": "rg-lan"
+        },
+        "type": {
+          "const": "rg_lan_tcp"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
     }
   },
   "type": "object",
@@ -1193,6 +1233,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/network-rg_lan_ipp"
+              },
+              {
+                "$ref": "#/$defs/network-rg_lan_tcp"
               },
               {
                 "$ref": "#/$defs/network-interzone_tcp"

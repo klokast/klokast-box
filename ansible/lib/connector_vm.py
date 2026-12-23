@@ -80,7 +80,8 @@ def guest_values(app, box, hostname, compiled):
             if not DEVICE_ID.fullmatch(device['resource']):
                 raise RuntimeError('invalid device name of ' + app + ': ' + repr(device['resource'])[:80])
             devices[device['resource']] = str(ipaddress.IPv4Address(device['ipv4_address']))
-    lan = [str(ipaddress.IPv4Network(s['subnet'])) for s in compiled['lan_print_services'] if (s['app'], s['node']) == (app, box)]
+    lan = sorted({str(ipaddress.IPv4Network(s['subnet'])) for s in [*compiled['lan_print_services'], *compiled.get('lan_tcp_services', ())]
+                  if (s['app'], s['node']) == (app, box)})
     return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else ''}
 
 

@@ -170,6 +170,7 @@ NETWORK_COMMON_FIELDS = {
 
 NETWORK_FIELDS_BY_TYPE = {
     "rg_lan_ipp": NETWORK_COMMON_FIELDS | {"queue", "service_name", "model", "formats", "urf"},
+    "rg_lan_tcp": NETWORK_COMMON_FIELDS | {"port"},
     "interzone_tcp": NETWORK_COMMON_FIELDS
     | {"from_zone", "to_zone", "ports", "port"},
     "realm_to_zone_tcp": NETWORK_COMMON_FIELDS
@@ -1073,6 +1074,12 @@ def validate_network_resource_shape(app_name, resource, topology):
         if resource.get("requires_capability") != "rg-lan":
             die(f"{app_name}.{resource_id}: rg_lan_ipp requires the rg-lan capability")
         validate_lan_print_announcement(f"{app_name}.{resource_id}", resource)
+        return
+
+    if resource_type == "rg_lan_tcp":
+        if resource.get("requires_capability") != "rg-lan":
+            die(f"{app_name}.{resource_id}: rg_lan_tcp requires the rg-lan capability")
+        validate_ports([resource.get("port")], f"{app_name}.{resource_id}.port")
         return
 
     if resource_type == "interzone_tcp":

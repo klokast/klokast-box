@@ -248,6 +248,59 @@ class ResourceCompilerTest(ResourceTestCase):
             spec({})
         self.assertIn("names no integer feature", stderr.getvalue())
 
+    def test_a_home_lan_port_forwards_only_the_rg_lan_subnet_to_the_connector_vm(self):
+        import connector_source
+        from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
+        manifest = yaml.safe_load(EXIT_MANIFEST)
+        manifest["resources"]["network"].append({"id": "rpc-lan", "type": "rg_lan_tcp", "port": 8332, "required": False,
+                                                 "requires_capability": "rg-lan", "rationale": "Wallets on the home LAN."})
+        manifest["features"] = [{"id": "lan-rpc", "type": "boolean", "default": False,
+                                 "resource_bindings": {"true": ["rpc-lan"]}}]
+        capabilities = ["overlay", "rg-lan"]
+        box = {"rg_lan": {"ipv4_cidr": "192.168.1.0/24"},
+               "access": {"available_capabilities": capabilities, "enabled_capabilities": capabilities}}
+
+        def compiled_with(value, resources, box=box):
+            entry = {"enabled": True, "placement": {"boxes": ["boxb"]}, "resources": resources,
+                     "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT},
+                     "app_vms": {"exit": {"boxb": {"vm_ipv4_address": "192.168.200.50"}}}}
+            registry = {"registry": {"schema_version": 1, "boxes": {"boxb": box}, "apps": {"exit-node": entry}},
+                        "registry_path": "x", "registry_sha512": "0" * 128}
+            with patch.object(connector_source, "copy_text", return_value=yaml.safe_dump(value)):
+                return compiler.compile_registry(Path("x"), [], repo_root=REPO_ROOT, registry_input=registry)
+
+        off = compiled_with(manifest, {})
+        self.assertNotIn("lan_tcp_services", off)
+        self.assertEqual(off["lan_print_router_files"]["boxb"]["etc/klokast/app-resources/lan-print-nat.nft"],
+                         "# LAN print forwarding disabled.\n")
+        on = compiled_with(manifest, {"rpc-lan": True})
+        self.assertEqual(on["lan_tcp_services"], [{"node": "boxb", "app": "exit-node", "resource": "rpc-lan",
+                                                   "subnet": "192.168.1.0/24", "interface": "eth0",
+                                                   "backend": "192.168.200.50", "port": 8332}])
+        nat = on["lan_print_router_files"]["boxb"]["etc/klokast/app-resources/lan-print-nat.nft"]
+        self.assertIn('iifname "eth0" ip saddr 192.168.1.0/24 fib daddr type local tcp dport 8332 '
+                      'dnat to 192.168.200.50:8332 comment "klokast-lan-tcp-exit-node-rpc-lan"', nat)
+        self.assertTrue(nat.startswith("chain lan_tcp_prerouting {"))
+        claims = [c["normalized"] for c in on["app_resource_claims"] if c["resource"] == "rpc-lan"]
+        self.assertEqual([(c["source"], c["destination"], c["ports"]) for c in claims], [("192.168.1.0/24", "192.168.200.50", [8332])])
+        for change, message in (({"port": 631}, "631 is the port of LAN printing"),):
+            broken = yaml.safe_load(yaml.safe_dump(manifest))
+            broken["resources"]["network"][-1].update(change)
+            stderr = io.StringIO()
+            with self.subTest(change=change), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiled_with(broken, {"rpc-lan": True})
+            self.assertIn(message, stderr.getvalue())
+        two = yaml.safe_load(yaml.safe_dump(manifest))
+        two["resources"]["network"].append(dict(two["resources"]["network"][-1], id="rpc-two"))
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiled_with(two, {"rpc-lan": True, "rpc-two": True})
+        self.assertIn("each home LAN port of a box belongs to one application", stderr.getvalue())
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiled_with(manifest, {"rpc-lan": True}, dict(box, rg_lan={}))
+        self.assertIn("requires a declared private RG LAN IPv4 subnet", stderr.getvalue())
+
     def test_the_removal_of_an_undeclared_app_selects_only_its_router(self):
         path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}}, "apps": {}})
         compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)

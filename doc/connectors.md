@@ -113,7 +113,7 @@ these shell variables, from the compiled plan:
   application on that box. `NAME` is the device id in capitals, with `_`
   for `-`.
 - `KLOKAST_LAN_SUBNET`: the home LAN that reaches the VM through an
-  `rg_lan_ipp` resource; empty without one.
+  `rg_lan_ipp` or [`rg_lan_tcp`](#home-lan-port) resource; empty without one.
 - `KLOKAST_DATA_DIR`: the mount point of the [data disk](#data-disk); empty
   without one.
 - `KLOKAST_FEATURE_ID`: the value of each [parameter](#parameters), in
@@ -131,6 +131,16 @@ grant of a manifest lets `group:family` or `group:operators` reach TCP ports
 of the VM, and nothing else: the compiler refuses another source, a `dst` and
 UDP ports. The renderer adds the policy tests: the operator test login
 reaches the port, and the machine tags do not.
+
+<a id="home-lan-port"></a>
+The resource type `rg_lan_tcp` with one `port` makes the box router forward
+that TCP port of its own home LAN address to the VM, only for clients in the
+`rg-lan` subnet of the box. It needs `requires_capability: rg-lan` and one
+VM of the application on the box, in any workload zone. The router keeps the
+address of the client, so the VM sees the home LAN subnet. Each port of a box
+belongs to one application, and TCP 631 is the port of LAN printing. The
+clients use the address of `<box>-router` on the home LAN; the ISP router
+shows it in its list of DHCP clients.
 
 The resource type `rg_lan_ipp` makes the box router announce one IPP queue of
 the VM to the home LAN and forward TCP 631 to it. The VM must be in the zone
