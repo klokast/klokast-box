@@ -19,7 +19,7 @@ loader = importlib.machinery.SourceFileLoader('runner_connector_key', str(ROOT /
 runner = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(runner)
 
-KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5' + 'A' * 48
+KEY = 'ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBApgPRl+yABFRENbK3ean/U1RbA/D/pr3TX1DtnmXkuN4/SiqCT0F4iUhAbXSTZ04G0k/8pfCcYw+p2r90C3T6V8aFD7VD0yN3Qx8i4S5ARf5iwYJl457l51xYAhJ4SXDQ=='
 
 
 class RunnerKeyTest(unittest.TestCase):
@@ -27,13 +27,29 @@ class RunnerKeyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             keys = Path(directory) / 'klokast-connectors'
             first = runner.public('klokast/klokast-print', keys)
-            self.assertTrue(first['public_key'].startswith('ssh-ed25519 '))
+            self.assertTrue(cc.runner_key_valid(first['public_key']), first['public_key'])
             self.assertEqual(first['path'], str(keys / 'klokast/klokast-print'))
             self.assertEqual(oct((keys / 'klokast').stat().st_mode & 0o777), '0o700')
             self.assertEqual(runner.public('klokast/klokast-print', keys), first)
             self.assertEqual(runner.delete('klokast/klokast-print', keys), {'deleted': True})
             self.assertFalse((keys / 'klokast').exists())
             self.assertEqual(runner.delete('klokast/klokast-print', keys), {'deleted': False})
+            # The clone pushes with this key and its key type only.
+            clone = Path(directory) / 'clone'
+            subprocess.run(['git', 'init', '-q', str(clone)], check=True)
+            runner.public('klokast/klokast-print', keys)
+            runner.configure('klokast/klokast-print', clone, keys)
+            config = lambda name: subprocess.run(['git', '-C', str(clone), 'config', '--get', name], capture_output=True,
+                                                 text=True).stdout.strip()
+            self.assertEqual(config('remote.origin.url'), 'git@github.com:klokast/klokast-print.git')
+            command = config('core.sshCommand')
+            self.assertIn('-i %s -o IdentitiesOnly=yes' % (keys / 'klokast/klokast-print'), command)
+            self.assertIn('-o PubkeyAcceptedAlgorithms=ecdsa-sha2-nistp384', command)
+            self.assertNotIn('ed25519', command)
+            self.assertIn('-o KexAlgorithms=mlkem768x25519-sha256', command)
+            runner.delete('klokast/klokast-print', keys)
+            with self.assertRaisesRegex(RuntimeError, r'no ecdsa-sha2-nistp384 key for klokast/klokast-print \(it has none\)'):
+                runner.configure('klokast/klokast-print', clone, keys)
             for bad in ('klokast', 'klokast/../x', '../x/y', 'klokast/x.git', 'a/b/c', '-x/y'):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     runner.key_path(bad, keys)
@@ -101,6 +117,20 @@ class RepoCommandTest(unittest.TestCase):
         code, _, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
         self.assertEqual(code, 2)
         self.assertIn('another deploy key titled "klokast runner k002-air" (ID 7)', err)
+
+    def test_an_ed25519_runner_key_is_refused_with_its_replacement(self):
+        old = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5' + 'A' * 48
+        def ed25519(argv, **kwargs):
+            self.calls.append(argv)
+            if argv[0] == 'ssh':
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({'public_key': old, 'path': '/x'}), stderr='')
+            return self.run_command(argv)
+        cc.subprocess.run.side_effect = ed25519
+        code, _, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
+        self.assertEqual(code, 2)
+        self.assertIn('k002-air has a ssh-ed25519 key for klokast/klokast-exit, not ecdsa-sha2-nistp384. Replace it: '
+                      'kk connector repo revoke klokast/klokast-exit --runner k002-air', err)
+        self.assertEqual(self.github(), [])
 
     def test_revoke_deletes_the_github_key_before_the_runner_key(self):
         self.keys = [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY, 'read_only': False},

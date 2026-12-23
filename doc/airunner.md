@@ -129,8 +129,10 @@ no Git credentials. Same-runner replacement retains the key with the home
 volume; a new runner generates a new key. No command copies keys between
 runners.
 
-A runner that develops a connector also has one Ed25519 key for each
-connector repository, in `/home/agent/.ssh/klokast-connectors/OWNER/NAME`. The
+A runner that develops a connector also has one `ecdsa-sha2-nistp384` key
+for each connector repository, in
+`/home/agent/.ssh/klokast-connectors/OWNER/NAME`; see the
+[exceptions](cryptography.md#exceptions). The
 family admin creates the repository and grants the key with
 `kk connector repo create` or `grant` on the MacBook, with their own GitHub
 login: the runner gives only the public key, and GitHub has it as a
@@ -141,7 +143,10 @@ exact commit and the family admin's
 [trust confirmation](connectors.md#trust). `kk connector repo revoke` deletes
 the deploy key, then the runner key; run it after each release. For a
 compromised runner, delete each deploy key with that title on GitHub: the
-runner's own list is not evidence.
+runner's own list is not evidence. The agent sets the push URL and the SSH
+command of its clone with
+`klokast-dev/bin/runner-connector-key configure OWNER/NAME CLONE`; the command
+offers only that key and that key type.
 
 The active development controller registers the public key as a write-enabled
 deploy key on `klokast/klokast-box` through the root-owned `ksa-air-git` command.

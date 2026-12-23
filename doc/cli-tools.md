@@ -127,7 +127,7 @@ Source: `klokast-dev/bin/`.
 | Tool | Locus | What it does |
 | --- | --- | --- |
 | `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update`, shows a read-only summary through `status`, creates connector repositories and grants or revokes runner push access through `connector repo`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
-| `runner-connector-key` | runner | Makes, shows or deletes the Ed25519 Git key of one connector repository in `~/.ssh/klokast-connectors`; `kk connector repo` runs it as `agent` and reads only the public key. |
+| `runner-connector-key` | runner | Makes, shows or deletes the `ecdsa-sha2-nistp384` Git key of one connector repository in `~/.ssh/klokast-connectors`; `kk connector repo` runs it as `agent` and reads only the public key. `configure OWNER/NAME CLONE` sets the push URL and SSH command of a clone. |
 | `install-tailscale-oauth` | laptop | Installs each controller's own Tailscale OAuth env files as root-owned `/etc/klokast/` files. |
 | `install-static-site-github-app` | laptop | Installs static-site GitHub App id, installation id, and private key into controller root Secret Authority storage. |
 | `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |

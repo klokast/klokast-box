@@ -51,7 +51,9 @@ EXCEPTIONS = {
     'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
     # Connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
     'ECDSA SSH key': {'doc/connectors.md', 'doc/klokast-instance-specification.md', 'ansible/lib/connector_source.py',
-                      'schemas/klokast-instance-v1.schema.json', 'klokast-dev/lib/connector_client.py'},
+                      'schemas/klokast-instance-v1.schema.json', 'klokast-dev/lib/connector_client.py',
+                      # Connector repository Git keys: the same CNSA 1.0 value.
+                      'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md'},
     # doc/cryptography.md#enforcement: the live probes send these offers, which
     # the server must refuse.
     'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},
@@ -69,7 +71,6 @@ KNOWN_VIOLATIONS = {
         'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
         'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
-        'klokast-dev/bin/runner-connector-key', 'klokast-dev/lib/connector_client.py',
         'klokast-ops/secret-authority/bin/ksa-air-git', 'klokast-ops/secret-authority/bin/ksa-instance-key',
     },
 }

@@ -146,7 +146,17 @@ def follow(box, name, job, program):
 # The repository of a connector: its runner key (doc/airunner.md#git-credentials).
 RUNNER_TOOL = '/home/agent/src/klokast/klokast-box/klokast-dev/bin/runner-connector-key'
 REPOSITORY = re.compile(r'([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_][A-Za-z0-9_.-]{0,99})')
-RUNNER_KEY = re.compile(r'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48}')
+# ecdsa-sha2-nistp384: the CNSA 1.0 value of doc/cryptography.md for an SSH user key. Its blob is the
+# key type, the curve name and one uncompressed P-384 point: 136 bytes.
+RUNNER_KEY_BLOB = b'\x00\x00\x00\x13ecdsa-sha2-nistp384\x00\x00\x00\x08nistp384\x00\x00\x00\x61\x04'
+
+
+def runner_key_valid(public_key):
+    fields = public_key.split(' ')
+    if len(fields) != 2 or fields[0] != 'ecdsa-sha2-nistp384' or not re.fullmatch(r'[A-Za-z0-9+/]{182}==', fields[1]):
+        return False
+    blob = base64.b64decode(fields[1])
+    return len(blob) == 136 and blob.startswith(RUNNER_KEY_BLOB)
 KEY_TITLE = 'klokast runner %s'
 
 
@@ -198,8 +208,9 @@ def grant_key(repository, runner):
     """Give RUNNER push access to REPOSITORY with its own deploy key; return the fingerprint."""
     value = runner_key(runner, 'public', repository)
     public_key = value['public_key']
-    if not RUNNER_KEY.fullmatch(public_key):
-        raise RuntimeError(runner + ' gave no valid ssh-ed25519 public key for ' + repository)
+    if not runner_key_valid(public_key):
+        raise RuntimeError('%s has a %s key for %s, not ecdsa-sha2-nistp384. Replace it: kk connector repo revoke %s --runner %s, '
+                           'then grant' % (runner, public_key.split()[0][:40] if public_key else 'missing', repository, repository, runner))
     title = KEY_TITLE % runner
     found = deploy_keys(repository, title)
     same = [key for key in found if key['key'].split()[:2] == public_key.split()]
