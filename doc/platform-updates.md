@@ -590,6 +590,17 @@ write does not stop the start or the stop. A boot without a `stop` line, before
 a later boot, means a power loss, a crash or a forced reboot. The `stop` line
 does not prove that the stop completed.
 
+BusyBox `ntpd` of dom0 runs the same helper with `-S` at each clock step and
+stratum change, and about every 11 minutes. The helper then replaces
+`MACHINE.alive` with the boot ID and the time: this boot still runs. No other
+process writes it, and its interval is that of `ntpd`. At the next boot, the
+service or the hook, whichever runs first, adds once an `unclean-stop` line
+for the previous boot when it has no `stop` line. Its time is the last time
+when that boot was known to run: the alive note of that boot, or else its
+start. The power cut began after that time, and ended before the next boot.
+A boot that only the check recorded gets no such line, because its end is not
+known.
+
 The owner run of each controller reads the current boot of each declared
 running machine of its boxes before the updates, and adds a line when its boot ID
 is new. The VM history thus has only the last boot before each check, without
@@ -609,8 +620,9 @@ deletes them. A failed check does not change the update result;
 it, and `boot-history check` on the controller repeats it for its boxes. The controller
 validates each returned line; a machine can state only its own current boot.
 [`kk boots`](../klokast-dev/README.md#runner-and-maintenance-commands) shows the
-history. Provisioning installs the one-shot; on an existing dom0 use
-`ansible/playbooks/74-dom0-boot-history.yml`.
+history and `kk powercuts` the power cuts. Provisioning installs the one-shot;
+on an existing dom0 use `ansible/playbooks/74-dom0-boot-history.yml`, and
+`ansible/playbooks/74-dom0-time.yml` for the `ntpd` hook.
 
 ### Retained controller and runner state
 

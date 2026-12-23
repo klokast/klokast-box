@@ -175,7 +175,8 @@ The dom0 policy declares the dom0 clock. The Linux argument `clocksource=xen`
 in `dom0_linux_args` replaces the TSC clocksource, which drifted on k001 in
 September 2026. A change of this argument is an image change, so each dom0
 gets it at its next dom0 update. The `dom0-time` role declares BusyBox `ntpd`
-with `dom0_ntpd_opts`, the `time.cloudflare.com` source of the controllers.
+with `dom0_ntpd_opts`, the `time.cloudflare.com` source of the controllers,
+and the `-S` hook of the [boot history](../../doc/platform-updates.md#boot-history).
 Provisioning installs the role in `23-dom0-xen-host.yml`. `74-dom0-time.yml`
 applies it to existing dom0 hosts, one at a time, from the owner of the box.
 It stops before any change when a dom0 has a pending update or other unsaved

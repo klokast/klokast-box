@@ -1,5 +1,6 @@
 """The boot history: the dom0 recorder, the nightly check, the reader and kk boots."""
 import contextlib
+import datetime
 import importlib.machinery
 import importlib.util
 import io
@@ -109,6 +110,57 @@ class Recorder(RecorderFixture):
         self.assertIn('yesno "${RC_GOINGDOWN:-no}" || return 0', text)
         self.assertNotIn('eend 1', text)
 
+    def booted(self, boot_id, at, **extra):
+        """Write an earlier boot of this dom0, then let the current boot be A."""
+        self.m.ROOT.mkdir(exist_ok=True)
+        with (self.m.ROOT / 'boxa-dom0.jsonl').open('a') as history:
+            history.write(json.dumps(dict(event='boot', boot_id=boot_id, at=at, source='boot', **extra)) + '\n')
+
+    def note(self, boot_id, at):
+        self.m.ROOT.mkdir(exist_ok=True)
+        (self.m.ROOT / 'boxa-dom0.alive').write_text(json.dumps({'boot_id': boot_id, 'at': at}))
+
+    def test_a_boot_without_a_clean_stop_records_the_last_time_that_it_ran(self):
+        self.booted(B, '2026-12-07T08:00:00Z'); self.note(B, '2026-12-07T19:38:00Z')
+        self.m.start(); self.m.start()
+        self.assertEqual([(e['event'], e['boot_id']) for e in self.lines()], [('boot', B), ('unclean-stop', B), ('boot', A)])
+        self.assertEqual(self.lines()[1]['at'], '2026-12-07T19:38:00Z')
+        self.assertEqual(self.read()[0]['last_alive'], self.m.seconds('2026-12-07T19:38:00Z'))
+
+    def test_the_ntpd_hook_can_run_before_the_service_and_records_the_stop_once(self):
+        self.booted(B, '2026-12-07T08:00:00Z'); self.note(B, '2026-12-07T19:38:00Z')
+        previous = os.umask(0o077); self.addCleanup(os.umask, previous)
+        self.m.main(['stratum']); self.m.start(); self.m.main(['periodic'])
+        self.assertEqual([e['event'] for e in self.lines()], ['boot', 'unclean-stop', 'boot'])
+        self.assertEqual(self.lines()[1]['at'], '2026-12-07T19:38:00Z')
+        note = self.m.ROOT / 'boxa-dom0.alive'
+        self.assertEqual((json.loads(note.read_text())['boot_id'], note.stat().st_mode & 0o777), (A, 0o644))
+        self.assertEqual(sorted(p.name for p in self.m.ROOT.iterdir()), ['boxa-dom0.alive', 'boxa-dom0.jsonl'])
+
+    def test_without_a_note_of_that_boot_its_start_is_the_last_known_time(self):
+        self.booted(B, '2026-12-07T08:00:00Z'); self.note(C, '2026-12-07T19:38:00Z')
+        self.m.start()
+        self.assertEqual(self.lines()[1], {'event': 'unclean-stop', 'boot_id': B, 'at': '2026-12-07T08:00:00Z'})
+
+    def test_a_clean_stop_or_a_boot_that_only_the_check_saw_records_no_cut(self):
+        for extra, source in (({'stop': True}, 'boot'), ({}, 'check')):
+            with self.subTest(source=source, stop=bool(extra)):
+                (self.m.ROOT / 'boxa-dom0.jsonl').unlink(missing_ok=True)
+                self.booted(B, '2026-12-07T08:00:00Z') if source == 'boot' else self.m.observe(
+                    {'boxa-dom0': {'boot_id': B, 'booted_at': 1000}})
+                if extra:
+                    with (self.m.ROOT / 'boxa-dom0.jsonl').open('a') as history:
+                        history.write(json.dumps({'event': 'stop', 'boot_id': B, 'at': '2026-12-07T09:00:00Z'}) + '\n')
+                self.m.start()
+                self.assertNotIn('unclean-stop', [e['event'] for e in self.lines()])
+
+    def test_ntpd_runs_the_helper_and_other_arguments_are_refused(self):
+        policy = yaml.safe_load((ROOT / 'ansible/inventory-policy/group_vars/dom0.yml').read_text())
+        options = policy['dom0_ntpd_opts'].split()
+        self.assertEqual(options[options.index('-S') + 1], '/usr/local/sbin/klokast-boot-history')
+        for argv in (['alive'], ['periodic', 'x'], []):
+            with self.subTest(argv=argv), self.assertRaisesRegex(RuntimeError, 'ntpd event'): self.m.main(argv)
+
     def test_the_installation_saves_the_service_and_provisioning_has_it(self):
         tasks = yaml.safe_load((ROLE / 'tasks/main.yml').read_text())
         includes = next(t for t in tasks if 'loop' in t)['loop']
@@ -170,6 +222,9 @@ class Controller(unittest.TestCase):
     def test_the_reader_refuses_unsafe_values(self):
         line = 'boxa-dom0 ' + json.dumps({'event': 'boot', 'boot_id': A, 'at': '2026-01-01T00:00:00Z', 'source': 'boot', 'kernel': '6.18'})
         self.assertEqual(len(boot_history.history([line, line])['boxa-dom0']), 1)
+        cut = 'boxa-dom0 ' + json.dumps({'event': 'unclean-stop', 'boot_id': A, 'at': '2026-01-01T05:00:00Z'})
+        self.assertEqual(boot_history.history([line, cut])['boxa-dom0'][0]['last_alive'], 1767243600)
+        with self.assertRaisesRegex(RuntimeError, 'invalid boot history'): boot_history.history([line, cut.replace('05:00', 'xx:00')])
         for old, new in (('6.18', '\\u001b[0m'), (A, 'x'), ('"boot",', '"other",'), ('"event": "boot"', '"event": "x"'), ('2026', '20x6')):
             with self.subTest(new=new), self.assertRaisesRegex(RuntimeError, 'invalid boot history'):
                 boot_history.history([line.replace(old, new)])
@@ -216,6 +271,66 @@ class Show(unittest.TestCase):
             value = boot_history.show(['boxa-router'])['machines']
         self.assertEqual([(m['target'], m['history_error'], m['error']) for m in value],
                          [('boxa-router', 'boxa-dom0: no answer', 'no answer')])
+
+
+class KkPowerCuts(unittest.TestCase):
+    # Paris in winter; the runner has no tz database.
+    ZONE = datetime.timezone(datetime.timedelta(hours=1))
+
+    def run_kk(self, machines, *argv, history_error=None):
+        calls, out = [], io.StringIO()
+        instance = {'boxes': {'boxa': {'country': 'FR'}, 'boxb': {'country': 'CN'}}}
+        def remote(user, host, command, **kwargs):
+            calls.append((host, command))
+            return {'observed_at': 1, 'machines': [dict(target=t, boots=b, **({'history_error': history_error} if history_error else {}))
+                                                   for t, b in machines.items()]}
+        with patch.object(client, 'authority', return_value={'platform_owner': 'boxa'}), \
+                patch.object(client, 'declared_boxes', return_value=['boxa', 'boxb']), \
+                patch.object(client.air, 'read_json', return_value=instance), \
+                patch.object(client, 'box_zone', side_effect=lambda c: {'FR': 'Europe/Paris', 'CN': 'Asia/Shanghai'}[c]), \
+                patch.object(client.zoneinfo, 'ZoneInfo', return_value=self.ZONE), \
+                patch.object(client, 'remote', side_effect=remote), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = client.main(['--instance', 'instance', 'powercuts', *argv])
+        return code, out.getvalue(), calls
+
+    def seconds(self, text): return int(datetime.datetime.fromisoformat(text).timestamp())
+
+    def test_each_cut_shows_its_local_start_end_and_longest_duration(self):
+        s = self.seconds
+        boots = [dict(at=s('2026-11-28T05:36:02+00:00'), end='no stop record', source='boot'),
+                 dict(at=s('2026-11-28T19:52:51+00:00'), end='clean', source='boot'),
+                 dict(at=s('2026-12-02T05:23:26+00:00'), end='no stop record', source='boot', last_alive=s('2026-12-07T22:58:00+00:00')),
+                 dict(at=s('2026-12-07T23:25:37+00:00'), end='running', source='live')]
+        code, out, calls = self.run_kk({'boxa-dom0': boots}, 'boxa')
+        self.assertEqual((code, calls), (0, [('boxa-ops', [client.REMOTE_REPO + '/ansible/bin/boot-history', 'show', 'boxa-dom0'])]))
+        self.assertIn('# boxa (Europe/Paris)', out)
+        rows = [line.split('  ') for line in out.splitlines() if line[:1].isdigit() or line.startswith('#  ')]
+        self.assertEqual([[v.strip() for v in row if v.strip()] for row in rows],
+                         [list(client.POWER_CUT_HEADER),
+                          ['1', '2026-11-28', '-', '20:52', '-'],
+                          ['2', '2026-12-07', '23:58', '2026-12-08 00:25', '27min']])
+        self.assertNotRegex(out.lower(), 'evidence|status')
+
+    def test_all_boxes_without_a_name_and_an_unread_history_needs_attention(self):
+        code, out, calls = self.run_kk({'boxa-dom0': [], 'boxb-dom0': []}, history_error='boxb-dom0: no answer')
+        self.assertEqual((code, calls[0][1][2:]), (1, ['boxa-dom0', 'boxb-dom0']))
+        self.assertIn('# boxb (Asia/Shanghai)', out)
+        self.assertEqual(out.count('No power cut is recorded.'), 2)
+        self.assertIn('The boot history was not read from boxb-dom0: no answer', out)
+
+    def test_an_undeclared_box_does_not_connect(self):
+        code, out, calls = self.run_kk({}, 'boxc')
+        self.assertEqual((code, calls), (2, []))
+        self.assertIn('boxc is not a declared box', out)
+
+    def test_the_zone_of_a_box_is_the_first_zone_of_its_country(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / 'zone.tab'
+            table.write_text('# comment\nCN\t+3114+12128\tAsia/Shanghai\tBeijing\nCN\t+4348+08735\tAsia/Urumqi\nFR\t+4852+00220\tEurope/Paris\n')
+            with patch.object(client, 'ZONE_TAB', table):
+                self.assertEqual([client.box_zone('CN'), client.box_zone('FR')], ['Asia/Shanghai', 'Europe/Paris'])
+                with self.assertRaisesRegex(ValueError, 'XX has no time zone'): client.box_zone('XX')
 
 
 class KkBoots(unittest.TestCase):

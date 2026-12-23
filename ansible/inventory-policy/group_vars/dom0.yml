@@ -152,7 +152,9 @@ diskless_modloop_kernel_param: >-
 # `clocksource=xen` replaces the TSC, which drifted on k001 in September 2026.
 dom0_linux_args: modules=loop,squashfs,sd-mod,usb-storage,nvme console=tty1 clocksource=xen quiet
 # Options of the BusyBox ntpd service; the controllers use the same UTC source.
-dom0_ntpd_opts: -N -p time.cloudflare.com
+# -S runs the boot history helper at each clock step and stratum change, and every
+# 11 minutes: it notes that the boot still runs, for the start time of a power cut.
+dom0_ntpd_opts: -N -p time.cloudflare.com -S /usr/local/sbin/klokast-boot-history
 diskless_alpine_repo_kernel_param: ""
 diskless_apkovl_kernel_param: ""
 xen_binary_source_path: /boot/xen.gz

@@ -110,6 +110,10 @@ def history(lines):
             if event == 'stop':
                 if boot_id in boots: boots[boot_id]['stopped_at'] = moment
                 continue
+            # The next boot records the last time when a boot without a clean stop was known to run.
+            if event == 'unclean-stop':
+                if boot_id in boots: boots[boot_id]['last_alive'] = moment
+                continue
             if event != 'boot': raise ValueError()
             row = {'boot_id': boot_id, 'at': moment, 'source': require(entry['source'], 'boot|check'),
                    'corrected': entry.get('corrected') is True}

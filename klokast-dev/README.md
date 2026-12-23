@@ -11,6 +11,7 @@ kk [--instance PATH] COMMAND [ARGUMENTS...]
 kk app APPLICATION COMMAND [ARGUMENTS...]
 kk status [SECTION | TARGET]
 kk boots [MACHINE...]
+kk powercuts [BOX...]
 kk update BOX-ROLE [--detach]
 kk update --cancel ID
 kk update --all
@@ -381,6 +382,17 @@ names the update or reboot operation that explains the boot, when one does.
 `not recorded yet` marks a current boot that the next nightly check records.
 The [boot history](../doc/platform-updates.md#boot-history) tells what each
 record proves. The exit status is `1` when a source cannot be read.
+
+Use `kk powercuts` to list the power cuts of each box, oldest first, or
+`kk powercuts BOX...` for selected boxes. A power cut is a dom0 boot without a
+clean stop; a crash or a forced reset gives the same record. The times are in
+the local time of the box: the first zone that `/usr/share/zoneinfo/zone.tab`
+lists for the declared `country` of the box. DAY is the day of the start.
+START is the last time when the box was known to run, from the `ntpd` alive
+note of about every 11 minutes, so the cut began up to about 11 minutes later.
+END is the start of the next boot. DURATION is END minus START, the longest
+possible duration. START and DURATION are `-` for a cut before the alive notes.
+The exit status is `1` when a source cannot be read.
 
 Use `kk vpn list` when the connection through the VPN gateway is broken. It
 tests all servers of the gateway at the same time, shows the latencies and asks

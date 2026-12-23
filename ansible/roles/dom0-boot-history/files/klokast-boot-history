@@ -1,8 +1,11 @@
 #!/usr/bin/python3 -I
 """Keep on dom0 the boot history of the machines of its box.
 
-The boot service records the start and the clean stop of this dom0. The nightly check of
-the active controller supplies the boots of the VMs, and of a dom0 whose service failed.
+The boot service records the start and the clean stop of this dom0. The ntpd of dom0 runs
+this helper at least every 11 minutes; it notes that this boot still runs. After a boot
+without a clean stop, the helper records the last time when that boot was known to run.
+The nightly check of the active controller supplies the boots of the VMs, and of a dom0
+whose service failed.
 The files are append-only evidence for people. No Platform decision reads them. They hold
 no Instance values: any account can read them. See doc/platform-updates.md#boot-history.
 """
@@ -21,6 +24,8 @@ PENDING = DATA / 'klokast-dom0-updates/pending.json'
 MACHINE = re.compile('[a-z][a-z0-9-]{0,62}')
 BOOT_ID = re.compile('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 OPERATION = re.compile('[0-9a-f]{24}')
+# The events of the BusyBox ntpd -S hook: after a clock step, a stratum change and every 11 minutes.
+NTPD_EVENTS = ('periodic', 'step', 'stratum', 'unsync')
 # The clock of a dom0 can be wrong at boot, before NTP runs. The check corrects a larger difference.
 TOLERANCE = 60
 
@@ -33,21 +38,36 @@ def seconds(text):
     return calendar.timegm(time.strptime(text, '%Y-%m-%dT%H:%M:%SZ'))
 
 
-def last_boot(path, boot_id):
-    """Return the last boot entry with this boot ID. A later entry corrects an earlier one."""
-    found = None
+def entries(path):
     for line in path.read_text().splitlines() if path.exists() else ():
         try: entry = json.loads(line)
         except ValueError: continue  # A power loss can leave a partial line.
-        if isinstance(entry, dict) and entry.get('event') == 'boot' and entry.get('boot_id') == boot_id: found = entry
+        if isinstance(entry, dict): yield entry
+
+
+def last_boot(path, boot_id):
+    """Return the last boot entry with this boot ID. A later entry corrects an earlier one."""
+    found = None
+    for entry in entries(path):
+        if entry.get('event') == 'boot' and entry.get('boot_id') == boot_id: found = entry
     return found
 
 
-def append(path, entry):
+def prepare():
     # Without the mount, the entry would go to the RAM root of dom0 and disappear.
     if not os.path.ismount(DATA): raise RuntimeError(str(DATA) + ' is not mounted')
     ROOT.mkdir(mode=0o755, exist_ok=True)
     ROOT.chmod(0o755)
+
+
+def sync_directory():
+    directory = os.open(ROOT, os.O_RDONLY)
+    try: os.fsync(directory)
+    finally: os.close(directory)
+
+
+def append(path, entry):
+    prepare()
     descriptor = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
     try:
         os.fchmod(descriptor, 0o644)
@@ -56,9 +76,7 @@ def append(path, entry):
         os.write(descriptor, b'\n' * bool(partial) + json.dumps(entry, sort_keys=True).encode() + b'\n')
         os.fsync(descriptor)
     finally: os.close(descriptor)
-    directory = os.open(ROOT, os.O_RDONLY)
-    try: os.fsync(directory)
-    finally: os.close(directory)
+    sync_directory()
 
 
 def local():
@@ -67,10 +85,54 @@ def local():
     return machine, Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
+def alive_path(machine):
+    return ROOT / (machine + '.alive')
+
+
+def close_previous(machine, boot_id):
+    """Record once that the previous boot ended without a clean stop: a power loss, a crash or a forced reset.
+
+    The entry gives the last time when that boot was known to run: its last alive note, or else its start.
+    The service and the ntpd hook both call this before they write, because at boot either can run first.
+    """
+    path = ROOT / (machine + '.jsonl')
+    previous, ended = None, set()
+    for entry in entries(path):
+        if entry.get('event') == 'boot' and entry.get('boot_id') != boot_id: previous = entry
+        elif entry.get('event') in ('stop', 'unclean-stop'): ended.add(entry.get('boot_id'))
+    # A boot that only the controller saw was possibly before this service: its end is not known.
+    if not previous or previous.get('source') != 'boot' or previous.get('boot_id') in ended: return
+    try: last = seconds(previous['at'])
+    except (KeyError, TypeError, ValueError): return
+    try:
+        alive = json.loads(alive_path(machine).read_text())
+        if alive['boot_id'] == previous['boot_id']: last = max(last, seconds(alive['at']))
+    except (OSError, ValueError, KeyError, TypeError): pass  # No alive note of that boot.
+    append(path, {'event': 'unclean-stop', 'boot_id': previous['boot_id'], 'at': stamp(last)})
+
+
+def alive():
+    """Note that this boot still runs. Replace the note atomically, so a power loss leaves the old or the new one."""
+    machine, boot_id = local()
+    close_previous(machine, boot_id)
+    prepare()
+    path = alive_path(machine)
+    temporary = path.with_name('.' + path.name + '.new')
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    try:
+        os.fchmod(descriptor, 0o644)
+        os.write(descriptor, json.dumps({'boot_id': boot_id, 'at': stamp(time.time())}, sort_keys=True).encode() + b'\n')
+        os.fsync(descriptor)
+    finally: os.close(descriptor)
+    os.replace(temporary, path)
+    sync_directory()
+
+
 def start():
     machine, boot_id = local()
     path = ROOT / (machine + '.jsonl')
     if last_boot(path, boot_id): return
+    close_previous(machine, boot_id)
     booted = time.time() - float(Path('/proc/uptime').read_text().split()[0])
     entry = {'event': 'boot', 'boot_id': boot_id, 'at': stamp(booted), 'source': 'boot',
              'kernel': os.uname().release}
@@ -113,8 +175,9 @@ def observe(observed):
 def main(argv):
     if argv == ['start']: start()
     elif argv == ['stop']: stop()
+    elif len(argv) == 1 and argv[0] in NTPD_EVENTS: alive()
     elif argv == ['observe']: print(json.dumps({'added': observe(json.load(sys.stdin))}))
-    else: raise RuntimeError('use start, stop or observe')
+    else: raise RuntimeError('use start, stop, observe or an ntpd event: ' + ', '.join(NTPD_EVENTS))
 
 
 if __name__ == '__main__':

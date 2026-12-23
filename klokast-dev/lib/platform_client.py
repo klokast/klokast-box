@@ -1,6 +1,7 @@
-"""MacBook commands for Platform updates, reboots, status and boot history."""
+"""MacBook commands for Platform updates, reboots, status, boot history and power cuts."""
 import argparse
 import calendar
+import datetime
 import functools
 import hashlib
 import importlib.util
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import time
 import unicodedata
+import zoneinfo
 
 import air
 import controller_setup
@@ -1210,6 +1212,82 @@ def boot_history(args):
     return 1 if issues else 0
 
 
+# The tz database of macOS. It lists the zones of each country, the main zone first.
+ZONE_TAB=Path('/usr/share/zoneinfo/zone.tab')
+POWER_CUT_HEADER=('#','DAY','START (ESTIMATED)','END','DURATION (MAX, ESTIMATED)')
+
+
+def box_zone(country):
+    """Return the time zone of a box: the first zone that the tz database lists for its declared country."""
+    try:lines=ZONE_TAB.read_text().splitlines()
+    except OSError as error:raise RuntimeError('cannot read the time zones of this computer: '+str(error)) from None
+    for line in lines:
+        fields=line.split('\t')
+        if len(fields)>=3 and fields[0]==country:return fields[2]
+    raise ValueError('the country '+country+' has no time zone in '+str(ZONE_TAB))
+
+
+def power_cuts(machine):
+    """Return (start, end) of each dom0 boot without a clean stop, oldest first.
+
+    The start is the last time when that boot was known to run, or None when no record gives it.
+    The end is the start of the next boot.
+    """
+    boots=machine['boots'];cuts=[]
+    for boot,later in zip(boots,boots[1:]):
+        if boot.get('end')=='no stop record' and type(later.get('at')) is int:
+            start=boot.get('last_alive')
+            cuts.append((start if type(start) is int else None,later['at']))
+    return cuts
+
+
+def power_cut_rows(cuts,zone):
+    """Return the table rows of the cuts in the local time of the box."""
+    rows=[]
+    for number,(start,end) in enumerate(cuts,1):
+        until=datetime.datetime.fromtimestamp(end,zone)
+        began=datetime.datetime.fromtimestamp(start,zone) if start is not None else None
+        day=(began or until).strftime('%Y-%m-%d')
+        rows.append((str(number),day,began.strftime('%H:%M') if began else '-',
+                     until.strftime('%H:%M' if until.strftime('%Y-%m-%d')==day else '%Y-%m-%d %H:%M'),
+                     duration(end-start) if began else '-'))
+    return rows
+
+
+def power_cut_list(args):
+    """Print the power cuts of each box, oldest first, in the local time of the box. Return 1 when a source cannot be read."""
+    declared=declared_boxes(args.instance)
+    for box in args.boxes:
+        if box not in declared:raise ValueError(box[:63]+' is not a declared box; the boxes are '+', '.join(declared))
+    boxes=sorted(set(args.boxes)) or declared
+    path=Path(args.instance).expanduser()/'klokast-instance.json'
+    instance=air.read_json(path);zones={}
+    for box in boxes:
+        country=(instance['boxes'][box] or {}).get('country')
+        if not isinstance(country,str) or not re.fullmatch('[A-Z]{2}',country):raise ValueError(str(path)+': '+box+' declares no country')
+        zones[box]=box_zone(country)
+    # Any controller can read the boot history; the platform owner answers.
+    reader=authority(args.instance)['platform_owner']
+    banner('kk powercuts')
+    value=remote('smith',reader+'-ops',[REMOTE_REPO+'/ansible/bin/boot-history','show',*(box+'-dom0' for box in boxes)],timeout=240)
+    if not isinstance(value,dict) or not isinstance(value.get('machines'),list):raise RuntimeError('invalid boot history')
+    found={m.get('target'):m for m in value['machines'] if isinstance(m,dict)}
+    issues=[]
+    for box in boxes:
+        machine=found.get(box+'-dom0',{'boots':[]})
+        section(box+' ('+zones[box]+')')
+        if machine.get('history_error'):issues.append('The boot history was not read from '+str(machine['history_error']))
+        rows=power_cut_rows(power_cuts(machine),zoneinfo.ZoneInfo(zones[box]))
+        if rows:table([POWER_CUT_HEADER,*rows])
+        else:bullet('No power cut is recorded.')
+    section('Help')
+    bullet('A power cut is a boot of the box without a clean stop. A crash or a forced reset gives the same record.')
+    bullet('START is the last time when the box was known to run; dom0 notes it about every 11 minutes. END is the start of the next boot.')
+    summary(issues)
+    report_footer()
+    return 1 if issues else 0
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--instance',default=os.environ.get('KLOKAST_INSTANCE',''))
@@ -1238,6 +1316,8 @@ def main(argv=None):
     s.prog='kk restart';s.add_argument('target',metavar='BOX-ROLE')
     b=sub.add_parser('boots',help='show when the machines started and how the previous boots ended')
     b.prog='kk boots';b.add_argument('machines',nargs='*',metavar='MACHINE',help='a machine (BOX-ROLE or BOX-dom0); all machines without it')
+    c=sub.add_parser('powercuts',help='list the power cuts of each box, in the local time of the box')
+    c.prog='kk powercuts';c.add_argument('boxes',nargs='*',metavar='BOX',help='a declared box; all boxes without it')
     v=sub.add_parser('vpn',help='test the servers of the VPN gateway and select one; the automatic selection continues')
     v.prog='kk vpn';v.add_argument('command',choices=('list',))
     v.add_argument('--box',metavar='BOX',help='the box of the gateway; needed when several boxes have a gateway')
@@ -1263,6 +1343,7 @@ def main(argv=None):
         if args.action=='reboot':return dom0_reboot(args)
         if args.action=='status':return status_command(args.instance,args.target)
         if args.action=='boots':return boot_history(args)
+        if args.action=='powercuts':return power_cut_list(args)
         if args.action=='restart':return restart(args)
         if args.action=='vpn':return vpn_list(args)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as error:
