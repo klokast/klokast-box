@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
 """Keep on dom0 the boot history of the machines of its box.
 
-The boot service records the start and the clean stop of this dom0. The ntpd of dom0 runs
-this helper at least every 11 minutes; it notes that this boot still runs. After a boot
-without a clean stop, the helper records the last time when that boot was known to run.
+The boot service records the start and the clean stop of this dom0. After a boot without a
+clean stop, it records the last time when that boot was known to run. The ntpd of dom0 runs
+this helper as the user ntp about every 11 minutes; it can write only the alive note of the
+boot in its own directory.
 The nightly check of the active controller supplies the boots of the VMs, and of a dom0
 whose service failed.
 The files are append-only evidence for people. No Platform decision reads them. They hold
@@ -20,6 +21,8 @@ import time
 
 DATA = Path('/mnt/dom0_data')
 ROOT = DATA / 'klokast-boot-history'
+# The ntpd hook runs as ntp: the role gives ntp this directory only.
+ALIVE = ROOT / 'alive'
 PENDING = DATA / 'klokast-dom0-updates/pending.json'
 MACHINE = re.compile('[a-z][a-z0-9-]{0,62}')
 BOOT_ID = re.compile('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
@@ -86,14 +89,19 @@ def local():
 
 
 def alive_path(machine):
-    return ROOT / (machine + '.alive')
+    return ALIVE / (machine + '.alive')
+
+
+def read_note(machine):
+    """Return the alive note. ntp can write its directory, so a link is not followed."""
+    descriptor = os.open(alive_path(machine), os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(descriptor) as note: return json.loads(note.read(4096))
 
 
 def close_previous(machine, boot_id):
     """Record once that the previous boot ended without a clean stop: a power loss, a crash or a forced reset.
 
     The entry gives the last time when that boot was known to run: its last alive note, or else its start.
-    The service and the ntpd hook both call this before they write, because at boot either can run first.
     """
     path = ROOT / (machine + '.jsonl')
     previous, ended = None, set()
@@ -105,17 +113,20 @@ def close_previous(machine, boot_id):
     try: last = seconds(previous['at'])
     except (KeyError, TypeError, ValueError): return
     try:
-        alive = json.loads(alive_path(machine).read_text())
+        alive = read_note(machine)
         if alive['boot_id'] == previous['boot_id']: last = max(last, seconds(alive['at']))
     except (OSError, ValueError, KeyError, TypeError): pass  # No alive note of that boot.
     append(path, {'event': 'unclean-stop', 'boot_id': previous['boot_id'], 'at': stamp(last)})
 
 
 def alive():
-    """Note that this boot still runs. Replace the note atomically, so a power loss leaves the old or the new one."""
+    """Note that this boot still runs. Replace the note atomically, so a power loss leaves the old or the new one.
+
+    Before the service records this boot, the note of the previous boot must stay: ntpd can run first at boot.
+    """
     machine, boot_id = local()
-    close_previous(machine, boot_id)
-    prepare()
+    if not os.path.ismount(DATA): raise RuntimeError(str(DATA) + ' is not mounted')
+    if not last_boot(ROOT / (machine + '.jsonl'), boot_id): return
     path = alive_path(machine)
     temporary = path.with_name('.' + path.name + '.new')
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
@@ -125,7 +136,9 @@ def alive():
         os.fsync(descriptor)
     finally: os.close(descriptor)
     os.replace(temporary, path)
-    sync_directory()
+    directory = os.open(ALIVE, os.O_RDONLY)
+    try: os.fsync(directory)
+    finally: os.close(directory)
 
 
 def start():

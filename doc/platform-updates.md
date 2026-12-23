@@ -591,15 +591,17 @@ a later boot, means a power loss, a crash or a forced reboot. The `stop` line
 does not prove that the stop completed.
 
 BusyBox `ntpd` of dom0 runs the same helper with `-S` at each clock step and
-stratum change, and about every 11 minutes. The helper then replaces
-`MACHINE.alive` with the boot ID and the time: this boot still runs. No other
-process writes it, and its interval is that of `ntpd`. At the next boot, the
-service or the hook, whichever runs first, adds once an `unclean-stop` line
-for the previous boot when it has no `stop` line. Its time is the last time
-when that boot was known to run: the alive note of that boot, or else its
-start. The power cut began after that time, and ended before the next boot.
-A boot that only the check recorded gets no such line, because its end is not
-known.
+stratum change, and about every 11 minutes, as the user `ntp`. The helper
+then replaces `alive/MACHINE.alive` with the boot ID and the time: this boot
+still runs. `ntp` can write only the `alive` directory, and no new process or
+schedule writes the note. The hook writes nothing before the service has
+recorded the current boot, so the note of the previous boot stays until then.
+At each start, the service adds once an `unclean-stop` line for the previous
+boot when it has no `stop` line. Its time is the last time when that boot was
+known to run: the alive note of that boot, or else its start. The service does
+not follow a link in the `alive` directory. The power cut began after that
+time, and ended before the next boot. A boot that only the check recorded
+gets no such line, because its end is not known.
 
 The owner run of each controller reads the current boot of each declared
 running machine of its boxes before the updates, and adds a line when its boot ID

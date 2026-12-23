@@ -40,6 +40,7 @@ class RecorderFixture(unittest.TestCase):
         self.data = Path(temporary.name)
         self.m = load_recorder()
         self.m.DATA, self.m.ROOT, self.m.PENDING = self.data, self.data / 'history', self.data / 'pending.json'
+        self.m.ALIVE = self.m.ROOT / 'alive'
         for target, name, value in ((self.m.os.path, 'ismount', lambda path: True),
                                     (self.m, 'local', lambda: ('boxa-dom0', A))):
             mock = patch.object(target, name, value); mock.start(); self.addCleanup(mock.stop)
@@ -117,8 +118,9 @@ class Recorder(RecorderFixture):
             history.write(json.dumps(dict(event='boot', boot_id=boot_id, at=at, source='boot', **extra)) + '\n')
 
     def note(self, boot_id, at):
-        self.m.ROOT.mkdir(exist_ok=True)
-        (self.m.ROOT / 'boxa-dom0.alive').write_text(json.dumps({'boot_id': boot_id, 'at': at}))
+        # The role makes the directory of the ntp user.
+        self.m.ALIVE.mkdir(parents=True, exist_ok=True)
+        (self.m.ALIVE / 'boxa-dom0.alive').write_text(json.dumps({'boot_id': boot_id, 'at': at}))
 
     def test_a_boot_without_a_clean_stop_records_the_last_time_that_it_ran(self):
         self.booted(B, '2026-12-07T08:00:00Z'); self.note(B, '2026-12-07T19:38:00Z')
@@ -127,15 +129,24 @@ class Recorder(RecorderFixture):
         self.assertEqual(self.lines()[1]['at'], '2026-12-07T19:38:00Z')
         self.assertEqual(self.read()[0]['last_alive'], self.m.seconds('2026-12-07T19:38:00Z'))
 
-    def test_the_ntpd_hook_can_run_before_the_service_and_records_the_stop_once(self):
+    def test_the_ntpd_hook_keeps_the_previous_note_until_the_service_records_the_boot(self):
         self.booted(B, '2026-12-07T08:00:00Z'); self.note(B, '2026-12-07T19:38:00Z')
         previous = os.umask(0o077); self.addCleanup(os.umask, previous)
-        self.m.main(['stratum']); self.m.start(); self.m.main(['periodic'])
+        note = self.m.ALIVE / 'boxa-dom0.alive'
+        self.m.main(['stratum'])
+        self.assertEqual((json.loads(note.read_text())['boot_id'], [e['event'] for e in self.lines()]), (B, ['boot']))
+        self.m.start(); self.m.main(['periodic'])
         self.assertEqual([e['event'] for e in self.lines()], ['boot', 'unclean-stop', 'boot'])
         self.assertEqual(self.lines()[1]['at'], '2026-12-07T19:38:00Z')
-        note = self.m.ROOT / 'boxa-dom0.alive'
         self.assertEqual((json.loads(note.read_text())['boot_id'], note.stat().st_mode & 0o777), (A, 0o644))
-        self.assertEqual(sorted(p.name for p in self.m.ROOT.iterdir()), ['boxa-dom0.alive', 'boxa-dom0.jsonl'])
+        self.assertEqual(sorted(p.name for p in self.m.ALIVE.iterdir()), ['boxa-dom0.alive'])
+
+    def test_the_service_does_not_follow_a_link_that_ntp_put_in_its_directory(self):
+        self.booted(B, '2026-12-07T08:00:00Z'); self.m.ALIVE.mkdir()
+        secret = self.data / 'secret'; secret.write_text(json.dumps({'boot_id': B, 'at': '2026-12-07T19:38:00Z'}))
+        (self.m.ALIVE / 'boxa-dom0.alive').symlink_to(secret)
+        self.m.start()
+        self.assertEqual(self.lines()[1]['at'], '2026-12-07T08:00:00Z')
 
     def test_without_a_note_of_that_boot_its_start_is_the_last_known_time(self):
         self.booted(B, '2026-12-07T08:00:00Z'); self.note(C, '2026-12-07T19:38:00Z')
@@ -164,6 +175,8 @@ class Recorder(RecorderFixture):
     def test_the_installation_saves_the_service_and_provisioning_has_it(self):
         tasks = yaml.safe_load((ROLE / 'tasks/main.yml').read_text())
         includes = next(t for t in tasks if 'loop' in t)['loop']
+        alive = next(t['ansible.builtin.file'] for t in tasks if t.get('ansible.builtin.file', {}).get('owner') == 'ntp')
+        self.assertEqual((alive['path'], alive['mode']), ('{{ dom0_data_mount_path }}/klokast-boot-history/alive', '0755'))
         self.assertEqual(includes, ['usr/local/sbin/klokast-boot-history', 'etc/init.d/klokast-boot-history'])
         self.assertIn('dom0-boot-history', (ROOT / 'ansible/playbooks/23-dom0-xen-host.yml').read_text())
 

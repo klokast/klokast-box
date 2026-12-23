@@ -1,6 +1,7 @@
 #
 # Summary:
 # - Installs the one-shot that records each start and clean stop of dom0 on its data volume.
+# - Gives the ntp user, which runs the ntpd hook, only the directory of the alive notes.
 # - Persists it in the diskless overlay and verifies the saved overlay.
 #
 ---
@@ -12,6 +13,28 @@
     group: root
     mode: '0755'
   register: dom0_boot_history_helper
+
+# Without the mount, the directories would go to the RAM root of dom0.
+- name: Require the mounted dom0 data volume
+  ansible.builtin.command: mountpoint -q {{ dom0_data_mount_path }}
+  changed_when: false
+
+# The data volume is not in the overlay, so these directories need no persistence.
+- name: Create the boot history directory
+  ansible.builtin.file:
+    path: "{{ dom0_data_mount_path }}/klokast-boot-history"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create the alive note directory of the ntpd hook
+  ansible.builtin.file:
+    path: "{{ dom0_data_mount_path }}/klokast-boot-history/alive"
+    state: directory
+    owner: ntp
+    group: ntp
+    mode: '0755'
 
 - name: Install the boot history service
   ansible.builtin.copy:
