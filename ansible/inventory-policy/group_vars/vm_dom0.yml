@@ -1,6 +1,5 @@
 ---
 xen_guest_config_dir: /etc/xen
-xen_guest_autostart_dir: /etc/xen/auto
 
 node_xen_mac_octet: "{{ (node_name | hash('sha1'))[0:2] }}"
 

@@ -61,7 +61,6 @@ dom0_bootstrap_ansible_user: root
 dom0_bootstrap_ansible_become: false
 tailscale_handoff_authkey_wrapper: /usr/local/sbin/ts-authkey-dom0
 tailscale_handoff_expected_tag: tag:dom0
-tailscale_enable_ssh: true
 
 target_disk_device: /dev/nvme0n1
 target_disk_model_hint: NVMe

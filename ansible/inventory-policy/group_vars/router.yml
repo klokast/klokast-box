@@ -12,20 +12,6 @@ ansible_remote_tmp: /tmp
 node_domain_role: router
 ansible_host: "{{ node_hostname }}.{{ platform_magicdns_suffix }}"
 
-vm_admin_user_name: neo
-vm_local_users:
-  - name: "{{ vm_admin_user_name }}"
-    shell: /bin/ash
-    groups:
-      - wheel
-
-vm_base_packages:
-  - python3
-  - doas
-
-vm_removed_packages:
-  - openssh
-tailscale_enable_ssh: true
 router_tailscale_expected_tag: tag:vm
 router_tailscale_authkey_wrapper: /usr/local/sbin/ts-authkey-vm
 vm_tailscale_authkey_wrapper: "{{ router_tailscale_authkey_wrapper }}"

@@ -40,25 +40,6 @@ ops_control_udp_rules:
     port: 41641
     comment: dom0-ops-tailscale-underlay-input
 
-
-vm_admin_user_name: smith
-vm_local_users:
-  - name: smith
-    shell: /bin/ash
-    groups:
-      - wheel
-  - name: minion
-    shell: /bin/ash
-    groups: []
-
-# vm-base adds each entry to the APK world. `ansible` pulls in python3, so the
-# world does not name it.
-vm_base_packages:
-  - doas
-
-# The controller image has no OpenSSH server. Tailscale SSH is the only remote path.
-tailscale_enable_ssh: true
-
 vm_preserve_image_repositories: true
 
 ops_infra_user: smith

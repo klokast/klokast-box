@@ -134,15 +134,6 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         module = next(t for t in checks if t.get("name") == "Verify the installed Tailscale signature verifier module without connecting")
         self.assertIn("import tailscale_distsign", module["ansible.builtin.command"]["argv"][-1])
 
-class VmBasePackagesTest(unittest.TestCase):
-    def test_vm_base_requests_only_controller_policy_packages(self):
-        # vm-base adds its packages to the APK world; an entry outside the controller policy is drift.
-        variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
-        profile = json.loads((REPO_ROOT / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
-        allowed = set(variables['ops_controller_packages']) | set(profile['packages'])
-        self.assertLessEqual(set(variables['vm_base_packages']), allowed)
-
-
 class UpstreamTailscalePolicyTest(unittest.TestCase):
     def test_upstream_tailscale_comes_only_from_a_managed_image(self):
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
@@ -154,16 +145,6 @@ class UpstreamTailscalePolicyTest(unittest.TestCase):
         legacy = next(t for t in policy if t['name'] == 'Retain the Alpine Tailscale package on a controller without a managed image')
         self.assertEqual(legacy['when'], 'not ops_controller_template_marker.stat.exists')
         self.assertIn("union(['tailscale', 'tailscale-openrc'])", legacy['ansible.builtin.set_fact']['ops_controller_packages'])
-        client = yaml.safe_load((REPO_ROOT / 'ansible/roles/tailscale-client/tasks/main.yml').read_text())
-        marker = next(t for t in client if t.get('register') == 'tailscale_client_image_marker')
-        self.assertEqual(marker['ansible.builtin.stat']['path'], '/etc/klokast-template.json')
-        # A guest without a managed image is refused; no guest installs the Alpine package.
-        self.assertFalse(any('community.general.apk' in t for t in client))
-        require = next(t for t in client if 'ansible.builtin.assert' in t)
-        self.assertEqual(require['ansible.builtin.assert']['that'], ['tailscale_client_image_marker.stat.exists'])
-        service = next(t for t in client if 'ansible.builtin.service' in t)
-        self.assertLess(client.index(marker), client.index(require))
-        self.assertLess(client.index(require), client.index(service))
 
 
 if __name__ == "__main__":

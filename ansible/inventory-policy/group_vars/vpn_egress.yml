@@ -17,4 +17,3 @@ vm_tailscale_authkey_advertise_tags: tag:vm,tag:vpn-egress
 vm_tailscale_authkey_expected_tags: [tag:vm, tag:vpn-egress]
 vm_tailscale_authkey_expected_tag: tag:vm,tag:vpn-egress
 vm_preserve_image_repositories: true
-tailscale_enable_ssh: true

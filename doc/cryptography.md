@@ -257,7 +257,6 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 
 - The SSH policy file, the client policy on controllers and runners, the
   runner Git command and the static site Git client.
-- The server policy in `vm-base`. It loads only the RSA host key.
 - `platform-known-hosts` and the router first-contact pin return only the RSA
   key. The pinned `github.com` key is the RSA key: a controller holds it in a
   root file, and the runner convergence removes the other types from

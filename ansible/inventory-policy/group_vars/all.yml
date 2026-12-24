@@ -147,10 +147,6 @@ platform_network_realms:
     dhcp_start: 10.10.30.20
     dhcp_end: 10.10.30.80
 
-# High-entropy placeholder hash so VM admin accounts are valid Unix logins for
-# public-key SSH without depending on a human-set password.
-vm_admin_password_hash: "$6$p/2yCFKImcdddTiG$A3hPDhNVKH5UwxY5yVVSHMlOEDmwX.PdoM0Mzp/SFBQ3ydgOCo6iJW2yKxH32qLdvUG.ge4ewCx6NRrzH5ea.1"
-
 # The Debian live carrier and the first SSD Alpine boot use the temporary
 # bootstrap MagicDNS name. Phase 21 hands off to the steady-state dom0 name.
 bootstrap_tailscale_hostname: "{{ node_name }}-bootstrap"
