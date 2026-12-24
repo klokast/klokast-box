@@ -33,6 +33,8 @@ done
 echo default >/run/openrc/softlevel
 # This guest has no data disk: the data directory is on the volatile /var.
 if [ -n "${KLOKAST_DATA_DIR:-}" ]; then mkdir -p "$KLOKAST_DATA_DIR"; fi
+# The boot runlevel brings up lo before the service, as here.
+/etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
 "/etc/init.d/$KLOKAST_SERVICE" --nodeps start >/dev/console 2>&1 || fail "the service $KLOKAST_SERVICE does not start"
 printf '{"kind":"klokast.app-test.v1","operation_id":"%s","inputs_sha512":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
 sync

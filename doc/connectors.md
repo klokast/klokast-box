@@ -100,11 +100,14 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   `/usr/local`. A file that belongs to the Platform is refused.
 - `service`: the one OpenRC service that the VM starts.
 
-The Platform owns the boot, the network and the Tailnet identity of the VM. Its
-service `klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
+The Platform owns the boot, the network and the Tailnet identity of the VM. The
+boot runlevel brings up the loopback interface `lo`. The Platform service
+`klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
 network and Tailscale. The connector service declares `need klokast-storage`,
-and `before klokast-network` or `need net`. `/etc/klokast-app.conf` gives it
-these shell variables, from the compiled plan:
+and `before klokast-network` or `need net`. A service that starts a daemon in
+the background uses `start-stop-daemon --wait`, so that a daemon that stops at
+once makes the start, and thus the image qualification, fail.
+`/etc/klokast-app.conf` gives it these shell variables, from the compiled plan:
 
 - `KLOKAST_HOSTNAME`, `KLOKAST_DNS_NAME` (the MagicDNS name of the VM) and
   `KLOKAST_TAG`.

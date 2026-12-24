@@ -6,7 +6,9 @@ import shutil
 import appliance_common
 from appliance_common import put
 
-RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': ['hostname', 'modules', 'localmount'],
+# loopback brings up lo before the default runlevel: the connector service starts before the network,
+# and musl resolves even a bind to 0.0.0.0 only when 127.0.0.1 answers (AI_ADDRCONFIG).
+RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': ['hostname', 'modules', 'localmount', 'loopback'],
              'default': ['klokast-storage', 'klokast-network'], 'shutdown': ['killprocs', 'mount-ro']}
 RUNTIME = ['alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
 

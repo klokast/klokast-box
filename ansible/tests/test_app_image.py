@@ -13,11 +13,13 @@ class ConnectorImageTest(unittest.TestCase):
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
                 files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
-    def configure(self,**change):
+    def configure(self,services=(),**change):
         import app_image,json,shutil,tempfile
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
         root,inputs=Path(directory.name)/'root',Path(directory.name)/'inputs';inputs.mkdir()
         for level in ('default','boot'):(root/'etc/runlevels'/level).mkdir(parents=True)
+        (root/'etc/init.d').mkdir(parents=True)
+        for name in services:(root/'etc/init.d'/name).write_text('#!/sbin/openrc-run\n')
         (root/'etc/runlevels/default/crond').symlink_to('/etc/init.d/crond')
         for name in ('klokast-storage.openrc','klokast-storage','klokast-network.openrc','klokast-network','app-selftest'):shutil.copy(FILES/name,inputs)
         (inputs/'connector-file-0').write_text('#!/sbin/openrc-run\n')
@@ -40,6 +42,19 @@ class ConnectorImageTest(unittest.TestCase):
         for features in ({'a':"x'y"},{'a':'x y'},{'A':'x'}):
             with self.subTest(features=features),self.assertRaisesRegex(RuntimeError,'invalid connector parameter'):
                 self.configure(features=features)
+
+    def test_lo_is_up_before_the_connector_service(self):
+        # The service starts before the network. Without lo, Tor cannot bind 127.0.0.1, and bitcoind cannot
+        # bind even 0.0.0.0: musl getaddrinfo with AI_ADDRCONFIG finds no IPv4 address.
+        root=self.configure(services=('hostname','modules','localmount','loopback'))
+        self.assertEqual({p.name for p in (root/'etc/runlevels/boot').iterdir()},{'hostname','modules','localmount','loopback'})
+        # The self-test does not boot OpenRC: it starts loopback itself, before the service.
+        lines=(FILES/'app-selftest').read_text().splitlines()
+        loopback=[i for i,line in enumerate(lines) if line.startswith('/etc/init.d/loopback --nodeps start')]
+        service=[i for i,line in enumerate(lines) if line.startswith('"/etc/init.d/$KLOKAST_SERVICE" --nodeps start')]
+        self.assertEqual(len(loopback),1)
+        self.assertEqual(len(service),1)
+        self.assertLess(loopback[0],service[0])
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.
