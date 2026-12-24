@@ -49,12 +49,6 @@ apps/static-site/bin/static-sitectl install \
   --resources-registry path/to/platform-resources.yml
 ```
 
-Required install environment:
-
-- `STATIC_SITE_CLOUDFLARED_TOKEN`, only when bypassing the Secret Authority for
-  debugging.
-
-`GITHUB_TOKEN` is also needed when bootstrapping `klokast/klokast-site` or
-registering the DMZ deploy public key if bypassing the Secret Authority. Normal
-operator flow uses `ansible/bin/secret-authority`, which keeps the GitHub App
-root credential and Cloudflare tunnel token root-only on `<box>-ops`.
+The controller broker of this application is removed, so `install` has no
+source for the Cloudflare Tunnel token or the GitHub token. The code stays
+only as a reference for the connector.

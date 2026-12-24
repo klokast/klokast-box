@@ -31,11 +31,8 @@ PRESERVE = (
 # survives a restart of the root (OPS-1) and atomic replacement still works.
 CREDENTIALS = 'etc/klokast/secret-authority'
 PROVIDER_FILES = (CREDENTIALS + '/tailscale-policy.env', CREDENTIALS + '/tailscale-devices.env',
-                  'etc/klokast/secret-authority/github-app.env',
-                  'etc/klokast/secret-authority/github-app.pem',
                   'etc/klokast/secret-authority/air-git.json',
                   'home/smith/.ssh/github-klokast-instance-write',
-                  'etc/klokast/secret-authority/apps/static-site/cloudflared-token',
                   'etc/klokast/secret-authority/instance-bootstrap/github-app.env',
                   'etc/klokast/secret-authority/instance-bootstrap/github-app.pem',
                   'etc/klokast/secret-authority/instance-development/github-app.env',

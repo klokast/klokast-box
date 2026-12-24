@@ -8,10 +8,10 @@ This inventory does not define an authorization model.
 | Account | Role | Registered and installed GitHub Apps |
 | --- | --- | --- |
 | `xiaoju` | Human GitHub account; also the MacBook login name | None |
-| `klokast` | Organization that owns `klokast/klokast-box` | `klokast-static-broker`, for the static website |
+| `klokast` | Organization that owns `klokast/klokast-box` | None |
 | `jfm-home` | Instance organization | `klokast-update-instance-jfm-home`, for the Instance update workflow |
 
-The two Apps are each registered and installed in their listed organization.
+The App is registered and installed in its listed organization.
 App registration and App installation are separate settings. Check both before
 creating another App. `klokast-mac` is a separate GitHub CLI account, not
 the human `xiaoju` account.
@@ -30,7 +30,7 @@ these pushes. Each private key stays on its runner.
 
 Automatic runner key management is not configured. Its separate App setup is
 in [Runner Git provisioning](../klokast-dev/runbooks/26-air-github-app.md).
-Do not repurpose the existing website or Instance App for that setup. The
+Do not repurpose the existing Instance App for that setup. The
 [runner credential model](airunner.md#git-credentials) owns the
 authority and credential rules.
 

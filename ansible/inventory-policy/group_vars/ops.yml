@@ -121,7 +121,7 @@ ops_controller_tailscale_wrappers:
   - ts-device-delete-stale
 
 ops_controller_secret_authority_wrappers: >-
-  {{ ['ksa-static-site', 'ksa-instance-key', 'ksa-air-git'] }}
+  {{ ['ksa-instance-key', 'ksa-air-git'] }}
 
 # The nightly jobs of each controller; see doc/platform-deploy.md#nightly-schedule.
 # These values are in the configuration identity of the controller, so a

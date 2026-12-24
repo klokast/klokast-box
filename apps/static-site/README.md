@@ -32,75 +32,10 @@ Git checkout.
 
 ## Install
 
-Declare the application present in the private Instance. This fragment shows
-its `apps` entry; keep the other required Instance fields:
-
-```json
-{
-  "apps": {
-    "static-site": {
-      "desired-state": "present",
-      "placement": {
-        "mode": "single-box",
-        "box": "boxa"
-      }
-    }
-  }
-}
-```
-
-Validate and publish desired-state changes through the
-[Instance workflow](../../doc/klokast-instance-specification.md). The controller
-tools consume the validated resource view derived from Instance.
-
-The selected box must declare `edge-tunnel-ingress` in its Instance
-`connectivity`. Static Site always requires the
-Cloudflare Tunnel resource.
-
-Apply platform resources from the controller as `smith`.
-
-The target flow uses the controller credential broker for GitHub and Cloudflare
-operations. See [Credential broker](../../doc/architecture.md#credential-broker)
-for the trust boundary and
-[Development controller operations](../../doc/platform-syscalls.md) for current
-interfaces.
-
-To create and seed the private website repo from the currently served site, use
-the Secret Authority:
-
-```sh
-ansible/bin/secret-authority static-site bootstrap-repo \
-  --box boxa \
-  --domain www.klokast.ai
-```
-
-The GitHub App authority must be able to create a private repository in the
-`klokast` organization and push the initial `main` branch. `bootstrap-repo`
-refuses to seed an existing non-empty repository.
-
-Then ingest the runtime Cloudflare secret from the MacBook. The wrapper
-prompts for the token with echo disabled and sends it through stdin to the
-broker on the controller that owns the box:
-
-```sh
-klokast-dev/bin/ingest-static-site-cloudflare-token \
-  --controller boxa-ops \
-  --box boxa \
-  --domain www.klokast.ai
-```
-
-Then run install from `<box>-ops` as `smith`:
-
-```sh
-ansible/bin/secret-authority static-site install \
-  --box boxa \
-  --domain www.klokast.ai \
-  --resources-registry ~/private/klokast/platform-resources.yml
-```
-
-`install` generates an SSH deploy key on the DMZ VM and registers the public
-key on `klokast/klokast-site` as read-only through the Secret Authority. If the
-key is already registered, the minted GitHub token is not used by the app flow.
+There is no install path. The controller broker that held the GitHub App key
+and the Cloudflare Tunnel token of this application is removed: a connector
+gets its secrets through its own operations, in its own VM. The connector
+must make a new tunnel token; do not reuse the old one.
 
 ## Cloudflare
 

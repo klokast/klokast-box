@@ -49,7 +49,6 @@ network reconciliation and the bounded IPv6 source reader.
 Credential brokers keep provider credentials private and expose bounded
 operations. `ksa-instance-key register-read-key` accepts one public key on
 stdin and registers it with read-only access to the private Instance origin.
-The static-site broker checks Instance placement before using its credentials.
 
 Controller records are under `/var/lib/klokast`. Reusable artifacts are under
 `/var/cache/klokast`. Temporary files use private directories and are removed

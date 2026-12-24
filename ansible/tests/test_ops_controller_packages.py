@@ -90,13 +90,13 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
         )
         self.assertEqual(
             wrapper_template.render(platform_download_sources={"country": "FR"}),
-            ["ksa-static-site", "ksa-instance-key", "ksa-air-git"],
+            ["ksa-instance-key", "ksa-air-git"],
         )
 
         import json
         tree = OPS_VARS.parents[2] / "roles/ops-controller/files/tree-files.json"
         installed_destinations = {entry["destination"] for entry in json.loads(tree.read_text())["files"]}
-        self.assertTrue({"/usr/local/sbin/ksa-static-site", "/usr/local/sbin/ksa-instance-key",
+        self.assertTrue({"/usr/local/sbin/ksa-instance-key",
                          "/usr/local/sbin/ksa-air-git", "/usr/local/sbin/platform-resources"} <= installed_destinations)
         self.assertIn("/usr/local/libexec/klokast/ts-policy-mutate-internal", installed_destinations)
         self.assertIn("/usr/local/sbin/render-tailscale-policy", installed_destinations)

@@ -115,7 +115,6 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 
 | Tool | Source | Locus | What it does |
 | --- | --- | --- | --- |
-| `ksa-static-site` | `klokast-ops/secret-authority/bin/` | root wrapper | Validates Instance placement and brokers GitHub App and Cloudflare token operations. |
 | `ksa-air-git` | `klokast-ops/secret-authority/bin/` | controller root wrapper | Configures the dedicated GitHub App and registers or revokes runner deploy keys for the public source repository. See [runner Git setup](../klokast-dev/runbooks/26-air-github-app.md). |
 | `klokast-controller-guard` | `ansible/roles/ops-controller/files/` | controller target | Calculates the owner, guardian and platform-owner authority from the local Instance checkout. Its `--require-*` flags exit with status 78 unless this controller has the authority; `--require-development` also requires a development deployment. `--status --json` prints it. See [controller authority](architecture.md#authority). |
 
@@ -128,11 +127,9 @@ Source: `klokast-dev/bin/`.
 | `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update`, shows a read-only summary through `status`, creates connector repositories and grants or revokes runner push access through `connector repo`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
 | `runner-connector-key` | runner | Makes, shows or deletes the `ecdsa-sha2-nistp384` Git key of one connector repository in `~/.ssh/klokast-connectors`; `kk connector repo` runs it as `agent` and reads only the public key. `configure OWNER/NAME CLONE` sets the push URL and SSH command of a clone. |
 | `install-tailscale-oauth` | laptop | Installs each controller's own Tailscale OAuth env files as root-owned `/etc/klokast/` files. |
-| `install-static-site-github-app` | laptop | Installs static-site GitHub App id, installation id, and private key into controller root Secret Authority storage. |
 | `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |
 | `prepare-private-instance-worktree` | laptop | Clones a private Instance repository with ordinary Git and the operator's credentials. |
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
-| `ingest-static-site-cloudflare-token` | laptop | Prompts for a Cloudflare Tunnel token and sends it over stdin to the broker of the selected controller. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 
 ## App Lifecycle Wrappers

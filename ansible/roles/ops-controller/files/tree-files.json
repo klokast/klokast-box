@@ -113,11 +113,6 @@
    "mode": "0755"
   },
   {
-   "source": "klokast-ops/secret-authority/bin/ksa-static-site",
-   "destination": "/usr/local/sbin/ksa-static-site",
-   "mode": "0755"
-  },
-  {
    "source": "klokast-ops/secret-authority/bin/ksa-instance-key",
    "destination": "/usr/local/sbin/ksa-instance-key",
    "mode": "0755"

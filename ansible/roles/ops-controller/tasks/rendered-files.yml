@@ -105,7 +105,6 @@
           # Managed by the ops-controller role.
           permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-github-metadata
           permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/platform-maintenance
-          permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-static-site
           permit nopass {{ ops_infra_user }} as root cmd /usr/local/sbin/ksa-instance-key
           permit nopass root as {{ ops_infra_user }}
       # The rootless OCI builder of smith; see oci-builder.yml.
