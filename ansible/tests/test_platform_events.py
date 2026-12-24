@@ -48,7 +48,7 @@ class EventLog(unittest.TestCase):
         self.path.write_text('2026-11-30T16:08:01Z k002-ops platform: started update plan x\n'
                              'garbage\n'
                              '2026-11-30T16:08:02Z k002-ops k001-dom0: update started\n'
-                             '2026-11-30T16:08:03Z k002-ops k0010-dmz: update started\n'
+                             '2026-11-30T16:08:03Z k002-ops k0010-air: update started\n'
                              '2026-11-30T16:08:04Z k001-ops k001: the owner run ended: complete\n')
         lines = lambda **kw: [line[17:19] for line in events.read(**kw)['lines']]
         self.assertEqual(lines(), ['01', '02', '03', '04'])
@@ -74,7 +74,7 @@ class EventLog(unittest.TestCase):
 
     def test_each_job_state_change_and_new_check_is_an_event(self):
         import vm_image_update as update
-        record = {'operation': 'c' * 24, 'box': 'k001', 'role': 'dmz', 'state': 'waiting', 'reason': 'checking', 'checks': []}
+        record = {'operation': 'c' * 24, 'box': 'k001', 'role': 'air', 'state': 'waiting', 'reason': 'checking', 'checks': []}
         job = self.path.parent / 'image-job.json'
         update.save(job, dict(record))
         update.save(job, dict(record))
@@ -83,7 +83,7 @@ class EventLog(unittest.TestCase):
         messages = [line.split(': ', 1)[1] for line in self.path.read_text().splitlines()]
         self.assertEqual(messages, ['update job ' + 'c' * 24 + ': waiting: checking', 'No other update work is ongoing: OK',
                                     'update job ' + 'c' * 24 + ': failed: AIR became busy'])
-        self.assertTrue(all(' k001-ops k001-dmz: ' in line for line in self.path.read_text().splitlines()))
+        self.assertTrue(all(' k001-ops k001-air: ' in line for line in self.path.read_text().splitlines()))
 
 
 if __name__ == '__main__': unittest.main()

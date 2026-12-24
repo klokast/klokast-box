@@ -225,9 +225,9 @@ class UpdateAll(unittest.TestCase):
     DRIVER={'plan':PLAN,'state':'complete','steps':[],'started':T%1}
     START=T%1+' k002-ops platform: started update plan '+PLAN
     HINT='. Ctrl-C or closing the terminal does not stop the task. Follow progress with `kk log -f`'
-    EARLY={'k001':[T%2+' k001-ops k001: started the owner run of update plan '+PLAN,T%3+' k001-ops k001-dmz: update started'],
+    EARLY={'k001':[T%2+' k001-ops k001: started the owner run of update plan '+PLAN,T%3+' k001-ops k001-exit: update started'],
            'k002':[START]}
-    LATE={'k001':EARLY['k001']+[T%9+' k001-ops k001-dmz: update complete',T%30+' k001-ops k002-dom0: update complete'],
+    LATE={'k001':EARLY['k001']+[T%9+' k001-ops k001-exit: update complete',T%30+' k001-ops k002-dom0: update complete'],
           'k002':[START,T%5+' k002-ops k001-dom0: update started']}
 
     def complete(self):
@@ -319,16 +319,16 @@ class UpdateList(unittest.TestCase):
     JOBS={'k001':[
             {'target':'k001-dom0','operation':'a'*24,'state':'complete','created_at':NOW-3600,'finished_at':NOW-3600+4380,
              'detail':'','reboot':True,'by':'manual'},
-            {'target':'k001-bak','operation':'b'*24,'state':'failed','created_at':NOW-5*86400,'finished_at':NOW-5*86400+60,
+            {'target':'k001-bitcoin','operation':'b'*24,'state':'failed','created_at':NOW-5*86400,'finished_at':NOW-5*86400+60,
              'detail':'too old','by':'manual'}],
           'k002':[
             {'target':'k002-air','operation':'c'*24,'state':'running','by':'nightly','run_started':NOW-600,'created_at':NOW-300,
              'detail':''},
-            {'target':'k002-iot','operation':'d'*24,'state':'cancelled','by':'plan','run_started':NOW-7200,'created_at':NOW-7000,
-             'finished_at':NOW-6700,'detail':'job '+'d'*24+' was cancelled on request before k002-iot changed'},
-            {'target':'k002-dmz','operation':'e'*24,'state':'failed','by':'nightly','run_started':NOW-600,'created_at':NOW-590,
+            {'target':'k002-print','operation':'d'*24,'state':'cancelled','by':'plan','run_started':NOW-7200,'created_at':NOW-7000,
+             'finished_at':NOW-6700,'detail':'job '+'d'*24+' was cancelled on request before k002-print changed'},
+            {'target':'k002-exit','operation':'e'*24,'state':'failed','by':'nightly','run_started':NOW-600,'created_at':NOW-590,
              'finished_at':NOW-580,'detail':'image build failed:\n  '+'x'*300},
-            {'target':'k002-bak','operation':'f'*24,'state':'queued','by':'nightly','run_started':NOW-600,'detail':''}]}
+            {'target':'k002-bitcoin','operation':'f'*24,'state':'queued','by':'nightly','run_started':NOW-600,'detail':''}]}
 
     def run_list(self,argv,unreachable=()):
         calls=[]
@@ -350,12 +350,12 @@ class UpdateList(unittest.TestCase):
         self.assertEqual(lines[0].split(),['ID','MACHINE','START','TIME','BY','DURATION','STATUS'])
         self.assertEqual([line.split()[0] for line in lines[1:]],['c'*24,'e'*24,'f'*24,'a'*24,'d'*24])
         self.assertEqual(lines[1].split(),['c'*24,'k002-air','2026-12-06','01:55','nightly','-','On-going'])
-        self.assertEqual(lines[2].split()[1:6],['k002-dmz','2026-12-06','01:50','nightly','<1min'])
+        self.assertEqual(lines[2].split()[1:6],['k002-exit','2026-12-06','01:50','nightly','<1min'])
         self.assertIn('Failed: image build failed: '+'x'*177+'...',lines[2])
-        self.assertEqual(lines[3].split(),['f'*24,'k002-bak','-','-','nightly','-','Queued'])
+        self.assertEqual(lines[3].split(),['f'*24,'k002-bitcoin','-','-','nightly','-','Queued'])
         self.assertEqual(lines[4].split()[1:7],['k001-dom0','2026-12-06','01:00','manual','reboot','1h13min'])
         # The status names the ID of its row once.
-        self.assertTrue(lines[5].endswith('5min      Cancelled: cancelled on request before k002-iot changed'),lines[5])
+        self.assertTrue(lines[5].endswith('5min      Cancelled: cancelled on request before k002-print changed'),lines[5])
 
     def test_n_lists_the_newest_jobs_of_any_age(self):
         code,out,_err,_calls=self.run_list(['-n','6'])
