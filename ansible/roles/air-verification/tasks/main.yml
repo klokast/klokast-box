@@ -76,7 +76,8 @@
                            XDG_CACHE_HOME=directory + '/cache')
         for command in (['git', '--version'], ['gh', '--version'], ['go', 'version'],
                         ['python3', '--version'], ['sqlite3', '--version'], ['tmux', '-V'],
-                        ['ps', '--version'], ['python3', '-c', 'import yaml'],
+                        ['ps', '--version'], ['pdftoppm', '-v'], ['pdftotext', '-v'],
+                        ['python3', '-c', 'import yaml'],
                         ['ansible-playbook', '--version'], ['ansible-inventory', '--version'],
                         ['ansible-doc', '-t', 'become', 'community.general.doas'],
                         ['ansible-doc', 'ansible.posix.sysctl'],

@@ -48,6 +48,10 @@ secrets, controller state or network path to Platform hosts. A runner check
 does not qualify a change: the controller can select a newer
 `community.general` than the Alpine package.
 
+The image contains `poppler-utils` to read PDF documents: Claude Code reads
+PDF pages with `pdftoppm`, and Codex converts a PDF to text with `pdftotext`.
+These tools parse untrusted documents as `agent`.
+
 Claude Code comes from Anthropic's stable APK repository. The controller trusts
 only the signing key pinned in `ansible/lib/claude_artifact.py` for that index;
 native APK checks the package against it. The builder extracts only the binary
