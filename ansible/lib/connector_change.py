@@ -308,8 +308,8 @@ def prepare(request, root):
                 repository, text = connector_source.copy_path(name, source), connector_source.copy_text(name, source)
             manifest = klokast_instance.connector_manifest(name, text, source['commit'])
             for entry in manifest['resources'].get('compute', ()) if new else ():
-                for item in entry.get('image', {}).get('files', ()):
-                    connector_source.file_bytes(repository, source, item['source'])
+                connector_source.recipe_files(repository, source,
+                                              [item['source'] for item in entry.get('image', {}).get('files', ())])
             return manifest
         after, previous, manifest = requested(request, instance, load)
     return report(request, instance, hashlib.sha512(raw).hexdigest(), after, previous, manifest), after

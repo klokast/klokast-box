@@ -17,9 +17,15 @@ import platform_source
 # Retained across controller replacements: vm_controller_state.PRESERVE.
 COPIES = Path('/home/smith/private/klokast/apps')
 MANIFEST = 'platform-resources.yml'
+# The limits of doc/connectors.md#reconstruction. A maintainer can make a revision that
+# expands when Git decompresses it (a decompression bomb): MAX_PACK bounds only the
+# compressed download, so the other limits bound the size after decompression.
 MAX_MANIFEST = 256 * 1024
 MAX_FILE = 16 * 1024 * 1024
+MAX_UNPACKED = 64 * 1024 * 1024
 MAX_PACK = 64 * 1024 * 1024
+# Git decompresses each object of a fetch in memory to check its hash.
+MAX_MEMORY = 512 * 1024 * 1024
 PROTOCOL = 'https'
 # The Instance schema has the same three patterns.
 REPOSITORY = re.compile(r'https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+')
@@ -44,6 +50,11 @@ def validate(source):
     return source
 
 
+def limits():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK))
+    resource.setrlimit(resource.RLIMIT_AS, (MAX_MEMORY, MAX_MEMORY))
+
+
 def git(repository, *arguments, timeout=30, text=True):
     """Run Git on a bare repository, without the settings, credentials and prompts of this account."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
@@ -51,19 +62,40 @@ def git(repository, *arguments, timeout=30, text=True):
                        GIT_ALLOW_PROTOCOL=PROTOCOL)
     try:
         return subprocess.run(['git', '-C', str(repository), *arguments], env=environment, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=text, timeout=timeout,
-                              preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PACK, MAX_PACK)))
+                              capture_output=True, text=text, timeout=timeout, preexec_fn=limits)
     except subprocess.TimeoutExpired as error:
         raise ConnectorError('git ' + arguments[0] + ': ' + command_failure.detail(error)) from error
 
 
+def check_unpacked(repository, source):
+    """Refuse a copy whose objects are larger than the limits after decompression.
+
+    Git reads the size of each object from its header, so the check decompresses no content.
+    """
+    listed = git(repository, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype) %(objectsize)')
+    if listed.returncode:
+        raise ConnectorError('list the objects of connector commit ' + source['commit'] + ' in ' + str(repository) + ': ' +
+                             command_failure.detail(listed))
+    total = 0
+    for line in listed.stdout.splitlines():
+        name, kind, size = line.split()
+        if kind == 'blob' and int(size) > MAX_FILE:
+            raise ConnectorError('connector commit ' + source['commit'] + ' has a file of ' + size + ' bytes (object ' + name +
+                                 '): a connector file is at most %d MiB after decompression' % (MAX_FILE // 1024 ** 2))
+        total += int(size)
+    if total > MAX_UNPACKED:
+        raise ConnectorError('connector commit ' + source['commit'] + ' is %d bytes after decompression: ' % total +
+                             'a connector revision is at most %d MiB' % (MAX_UNPACKED // 1024 ** 2))
+
+
 def verify(repository, source):
-    """Require the pinned commit, signed by the declared key; without a key, a development deployment."""
+    """Require the pinned commit within the size limits, signed by the declared key; without a key, a development deployment."""
     commit = source['commit']
     kind = git(repository, 'cat-file', '-t', commit)
     if kind.returncode or kind.stdout.strip() != 'commit':
         raise ConnectorError(commit + ' is not a commit in ' + str(repository) + ': ' +
                              (command_failure.detail(kind) if kind.returncode else 'it is a ' + kind.stdout.strip()))
+    check_unpacked(repository, source)
     if 'maintainer-key' not in source:
         try:
             platform_source.require_development()
@@ -161,6 +193,21 @@ def file_bytes(repository, source, path):
     if content.returncode:
         raise ConnectorError('read ' + where + ': ' + command_failure.detail(content))
     return content.stdout
+
+
+def recipe_files(repository, source, paths):
+    """Return the bytes of each file that an image recipe names; together they are at most MAX_UNPACKED.
+
+    A recipe can name one file for several targets, so the limit of the copy does not bound this sum.
+    """
+    contents, total = [], 0
+    for path in paths:
+        contents.append(file_bytes(repository, source, path))
+        total += len(contents[-1])
+        if total > MAX_UNPACKED:
+            raise ConnectorError('the files of an image recipe of connector commit ' + source['commit'] +
+                                 ' are more than %d MiB together' % (MAX_UNPACKED // 1024 ** 2))
+    return contents
 
 
 def copy_text(app, source):

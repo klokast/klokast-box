@@ -97,7 +97,9 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
 - `packages`: Alpine packages. APK verifies them, and the build VM has no
   network.
 - `files`: files of the connector commit, with their target below `/etc` or
-  `/usr/local`. A file that belongs to the Platform is refused.
+  `/usr/local`. A file that belongs to the Platform is refused. Each file is
+  at most 16 MiB, and the files of one recipe are at most 64 MiB together;
+  see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.
 
 The Platform owns the boot, the network and the Tailnet identity of the VM. The
@@ -315,12 +317,32 @@ the Instance (`ansible/lib/connector_source.py`). An application with a source
 never uses a manifest of `apps/`.
 
 `platform-instance sync` fetches the missing revisions as a
-[public download](vpn-egress.md#controller-public-downloads), at most 64 MiB
-each, before it moves the Instance checkout. If a download fails, the
+[public download](vpn-egress.md#controller-public-downloads) before it moves
+the Instance checkout. If a download fails, the
 controller stays on its previous Instance. After a change without
 `kk connector`, or for a new controller, run it on each controller:
 `ansible/bin/platform-instance sync`. A computer without the copy cannot check
 an Instance that declares a connector.
+
+## Size limits
+
+A maintainer can make a revision that is small when compressed and very
+large after decompression (a decompression bomb). Git compresses each object,
+so a limit of the download alone does not stop it. The controller refuses a
+revision, and keeps no copy of it, above these limits
+(`ansible/lib/connector_source.py`):
+
+| What | Limit |
+| --- | --- |
+| The download of one revision (the compressed Git pack) | 64 MiB |
+| The memory of each Git process: Git decompresses each object of a fetch to check its hash | 512 MiB |
+| All objects of one revision after decompression, together | 64 MiB |
+| One file after decompression | 16 MiB |
+| The manifest | 256 KiB |
+| The files of one image recipe, together: a recipe can name one file for several targets | 64 MiB |
+
+Git reads the size of each object from its header, so the check of the
+revision decompresses no content. Each use of a copy checks the limits again.
 
 ## Transition
 

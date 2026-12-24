@@ -114,8 +114,10 @@ def build(app, box):
     spec, source, vm, config = context(app, box)
     files = {name: appliance_build.FILES / name for name in FILES}
     copy = connector_source.copy_path(app, source)
-    for entry, own in zip(spec['image'].get('files', ()), config['files']):
-        files[own['name']] = connector_source.file_bytes(copy, source, entry['source'])
+    entries = spec['image'].get('files', ())
+    contents = connector_source.recipe_files(copy, source, [entry['source'] for entry in entries])
+    for content, own in zip(contents, config['files']):
+        files[own['name']] = content
     # An update can rename the VM: the VM of the previous name goes first.
     for old in records(app, box):
         if old['vm']['name'] != vm['name']:

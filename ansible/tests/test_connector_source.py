@@ -147,6 +147,33 @@ class SourceTests(Case):
         path.write_text('{"apps": {}}')
         return self.root / 'instance'
 
+    def test_a_revision_that_expands_on_decompression_leaves_no_copy(self):
+        # 17 MiB of zeros compress to some KiB: the download limit does not stop it.
+        (self.upstream / 'zeros').write_bytes(bytes(connector.MAX_FILE + 1))
+        source = self.source(self.release())
+        with self.assertRaisesRegex(connector.ConnectorError, 'has a file of 16777217 bytes .*at most 16 MiB after decompression'):
+            connector.ensure('demo', source)
+        self.assertFalse(connector.copy_path('demo', source).exists())
+        (self.upstream / 'zeros').write_bytes(bytes(1000))
+        source = self.source(self.release())
+        with patch.object(connector, 'MAX_UNPACKED', 1500), \
+                self.assertRaisesRegex(connector.ConnectorError, 'is [0-9]+ bytes after decompression: .*at most 0 MiB'):
+            connector.ensure('demo', source)
+        self.assertFalse(connector.copy_path('demo', source).exists())
+        path = connector.ensure('demo', source)
+        # A recipe can name one file for many targets.
+        self.assertEqual(connector.recipe_files(path, source, ['zeros', 'zeros']), [bytes(1000)] * 2)
+        with patch.object(connector, 'MAX_UNPACKED', 1500), \
+                self.assertRaisesRegex(connector.ConnectorError, 'image recipe .* more than 0 MiB together'):
+            connector.recipe_files(path, source, ['zeros', 'zeros'])
+
+    def test_git_runs_with_bounded_memory(self):
+        source = self.source(self.release())
+        with patch.object(connector, 'MAX_MEMORY', 1024 * 1024), self.assertRaises(connector.ConnectorError):
+            connector.ensure('demo', source)
+        self.assertFalse(connector.copy_path('demo', source).exists())
+        connector.ensure('demo', source)
+
     def test_tags_missing_commits_and_a_large_manifest_are_refused(self):
         commit = self.release()
         git(self.upstream, 'tag', '-a', 'v1', '-m', 'v1')
