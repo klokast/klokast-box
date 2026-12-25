@@ -20,5 +20,7 @@ identity is entered later in the Debian live onboarding portal:
 
 The default ISO download uses `/etc/klokast-alpine-mirror` from the build
 host. A build container must receive that value as `ALPINE_MIRROR`. An explicit
-`--iso-url` or `--iso-file` still selects an exact input. See the
+`--iso-url` or `--iso-file` selects another source of the same ISO: the script
+refuses an ISO without the SHA-512 in
+`ansible/roles/diskless-seed-source/defaults/main.yml`. See the
 [Platform download source policy](../../doc/architecture.md#public-download-sources).

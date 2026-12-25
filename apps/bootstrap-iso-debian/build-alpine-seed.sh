@@ -5,12 +5,13 @@ usage() {
   cat <<'EOF'
 Usage:
   build-alpine-seed.sh \
-    [--release 3.23.3] \
     [--arch x86_64] \
     [--iso-url URL | --iso-file /path/to/alpine-standard.iso] \
     [--output-dir /path/to/output]
 
-Build a versioned Alpine diskless seed bundle for Ansible playbook 12.
+Build a versioned Alpine diskless seed bundle for Ansible playbook 12. The role
+diskless-seed-source holds the version and the SHA-512 of the ISO. The script
+refuses another ISO, also with --iso-url and --iso-file.
 
 The output tarball contains:
   - boot/vmlinuz-lts
@@ -29,7 +30,6 @@ require_cmd() {
   }
 }
 
-release='3.23.3'
 arch='x86_64'
 iso_url=''
 iso_file=''
@@ -37,10 +37,6 @@ output_dir=''
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --release)
-      release="${2:?missing value for --release}"
-      shift 2
-      ;;
     --arch)
       arch="${2:?missing value for --arch}"
       shift 2
@@ -75,6 +71,13 @@ if [ -n "$iso_url" ] && [ -n "$iso_file" ]; then
 fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+pins="${script_dir}/../../ansible/roles/diskless-seed-source/defaults/main.yml"
+release="$(sed -n 's/^alpine_diskless_seed_release: "\([0-9.]*\)"$/\1/p' "$pins")"
+iso_sha512="$(sed -n 's/^alpine_diskless_seed_iso_sha512: "\([0-9a-f]\{128\}\)"$/\1/p' "$pins")"
+if [ -z "$release" ] || [ -z "$iso_sha512" ]; then
+  printf 'No Alpine ISO version and SHA-512 in %s\n' "$pins" >&2
+  exit 1
+fi
 output_dir="${output_dir:-${script_dir}/../artifacts/alpine-seed}"
 mkdir -p "$output_dir"
 
@@ -103,6 +106,11 @@ else
   iso_path="${work_dir}/alpine-standard-${release}-${arch}.iso"
   curl --noproxy '*' --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 900 -fL "$iso_url" -o "$iso_path"
 fi
+
+printf '%s  %s\n' "$iso_sha512" "$iso_path" | sha512sum -c - >&2 || {
+  printf 'The Alpine ISO %s does not have the SHA-512 that %s pins\n' "${iso_url:-$iso_file}" "$pins" >&2
+  exit 1
+}
 
 extract_dir="${work_dir}/seed"
 mkdir -p "${extract_dir}/boot" "${extract_dir}/apks/${arch}"

@@ -1,6 +1,6 @@
 # Using the Alpine seed tarball
 
-The Alpine seed tarball is not bootable. It contains the signed Alpine boot
+The Alpine seed tarball is not bootable. It contains the Alpine boot
 artifacts and package repository consumed later by
 `ansible/playbooks/12-bootstrap-diskless-build.yml`.
 

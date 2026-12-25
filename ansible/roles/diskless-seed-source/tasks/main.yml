@@ -1,6 +1,6 @@
 #
 # Summary:
-# - Downloads or prepares the Alpine diskless seed source on the bootstrap host and verifies that the required boot artifacts and repository are present.
+# - Downloads the Alpine ISO on the bootstrap host, checks its pinned digest and verifies that the required boot artifacts and repository are present.
 #
 ---
 - name: Ensure bootstrap-host ISO extraction tools are installed
@@ -28,41 +28,11 @@
     state: directory
     mode: "0755"
 
-- name: Download the Alpine standard ISO checksum on the bootstrap host
-  ansible.builtin.shell: |
-    set -eu
-    checksum_path="{{ alpine_diskless_seed_checksum_path }}"
-    tmp_path="${checksum_path}.tmp"
-    curl_common_args='{{ (alpine_diskless_seed_curl_extra_args | default([])) | join(' ') }}'
-    # shellcheck disable=SC2086
-    curl --noproxy '*' --proto '=https' --proto-redir '=https' $curl_common_args \
-      --fail \
-      --location \
-      --show-error \
-      --retry {{ alpine_diskless_seed_retry_count }} \
-      --retry-delay {{ alpine_diskless_seed_retry_delay_seconds }} \
-      --connect-timeout {{ alpine_diskless_seed_connect_timeout_seconds }} \
-      --max-time 120 \
-      --output "$tmp_path" \
-      "{{ alpine_diskless_seed_checksum_url }}"
-    if [ -f "$checksum_path" ] && cmp -s "$tmp_path" "$checksum_path"; then
-      rm -f "$tmp_path"
-    else
-      mv "$tmp_path" "$checksum_path"
-      printf 'updated\n'
-    fi
-  args:
-    executable: /bin/sh
-  register: diskless_seed_checksum_download
-  changed_when: "'updated' in diskless_seed_checksum_download.stdout"
-
-- name: Check whether the Alpine standard ISO already matches its checksum
-  ansible.builtin.command: "sha512sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
-  args:
-    chdir: "{{ alpine_diskless_seed_remote_directory }}"
-  register: diskless_seed_existing_iso_checksum
-  failed_when: false
-  changed_when: false
+- name: Check whether the pinned Alpine standard ISO is already present
+  ansible.builtin.stat:
+    path: "{{ alpine_diskless_seed_iso_path }}"
+    checksum_algorithm: sha512
+  register: diskless_seed_existing_iso
 
 - name: Download or resume the Alpine standard ISO on the bootstrap host
   ansible.builtin.shell: |
@@ -107,14 +77,24 @@
     chmod 0644 "$iso_path"
   args:
     executable: /bin/sh
-  when: diskless_seed_existing_iso_checksum.rc != 0
+  when: diskless_seed_existing_iso.stat.checksum | default('') != alpine_diskless_seed_iso_sha512
   changed_when: true
 
-- name: Verify the Alpine standard ISO checksum
-  ansible.builtin.command: "sha512sum -c {{ alpine_diskless_seed_checksum_path | basename }}"
-  args:
-    chdir: "{{ alpine_diskless_seed_remote_directory }}"
-  changed_when: false
+- name: Read the digest of the Alpine standard ISO
+  ansible.builtin.stat:
+    path: "{{ alpine_diskless_seed_iso_path }}"
+    checksum_algorithm: sha512
+  register: diskless_seed_iso
+
+- name: Refuse an Alpine standard ISO without the pinned digest
+  ansible.builtin.assert:
+    that:
+      - diskless_seed_iso.stat.checksum == alpine_diskless_seed_iso_sha512
+    fail_msg: >-
+      {{ alpine_diskless_seed_iso_path }} from {{ alpine_diskless_seed_iso_url }} has the
+      SHA-512 {{ diskless_seed_iso.stat.checksum }}, not the pinned
+      {{ alpine_diskless_seed_iso_sha512 }}. The mirror does not serve the ISO that
+      Alpine released.
 
 - name: Extract the Alpine diskless seed bundle from the bootstrap-host ISO
   ansible.builtin.shell: |

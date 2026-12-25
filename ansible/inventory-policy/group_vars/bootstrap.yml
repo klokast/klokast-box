@@ -62,10 +62,10 @@ diskless_apkovl_kernel_param: ""
 # treating the whole EFI filesystem or the runtime cache as the boot repo.
 legacy_apk_root_boot_repository_marker: "{{ efi_mount_path }}/.boot_repository"
 legacy_apk_cache_boot_repository_marker: "{{ apk_cache_path }}/.boot_repository"
-# Stage 1 is now the Debian live carrier. Phase 12 downloads the signed Alpine
-# standard ISO directly on that bootstrap host and extracts the boot artifacts
-# and `apks/<arch>` repository needed for the first SSD boot.
-alpine_diskless_seed_release: 3.23.3
+# Stage 1 is now the Debian live carrier. Phase 12 downloads the Alpine standard
+# ISO directly on that bootstrap host, checks its pinned digest and extracts the
+# boot artifacts and `apks/<arch>` repository needed for the first SSD boot. The
+# role `diskless-seed-source` holds the version and the digest of the ISO.
 alpine_diskless_seed_remote_directory: /tmp/alpine-diskless-seed
 lbu_media_name: nvme
 lbu_protected_paths_file: /etc/apk/protected_paths.d/lbu.list

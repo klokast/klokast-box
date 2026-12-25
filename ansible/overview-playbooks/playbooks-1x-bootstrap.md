@@ -62,12 +62,12 @@ On the Debian bootstrap host, download the Alpine image from internet, then prep
   - Set the seed source facts and local extraction paths.
   - Install tools to download the ISO (`curl`) and extract files from it (`xorriso`).
   - Ensure `{{ alpine_diskless_seed_remote_directory }}` exists.
-  - Download the signed Alpine standard ISO checksum from `{{ alpine_diskless_seed_mirror }}`.
-  - Reuse an already downloaded ISO when its checksum is valid, otherwise resume
+  - Reuse an already downloaded ISO when it has the SHA-512 that the role pins, otherwise resume
     a partial download from `{{ alpine_diskless_seed_mirror }}/v<major.minor>/releases/<arch>/alpine-standard-<release>-<arch>.iso`.
   - Let `curl` choose the fastest usable address family by default; set
     `alpine_diskless_seed_curl_extra_args` to `["--ipv4"]` or `["--ipv6"]`
     for site-specific routing behavior.
+  - Refuse an ISO without the pinned SHA-512. The mirror supplies no checksum: it could replace both.
   - From the Alpine ISO, extract the first-boot seed artifacts: `vmlinuz-lts`, `initramfs-lts`, `modloop-lts`, `apks/<arch>`.
   - Assert existence of the extracted boot files and of the package repository directory.
 
