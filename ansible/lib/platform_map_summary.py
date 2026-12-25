@@ -443,16 +443,16 @@ def summarize_machines(
     return machines
 
 
-def check_unexpected_peers(
+def check_unexpected_machines(
     box: str,
-    tailnet_index: dict[str, dict[str, Any]],
+    device_index: dict[str, dict[str, Any]],
     expected_app_hostnames: set[str],
     expected_tailnet_hostnames: set[str],
     expected_air: dict[str, Any] | None,
     findings: list[dict[str, Any]],
 ) -> None:
     seen_peers: set[str] = set()
-    for peer_name, peer in sorted(tailnet_index.items()):
+    for peer_name, peer in sorted(device_index.items()):
         identity = peer.get("dns_name") or peer.get("name") or peer_name
         if identity in seen_peers:
             continue
@@ -642,9 +642,10 @@ def summarize_box(
     expected_hosts.extend(sorted(expected_app_hostnames))
     expected_hosts.extend(sorted(expected_tailnet_hostnames - expected_app_hostnames))
     machines = summarize_machines(box, machine_suffixes, tailnet_index, expected_guests, findings)
-    check_unexpected_peers(
-        box, tailnet_index, expected_app_hostnames, expected_tailnet_hostnames, expected_air, findings
-    )
+    if device_index is not None:
+        check_unexpected_machines(
+            box, device_index, expected_app_hostnames, expected_tailnet_hostnames, expected_air, findings
+        )
     expected_guests.update(expected_app_guests(expected_app_vms))
     app_vms = summarize_app_vms(expected_app_vms, device_index, xen_domains, findings)
 

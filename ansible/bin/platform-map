@@ -347,10 +347,11 @@ def collect_tailscale(warnings: list[str]) -> dict[str, Any]:
 
 
 def collect_device_index() -> dict[str, dict[str, Any]]:
-    """Index every Tailnet machine, from the Tailscale API.
+    """Index every Tailnet machine by its Tailnet name, from the Tailscale API.
 
     `tailscale status` omits a machine that the Tailnet policy does not let this controller reach,
-    for example a connector VM. Thus its peers cannot show that such a machine is absent.
+    for example a connector VM. Thus its peers cannot show that such a machine is absent, or left over.
+    Two machines can have one hostname; only the Tailnet name is unique (boxa-demo, boxa-demo-1).
     """
     try:
         result = run_command(["doas", "-n", "/usr/local/sbin/ts-devices-list"], timeout=60)
@@ -364,7 +365,6 @@ def collect_device_index() -> dict[str, dict[str, Any]]:
         raise RuntimeError(f"ts-devices-list gave no device list: {command_failure.exception(error)}") from error
     return peer_index({"peers": [
         normalize_peer({
-            "HostName": device.get("hostname"),
             "DNSName": device.get("name"),
             "Online": device.get("connectedToControl"),
             "Tags": device.get("tags"),
@@ -676,12 +676,11 @@ def build_summary(
     expected_air_by_box = expected_air_by_box_from_plans(resource_plans)
     findings: list[dict[str, Any]] = []
     device_index = None
-    if any(expected_app_vms_by_box.get(box) for box in boxes):
-        try:
-            device_index = collect_device_index()
-        except RuntimeError as error:
-            findings.append(finding("warning", "tailnet_devices_unavailable", "tailnet",
-                                    f"the Tailscale state of the app VMs is unknown: {error}"))
+    try:
+        device_index = collect_device_index()
+    except RuntimeError as error:
+        findings.append(finding("warning", "tailnet_devices_unavailable", "tailnet",
+                                f"the Tailscale state of the app VMs and the undeclared machines are unknown: {error}"))
     box_summaries = {
         box: summarize_box(
             box,

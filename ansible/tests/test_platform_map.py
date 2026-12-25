@@ -308,6 +308,17 @@ class PlatformMapTest(unittest.TestCase):
         self.assertNotIn("boxa-usr-alice", [item["scope"] for item in self.mod.all_findings(summary)])
         self.assertEqual(summary["findings"], [])
 
+    def test_a_leftover_machine_that_the_controller_cannot_reach_is_undeclared(self):
+        def device(name, hostname, online):
+            return {"hostname": hostname, "name": name + ".example.ts.net", "connectedToControl": online, "tags": ["tag:app-demo"]}
+        devices = [device("boxa-usr-alice", "boxa-usr-alice", True), device("boxa-old", "boxa-old", False),
+                   # A second identity of a declared VM keeps its hostname; its Tailnet name differs.
+                   device("boxa-usr-alice-1", "boxa-usr-alice", False), device("boxb-old", "boxb-old", True)]
+        summary = self.build_with_devices(0, stdout=json.dumps({"devices": devices}))
+        self.assertEqual([item["scope"] for item in self.mod.all_findings(summary) if item["code"] == "unexpected_tailscale_machine"],
+                         ["boxa-old", "boxa-usr-alice-1"])
+        self.assertTrue(summary["boxes"]["boxa"]["app_vms"]["boxa-usr-alice"]["tailscale"]["online"])
+
     def test_a_failed_device_list_is_an_unknown_state_with_its_native_error(self):
         for returncode, stdout, stderr, expected in (
                 (22, "", "curl: (22) The requested URL returned error: 403", "exit status 22: curl: (22) The requested URL returned error: 403"),

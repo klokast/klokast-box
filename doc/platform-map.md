@@ -227,11 +227,9 @@ Each `boxes.<box>` object contains:
 - `guest_name`: Xen domain name, for example `usr-alice`.
 - `expected_tags`: compiled Tailnet tag set.
 - `tailscale`: presence, online state, DNS name, actual tags, missing tags, and
-  whether tags match compiled expectations. These facts come from the
-  Tailscale API (`ts-devices-list`), not from `tailnet.peers`: most
-  connector VMs have no policy rule in common with a controller. If the API read fails, `present`,
-  `online` and `tags_ok` are `null`, and the finding
-  `tailnet_devices_unavailable` gives the error.
+  whether tags match compiled expectations, from the
+  [Tailscale API](#findings). `present`, `online` and `tags_ok` are `null`
+  when the API read failed.
 - `xen`: whether the guest is running and its live memory/vCPU state.
 
 `boxes.<box>.capacity.memory` contains:
@@ -252,9 +250,18 @@ Findings use:
 - `message`: short human-readable explanation.
 
 The tool reports issues such as missing or offline expected Tailscale machines,
-unexpected box-prefixed peers, bootstrap identities still online, unmanaged Xen
-domains, app-VM Tailnet tag mismatches, running VMs missing from Tailscale,
-and RAM pressure. Unknown NanoKVM physical
+undeclared box-prefixed machines, bootstrap identities still online, unmanaged
+Xen domains, app-VM Tailnet tag mismatches, running VMs missing from Tailscale,
+and RAM pressure.
+
+The checks of app VMs, undeclared machines and bootstrap identities use the
+device list of the Tailscale API (`ts-devices-list`), not `tailnet.peers`:
+most connector VMs have no policy rule in common with a controller. They use
+the Tailnet name, so a second identity such as `boxa-demo-1` is undeclared. If
+the API read fails, these checks do not run, and the finding
+`tailnet_devices_unavailable` gives the error.
+
+Unknown NanoKVM physical
 connection is informational, not a finding, because the device is movable.
 Offline NanoKVM is an operator-access warning only when physical access is
 available and the device can be plugged into the target box on demand.
