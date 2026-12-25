@@ -85,4 +85,5 @@ def configure(root, manifest, config, inputs):
 
 def seal(root, manifest):
     config = json.loads(Path('/inputs/appliance.json').read_text())
-    return appliance_common.seal(root, 'app', sorted({*RUNTIME, *config['packages']}))
+    # A tag selects only the repository of the build; the sealed image has no APK.
+    return appliance_common.seal(root, 'app', sorted({*RUNTIME, *(name.removesuffix('@testing') for name in config['packages'])}))

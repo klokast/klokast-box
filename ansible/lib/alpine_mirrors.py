@@ -85,17 +85,24 @@ def mirror_url(value):
     return isinstance(value, str) and MIRROR.fullmatch(value) is not None
 
 
-def repositories(mirror, branch):
+# APK takes a package of the tagged repository only for a name with the tag, for
+# example cloudflared@testing; see doc/connectors.md#image-recipe.
+TESTING = '@testing'
+
+
+def repositories(mirror, branch, testing=False):
     if not mirror_url(mirror) or not isinstance(branch, str) or not re.fullmatch(r'v[0-9]+\.[0-9]+', branch):
         raise RuntimeError('Alpine repository requires an https://HOST/alpine mirror and a fixed release branch')
-    return [mirror + '/' + branch + '/' + name for name in ('main', 'community')]
+    return ([mirror + '/' + branch + '/' + name for name in ('main', 'community')] +
+            ([TESTING + ' ' + mirror + '/edge/testing'] if testing else []))
 
 
 def valid_repositories(values, branch):
-    """Accept one mirror for both repositories of the fixed branch."""
+    """Accept one mirror for both repositories of the fixed branch, and perhaps its tagged edge/testing."""
     if not isinstance(values, list) or not values or not isinstance(values[0], str):
         return False
-    try: return values == repositories(values[0].removesuffix('/' + str(branch) + '/main'), branch)
+    mirror = values[0].removesuffix('/' + str(branch) + '/main')
+    try: return values in (repositories(mirror, branch), repositories(mirror, branch, True))
     except RuntimeError: return False
 
 

@@ -354,6 +354,34 @@ class ChangeTests(Case):
                 compiled(bad)
             self.assertIn(message, stderr.getvalue())
 
+    def test_a_connector_flow_needs_the_capability_of_each_box(self):
+        # A Cloudflare Tunnel connector: the flow to the edge needs edge-tunnel-ingress on the box.
+        text = MANIFEST + ('    - {id: tunnel, type: wan_egress, required: true, from_zone: dmz, requires_capability: edge-ingress, '
+                           'tcp_ports: [7844], udp_ports: [7844], rationale: Tunnel.}\n'
+                           '  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
+                           'memory_mb: 512, image: {packages: [darkhttpd, cloudflared@testing], service: demo}}\n'
+                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {},
+                 'app_vms': {'demo': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
+        # The confirmation names the package without security support.
+        self.assertIn('VM demo: Alpine packages without security support, from Alpine edge/testing: cloudflared',
+                      change.capabilities(instance.connector_manifest('demo', text, 'a' * 40)))
+        for bad in ('cloudflared@edge', 'cloudflared@testing@testing'):
+            with self.subTest(package=bad), self.assertRaises(Exception):
+                instance.connector_manifest('demo', text.replace('cloudflared@testing', bad), 'a' * 40)
+        def compiled(capabilities):
+            registry = {'registry': {'schema_version': 1, 'apps': {'demo': entry},
+                                     'boxes': {self.box: {'access': {'available_capabilities': capabilities,
+                                                                     'enabled_capabilities': capabilities}}}},
+                        'registry_path': 'x', 'registry_sha512': '0' * 128}
+            with patch.object(connector, 'copy_text', return_value=text):
+                return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+        self.assertEqual(compiled(['overlay', 'edge-ingress'])['app_vm_specs'][0]['image']['packages'], ['darkhttpd', 'cloudflared@testing'])
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiled(['overlay'])
+        self.assertIn('resource tunnel requires enabled capability edge-ingress on placement box ' + self.box, stderr.getvalue())
+
     def test_a_connector_never_falls_back_to_the_in_tree_manifest(self):
         value = {'apps': {'exit-node': {'source': self.source('a' * 40)}}}
         known, faults = instance.catalog(value)

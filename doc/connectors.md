@@ -94,7 +94,14 @@ compiled manifest (planned). See
 A VM of a connector has a sealed image: a read-only root, no login, no SSH
 server and no package manager. The recipe `image` of an `app_vm` gives only:
 
-- `packages`: Alpine packages. APK verifies them, and the build VM has no
+- `packages`: Alpine packages of the newest stable branch, `main` and
+  `community`; each build reads the branch from `latest-stable` of the box
+  mirror. A name with the tag `@testing`, for example `cloudflared@testing`,
+  comes from Alpine `edge/testing`: Alpine gives no security support for it.
+  APK takes a package of that repository only for a tagged name, and
+  `kk connector add` and `update` show each one for the confirmation. A build
+  with a tagged package fetches all its packages from the mirror. APK
+  verifies the packages with the Alpine keys, and the build VM has no
   network.
 - `files`: files of the connector commit, with their target below `/etc` or
   `/usr/local`. A file that belongs to the Platform is refused. Each file is

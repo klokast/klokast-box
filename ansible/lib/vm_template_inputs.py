@@ -37,6 +37,19 @@ BUILDER = frozenset({"linux-virt", "python3", "e2fsprogs", "mkinitfs"})
 ORIGIN = "https://dl-cdn.alpinelinux.org/alpine"
 
 
+def untagged(name):
+    """The package name of a world entry: an app image can tag a name for Alpine edge/testing."""
+    return name.removesuffix(alpine_mirrors.TESTING) if isinstance(name, str) else name
+
+
+def check_tags(world, expected_profile):
+    """Return True if WORLD tags a package; only a connector image can."""
+    tagged = any(isinstance(name, str) and name.endswith(alpine_mirrors.TESTING) for name in world)
+    if tagged and expected_profile != 'app-alpine-v1':
+        raise UpdateError('only a connector image can take a package of Alpine edge/testing')
+    return tagged
+
+
 def matches(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
@@ -284,8 +297,10 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  {"podman", "openresolv", "iproute2-minimal"} if expected_profile == 'ops-alpine-v1' else
                  {"podman", "openresolv"})
     if (not isinstance(world, list) or not world or
-            any(not matches(NAME, v) for v in world) or len(world) != len(set(world))):
+            any(not matches(NAME, untagged(v)) for v in world) or len(world) != len(set(world)) or
+            len(world) != len({untagged(v) for v in world})):
         raise UpdateError("template profile package set is invalid")
+    testing = check_tags(world, expected_profile)
     if {'tailscale', 'tailscale-openrc'} & set(world):
         raise UpdateError('upstream Tailscale must not be requested from Alpine APK')
     if not callable(component_resolver):
@@ -304,7 +319,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         path.mkdir(parents=True, mode=0o700)
     (resolver / "lib/apk/db/installed").touch()
     (resolver / "etc/apk/world").touch()
-    repositories = alpine_mirrors.repositories(mirror, branch)
+    repositories = alpine_mirrors.repositories(mirror, branch, testing)
     repo_file = resolver / "etc/apk/repositories"
     repo_file.write_text("\n".join(repositories) + "\n")
     key_hashes = {}
@@ -321,10 +336,13 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         options.extend(["--timeout", str(apk_network_timeout)])
     invoke([*options, "update"], timeout=180)
     indexes = sorted((resolver / "var/cache/apk").glob("APKINDEX.*.tar.gz"))
-    if len(indexes) != 2:
-        raise UpdateError("two authenticated APK v2 indexes are required")
+    if len(indexes) != len(repositories):
+        raise UpdateError("%d authenticated APK v2 indexes are required" % len(repositories))
     index_hashes = {path.name: sha512(path) for path in indexes}
-    reuse_local_packages(resolver, keys, indexes, packages, world, cache_root)
+    # The local copies of the indexes have no tag: there, a package of edge/testing could
+    # satisfy a name that the profile does not tag. Such a build fetches all its packages.
+    if not testing:
+        reuse_local_packages(resolver, keys, indexes, packages, world, cache_root)
     # Prevent a refresh during dependency solving. The downloaded package set
     # must be resolved by exactly the index hashes recorded above.
     # A China WAN can remain healthy while a complete package closure takes
@@ -338,7 +356,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     invoke(["/sbin/apk", "--keys-dir", keys, "verify", *archives])
     records = [read_package(path) for path in archives]
     names = [record["name"] for record in records]
-    missing = sorted(set(world) - set(names))
+    missing = sorted({untagged(v) for v in world} - set(names))
     duplicated = sorted({name for name in names if names.count(name) > 1})
     if missing or duplicated:
         raise UpdateError("template solver package closure differs: missing=" + ",".join(missing) +
@@ -450,8 +468,9 @@ def verify_inputs(directory, manifest, *, expected_profile):
         # dom0_update.py validates the arguments where it writes the boot entry.
         if not isinstance(manifest['dom0_linux_args'], str) or not manifest['dom0_linux_args'].strip():
             raise UpdateError('dom0 Linux boot arguments are absent')
-    if (not isinstance(world, list) or not world or any(not matches(NAME, name) for name in world) or
-            world != sorted(set(world)) or not set(world) <= names):
+    if (not isinstance(world, list) or not world or any(not matches(NAME, untagged(name)) for name in world) or
+            world != sorted(set(world)) or not {untagged(name) for name in world} <= names or
+            check_tags(world, expected_profile) != (len(manifest["repositories"]) == 3)):
         raise UpdateError("frozen package set does not satisfy the declared world")
     if (not isinstance(manifest["keys"], dict) or not 1 <= len(manifest["keys"]) <= 64 or
             set(manifest["keys"]) != {p.name for p in (directory / "keys").iterdir()}):
@@ -461,7 +480,7 @@ def verify_inputs(directory, manifest, *, expected_profile):
         if (not matches(KEY, name) or not matches(HASH, expected) or
                 not regular(path, 16384) or sha512(path) != expected):
             raise UpdateError("frozen APK signing key changed")
-    if (not isinstance(manifest["indexes"], dict) or len(manifest["indexes"]) != 2 or
+    if (not isinstance(manifest["indexes"], dict) or len(manifest["indexes"]) != len(manifest["repositories"]) or
             any(not re.fullmatch(r"APKINDEX\.[a-zA-Z0-9]+\.tar\.gz", name) or not matches(HASH, value)
                 for name, value in manifest["indexes"].items())):
         raise UpdateError("frozen APK index identity is invalid")

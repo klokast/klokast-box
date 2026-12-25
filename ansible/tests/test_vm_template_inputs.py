@@ -262,16 +262,20 @@ class InputsTests(unittest.TestCase):
             with self.assertRaisesRegex(UpdateError, "lacks a dependency of tool"):
                 v.builder_packages(root, manifest, {"tool"})
 
-    def freeze_closure(self, root, name, closure):
+    def freeze_closure(self, root, name, closure, extra=(), calls=None):
         """Freeze a real profile while a fake APK resolves it to the given closure."""
         profile = json.loads((REPO / 'ansible/update-profiles' / (name + '.json')).read_text())
+        profile['packages'] = [*profile['packages'], *extra]
         (root / 'keys').mkdir(exist_ok=True)
         (root / 'keys/example.pub').write_bytes(b'test key')
         def invoke(argv, **kwargs):
             argv = [str(value) for value in argv]
+            if calls is not None:
+                calls.append(argv)
             if 'update' in argv:
                 cache = Path(argv[argv.index('--cache-dir') + 1])
-                for index in ('1111', '2222'):
+                lines = Path(argv[argv.index('--repositories-file') + 1]).read_text().splitlines()
+                for index in ('1111', '2222', '3333')[:len(lines)]:
                     (cache / ('APKINDEX.' + index + '.tar.gz')).write_bytes(index.encode())
             elif 'fetch' in argv:
                 output = Path(argv[argv.index('--output') + 1])
@@ -314,6 +318,34 @@ class InputsTests(unittest.TestCase):
                 with self.subTest(missing=missing), \
                         self.assertRaisesRegex(UpdateError, 'closure lacks required packages: ' + re.escape(missing) + '$'):
                     self.freeze_closure(root, 'air-alpine-v1', [name for name in closure if name != missing])
+
+    def test_only_a_connector_image_takes_a_tagged_package_of_edge_testing(self):
+        profile = json.loads((REPO / 'ansible/update-profiles/app-alpine-v1.json').read_text())
+        closure = sorted(set(profile['packages']) | v.BUILDER | {'ca-certificates', 'cloudflared'})
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); calls = []
+            manifest = self.freeze_closure(root, 'app-alpine-v1', closure, extra=['cloudflared@testing'], calls=calls)
+            self.assertEqual(manifest['repositories'][2], '@testing https://dl-cdn.alpinelinux.org/alpine/edge/testing')
+            self.assertEqual(len(manifest['indexes']), 3)
+            self.assertIn('cloudflared@testing', manifest['world'])
+            fetches = [argv for argv in calls if 'fetch' in argv]
+            # One fetch from the mirror: the local reuse would resolve without the tag.
+            self.assertEqual(len(fetches), 1)
+            self.assertIn('cloudflared@testing', fetches[0])
+            directory = next(path for path in root.iterdir() if path.name.startswith('app-alpine-v1'))
+            changed = dict(manifest, repositories=manifest['repositories'][:2])
+            changed['inputs_sha512'] = v.digest({k: value for k, value in changed.items() if k != 'inputs_sha512'})
+            with patch('router_tailscale.verify'):
+                v.verify_inputs(directory, manifest, expected_profile='app-alpine-v1')
+                with self.assertRaisesRegex(UpdateError, 'does not satisfy the declared world'):
+                    v.verify_inputs(directory, changed, expected_profile='app-alpine-v1')
+            plain = self.freeze_closure(root, 'app-alpine-v1', closure, extra=['cloudflared'])
+            self.assertEqual(len(plain['repositories']), 2)
+            ops = json.loads((REPO / 'ansible/update-profiles/ops-alpine-v1.json').read_text())
+            with self.assertRaisesRegex(UpdateError, 'only a connector image can take a package of Alpine edge/testing'):
+                self.freeze_closure(root, 'ops-alpine-v1', sorted(set(ops['packages']) | v.BUILDER), extra=['cloudflared@testing'])
+            with self.assertRaisesRegex(UpdateError, 'package set is invalid'):
+                self.freeze_closure(root, 'app-alpine-v1', closure, extra=['cloudflared', 'cloudflared@testing'])
 
     def test_vpn_gateway_closure_needs_no_container_runtime(self):
         profile = json.loads((REPO / 'ansible/update-profiles/vpn-egress-alpine-v1.json').read_text())

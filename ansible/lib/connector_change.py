@@ -57,6 +57,10 @@ def capabilities(manifest):
             if image:
                 lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
                     entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))
+                testing = [name for name in image['packages'] if name.endswith('@testing')]
+                if testing:
+                    lines.append('VM %s: Alpine packages without security support, from Alpine edge/testing: %s' % (
+                        entry['id'], ' '.join(name.removesuffix('@testing') for name in testing)))
         else:
             lines.append('Device %s in the zone iot: privilege %s' % (entry['id'], entry['privilege']))
     for entry in resources.get('network', ()):
