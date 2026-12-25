@@ -40,6 +40,8 @@ class RunnerImageTests(unittest.TestCase):
             value=vm_control_configuration.guest_config('boxa','air',view=view)
         self.assertNotIn('public_key',value);self.assertNotIn('bootstrap_source',value)
         self.assertEqual(value['role'],'air')
+        # The runner has a private IPv6 for Tailscale UDP only (doc/architecture.md#runner-ipv6).
+        self.assertEqual((value['address6'],value['gateway6']),('fd09:bc4e:6b1a:175::11/64','fd09:bc4e:6b1a:175::254'))
 
     def test_firewall_is_the_managed_recipe_without_underlay_ssh(self):
         firewall=vm_template_inputs.air_firewall(ROOT)
@@ -49,6 +51,23 @@ class RunnerImageTests(unittest.TestCase):
         self.assertIn('udp dport 41641',firewall)
         self.assertIn('192.168.175.11',firewall)
         self.assertIn('policy drop',firewall)
+
+    def test_firewall_lets_ipv6_carry_only_tailscale_udp(self):
+        import yaml
+        firewall=vm_template_inputs.air_firewall(ROOT)
+        policy=yaml.safe_load((ROOT/'ansible/inventory-policy/group_vars/all.yml').read_text())
+        address=policy['platform_air']['ipv6_address']
+        # air_firewall renders group_vars/air.yml alone, so that file repeats the address.
+        self.assertEqual(yaml.safe_load((ROOT/'ansible/inventory-policy/group_vars/air.yml').read_text())
+                         ['podman_vm_firewall_tailscale_ipv6'],address)
+        self.assertIn('ip6 daddr '+address+' udp dport 41641 accept',
+                      firewall.split('chain input {',1)[1].split('chain forward {',1)[0])
+        output=firewall.split('chain output {',1)[1]
+        icmp=output.index('meta l4proto ipv6-icmp accept')
+        egress=output.index('ip6 saddr '+address+' udp sport 41641 accept')
+        stun=output.index('ip6 saddr '+address+' udp dport 3478 accept')
+        reject=output.index('meta nfproto ipv6 reject with icmpx admin-prohibited')
+        self.assertLess(max(icmp,egress,stun),reject)
 
     def test_enrollment_and_firewall_sources_invalidate_image_reuse(self):
         profile=json.loads((ROOT/'ansible/update-profiles/air-alpine-v1.json').read_text())
@@ -84,6 +103,7 @@ class RunnerImageTests(unittest.TestCase):
                 path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)
             value={'role':'air','box':'boxa','agent_uid':1004,'agent_gid':1004,
                    'address':'192.168.175.11/24','gateway':'192.168.175.254',
+                   'address6':'fd09:bc4e:6b1a:175::11/64','gateway6':'fd09:bc4e:6b1a:175::254',
                    'runner_files':{'etc/gitconfig': '[user]\n', 'etc/claude-code/managed-settings.json': '{}',
                                    'etc/klokast/dns-filter.nft': 'destroy table inet klokast_dns\n',
                                    'etc/network/if-up.d/10-klokast-dns': '#!/bin/sh\n'}}
@@ -92,6 +112,8 @@ class RunnerImageTests(unittest.TestCase):
                     patch.object(module,'account'),patch.object(module,'run') as run:
                 module.finalize(value,'a'*128)
             self.assertFalse((root/'home/neo/.ssh/authorized_keys').exists())
+            self.assertTrue((root/'etc/network/interfaces').read_text().endswith(
+                'iface eth0 inet6 static\n    address fd09:bc4e:6b1a:175::11/64\n    gateway fd09:bc4e:6b1a:175::254\n'))
             # The rendered runner files replace the generic DNS hook.
             for name,content in value['runner_files'].items():
                 self.assertEqual((root/name).read_text(),content)

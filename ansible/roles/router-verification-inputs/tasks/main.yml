@@ -39,7 +39,7 @@
 - name: Require complete compiled router intent for this box
   ansible.builtin.assert:
     that:
-      - (router_verification_compiled_vars.keys() | list | difference(['router_vpn_egress_redirect']) | sort) == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
+      - (router_verification_compiled_vars.keys() | list | difference(['router_vpn_egress_redirect', 'router_air_ipv6']) | sort) == ['platform_resources_box_access', 'router_managed_dhcp_hosts']
       - router_verification_compiled_vars.platform_resources_box_access.keys() | list == [node_name]
       - router_verification_compiled_vars.router_managed_dhcp_hosts is sequence
       - router_verification_compiled_vars.router_managed_dhcp_hosts | rejectattr('node', 'equalto', node_name) | list | length == 0
@@ -57,10 +57,17 @@
     router_vpn_egress_redirect: "{{ router_verification_compiled_vars.router_vpn_egress_redirect }}"
   when: "'router_vpn_egress_redirect' in router_verification_compiled_vars"
 
+# Present only on a box that declares a runner: doc/architecture.md#runner-ipv6.
+- name: Select the approved runner IPv6 intent
+  ansible.builtin.set_fact:
+    router_air_ipv6: "{{ router_verification_compiled_vars.router_air_ipv6 }}"
+  when: "'router_air_ipv6' in router_verification_compiled_vars"
+
 - name: Refuse an extra-vars override of compiled router intent
   ansible.builtin.assert:
     that:
       - platform_resources_box_access == router_verification_compiled_vars.platform_resources_box_access
       - router_managed_dhcp_hosts == router_verification_compiled_vars.router_managed_dhcp_hosts
       - (router_vpn_egress_redirect | default(none)) == router_verification_compiled_vars.get('router_vpn_egress_redirect')
+      - (router_air_ipv6 | default(none)) == router_verification_compiled_vars.get('router_air_ipv6')
     fail_msg: Router verification variables differ from current compiled Instance intent.

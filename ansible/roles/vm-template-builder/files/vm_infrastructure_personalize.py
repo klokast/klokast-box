@@ -61,16 +61,17 @@ def validate(value):
     address = ipaddress.IPv4Interface(value['address'])
     if ipaddress.IPv4Address(value['gateway']) not in address.network:
         raise RuntimeError('guest gateway is outside its assigned subnet')
-    # Only the gateway has a private IPv6 link, for Tailscale TCP; see doc/architecture.md#gateway-ipv6.
-    if ('address6' in value or 'gateway6' in value) and (value['role'] != 'vpn-egress' or
+    # Only the gateway (Tailscale TCP, doc/architecture.md#gateway-ipv6) and the runner (Tailscale UDP,
+    # doc/architecture.md#runner-ipv6) have a private IPv6 link here; ops has its own network recipe.
+    if ('address6' in value or 'gateway6' in value) and (value['role'] not in ('vpn-egress', 'air') or
                                                          not {'address6', 'gateway6'} <= set(value)):
-        raise RuntimeError('only the gateway has a private IPv6 address and router')
+        raise RuntimeError('only the gateway and the runner have a private IPv6 address and router')
     if 'address6' in value:
         address6 = ipaddress.IPv6Interface(value['address6'])
         gateway6 = ipaddress.IPv6Address(value['gateway6'])
         if (not address6.network.subnet_of(ipaddress.ip_network('fc00::/7')) or gateway6 not in address6.network
                 or gateway6 == address6.ip):
-            raise RuntimeError('gateway IPv6 must be a unique local address with its router in the same subnet')
+            raise RuntimeError('guest IPv6 must be a unique local address with its router in the same subnet')
     # The controller records the dom0 address of its control link. Historical
     # requests also hold a first-contact key; no image installs it.
     if 'bootstrap_source' in value:

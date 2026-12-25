@@ -42,6 +42,7 @@
         - "{{ platform_control_zones.ops.vm_ipv6_address }}"
       air:
         - "{{ platform_air.ipv4_address }}"
+        - "{{ platform_air.ipv6_address }}"
       vpn-egress:
         - "{{ platform_vpn_egress.ipv4_address }}"
         - "{{ platform_vpn_egress.ipv6_address }}"

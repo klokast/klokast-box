@@ -303,6 +303,23 @@ router before the ops VM, so one guardian run moves a box to this topology.
 A failed router replacement cuts the network of the controller of the box;
 the [guardian](#authority) has another network and does the replacement.
 
+<a id="runner-ipv6"></a>
+The [AI runner](airunner.md) has a private IPv6 address for Tailscale UDP
+only, as ops has. Problem (2026-12-25): the runner had only IPv4, and IPv4 UDP
+between the boxes in France and China gave no not-via-DERP path, although both
+NATs keep one mapping for each destination. Thus k002-air reached k001-ops
+only via DERP, and each loss on that relay stopped its remote terminal. The
+runner has `fd09:bc4e:6b1a:175::11/64` on `eth0`, and the router has
+`fd09:bc4e:6b1a:175::254` on its `br-usr` NIC, from the ULA prefix of ops. The
+router has this address and these rules only on a box that declares a runner.
+It translates the runner address to its own WAN IPv6 address (NAT66), forwards
+IPv6 from the runner only from source port 41641 (Tailscale) or to destination
+port 3478 (STUN), and rejects all other IPv6 from `br-usr`. The runner firewall
+has the same rule, so other programs fail at once and use IPv4. The router
+translates the runner port 41641 to the router port 41643, over IPv4 and IPv6,
+for all peers, as it does with port 41642 for ops. Dom0 lets the runner port
+use this address ([flow control inside a zone](#flow-control-inside-a-zone)).
+
 <a id="gateway-ipv6"></a>
 The VPN egress gateway has a private IPv6 address for Tailscale TCP only.
 Problem (2026-12-17): the VMs behind the router reached the Tailscale DERP and
@@ -344,7 +361,8 @@ Optional Platform-owned AI runner VM, in a development deployment only; see
 [AI runner](airunner.md) describes its image, enrollment, Git credentials,
 workspace and retained home.
 
-- Xen guest `air` on the `usr` bridge, at the reserved address `192.168.175.11`.
+- Xen guest `air` on the `usr` bridge, at the reserved address `192.168.175.11`
+  and the private IPv6 address of [runner IPv6](#runner-ipv6).
 - Runs Codex and Claude Code as unprivileged `agent`. `neo` provides
   maintenance and recovery; root password login is locked.
 - Uses exactly `tag:airunner`. The owner of its box enrolls it with a fresh
@@ -1404,9 +1422,10 @@ adds much latency. Each controller needs a not-via-DERP path to the dom0,
 router and ops of the box that it owns and of the box that it guards. A
 machine needs an IPv6 address only where that address prevents a via-DERP
 path. Experience shows that an IPv4 path to or from a box in China often goes
-via-DERP. Guests behind the router (`air`, `vpn-egress` and the app VMs) have
+via-DERP. Guests behind the router (`vpn-egress` and the app VMs) have
 only private IPv4 behind two NATs for peer traffic, so a path from another box
-usually goes via-DERP. A remote controller's Ansible connection to such a guest goes
+usually goes via-DERP. The runner also has the private IPv6 of
+[runner IPv6](#runner-ipv6). A remote controller's Ansible connection to such a guest goes
 through SSH forwarding on the guest's same-box ops, with the same host key
 check on both hops. Tailscale SSH on the guest sees the ops identity, which
 has the same `tag:ops` policy. Controller code that runs `tailscale ssh` itself

@@ -2,6 +2,7 @@
 import platform_vpn_egress
 import copy
 import hashlib
+import ipaddress
 import json
 
 import platform_resource_model as model
@@ -673,6 +674,7 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         "app_resource_effective_files": app_resource_ledger["effective_files"],
         "app_resource_cleanup_scopes": plan["cleanup_scopes"],
         "vpn_egress_redirect": vpn_egress_redirect(box_configs, registry_input, topology),
+        "air_ipv6": air_ipv6(registry, topology),
     }
 
 
@@ -685,6 +687,34 @@ def vpn_egress_redirect(box_configs, registry_input, topology):
     installed = (registry_input or {}).get("installed_routing_profiles", {})
     return {box: platform_vpn_egress.router_redirect(topology)
             for box in platform_vpn_egress.redirected_boxes(box_configs, installed)}
+
+
+def air_ipv6(registry, topology):
+    """Router input of the runner IPv6 for each box that declares a runner.
+
+    The runner uses IPv6 only for Tailscale UDP; see doc/architecture.md#runner-ipv6.
+    """
+    runners = registry.get('airunners') or []
+    boxes = sorted({v[:-4] for v in runners if isinstance(v, str) and v.endswith('-air')} &
+                   set(registry.get('boxes') or {}))
+    if not boxes:
+        return {}
+    allocation = topology['air']
+    zone = topology['zones'][allocation['zone']]
+    try:
+        router6 = ipaddress.IPv6Interface(zone['router_ipv6_address'] + '/' + str(zone['ipv6_prefix_length']))
+        runner6 = ipaddress.IPv6Address(allocation['ipv6_address'])
+        port = allocation['tailscale_nat_port']
+    except (KeyError, TypeError, ValueError) as error:
+        model.die('the runner IPv6 allocation is invalid: ' + str(error))
+    if (not router6.network.subnet_of(ipaddress.ip_network('fc00::/7')) or runner6 not in router6.network
+            or runner6 == router6.ip or type(port) is not int or not 1024 <= port <= 65535
+            or port in (41641, topology['control_zones']['ops'].get('tailscale_nat_port'))):
+        model.die('the runner IPv6 must be a unique local address in the subnet of its router, '
+                  'with its own router port')
+    value = {'runner': allocation['ipv4_address'], 'runner6': str(runner6),
+             'router6': str(router6), 'nat_port': port}
+    return {box: value for box in boxes}
 
 
 def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
@@ -719,6 +749,7 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         "app_resource_effective_files": [],
         "app_resource_cleanup_scopes": [],
         "vpn_egress_redirect": vpn_egress_redirect(box_configs, registry_input, topology),
+        "air_ipv6": air_ipv6(registry, topology),
         "platform_map": {
             "app_vms": [],
             "managed_iot_devices": [],
@@ -929,6 +960,9 @@ def box_access_router_vars(compiled, box):
         # configuration identity.
         **({"router_vpn_egress_redirect": redirect}
            if (redirect := (compiled.get("vpn_egress_redirect") or {}).get(selected)) else {}),
+        # Present only on a box that declares a runner.
+        **({"router_air_ipv6": runner}
+           if (runner := (compiled.get("air_ipv6") or {}).get(selected)) else {}),
     }
 
 

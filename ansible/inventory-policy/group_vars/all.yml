@@ -76,6 +76,11 @@ platform_zones:
     reserved_ipv4_addresses:
       - 192.168.175.11
     cidr: 192.168.175.0/24
+    # Private (ULA) IPv6 of the runner link, from the prefix of the ops link. The
+    # router translates the runner address to its own WAN address; the runner uses
+    # it only for Tailscale UDP. See doc/architecture.md#runner-ipv6.
+    router_ipv6_address: fd09:bc4e:6b1a:175::254
+    ipv6_prefix_length: 64
 
 platform_zone_aliases:
   backend: bak
@@ -83,6 +88,9 @@ platform_zone_aliases:
 platform_air:
   zone: usr
   ipv4_address: 192.168.175.11
+  ipv6_address: fd09:bc4e:6b1a:175::11
+  # The router WAN port of the Tailscale UDP of the runner: one fixed mapping for all peers.
+  tailscale_nat_port: 41643
   memory_mb: 4096
   vcpus: 2
   root_gib: 50

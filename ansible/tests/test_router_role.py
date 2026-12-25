@@ -26,13 +26,14 @@ ROUTER_PLAYBOOK = (
 ANSIBLE_CONFIG = (REPO_ROOT / "ansible" / "ansible.cfg").read_text(encoding="utf-8")
 
 
-def rendered_router_files():
+def rendered_router_files(*, runner=True):
     """The router files that image qualification renders from the same templates."""
     sys.path.insert(0, str(REPO_ROOT / "ansible" / "lib"))
     import router_template_inputs
     files = {}
     with patch("router_personalize.validate", side_effect=lambda value: files.update(value["files"])):
-        router_template_inputs.personalization_fixture(REPO_ROOT, {"inputs_sha512": "x", "packages": []})
+        router_template_inputs.personalization_fixture(REPO_ROOT, {"inputs_sha512": "x", "packages": []},
+                                                       runner=runner)
     return files
 
 
@@ -134,6 +135,32 @@ class OpsIpv6Test(unittest.TestCase):
         self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:5::10 udp sport 41641 masquerade to :41642', nat6)
         self.assertNotIn("41641 masquerade to :41641", self.nft)
         self.assertIn("destroy table ip6 nat", self.nft)
+
+    def test_the_runner_ipv6_carries_only_its_tailscale_udp(self):
+        # doc/architecture.md#runner-ipv6
+        runner = self.files["etc/network/interfaces"].split("iface eth4 inet6 static\n", 1)[1]
+        self.assertTrue(runner.startswith("    address fd00:0:0:4::254/64\n"))
+        forward = self.nft.split("chain forward {", 1)[1].split("chain output {", 1)[0]
+        egress = forward.index('ip6 saddr fd00:0:0:4::11 oifname "eth0" udp sport 41641 accept comment "air-tailscale-ipv6-egress"')
+        stun = forward.index('ip6 saddr fd00:0:0:4::11 oifname "eth0" udp dport 3478 accept comment "air-tailscale-ipv6-stun-egress"')
+        reject = forward.index('iifname "eth4" meta nfproto ipv6 reject with icmpx admin-prohibited comment "usr-other-ipv6"')
+        self.assertLess(forward.index("ct state { established, related } accept"), egress)
+        self.assertLess(max(egress, stun), reject)
+        nat4 = self.nft.split("table ip nat {", 1)[1].split("\n}\n", 1)[0]
+        fixed = nat4.index('oifname "eth0" ip saddr 198.18.4.11 udp sport 41641 masquerade to :41643')
+        self.assertLess(fixed, nat4.index('oifname "eth0" masquerade\n'))
+        nat6 = self.nft.split("table ip6 nat {", 1)[1]
+        self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:4::11 udp sport 41641 masquerade to :41643', nat6)
+        self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:4::11 masquerade comment "air-ipv6-stun"', nat6)
+        self.assertIn("router_air_ipv6 is not defined", ROUTER_VERIFY)
+
+    def test_a_box_without_a_runner_gets_no_runner_ipv6(self):
+        files = rendered_router_files(runner=False)
+        for name in ("etc/nftables.nft", "etc/network/interfaces"):
+            self.assertNotIn("air-", files[name])
+            self.assertNotIn("fd00:0:0:4::", files[name])
+        self.assertNotIn("iface eth4 inet6", files["etc/network/interfaces"])
+        self.assertIn("ops-tailscale-fixed-port", files["etc/nftables.nft"])
 
     def test_ipv6_forwarding_keeps_the_wan_a_host(self):
         sysctl = (ROLE / "tasks" / "candidate-render.yml").read_text(encoding="utf-8")

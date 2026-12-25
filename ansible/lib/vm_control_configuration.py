@@ -24,6 +24,9 @@ def guest_config(box, role, uid=1004, gid=1004, *, view=None):
             'address': address + '/' + str(zone['router_ipv4_prefix']), 'gateway': zone['router_ipv4_address'],
             # The dom0 address of the controller link; no first-contact key exists.
             **({'bootstrap_source': zone['dom0_ipv4_address']} if role == 'ops' else {}),
+            # The runner has a private IPv6 for Tailscale UDP only; see doc/architecture.md#runner-ipv6.
+            **({'address6': topology['air']['ipv6_address'] + '/' + str(zone['ipv6_prefix_length']),
+                'gateway6': zone['router_ipv6_address']} if role == 'air' else {}),
             'agent_uid': uid, 'agent_gid': gid}
 
 

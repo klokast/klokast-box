@@ -71,6 +71,11 @@ auto {{ router_usr_interface }}
 iface {{ router_usr_interface }} inet static
     address {{ router_usr_ipv4_address }}
     netmask {{ router_usr_ipv4_netmask }}
+{% if router_air_ipv6 is defined %}
+{# A private address only, for the Tailscale UDP of the runner; the router sends no router advertisement. See doc/architecture.md#runner-ipv6. #}
+iface {{ router_usr_interface }} inet6 static
+    address {{ router_air_ipv6.router6 }}
+{% endif %}
 
 {# The controller of the box routes and resolves through this link; see doc/architecture.md#controller-network. #}
 auto {{ router_ops_interface }}

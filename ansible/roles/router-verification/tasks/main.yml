@@ -272,6 +272,13 @@
       - '"ops-tailscale-ipv6-egress" in verify_router_nft_ruleset.stdout'
       - '"ops-other-ipv6" in verify_router_nft_ruleset.stdout'
       - >-
+        (router_air_ipv6 is not defined)
+        or (verify_router_ip6_route.stdout is search((router_air_ipv6.router6 | regex_replace('::[0-9a-f]+/', '::/')) ~ ' dev ' ~ router_usr_interface)
+            and '"air-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout
+            and '"usr-other-ipv6"' in verify_router_nft_ruleset.stdout
+            and '"air-tailscale-fixed-port"' in verify_router_nft_ruleset.stdout
+            and '"air-ipv6-stun"' in verify_router_nft_ruleset.stdout)
+      - >-
         (router_vpn_egress_redirect is not defined)
         or (verify_router_ip6_route.stdout is search((router_vpn_egress_redirect.router6 | regex_replace('::[0-9a-f]+/', '::/')) ~ ' dev ' ~ router_dmz_interface)
             and '"vpn-egress-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout

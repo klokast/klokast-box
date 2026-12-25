@@ -20,3 +20,7 @@ podman_vm_firewall_input_udp_rules:
     destination: 192.168.175.11
     port: 41641
     comment: platform-air-tailscale-transport
+# The private IPv6 of the runner carries only Tailscale UDP; see doc/architecture.md#runner-ipv6.
+# vm_template_inputs.air_firewall renders the firewall from this file alone: keep equal to
+# platform_air.ipv6_address in group_vars/all.yml.
+podman_vm_firewall_tailscale_ipv6: fd09:bc4e:6b1a:175::11

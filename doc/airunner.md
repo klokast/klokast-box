@@ -28,7 +28,8 @@ the runner or gives it access refuses outside development:
   numeric UID and GID and `/home/agent` during migration. `neo` provides
   maintenance and recovery; root password login is locked.
 - Uses the `usr` bridge and reserved address `192.168.175.11`. The resource
-  compiler rejects workload allocations at this address.
+  compiler rejects workload allocations at this address. Its private IPv6
+  address carries only Tailscale UDP ([runner IPv6](architecture.md#runner-ipv6)).
 - Uses exactly `tag:airunner` and a fresh single-use enrollment credential from
   the existing controller broker. Never transfer another runner's Tailscale state.
 

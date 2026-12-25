@@ -336,6 +336,26 @@ class BoxAccessTest(ResourceTestCase):
             {item["node"] for item in value["router_managed_dhcp_hosts"]},
             {"boxa"},
         )
+        runner = {"runner": "192.168.175.11", "runner6": "fd09:bc4e:6b1a:175::11",
+                  "router6": "fd09:bc4e:6b1a:175::254/64", "nat_port": 41643}
+        compiled["air_ipv6"] = {"boxb": runner}
+        self.assertNotIn("router_air_ipv6", compiler.box_access_router_vars(compiled, "boxa"))
+        self.assertEqual(compiler.box_access_router_vars(compiled, "boxb")["router_air_ipv6"], runner)
+
+    def test_runner_ipv6_router_input_only_for_a_declared_runner(self):
+        # doc/architecture.md#runner-ipv6
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        registry = {"boxes": {"boxa": {}, "boxb": {}}, "airunners": ["boxb-air"]}
+        value = compiler.air_ipv6(registry, topology)
+        self.assertEqual(value, {"boxb": {"runner": "192.168.175.11", "runner6": "fd09:bc4e:6b1a:175::11",
+                                          "router6": "fd09:bc4e:6b1a:175::254/64", "nat_port": 41643}})
+        self.assertEqual(compiler.air_ipv6({"boxes": {"boxa": {}}, "airunners": []}, topology), {})
+        self.assertEqual(compiler.air_ipv6({"boxes": {"boxa": {}}, "airunners": ["boxc-air"]}, topology), {})
+        for change in ({"ipv6_address": "2001:db8::11"}, {"ipv6_address": "fd09:bc4e:6b1a:176::11"},
+                       {"tailscale_nat_port": 41642}, {"tailscale_nat_port": "41643"}):
+            broken = dict(topology, air=dict(topology["air"], **change))
+            with self.subTest(change=change), self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                compiler.air_ipv6(registry, broken)
 
 
 if __name__ == "__main__":
