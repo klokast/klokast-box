@@ -81,6 +81,28 @@ a change to one of them builds a new image. Thus the shell hook and the
 step fails. No command changes these files on a running root: change the source
 and replace the root.
 
+### Runner source
+
+The runner setup moves to its own repository, `github.com/klokast/air`. The
+Instance field `airunner-source` pins it as it pins a
+[connector source](connectors.md#reconstruction): an HTTPS repository, a full
+commit ID, and an optional maintainer key. Without a key, only a development
+deployment accepts the commit, and a runner exists only in development.
+
+`kk air source --commit ID [--repository URL] [--key KEY]` changes the pin. The
+platform owner fetches and verifies the commit (`platform-connector
+runner-inspect`) and shows the repository, the commit and the key. Each pin
+needs the confirmation of the operator. Then `platform-connector
+runner-publish` publishes the Instance, and each controller makes its copy,
+the bare Git repository `~/private/klokast/air/COMMIT.git`, before its Instance
+checkout moves. A controller replacement retains it. The first pin needs
+`--repository`; a later pin keeps the repository and the key unless the
+command gives new ones.
+
+The runner agent can push to the repository, but only the confirmed pin
+selects a commit. Not implemented: the image does not yet take its files from
+this copy; `AIR_ROOT_FILES` still reads them from the base.
+
 The image also contains the runner firewall. The files that depend on Instance
 values are the Git author, the Claude Code controller permissions, and the DNS
 setting. Before the freeze, the controller renders them with

@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from platform_resource_test_support import REPO_ROOT
+import air_source_change as air_source
 import connector_change as change
 import connector_source as connector
 import klokast_instance as instance
@@ -80,6 +81,20 @@ class Case(unittest.TestCase):
 
     def development(self):
         return patch.object(platform_source, 'require_development')
+
+    def published_instance(self):
+        """A live Instance checkout with its origin, as on the platform owner."""
+        self.origin = self.root / 'origin.git'; git(self.root, 'init', '-q', '--bare', '-b', 'main', str(self.origin))
+        self.live = self.root / 'live'; git(self.root, 'clone', '-q', str(self.origin), str(self.live))
+        git(self.live, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+        for name in ('README.md', 'AGENTS.md', '.gitignore'):
+            (self.live / name).write_bytes((REPO_ROOT / 'templates/instance' / name).read_bytes())
+        (self.live / instance.INSTANCE_PATH).write_bytes((REPO_ROOT / 'tests/fixtures/contract/init-single.json').read_bytes())
+        git(self.live, 'add', '-A'); git(self.live, 'commit', '-q', '-m', 'start'); git(self.live, 'push', '-q', 'origin', 'main')
+        patcher = patch.dict(os.environ, ENV); patcher.start(); self.addCleanup(patcher.stop)
+
+    def document(self):
+        return json.loads((self.live / instance.INSTANCE_PATH).read_text())
 
 
 class SourceTests(Case):
@@ -189,18 +204,8 @@ class SourceTests(Case):
 class ChangeTests(Case):
     def setUp(self):
         super().setUp()
-        self.origin = self.root / 'origin.git'; git(self.root, 'init', '-q', '--bare', '-b', 'main', str(self.origin))
-        self.live = self.root / 'live'; git(self.root, 'clone', '-q', str(self.origin), str(self.live))
-        git(self.live, 'symbolic-ref', 'HEAD', 'refs/heads/main')
-        for name in ('README.md', 'AGENTS.md', '.gitignore'):
-            (self.live / name).write_bytes((REPO_ROOT / 'templates/instance' / name).read_bytes())
-        (self.live / instance.INSTANCE_PATH).write_bytes((REPO_ROOT / 'tests/fixtures/contract/init-single.json').read_bytes())
-        git(self.live, 'add', '-A'); git(self.live, 'commit', '-q', '-m', 'start'); git(self.live, 'push', '-q', 'origin', 'main')
+        self.published_instance()
         self.box = sorted(self.document()['boxes'])[0]
-        patcher = patch.dict(os.environ, ENV); patcher.start(); self.addCleanup(patcher.stop)
-
-    def document(self):
-        return json.loads((self.live / instance.INSTANCE_PATH).read_text())
 
     def request(self, action, commit=None, key='maintainer', **values):
         value = {'action': action, 'name': 'demo', **values}
@@ -499,6 +504,63 @@ class ChangeTests(Case):
             self.assertTrue(change.capabilities({'resources': {'network': [{'id': 'x', 'type': kind}]}}))
 
 
+class RunnerSourceTests(Case):
+    """kk air source: the Instance pins the runner setup like a connector source (doc/airunner.md#runner-source)."""
+    def setUp(self):
+        super().setUp()
+        self.published_instance()
+        patcher = patch.object(connector, 'RUNNER_COPIES', self.root / 'air'); patcher.start(); self.addCleanup(patcher.stop)
+
+    def pin(self, request):
+        report = air_source.prepare(request, self.live)[0]
+        return report, air_source.publish(request, self.live, report['approval'])
+
+    def test_each_pin_is_confirmed_published_and_copied(self):
+        first = self.release()
+        report, result = self.pin({'commit': first, 'repository': URL, 'maintainer-key': self.keys['maintainer']})
+        self.assertEqual((report['before'], report['confirm'], report['changed'], report['new_key']), (None, True, True, True))
+        self.assertEqual(self.document()['airunner-source'], self.source(first))
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), result['commit'])
+        self.assertTrue(connector.runner_copy_path(self.source(first)).is_dir())
+        self.assertTrue(instance.check(self.live)['valid'], instance.check(self.live))
+        # The next pin keeps the repository and the key; the operator confirms it again.
+        second = self.release()
+        report, _ = self.pin({'commit': second})
+        self.assertEqual((report['source'], report['confirm'], report['new_key']), (self.source(second), True, False))
+        self.assertEqual(self.document()['airunner-source'], self.source(second))
+        # The same pin changes nothing.
+        head = git(self.origin, 'rev-parse', 'main')
+        report, result = self.pin({'commit': second})
+        self.assertEqual((report['changed'], result['commit'], git(self.origin, 'rev-parse', 'main')), (False, head, head))
+
+    def test_a_refused_pin_publishes_nothing(self):
+        head = git(self.origin, 'rev-parse', 'main')
+        signed = self.release()
+        for request, error, message in (
+                ({'commit': signed}, air_source.ChangeError, 'the first runner source needs its repository'),
+                ({'commit': signed, 'repository': URL, 'boxes': []}, air_source.ChangeError, 'has a commit'),
+                ({'commit': 'main', 'repository': URL}, connector.ConnectorError, 'full commit ID'),
+                ({'commit': self.release('other'), 'repository': URL, 'maintainer-key': self.keys['maintainer']},
+                 connector.ConnectorError, 'no valid signature'),
+                # Without a key, only a development deployment accepts the commit.
+                ({'commit': signed, 'repository': URL}, connector.ConnectorError, 'needs a development deployment')):
+            with self.subTest(request=request), self.assertRaisesRegex(error, message):
+                air_source.prepare(request, self.live)
+        request = {'commit': signed, 'repository': URL, 'maintainer-key': self.keys['maintainer']}
+        with self.assertRaisesRegex(air_source.ChangeError, 'changed after the confirmation'):
+            air_source.publish(request, self.live, 'f' * 128)
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), head)
+        self.assertNotIn('airunner-source', self.document())
+        self.assertFalse((self.root / 'air').exists())
+
+    def test_a_controller_makes_the_runner_copy_before_it_uses_the_instance(self):
+        source = self.source(self.release())
+        connector.ensure_all({'airunner-source': source})
+        self.assertTrue(connector.runner_copy_path(source).is_dir())
+        with self.assertRaisesRegex(connector.ConnectorError, '^airunner-source: .*no valid signature'):
+            connector.ensure_all({'airunner-source': self.source(self.release('other'))})
+
+
 class ClientTests(unittest.TestCase):
     REPORT = {'request': {'action': 'add', 'name': 'demo'}, 'source': {'repository': URL, 'commit': 'a' * 40},
               'new_key': True, 'key_fingerprint': 'SHA512:x', 'placement': {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']},
@@ -578,6 +640,33 @@ class ClientTests(unittest.TestCase):
                                      ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
                                      ('boxb-ops', 'platform-apply', 'network', '--json')])
         self.assertIn('the VMs and the router rules of demo are removed', text)
+
+    def test_kk_air_source_publishes_only_a_confirmed_pin(self):
+        import air
+        report = {'source': {'repository': URL, 'commit': 'b' * 40}, 'before': {'repository': URL, 'commit': 'a' * 40},
+                  'new_key': False, 'key_fingerprint': 'SHA512:x', 'changed': True, 'confirm': True, 'approval': 'd' * 128}
+        def run(answer):
+            calls = []
+            def remote(user, host, argv, **options):
+                calls.append((host, argv[0].rsplit('/', 1)[1], *argv[1:]))
+                return {'runner-inspect': report, 'sync': {}, 'runner-publish': {'changed': True, 'commit': 'c' * 40}}[argv[1]]
+            out = io.StringIO()
+            with patch.object(kk.client, 'authority', return_value={'platform_owner': 'boxb'}), \
+                    patch.object(kk.client, 'declared_controllers', return_value=['boxa', 'boxb']), \
+                    patch.object(kk.client, 'remote', side_effect=remote), patch.object(kk.sys.stdin, 'isatty', return_value=True), \
+                    patch('builtins.input', return_value=answer), redirect_stdout(out), redirect_stderr(out):
+                code = air.main(['--instance', 'x', 'source', '--commit', 'b' * 40])
+            return code, out.getvalue(), calls
+        inspect = ('boxb-ops', 'platform-connector', 'runner-inspect')
+        code, text, calls = run('y')
+        self.assertEqual((code, calls), (0, [inspect, ('boxa-ops', 'platform-instance', 'sync'), ('boxb-ops', 'platform-instance', 'sync'),
+                                             ('boxb-ops', 'platform-connector', 'runner-publish', '--approval', 'd' * 128),
+                                             ('boxa-ops', 'platform-instance', 'sync')]), text)
+        self.assertIn('Commit: ' + 'b' * 40 + ' (now ' + 'a' * 40 + ')', text)
+        self.assertEqual(run('')[::2], (1, [inspect]))
+        for argv in (['--instance', 'x', 'source', '--box', 'boxa', '--commit', 'b' * 40], ['--instance', 'x', '--commit', 'b' * 40]):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                air.main(argv)
 
     def test_a_key_file_loses_its_comment(self):
         with tempfile.TemporaryDirectory() as directory:

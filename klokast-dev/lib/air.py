@@ -161,10 +161,26 @@ def attach(box):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='kk air',description='Open the remote main tmux workspace over Mosh.')
     parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''))
+    parser.add_argument('action', nargs='?', choices=('source',),
+                        help='source: pin a commit of the runner setup (doc/airunner.md#runner-source)')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--box')
     group.add_argument('--status', action='store_true')
+    parser.add_argument('--commit', metavar='ID', help='source: the full commit ID')
+    parser.add_argument('--repository', metavar='URL', help='source: the HTTPS URL of the repository, for the first pin')
+    parser.add_argument('--key', metavar='KEY', help='source: the public key of the maintainer or its .pub file')
     args = parser.parse_args(argv)
+    if args.action == 'source':
+        if args.box or args.status or not args.commit:
+            parser.error('use kk air source --commit ID [--repository URL] [--key KEY]')
+        import connector_client  # it imports this module
+        try:
+            return connector_client.runner_source(args)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+            print('kk air source: ' + str(error), file=sys.stderr)
+            return 2
+    if args.commit or args.repository or args.key:
+        parser.error('--commit, --repository and --key belong to kk air source')
     try:
         boxes = declarations(args.instance)[1]
         order, reasons = preference(read_json(Path(args.instance).expanduser() / 'klokast-instance.json'), boxes)

@@ -132,6 +132,19 @@ def change(instance, request, before_publish=None):
                                          if request['action'] != 'remove' else 'Remove this application?'):
         print('Nothing was changed.')
         return 1
+    result = publish(instance, owner, [program, 'publish', '--approval', report['approval']], data, before_publish)
+    try:
+        apply(owner, request, result)
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        # No nightly run applies a connector: name what is published and the steps that remain.
+        raise RuntimeError('the Instance is published (%s), but the apply stopped: %s. No later run applies it. '
+                           'When the cause is gone, run these steps in this order: %s' % (
+                               result['commit'][:12], error, '; '.join(apply_steps(owner, request, result)))) from error
+    return 0
+
+
+def publish(instance, owner, argv, data, before_publish=None):
+    """Publish a confirmed Instance change with ARGV on the platform owner; each controller then uses it."""
     # A controller that updates or does not answer would keep the previous Instance: stop before the publication.
     controllers = client.declared_controllers(instance)
     blocked = client.sync_instance(controllers)
@@ -140,8 +153,7 @@ def change(instance, request, before_publish=None):
                            '. Nothing was published')
     if before_publish:
         before_publish()
-    result = client.remote('smith', owner + '-ops', [program, 'publish', '--approval', report['approval']],
-                           data=data, timeout=600, show=True)
+    result = client.remote('smith', owner + '-ops', argv, data=data, timeout=600, show=True)
     print('The Instance ' + ('is published: ' if result['changed'] else 'did not change: ') + result['commit'][:12])
     others = [box for box in controllers if box != owner]
     behind = client.sync_instance(others)
@@ -152,13 +164,32 @@ def change(instance, request, before_publish=None):
         # A controller with the previous Instance would apply the previous declaration.
         raise RuntimeError('. '.join('%s-ops still uses the previous Instance: %s' % item for item in behind.items()) +
                            '. Nothing was applied')
-    try:
-        apply(owner, request, result)
-    except (RuntimeError, subprocess.SubprocessError) as error:
-        # No nightly run applies a connector: name what is published and the steps that remain.
-        raise RuntimeError('the Instance is published (%s), but the apply stopped: %s. No later run applies it. '
-                           'When the cause is gone, run these steps in this order: %s' % (
-                               result['commit'][:12], error, '; '.join(apply_steps(owner, request, result)))) from error
+    return result
+
+
+def runner_source(args):
+    """kk air source: pin a commit of the runner setup after the operator's confirmation."""
+    request = {'commit': args.commit}
+    if args.repository:
+        request['repository'] = args.repository
+    if args.key:
+        request['maintainer-key'] = key_text(args.key)
+    owner = client.authority(args.instance)['platform_owner']
+    data = json.dumps(request).encode()
+    program = client.REMOTE_REPO + '/ansible/bin/platform-connector'
+    report = client.remote('smith', owner + '-ops', [program, 'runner-inspect'], data=data, timeout=600, show=True)
+    source, before = report['source'], report['before'] or {}
+    print('Pin the runner setup' if report['changed'] else 'The runner setup has this pin already')
+    client.bullet('Repository: ' + source['repository'])
+    client.bullet('Commit: ' + source['commit'] + ('' if before.get('commit') in (None, source['commit'])
+                                                   else ' (now ' + before['commit'] + ')'))
+    client.bullet('Maintainer key%s: %s' % (' (new)' if report['new_key'] else '', report['key_fingerprint']))
+    if not report['changed']:
+        return 0
+    if not confirm('Do you trust this commit to set up the AI runners?'):
+        print('Nothing was changed.')
+        return 1
+    publish(args.instance, owner, [program, 'runner-publish', '--approval', report['approval']], data)
     return 0
 
 

@@ -17,7 +17,7 @@ PRESERVE = (
     'home/smith/private/klokast/platform-map-overrides.yml',
     'home/smith/private/klokast/vpn-egress',
     'home/smith/private/klokast/codex-archives',
-    'home/smith/private/klokast/apps', 'home/smith/private/klokast/evidence',
+    'home/smith/private/klokast/apps', 'home/smith/private/klokast/air', 'home/smith/private/klokast/evidence',
     # The log directory of each controller tool that writes one; the boot
     # removes the logs of a removed tool and every loose file.
     *('home/smith/private/klokast/logs/' + tool for tool in

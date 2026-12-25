@@ -365,28 +365,8 @@
           ]
         },
         "source": {
-          "type": "object",
-          "description": "The connector of the application: doc/connectors.md. ansible/lib/connector_source.py has the same patterns.",
-          "additionalProperties": false,
-          "required": [
-            "repository",
-            "commit"
-          ],
-          "properties": {
-            "repository": {
-              "type": "string",
-              "maxLength": 300,
-              "pattern": "^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
-            },
-            "commit": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{40}$"
-            },
-            "maintainer-key": {
-              "type": "string",
-              "pattern": "^ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhB[A-Za-z0-9+/]{129}==$"
-            }
-          }
+          "description": "The connector of the application: doc/connectors.md.",
+          "$ref": "#/$defs/source"
         },
         "placement": {
           "oneOf": [
@@ -564,6 +544,30 @@
           "$ref": "#/$defs/device-binding"
         }
       }
+    },
+    "source": {
+      "type": "object",
+      "description": "A pinned source repository: doc/connectors.md. ansible/lib/connector_source.py has the same patterns.",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,63}(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "maintainer-key": {
+          "type": "string",
+          "pattern": "^ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhB[A-Za-z0-9+/]{129}==$"
+        }
+      }
     }
   },
   "type": "object",
@@ -662,6 +666,10 @@
           "codex"
         ]
       }
+    },
+    "airunner-source": {
+      "description": "The pinned repository of the runner setup, which the image of each <box>-air takes: doc/airunner.md#runner-source. kk air source changes it.",
+      "$ref": "#/$defs/source"
     },
     "apps": {
       "type": "object",

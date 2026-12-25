@@ -26,7 +26,7 @@ EXTRA_OPS = ('home/smith/private/klokast/vm-replacement-inputs',
 DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
     *(p for p in PRESERVE if p.startswith(('var/lib/', 'var/log/'))),
     *('home/smith/private/klokast/' + p for p in
-      ('vpn-egress', 'codex-archives', 'apps', 'evidence', 'nanokvm', 'air-maintenance')),
+      ('vpn-egress', 'codex-archives', 'apps', 'air', 'evidence', 'nanokvm', 'air-maintenance')),
     *(p for p in PRESERVE if p.startswith('home/smith/private/klokast/logs/'))}
 
 

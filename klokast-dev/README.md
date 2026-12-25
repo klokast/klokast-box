@@ -27,6 +27,7 @@ kk connector repo revoke OWNER/NAME --runner BOX-air
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [--box BOX | --status]
+kk air source --commit ID [--repository URL] [--key KEY]
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
 kk setup --controller BOX-ops [--check]

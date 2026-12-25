@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect or publish a connector declaration on the platform owner; kk connector calls it."""
+"""Inspect or publish a connector declaration or the runner source on the platform owner; kk connector and kk air source call it."""
 import argparse
 import json
 import os
@@ -8,6 +8,7 @@ import subprocess
 import sys
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
+import air_source_change
 import connector_change as change
 import connector_operation as operation
 import connector_source
@@ -18,15 +19,17 @@ import platform_source as source
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'publish', 'operations', 'operation'),
+    parser.add_argument('action', choices=('inspect', 'publish', 'operations', 'operation', 'runner-inspect', 'runner-publish'),
                         help='operations: list the operations of --app; operation: run --operation of --app, '
-                             'with its input on stdin (doc/connectors.md#operations)')
+                             'with its input on stdin (doc/connectors.md#operations); runner-inspect and '
+                             'runner-publish: the runner source (doc/airunner.md#runner-source)')
     parser.add_argument('--approval', help='publish: the approval digest of the inspected report')
     parser.add_argument('--app', help='operations and operation: the application')
     parser.add_argument('--operation', help='operation: the operation ID')
     parser.add_argument('--box', help='operation: the box of the VM, when several boxes take the operation')
     args = parser.parse_args(argv)
-    if (args.action == 'publish') != bool(args.approval): parser.error('publish, and only publish, needs --approval')
+    publishing = args.action in ('publish', 'runner-publish')
+    if publishing != bool(args.approval): parser.error('publish and runner-publish, and only they, need --approval')
     if (args.action in ('operations', 'operation')) != bool(args.app): parser.error('operations and operation, and only they, need --app')
     if (args.action == 'operation') != bool(args.operation): parser.error('operation, and only operation, needs --operation')
     if args.box and args.action != 'operation': parser.error('only operation takes --box')
@@ -50,8 +53,12 @@ def main(argv=None):
             change.require_published(source.INSTANCE)
             if args.action == 'publish':
                 result = change.publish(request, source.INSTANCE, args.approval, REPO)
+            if args.action == 'runner-publish':
+                result = air_source_change.publish(request, source.INSTANCE, args.approval)
         if args.action == 'inspect':
             result = change.prepare(request, source.INSTANCE)[0]
+        elif args.action == 'runner-inspect':
+            result = air_source_change.prepare(request, source.INSTANCE)[0]
         else:
             # The owner of each box applies with the implementation that checked the change.
             result['implementation'] = source.implementation()['commit']

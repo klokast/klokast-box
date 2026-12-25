@@ -108,6 +108,11 @@ selects the [preferred runner](airunner.md#preferred-runner).
 or both. [`kk air`](airunner.md#preferred-runner) uses it to select the
 preferred runner. It does not yet select the runner packages.
 
+`airunner-source` pins the repository of the runner setup: `repository`,
+`commit` and an optional `maintainer-key`, with the patterns of a connector
+source. `kk air source` changes it; see
+[runner source](airunner.md#runner-source).
+
 The Platform owns guest allocation, the reserved `usr` address, enrollment,
 network policy, image construction and lifecycle; see
 [the runner architecture](architecture.md#box-air). Applications cannot request

@@ -16,6 +16,8 @@ import platform_source
 
 # Retained across controller replacements: vm_controller_state.PRESERVE.
 COPIES = Path('/home/smith/private/klokast/apps')
+# The copy of the pinned runner setup (Instance field airunner-source); see doc/airunner.md#runner-source.
+RUNNER_COPIES = Path('/home/smith/private/klokast/air')
 MANIFEST = 'platform-resources.yml'
 # The limits of doc/connectors.md#reconstruction. A maintainer can make a revision that
 # expands when Git decompresses it (a decompression bomb): MAX_PACK bounds only the
@@ -133,9 +135,21 @@ def copy_path(app, source):
     return COPIES / app / 'connector' / (source['commit'] + '.git')
 
 
+def runner_copy_path(source):
+    return RUNNER_COPIES / (source['commit'] + '.git')
+
+
 def ensure(app, source):
     """Make the verified controller copy of the pinned commit if it is absent."""
-    path = copy_path(app, validate(source))
+    return ensure_copy(copy_path(app, validate(source)), source)
+
+
+def ensure_runner(source):
+    """Make the verified controller copy of the pinned runner setup if it is absent."""
+    return ensure_copy(runner_copy_path(validate(source)), source)
+
+
+def ensure_copy(path, source):
     if path.is_dir():
         verify(path, source)
         return path
@@ -150,13 +164,18 @@ def ensure(app, source):
 
 
 def ensure_all(instance):
-    """Make the copy of each connector that this Instance document declares."""
+    """Make the copy of each connector and of the runner setup that this Instance document declares."""
     for app, value in sorted((instance.get('apps') or {}).items()):
         if 'source' in value:
             try:
                 ensure(app, value['source'])
             except ConnectorError as error:
                 raise ConnectorError('application ' + app + ': ' + str(error)) from error
+    if 'airunner-source' in instance:
+        try:
+            ensure_runner(instance['airunner-source'])
+        except ConnectorError as error:
+            raise ConnectorError('airunner-source: ' + str(error)) from error
 
 
 def manifest_text(repository, source):
