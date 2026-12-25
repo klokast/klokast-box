@@ -86,7 +86,8 @@ class LatestTemplateTests(unittest.TestCase):
                     patch.object(cli.vm_template_inputs, 'capsule', return_value={}), \
                     patch.object(cli.vm_template_inputs, 'bootstrap', return_value={}), \
                     patch.object(cli, 'reusable_template') as reuse, \
-                    patch.object(cli, 'cleanup_template') as cleanup:
+                    patch.object(cli, 'cleanup_template') as cleanup, \
+                    patch('infrastructure_images.runner_source', return_value={'repository': 'https://example.com/r', 'commit': 'b' * 40}):
                 first = cli.prepare('boxa', 'ops-alpine-v1', inputs_only=True)
                 second = cli.prepare('boxa', 'ops-alpine-v1', inputs_only=True)
                 self.assertEqual(fetch.call_count, 2)

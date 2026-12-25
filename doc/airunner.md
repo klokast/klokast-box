@@ -73,17 +73,18 @@ The runner is the pilot of the rule that a root is
 [complete before its first boot](architecture.md#complete-before-boot-accepted-or-fenced).
 The image contains the shell behavior (`/etc/bash/klokast-air.sh`), the tmux
 settings, the MOTD, the Codex update setting, the workspace helper and its
-modules, `air-update` and the controller resolver.
-`AIR_ROOT_FILES` in `ansible/lib/vm_template_inputs.py` is the exact list, and
-each file has one public source. These sources are part of the image recipe, so
-a change to one of them builds a new image. Thus the shell hook and the
+modules, `air-update` and the controller resolver. The base gives the SSH
+client policy and `air-update` (`AIR_BASE_FILES` in
+`ansible/lib/vm_template_inputs.py`); the pinned [runner source](#runner-source)
+gives the other files. The freeze writes them all into the image inputs, and a
+new pin or a change to a base source builds a new image. Thus the shell hook and the
 [closure](#runner-closure) gate exist from the first boot, also when a later
 step fails. No command changes these files on a running root: change the source
 and replace the root.
 
 ### Runner source
 
-The runner setup moves to its own repository, `github.com/klokast/klokast-air`. The
+The runner setup has its own repository, `github.com/klokast/klokast-air`. The
 Instance field `airunner-source` pins it as it pins a
 [connector source](connectors.md#reconstruction): an HTTPS repository, a full
 commit ID, and an optional maintainer key. Without a key, only a development
@@ -100,8 +101,34 @@ checkout moves. A controller replacement retains it. The first pin needs
 command gives new ones.
 
 The runner agent can push to the repository, but only the confirmed pin
-selects a commit. Not implemented: the image does not yet take its files from
-this copy; `AIR_ROOT_FILES` still reads them from the base.
+selects a commit. The build reads the commit from the copy and never downloads;
+without the copy it fails and names `platform-instance sync`.
+
+`air.json` at the top of the commit lists the files of the image:
+`{"schema_version": 1, "files": {TARGET: {"source": PATH, "mode": MODE}}}`.
+The build refuses the whole file if one entry breaks these rules:
+
+- `TARGET` starts with `etc/motd`, `etc/bash/`, `etc/tmux.conf`, `etc/codex/`,
+  `usr/local/bin/klokast-air-` or `usr/local/lib/klokast-air/`
+  (`AIR_RUNNER_TARGETS`), and is not a base file.
+- `MODE` is `0644` or `0755`. Root owns each file.
+- Each source is a regular UTF-8 file of the commit.
+
+The runner setup thus cannot change the privileges, the network, the
+controller access or the update path of the runner; the base owns them.
+
+The base calls the runner setup through one interface, the command
+`/usr/local/bin/klokast-air-workspace ACTION`, which writes JSON:
+
+- The controller runs it as root, through `neo` and `doas`
+  (`ansible/lib/air_maintenance.py`): `status`, `read-air`, `image-idle`,
+  `image-begin`, `image-restore`, `complete` and `adopt`.
+- `vm_control_probe.py` runs `status`; `kk air` runs `status` and `open`.
+- The Claude Code hook that `air-candidate` renders runs `record --claude-hook`.
+
+A runner commit must keep these actions and their JSON. Each pin thus selects
+code that runs as root in the runner VM. The VM boundary limits it: its
+output decides only the closure and restore of the runner itself.
 
 The image also contains the runner firewall. The files that depend on Instance
 values are the Git author, the Claude Code controller permissions, and the DNS

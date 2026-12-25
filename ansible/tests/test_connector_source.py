@@ -561,6 +561,50 @@ class RunnerSourceTests(Case):
             connector.ensure_all({'airunner-source': self.source(self.release('other'))})
 
 
+
+    def runner_release(self, files, extra=None):
+        """A runner commit with air.json naming FILES {target: (source, mode)}."""
+        for target, (path, _mode) in files.items():
+            (self.upstream / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.upstream / path).write_text('# ' + target + '\n')
+        value = extra if extra is not None else {'schema_version': 1, 'files': {
+            t: {'source': path, 'mode': mode} for t, (path, mode) in files.items()}}
+        (self.upstream / 'air.json').write_text(json.dumps(value))
+        commit = self.release()
+        connector.ensure_runner(self.source(commit))
+        return self.source(commit)
+
+    def test_the_image_takes_the_runner_files_from_the_pinned_copy_and_keeps_the_base_files(self):
+        import vm_template_inputs as inputs
+        source = self.runner_release({'etc/motd': ('root/motd', '0644'),
+                                      'usr/local/bin/klokast-air-workspace': ('lib/air_workspace.py', '0755')})
+        files = inputs.air_root_files(REPO_ROOT, source)
+        self.assertEqual(files['etc/motd'], {'content': '# etc/motd\n', 'mode': 0o644})
+        self.assertEqual(files['usr/local/bin/klokast-air-workspace']['mode'], 0o755)
+        # The base keeps the SSH client policy and the update command.
+        self.assertEqual(sorted(set(files) - {'etc/motd', 'usr/local/bin/klokast-air-workspace'}), sorted(inputs.AIR_BASE_FILES))
+        self.assertEqual(files['usr/local/bin/air-update']['content'], (REPO_ROOT / 'ansible/bin/air-update').read_text())
+
+    def test_the_image_refuses_a_runner_file_outside_its_targets_and_modes(self):
+        import vm_template_inputs as inputs
+        for files, message in (({'etc/ssh/ssh_config.d/10-klokast-crypto.conf': ('x', '0644')}, 'is not allowed'),
+                               ({'usr/local/bin/air-update': ('x', '0755')}, 'is not allowed'),
+                               ({'etc/doas.d/agent.conf': ('x', '0644')}, 'is not allowed'),
+                               ({'etc/bash/../doas.conf': ('x', '0644')}, 'is not allowed'),
+                               ({'etc/motd': ('x', '4755')}, 'mode 0644 or 0755'),
+                               ({'etc/motd': ('x', '0600')}, 'mode 0644 or 0755')):
+            with self.subTest(files=files), self.assertRaisesRegex(inputs.UpdateError, message):
+                inputs.air_root_files(REPO_ROOT, self.runner_release(files))
+        source = self.runner_release({'etc/motd': ('root/motd', '0644')}, extra={'schema_version': 2, 'files': {}})
+        with self.assertRaisesRegex(inputs.UpdateError, 'schema_version'):
+            inputs.air_root_files(REPO_ROOT, source)
+        # The build never downloads: without the controller copy it names the sync.
+        source = self.runner_release({'etc/motd': ('root/motd', '0644')})
+        import shutil
+        shutil.rmtree(connector.runner_copy_path(source))
+        with self.assertRaisesRegex(inputs.UpdateError, 'no copy of runner commit .* platform-instance sync fetches it'):
+            inputs.air_root_files(REPO_ROOT, source)
+
 class ClientTests(unittest.TestCase):
     REPORT = {'request': {'action': 'add', 'name': 'demo'}, 'source': {'repository': URL, 'commit': 'a' * 40},
               'new_key': True, 'key_fingerprint': 'SHA512:x', 'placement': {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']},

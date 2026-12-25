@@ -286,7 +286,10 @@ class InputsTests(unittest.TestCase):
         directory = root / (name + '-' + str(len(list(root.iterdir()))))
         with patch.object(v, 'invoke', side_effect=invoke), patch('router_tailscale.verify'), \
                 patch('codex_artifact.resolve', return_value={'synthetic': True}), patch('codex_artifact.verify'), \
-                patch('claude_artifact.resolve', return_value={'synthetic': True}), patch('claude_artifact.verify'):
+                patch('claude_artifact.resolve', return_value={'synthetic': True}), patch('claude_artifact.verify'), \
+                patch.object(v, 'air_root_files', return_value={'etc/motd': {'content': 'm\n', 'mode': 0o644}}):
+            if name == 'air-alpine-v1':
+                profile = dict(profile, airunner_source={'repository': 'https://example.com/r', 'commit': 'b' * 40})
             return v.freeze(directory, profile, 'v3.24', 'a' * 40, key_root=root / 'keys', expected_profile=name,
                             component_resolver=lambda directory: {'synthetic': True})
 
@@ -313,7 +316,12 @@ class InputsTests(unittest.TestCase):
         closure = sorted(set(profile['packages']) | v.BUILDER | required)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            self.assertIn('codex', self.freeze_closure(root, 'air-alpine-v1', closure))
+            manifest = self.freeze_closure(root, 'air-alpine-v1', closure)
+            self.assertIn('codex', manifest)
+            # The root files are frozen inputs, with the runner commit of the profile.
+            self.assertEqual(manifest['air_root']['source']['commit'], 'b' * 40)
+            frozen = next(root.glob('air-alpine-v1-*/air-root.json'))
+            self.assertEqual(json.loads(frozen.read_text()), {'etc/motd': {'content': 'm\n', 'mode': 0o644}})
             for missing in ('git', 'libstdc++', 'openssh-client-default'):
                 with self.subTest(missing=missing), \
                         self.assertRaisesRegex(UpdateError, 'closure lacks required packages: ' + re.escape(missing) + '$'):

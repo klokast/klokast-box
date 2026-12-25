@@ -386,6 +386,13 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     if expected_profile == 'air-alpine-v1':
         manifest['codex'] = codex
         manifest['claude'] = claude
+        # The root files are inputs too: frozen with the commit that the profile names.
+        if 'airunner_source' not in profile:
+            raise UpdateError('the runner profile names no runner commit (airunner-source)')
+        root_files = canonical(air_root_files(Path(__file__).resolve().parents[2], profile['airunner_source'])) + '\n'
+        (directory / 'air-root.json').write_text(root_files)
+        manifest['air_root'] = {'source': profile['airunner_source'],
+                                'sha512': hashlib.sha512(root_files.encode()).hexdigest()}
     manifest["inputs_sha512"] = digest(manifest)
     verify_inputs(directory, manifest, expected_profile=expected_profile)
     (directory / "inputs.json").write_text(canonical(manifest) + "\n")
@@ -410,6 +417,10 @@ def verify_inputs(directory, manifest, *, expected_profile):
         # tuple differs, so they are never reused for a new runner image.
         if isinstance(manifest, dict) and 'claude' in manifest:
             fields.add('claude')
+        # Images frozen before the runner setup moved (AIR-1c) remain verifiable;
+        # their profile digest differs, so they are never reused.
+        if isinstance(manifest, dict) and 'air_root' in manifest:
+            fields.add('air_root')
     if (not isinstance(manifest, dict) or set(manifest) != fields or manifest["kind"] != KIND or
             manifest["inputs_sha512"] != digest({k: v for k, v in manifest.items() if k != "inputs_sha512"})):
         raise UpdateError("template input manifest has an invalid contract or checksum")
@@ -452,6 +463,11 @@ def verify_inputs(directory, manifest, *, expected_profile):
     if expected_profile == 'air-alpine-v1':
         import codex_artifact
         codex_artifact.verify(directory, manifest['codex'])
+        if 'air_root' in manifest:
+            frozen = directory / 'air-root.json'
+            if (frozen.is_symlink() or not frozen.is_file() or
+                    hashlib.sha512(frozen.read_bytes()).hexdigest() != manifest['air_root'].get('sha512')):
+                raise UpdateError('frozen runner root files differ from the input manifest')
         if 'claude' in manifest:
             import claude_artifact
             claude_artifact.verify(directory, manifest['claude'])
@@ -535,27 +551,74 @@ def air_firewall(repo):
     return Environment(undefined=StrictUndefined, keep_trailing_newline=True).from_string(template).render(variables)
 
 
-# The runner image owns these root files. Each comes from one public source, and
-# infrastructure_images.qualify_profile binds them to image reuse.
-AIR_ROOT_FILES = {
-    'etc/motd': ('roles/vm-template-builder/files/air-root/motd', 0o644),
-    'etc/bash/klokast-air.sh': ('roles/vm-template-builder/files/air-root/klokast-air.sh', 0o644),
-    'etc/tmux.conf': ('roles/vm-template-builder/files/air-root/tmux.conf', 0o644),
-    'etc/codex/requirements.toml': ('roles/vm-template-builder/files/air-root/codex-requirements.toml', 0o644),
+# The base keeps these runner root files: the SSH client policy of doc/cryptography.md
+# and the update command that the controller calls. infrastructure_images.qualify_profile
+# binds them to image reuse.
+AIR_BASE_FILES = {
     'etc/ssh/ssh_config.d/10-klokast-crypto.conf': ('lib/ssh-crypto-policy.conf', 0o644),
-    'usr/local/bin/klokast-air-workspace': ('lib/air_workspace.py', 0o755),
     'usr/local/bin/air-update': ('bin/air-update', 0o755),
-    **{'usr/local/lib/klokast-air/' + name: ('lib/' + name, 0o644)
-       for name in ('codex_live.py', 'codex_workspace.py', 'air_image_workspace.py',
-                    'air_workspace.py')},
 }
+# The other runner root files come from the pinned runner setup (the Instance field
+# airunner-source; doc/airunner.md#runner-source). Its air.json can name only these
+# targets and modes.
+AIR_RUNNER_TARGETS = ('etc/motd', 'etc/bash/', 'etc/tmux.conf', 'etc/codex/', 'usr/local/bin/klokast-air-',
+                      'usr/local/lib/klokast-air/')
+AIR_RUNNER_MODES = {'0644': 0o644, '0755': 0o755}
+AIR_RUNNER_JSON = 'air.json'
+AIR_RUNNER_JSON_MAX = 64 * 1024
+AIR_TARGET = re.compile(r'[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*')
 
 
-def air_root_files(repo):
-    """Return the runner root files of the image: {path: {'content': text, 'mode': int}}."""
+def air_runner_files(source):
+    """Return {target: (source path, mode)} of air.json of the controller copy of the runner commit."""
+    import connector_source
+    commit = connector_source.validate(source)['commit']
+    copy = connector_source.runner_copy_path(source)
+    if not copy.is_dir():
+        raise UpdateError('this controller has no copy of runner commit ' + commit + ' at ' + str(copy) +
+                          '; platform-instance sync fetches it')
+    connector_source.verify(copy, source)
+    where = AIR_RUNNER_JSON + ' of runner commit ' + commit
+    raw = connector_source.file_bytes(copy, source, AIR_RUNNER_JSON)
+    if len(raw) > AIR_RUNNER_JSON_MAX:
+        raise UpdateError(where + ' is larger than 64 KiB')
+    try:
+        value = json.loads(raw.decode(), object_pairs_hook=unique_object)
+    except (UnicodeDecodeError, ValueError, UpdateError) as error:
+        raise UpdateError(where + ' is not valid JSON: ' + str(error)) from error
+    if not isinstance(value, dict) or set(value) != {'schema_version', 'files'} or value['schema_version'] != 1 \
+            or not isinstance(value['files'], dict):
+        raise UpdateError(where + ' must be {"schema_version": 1, "files": {TARGET: {"source": PATH, "mode": MODE}}}')
+    files = {}
+    for target, item in value['files'].items():
+        if (not isinstance(target, str) or not AIR_TARGET.fullmatch(target) or '..' in target.split('/') or
+                not target.startswith(AIR_RUNNER_TARGETS) or target in AIR_BASE_FILES):
+            raise UpdateError(where + ': the target ' + repr(target)[:120] + ' is not allowed; a runner file goes to ' +
+                              ', '.join(AIR_RUNNER_TARGETS))
+        if (not isinstance(item, dict) or set(item) != {'source', 'mode'} or not isinstance(item['source'], str) or
+                item['mode'] not in AIR_RUNNER_MODES):
+            raise UpdateError(where + ': ' + target + ' must have a source path and the mode 0644 or 0755')
+        files[target] = (item['source'], AIR_RUNNER_MODES[item['mode']])
+    if not files:
+        raise UpdateError(where + ' names no file')
+    return files
+
+
+def air_root_files(repo, source):
+    """Return the runner root files of the image: {path: {'content': text, 'mode': int}}.
+
+    The base files come from REPO, the others from the controller copy of the runner commit SOURCE."""
+    import connector_source
     root = Path(repo) / 'ansible'
-    return {target: {'content': (root / source).read_text(), 'mode': mode}
-            for target, (source, mode) in sorted(AIR_ROOT_FILES.items())}
+    files = {target: {'content': (root / path).read_text(), 'mode': mode} for target, (path, mode) in AIR_BASE_FILES.items()}
+    runner = sorted(air_runner_files(source).items())
+    copy = connector_source.runner_copy_path(source)
+    for (target, (path, mode)), content in zip(runner, connector_source.recipe_files(copy, source, [v[0] for _t, v in runner])):
+        try:
+            files[target] = {'content': content.decode(), 'mode': mode}
+        except UnicodeDecodeError as error:
+            raise UpdateError(path + ' of runner commit ' + source['commit'] + ' is not UTF-8: ' + str(error)) from error
+    return dict(sorted(files.items()))
 
 
 def capsule(directory, output, guest_job, smoke_job, *, expected_profile):
@@ -591,9 +654,9 @@ def capsule(directory, output, guest_job, smoke_job, *, expected_profile):
             payload = air_firewall(Path(guest_job).parents[4]).encode()
             entry = tarfile.TarInfo('air-firewall.nft'); entry.size = len(payload); entry.mode = 0o600
             archive.addfile(entry, io.BytesIO(payload))
-            payload = canonical(air_root_files(Path(guest_job).parents[4])).encode()
-            entry = tarfile.TarInfo('air-root.json'); entry.size = len(payload); entry.mode = 0o600
-            archive.addfile(entry, io.BytesIO(payload))
+            if 'air_root' not in manifest:
+                raise UpdateError('runner inputs have no frozen root files; freeze the inputs again')
+            archive.add(directory / 'air-root.json', arcname='air-root.json', recursive=False)
             archive.add(directory / manifest['codex']['file'], arcname=manifest['codex']['file'], recursive=False)
             if 'claude' in manifest:
                 import claude_artifact

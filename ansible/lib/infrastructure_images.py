@@ -17,6 +17,15 @@ from platform_updates import no_application_release, digest
 PROFILES = ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3')
 
 
+def runner_source():
+    """Return the runner commit that the validated Instance of this controller pins."""
+    import platform_source
+    source = platform_source.snapshot()['instance'].get('airunner-source')
+    if source is None:
+        raise RuntimeError('the Instance pins no runner setup (airunner-source); the operator pins one with kk air source')
+    return source
+
+
 def qualify_profile(profile, *, repo):
     """Bind infrastructure image reuse to the same public guest recipe."""
     recipe_files = (
@@ -44,7 +53,9 @@ def qualify_profile(profile, *, repo):
         recipe_files += ('podman-vm-firewall/templates/nftables.nft.j2',
                          '../inventory-policy/group_vars/air.yml',
                          '../lib/vm_template_inputs.py',
-                         *sorted({'../' + source for source, _mode in vm_template_inputs.AIR_ROOT_FILES.values()}))
+                         *sorted({'../' + source for source, _mode in vm_template_inputs.AIR_BASE_FILES.values()}))
+        # The other root files come from the pinned runner commit: a new pin is a new recipe.
+        profile = dict(profile, airunner_source=runner_source())
     if profile['profile'] == 'vpn-egress-alpine-v1':
         recipe_files += ('vm-template-builder/files/vm_vpn_reconstruct.py',
                          'vm-template-builder/files/vm_service_test.py',

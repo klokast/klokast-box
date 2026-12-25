@@ -160,7 +160,7 @@ class PolicyInstallation(unittest.TestCase):
                       json.loads((ROOT / 'ansible/roles/ops-controller/files/tree-files.json').read_text())['files'])
         sys.path.insert(0, str(ROOT / 'ansible/lib'))
         import vm_template_inputs
-        self.assertEqual(vm_template_inputs.AIR_ROOT_FILES['etc/ssh/ssh_config.d/10-klokast-crypto.conf'],
+        self.assertEqual(vm_template_inputs.AIR_BASE_FILES['etc/ssh/ssh_config.d/10-klokast-crypto.conf'],
                          ('lib/ssh-crypto-policy.conf', 0o644))
         # The runner Git command uses -F /dev/null, so it gives the options itself.
         runner_git = (ROOT / 'ansible/roles/air-user-bootstrap/tasks/main.yml').read_text()

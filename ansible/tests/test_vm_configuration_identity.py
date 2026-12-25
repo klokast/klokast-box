@@ -137,21 +137,11 @@ class RecipeCompleteness(unittest.TestCase):
         from vm_lifecycle_roles import PROFILES
         self.assertEqual(set(PROFILES), set(identity.RECIPE_OF))
 
-    def test_runner_workspace_helper_is_part_of_the_runner_image_recipe(self):
-        # A change to this helper once reached no runner. The image owns it now, so
-        # the image recipe must change, and no post-boot recipe may also claim it.
-        import json
-        import infrastructure_images
-        profile = json.loads((ROOT / 'ansible/update-profiles/air-alpine-v1.json').read_text())
-        qualified = infrastructure_images.qualify_profile(profile, repo=ROOT)
-        original = Path.read_bytes
-        def read(path):
-            return original(path) + (b'\n# changed\n' if path.name == 'air_workspace.py' else b'')
-        with patch.object(Path, 'read_bytes', read):
-            altered = infrastructure_images.qualify_profile(profile, repo=ROOT)
-        self.assertNotEqual(altered['recipe_sha512'], qualified['recipe_sha512'])
+    def test_no_post_boot_recipe_claims_the_runner_image_files(self):
+        # A change to the workspace helper once reached no runner. The image owns it now,
+        # from the pinned runner commit (test_air_bootstrap_image), and no post-boot recipe may also claim it.
         for role in ('air', 'vpn-egress'):
-            self.assertNotIn('ansible/lib/air_workspace.py', identity.recipe(role))
+            self.assertFalse([f for f in identity.recipe(role) if 'air_workspace' in f or 'air-root/' in f], identity.recipe(role))
         self.assertNotIn('ansible/roles/air-workspace/tasks/main.yml', identity.recipe('ops'))
 
 

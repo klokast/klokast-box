@@ -12,13 +12,22 @@ import infrastructure_images
 import vm_control_configuration
 import vm_template_inputs
 
+SOURCE={'repository':'https://github.com/klokast/klokast-air','commit':'a'*40}
+
 
 class RunnerImageTests(unittest.TestCase):
+    def setUp(self):
+        # The controller reads the pin from its validated Instance.
+        patcher=patch.object(infrastructure_images,'runner_source',return_value=SOURCE);patcher.start();self.addCleanup(patcher.stop)
+
     def test_air_capsule_contains_enrollment_code_and_rendered_firewall(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary)
-            (directory/'inputs.json').write_text(json.dumps({'keys':{},'packages':[], 'codex':{'file':'codex.tar.gz'}}))
+            (directory/'inputs.json').write_text(json.dumps({'keys':{},'packages':[], 'codex':{'file':'codex.tar.gz'},
+                                                             'air_root':{'source':SOURCE,'sha512':'checked by verify_inputs'}}))
             (directory/'codex.tar.gz').write_bytes(b'synthetic Codex archive')
+            frozen={'etc/motd':{'content':'frozen\n','mode':0o644}}
+            (directory/'air-root.json').write_text(json.dumps(frozen))
             job=ROOT/'ansible/roles/vm-template-builder/files/vm-template-build-guest'
             output=directory/'capsule.tar'
             with patch.object(vm_template_inputs,'verify_inputs'):
@@ -28,11 +37,17 @@ class RunnerImageTests(unittest.TestCase):
                     self.assertIn(name,archive.getnames())
                 firewall=archive.extractfile('air-firewall.nft').read().decode()
                 self.assertEqual(firewall,vm_template_inputs.air_firewall(ROOT))
-                # The shell hook and the closure gate are image files, present at first boot.
-                root=json.loads(archive.extractfile('air-root.json').read())
-                self.assertEqual(root,vm_template_inputs.air_root_files(ROOT))
-                self.assertIn('klokast-air-workspace open --reconnect',root['etc/bash/klokast-air.sh']['content'])
-                self.assertEqual(root['usr/local/bin/klokast-air-workspace']['mode'],0o755)
+                # The capsule carries the root files that the inputs froze; it reads no source again.
+                self.assertEqual(json.loads(archive.extractfile('air-root.json').read()),frozen)
+
+    def test_a_capsule_of_inputs_without_frozen_root_files_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            (directory/'inputs.json').write_text(json.dumps({'keys':{},'packages':[],'codex':{'file':'codex.tar.gz'}}))
+            job=ROOT/'ansible/roles/vm-template-builder/files/vm-template-build-guest'
+            with patch.object(vm_template_inputs,'verify_inputs'), \
+                    self.assertRaisesRegex(vm_template_inputs.UpdateError,'no frozen root files'):
+                vm_template_inputs.capsule(directory,directory/'capsule.tar',job,job,expected_profile='air-alpine-v1')
 
     def test_runner_configuration_does_not_read_controller_ssh_credentials(self):
         view={'registry':{'boxes':{'boxa':{'bootstrap_dns':['1.1.1.1','8.8.8.8']}}}}
@@ -72,9 +87,14 @@ class RunnerImageTests(unittest.TestCase):
     def test_enrollment_and_firewall_sources_invalidate_image_reuse(self):
         profile=json.loads((ROOT/'ansible/update-profiles/air-alpine-v1.json').read_text())
         qualified=infrastructure_images.qualify_profile(profile,repo=ROOT)
+        self.assertEqual(qualified['airunner_source'],SOURCE)
+        # A new runner pin is a new profile: image reuse compares its digest (profile_sha512).
+        from platform_updates import digest
+        with patch.object(infrastructure_images,'runner_source',return_value=dict(SOURCE,commit='b'*40)):
+            self.assertNotEqual(digest(infrastructure_images.qualify_profile(profile,repo=ROOT)),digest(qualified))
         original=Path.read_bytes
         for relative in ('guest_enrollment.py','guest-enrollment.openrc','air.yml','nftables.nft.j2',
-                         'klokast-air.sh','tmux.conf','air_workspace.py','air-update'):
+                         'ssh-crypto-policy.conf','air-update'):
             def read(path):
                 return original(path)+(b'\n# changed\n' if path.name==relative else b'')
             with self.subTest(relative=relative),patch.object(Path,'read_bytes',read):

@@ -2,7 +2,7 @@
 # Controller-only rendering of the runner files that depend on Instance values.
 # The image finalizer writes them before the first boot, so no step after boot
 # changes the root (doc/architecture.md#complete-before-boot-accepted-or-fenced).
-# The image owns the static runner files (vm_template_inputs.AIR_ROOT_FILES) and
+# The image owns the static runner files (vm_template_inputs.air_root_files) and
 # the runner firewall. This role does not connect to a runner.
 - name: Require an exact runner render request
   ansible.builtin.assert:
