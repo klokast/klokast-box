@@ -228,10 +228,10 @@ response_message() {
 
 token_curl_rc=0
 token_http_code="$(
-  curl -sS \
+  printf 'user = "%s:%s"\n' "$client_id" "$client_secret" \
+    | curl --config - -sS \
     -o "$token_response" \
     -w "%{http_code}" \
-    -u "$client_id:$client_secret" \
     -d grant_type=client_credentials \
     -d scope=auth_keys \
     -d tags="$oauth_tags" \
@@ -263,10 +263,10 @@ fi
 
 key_curl_rc=0
 key_http_code="$(
-  curl -sS \
+  printf 'header = "Authorization: Bearer %s"\n' "$token" \
+    | curl --config - -sS \
     -o "$key_response" \
     -w "%{http_code}" \
-    -H "Authorization: Bearer $token" \
     -H "Content-Type: application/json" \
     --data-binary "$body" \
     "$API_BASE/tailnet/$tailnet_id/keys"

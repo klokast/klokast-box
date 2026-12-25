@@ -34,23 +34,23 @@ tmp_policy="$tmpdir/tailscale-policy.hujson"
 # Preferred: OAuth client, scoped to policy_file:read.
 if [ -n "${TS_OAUTH_CLIENT_ID:-}" ] && [ -n "${TS_OAUTH_CLIENT_SECRET:-}" ]; then
   TOKEN="$(
-    curl -fsS \
-      -u "$TS_OAUTH_CLIENT_ID:$TS_OAUTH_CLIENT_SECRET" \
+    printf 'user = "%s:%s"\n' "$TS_OAUTH_CLIENT_ID" "$TS_OAUTH_CLIENT_SECRET" \
+      | curl --config - -fsS \
       -d grant_type=client_credentials \
       -d scope=policy_file:read \
       "https://api.tailscale.com/api/v2/oauth/token" \
     | jq -er '.access_token'
   )"
 
-  curl -fsS \
-    -H "Authorization: Bearer $TOKEN" \
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \
+    | curl --config - -fsS \
     "https://api.tailscale.com/api/v2/tailnet/$TAILNET_ID/acl" \
     -o "$tmp_policy"
 
 # Fallback: classic API key.
 elif [ -n "${TS_API_KEY:-}" ]; then
-  curl -fsS \
-    -u "$TS_API_KEY:" \
+  printf 'user = "%s:%s"\n' "$TS_API_KEY" "" \
+    | curl --config - -fsS \
     "https://api.tailscale.com/api/v2/tailnet/$TAILNET_ID/acl" \
     -o "$tmp_policy"
 

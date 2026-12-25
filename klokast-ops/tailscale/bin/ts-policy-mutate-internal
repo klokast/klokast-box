@@ -46,8 +46,8 @@ if [ -z "${TS_OAUTH_CLIENT_ID:-}" ] || [ -z "${TS_OAUTH_CLIENT_SECRET:-}" ] || [
 fi
 
 token=$(
-  /usr/bin/curl -fsS \
-    -u "$TS_OAUTH_CLIENT_ID:$TS_OAUTH_CLIENT_SECRET" \
+  printf 'user = "%s:%s"\n' "$TS_OAUTH_CLIENT_ID" "$TS_OAUTH_CLIENT_SECRET" \
+    | /usr/bin/curl --config - -fsS \
     -d grant_type=client_credentials \
     -d scope=policy_file \
     https://api.tailscale.com/api/v2/oauth/token \
@@ -62,8 +62,8 @@ get_policy() {
   etag_file=$work_dir/$prefix.etag
   umask 077
   status=$(
-    /usr/bin/curl -sS \
-      -H "Authorization: Bearer $token" \
+    printf 'header = "Authorization: Bearer %s"\n' "$token" \
+      | /usr/bin/curl --config - -sS \
       -H 'Accept: application/hujson' \
       -D "$header" -o "$body" -w '%{http_code}' "$api"
   )
@@ -97,8 +97,8 @@ post_policy() {
     exit 2
   }
   status=$(
-    /usr/bin/curl -sS \
-      -H "Authorization: Bearer $token" \
+    printf 'header = "Authorization: Bearer %s"\n' "$token" \
+      | /usr/bin/curl --config - -sS \
       -H 'Content-Type: application/hujson' \
       -H 'Accept: application/hujson' \
       -H "If-Match: $etag" \
@@ -128,8 +128,8 @@ case "$operation" in
       exit 2
     fi
     status=$(
-      /usr/bin/curl -sS \
-        -H "Authorization: Bearer $token" \
+      printf 'header = "Authorization: Bearer %s"\n' "$token" \
+        | /usr/bin/curl --config - -sS \
         -H 'Content-Type: application/hujson' \
         --data-binary "@$candidate" \
         -o "$work_dir/validation-response.body" -w '%{http_code}' "$api/validate"

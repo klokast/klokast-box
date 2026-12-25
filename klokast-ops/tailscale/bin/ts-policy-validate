@@ -16,16 +16,16 @@ fi
 source /etc/klokast/secret-authority/tailscale-policy.env
 
 TOKEN="$(
-  curl -fsS \
-    -u "$TS_OAUTH_CLIENT_ID:$TS_OAUTH_CLIENT_SECRET" \
+  printf 'user = "%s:%s"\n' "$TS_OAUTH_CLIENT_ID" "$TS_OAUTH_CLIENT_SECRET" \
+    | curl --config - -fsS \
     -d grant_type=client_credentials \
     -d scope=policy_file:read \
     "https://api.tailscale.com/api/v2/oauth/token" \
   | jq -er '.access_token'
 )"
 
-curl -fsS \
-  -H "Authorization: Bearer $TOKEN" \
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \
+  | curl --config - -fsS \
   -H "Content-Type: application/hujson" \
   --data-binary @"$POLICY_FILE" \
   "https://api.tailscale.com/api/v2/tailnet/$TAILNET_ID/acl/validate"

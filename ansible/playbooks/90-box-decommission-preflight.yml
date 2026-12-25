@@ -51,6 +51,7 @@
         fail_msg: "Inventory does not define {{ item }}."
       loop: "{{ decommission_required_hosts }}"
 
+    # The SSH configuration of the controller reads the host key from the Tailscale network map.
     - name: Check controller SSH reachability to dom0 before decommission stop phase
       ansible.builtin.command:
         argv:
@@ -59,10 +60,6 @@
           - BatchMode=yes
           - -o
           - ConnectTimeout=10
-          - -o
-          - StrictHostKeyChecking=accept-new
-          - -o
-          - UserKnownHostsFile={{ hostvars[decommission_box_name ~ '-dom0'].dom0_known_hosts_file }}
           - "{{ hostvars[decommission_box_name ~ '-dom0'].ansible_user }}@{{ hostvars[decommission_box_name ~ '-dom0'].ansible_host }}"
           - "true"
       changed_when: false

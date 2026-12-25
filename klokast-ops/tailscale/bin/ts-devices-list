@@ -24,14 +24,14 @@ source "$SECRET_FILE"
 : "${TS_OAUTH_CLIENT_SECRET:?TS_OAUTH_CLIENT_SECRET is missing from $SECRET_FILE}"
 
 TOKEN="$(
-  curl -fsS \
-    -u "$TS_OAUTH_CLIENT_ID:$TS_OAUTH_CLIENT_SECRET" \
+  printf 'user = "%s:%s"\n' "$TS_OAUTH_CLIENT_ID" "$TS_OAUTH_CLIENT_SECRET" \
+    | curl --config - -fsS \
     -d grant_type=client_credentials \
     -d scope=devices:core:read \
     "https://api.tailscale.com/api/v2/oauth/token" \
   | jq -er '.access_token'
 )"
 
-curl -fsS \
-  -H "Authorization: Bearer $TOKEN" \
+printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" \
+  | curl --config - -fsS \
   "https://api.tailscale.com/api/v2/tailnet/$TAILNET_ID/devices"
