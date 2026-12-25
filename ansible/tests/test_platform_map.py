@@ -247,16 +247,21 @@ class PlatformMapTest(unittest.TestCase):
         include_ops=True,
         include_oob=False,
         extra_peers=None,
+        devices_known=True,
     ):
-        return self.summary.summarize_box(
-            "boxa",
-            tailnet_index=self.tailnet_index(
+        def index(include_app_vm):
+            return self.tailnet_index(
                 include_app_vm=include_app_vm,
                 app_vm_tags=app_vm_tags,
                 include_ops=include_ops,
                 include_oob=include_oob,
                 extra_peers=extra_peers,
-            ),
+            )
+        return self.summary.summarize_box(
+            "boxa",
+            # The Tailnet policy hides an app VM from the controller; only the device list shows it.
+            tailnet_index=index(False),
+            device_index=index(include_app_vm) if devices_known else None,
             remote_facts={"boxa-dom0": self.dom0_fact(include_ops=include_ops)},
             overrides={},
             expected_app_vms=expected_app_vms or {},
@@ -271,6 +276,48 @@ class PlatformMapTest(unittest.TestCase):
         self.assertTrue(summary["app_vms"]["boxa-usr-alice"]["tailscale"]["tags_ok"])
         self.assertTrue(summary["app_vms"]["boxa-usr-alice"]["xen"]["running"])
 
+    def test_an_absent_app_vm_is_reported_and_an_unknown_one_is_not(self):
+        summary = self.summarize(expected_app_vms=self.expected_app_vms(), include_app_vm=False)
+        self.assertEqual([item["code"] for item in summary["findings"] if item["scope"] == "boxa-usr-alice"],
+                         ["missing_tailscale_machine", "vm_not_enrolled_to_tailscale"])
+        summary = self.summarize(expected_app_vms=self.expected_app_vms(), devices_known=False)
+        self.assertEqual([item for item in summary["findings"] if item["scope"] == "boxa-usr-alice"], [])
+        self.assertIsNone(summary["app_vms"]["boxa-usr-alice"]["tailscale"]["present"])
+        self.assertTrue(summary["app_vms"]["boxa-usr-alice"]["xen"]["running"])
+
+    def build_with_devices(self, returncode, stdout="", stderr=""):
+        """Build a map whose controller sees no app VM; the arguments are the result of ts-devices-list."""
+        plan = {"platform_map": {"app_vms": list(self.expected_app_vms().values())}}
+        result = self.mod.subprocess.CompletedProcess(["doas"], returncode, stdout=stdout, stderr=stderr)
+        with patch.object(self.mod, "collect_local_facts", return_value={}), \
+                patch.object(self.mod, "run_command", return_value=result) as run:
+            summary = self.mod.build_summary(
+                boxes=["boxa"], tailnet={"peers": [self.peer("oob", ["tag:oob"])]},
+                remote_facts={"boxa-dom0": self.dom0_fact()}, overrides={}, platform_resources_plan=plan,
+                artifact_dir=Path("/nonexistent"), probe_oob_ssh=False, warnings=[])
+        run.assert_called_once_with(["doas", "-n", "/usr/local/sbin/ts-devices-list"], timeout=60)
+        return summary
+
+    def test_the_device_list_shows_an_app_vm_that_the_controller_cannot_reach(self):
+        device = {"hostname": "boxa-usr-alice", "name": "boxa-usr-alice.example.ts.net", "connectedToControl": True,
+                  "tags": ["tag:user-shell-alice", "tag:vm"]}
+        summary = self.build_with_devices(0, stdout=json.dumps({"devices": [device]}))
+        self.assertEqual(summary["boxes"]["boxa"]["app_vms"]["boxa-usr-alice"]["tailscale"],
+                         {"present": True, "online": True, "dns_name": "boxa-usr-alice.example.ts.net",
+                          "tags": ["tag:user-shell-alice", "tag:vm"], "missing_tags": [], "tags_ok": True})
+        self.assertNotIn("boxa-usr-alice", [item["scope"] for item in self.mod.all_findings(summary)])
+        self.assertEqual(summary["findings"], [])
+
+    def test_a_failed_device_list_is_an_unknown_state_with_its_native_error(self):
+        for returncode, stdout, stderr, expected in (
+                (22, "", "curl: (22) The requested URL returned error: 403", "exit status 22: curl: (22) The requested URL returned error: 403"),
+                (0, "{}", "", "gave no device list: KeyError 'devices'")):
+            with self.subTest(expected=expected):
+                summary = self.build_with_devices(returncode, stdout, stderr)
+                self.assertEqual([item["code"] for item in summary["findings"]], ["tailnet_devices_unavailable"])
+                self.assertIn(expected, summary["findings"][0]["message"])
+                self.assertNotIn("boxa-usr-alice", [item["scope"] for item in self.mod.all_findings(summary)])
+
     def test_stopped_expected_app_vm_can_be_offline_and_absent(self):
         expected = self.expected_app_vms()
         expected["boxa-usr-alice"]["runtime_state"] = "stopped"
@@ -278,6 +325,7 @@ class PlatformMapTest(unittest.TestCase):
         summary = self.summary.summarize_box(
             "boxa",
             tailnet_index=self.tailnet_index(include_app_vm=False),
+            device_index=self.tailnet_index(include_app_vm=False),
             remote_facts={
                 "boxa-dom0": self.dom0_fact(include_app_domain=False),
             },

@@ -47,6 +47,7 @@ REMOTE_SERVER_ALIVE_INTERVAL_SECONDS = 5
 REMOTE_SERVER_ALIVE_COUNT_MAX = 2
 
 sys.path.insert(0, str(ANSIBLE_DIR / "lib"))
+import command_failure  # noqa: E402
 from platform_map_summary import (  # noqa: E402
     EXPECTED_GUEST_BY_SUFFIX,
     ROLE_SUFFIXES,
@@ -343,6 +344,33 @@ def collect_tailscale(warnings: list[str]) -> dict[str, Any]:
         "online_count": sum(1 for peer in peers if peer.get("online")),
         "peers": peers,
     }
+
+
+def collect_device_index() -> dict[str, dict[str, Any]]:
+    """Index every Tailnet machine, from the Tailscale API.
+
+    `tailscale status` omits a machine that the Tailnet policy does not let this controller reach,
+    for example a connector VM. Thus its peers cannot show that such a machine is absent.
+    """
+    try:
+        result = run_command(["doas", "-n", "/usr/local/sbin/ts-devices-list"], timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f"ts-devices-list failed: {command_failure.detail(error)}") from error
+    if result.returncode != 0:
+        raise RuntimeError(f"ts-devices-list failed: {command_failure.detail(result)}")
+    try:
+        devices = json.loads(result.stdout)["devices"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"ts-devices-list gave no device list: {command_failure.exception(error)}") from error
+    return peer_index({"peers": [
+        normalize_peer({
+            "HostName": device.get("hostname"),
+            "DNSName": device.get("name"),
+            "Online": device.get("connectedToControl"),
+            "Tags": device.get("tags"),
+        })
+        for device in devices
+    ]})
 
 
 def shutil_which(command: str) -> str | None:
@@ -646,10 +674,19 @@ def build_summary(
     expected_app_vms_by_box = expected_app_vms_by_box_from_plans(resource_plans)
     expected_tailnet_hostnames_by_box = expected_tailnet_hostnames_by_box_from_plans(resource_plans)
     expected_air_by_box = expected_air_by_box_from_plans(resource_plans)
+    findings: list[dict[str, Any]] = []
+    device_index = None
+    if any(expected_app_vms_by_box.get(box) for box in boxes):
+        try:
+            device_index = collect_device_index()
+        except RuntimeError as error:
+            findings.append(finding("warning", "tailnet_devices_unavailable", "tailnet",
+                                    f"the Tailscale state of the app VMs is unknown: {error}"))
     box_summaries = {
         box: summarize_box(
             box,
             tailnet_index=index,
+            device_index=device_index,
             remote_facts=remote_facts,
             overrides=overrides,
             expected_app_vms=expected_app_vms_by_box.get(box, {}),
@@ -658,7 +695,6 @@ def build_summary(
         )
         for box in boxes
     }
-    findings: list[dict[str, Any]] = []
     if not oob_devices:
         findings.append(finding("warning", "no_oob_device", "oob", "no NanoKVM/OOB device was found in Tailscale status"))
     for device in oob_devices:

@@ -492,14 +492,15 @@ def expected_app_guests(expected_app_vms: dict[str, dict[str, Any]]) -> dict[str
 
 def summarize_app_vms(
     expected_app_vms: dict[str, dict[str, Any]],
-    tailnet_index: dict[str, dict[str, Any]],
+    device_index: dict[str, dict[str, Any]] | None,
     xen_domains: list[dict[str, Any]],
     findings: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    """Compare the app VMs with Xen and with the Tailnet devices; None is an unknown Tailscale state."""
     domain_by_name = {domain["name"]: domain for domain in xen_domains if domain.get("name")}
     app_vms: dict[str, Any] = {}
     for hostname, app_vm in sorted(expected_app_vms.items()):
-        peer = peer_for_hostname(tailnet_index, app_vm.get("tailnet_hostname") or hostname)
+        peer = peer_for_hostname(device_index or {}, app_vm.get("tailnet_hostname") or hostname)
         expected_tags = sorted(str(tag) for tag in (app_vm.get("expected_tags") or []))
         actual_tags = sorted(peer.get("tags", []) if peer else [])
         missing_tags = sorted(set(expected_tags) - set(actual_tags))
@@ -524,7 +525,7 @@ def summarize_app_vms(
                 "tags": actual_tags,
                 "missing_tags": missing_tags,
                 "tags_ok": not missing_tags,
-            },
+            } if device_index is not None else {"present": None, "online": None, "tags_ok": None},
             "xen": {
                 "running": live_domain is not None,
                 "memory_mib": live_domain.get("memory_mib") if live_domain else None,
@@ -535,11 +536,13 @@ def summarize_app_vms(
         runtime_state = app_vm.get("runtime_state", "running")
         if runtime_state == "stopped" and live_domain is not None:
             findings.append(finding("warning", "app_vm_running_while_stopped", hostname, "app VM is running but desired runtime_state is stopped"))
+        if device_index is None:
+            continue
         if runtime_state == "running" and peer is None:
             findings.append(finding("warning", "missing_tailscale_machine", hostname, "expected app VM machine is absent from Tailscale"))
         elif runtime_state == "running" and not peer.get("online"):
             findings.append(finding("warning", "offline_tailscale_machine", hostname, "expected app VM machine is offline in Tailscale"))
-        if runtime_state == "running" and missing_tags:
+        if runtime_state == "running" and peer is not None and missing_tags:
             findings.append(
                 finding(
                     "critical",
@@ -595,7 +598,7 @@ def check_xen_domains(
                 )
             )
     for hostname, app_vm in app_vms.items():
-        if app_vm["guest_name"] in live_guest_names and not app_vm["tailscale"]["present"]:
+        if app_vm["guest_name"] in live_guest_names and app_vm["tailscale"]["present"] is False:
             findings.append(
                 finding(
                     "critical",
@@ -610,6 +613,7 @@ def summarize_box(
     box: str,
     *,
     tailnet_index: dict[str, dict[str, Any]],
+    device_index: dict[str, dict[str, Any]] | None = None,
     remote_facts: dict[str, dict[str, Any]],
     overrides: dict[str, Any],
     expected_app_vms: dict[str, dict[str, Any]] | None = None,
@@ -642,7 +646,7 @@ def summarize_box(
         box, tailnet_index, expected_app_hostnames, expected_tailnet_hostnames, expected_air, findings
     )
     expected_guests.update(expected_app_guests(expected_app_vms))
-    app_vms = summarize_app_vms(expected_app_vms, tailnet_index, xen_domains, findings)
+    app_vms = summarize_app_vms(expected_app_vms, device_index, xen_domains, findings)
 
     if dom0_fact:
         check_xen_domains(box, expected_guests, live_guest_names, machine_suffixes, machines, app_vms, findings)

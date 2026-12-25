@@ -170,7 +170,8 @@ Top-level fields:
 - `peer_count` and `online_count`.
 - `self`: deployment server Tailscale peer summary.
 - `peers`: summarized peers with names, DNS name, hostname, Tailscale IPs,
-  tags, relay, online state, and last-seen timestamp.
+  tags, relay, online state, and last-seen timestamp. It holds only the
+  machines that have a Tailnet policy rule in common with this controller.
 
 `oob_devices[]` contains:
 
@@ -226,7 +227,11 @@ Each `boxes.<box>` object contains:
 - `guest_name`: Xen domain name, for example `usr-alice`.
 - `expected_tags`: compiled Tailnet tag set.
 - `tailscale`: presence, online state, DNS name, actual tags, missing tags, and
-  whether tags match compiled expectations.
+  whether tags match compiled expectations. These facts come from the
+  Tailscale API (`ts-devices-list`), not from `tailnet.peers`: most
+  connector VMs have no policy rule in common with a controller. If the API read fails, `present`,
+  `online` and `tags_ok` are `null`, and the finding
+  `tailnet_devices_unavailable` gives the error.
 - `xen`: whether the guest is running and its live memory/vCPU state.
 
 `boxes.<box>.capacity.memory` contains:
