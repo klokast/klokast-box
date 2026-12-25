@@ -342,8 +342,19 @@ def grant_key(repository, runner):
     client.bullet('After the release: kk connector repo revoke %s --runner %s' % (repository, runner))
 
 
+# Each repository that kk creates starts with this prefix: the name shows on GitHub, in the Instance and
+# in the controller copies that it belongs to Klokast (klokast-dev/README.md).
+REPOSITORY_PREFIX = 'klokast-'
+
+
 def repo(args):
     repository = repository_name(args.repository)
+    if args.repo_action == 'create' and not repository.partition('/')[2].startswith(REPOSITORY_PREFIX):
+        name = repository.partition('/')[2]
+        raise ValueError('the repository name %r does not start with %r. A repository that kk creates must start with it, '
+                         'so that its name shows that it belongs to Klokast. Nothing was created. Use, for example: '
+                         'kk connector repo create %s/%s%s' % (name, REPOSITORY_PREFIX, repository.partition('/')[0],
+                                                               REPOSITORY_PREFIX, name))
     runner = runner_name(args.instance, args.runner) if args.runner else None
     if args.repo_action == 'revoke':
         found = deploy_keys(repository, KEY_TITLE % runner)

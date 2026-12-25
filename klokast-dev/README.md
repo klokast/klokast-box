@@ -99,7 +99,9 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
 - `create OWNER/NAME --runner BOX-air` asks for a confirmation, creates the
   repository (public, or private with `--private`), then grants. Without
   `--runner`, no runner gets access: use this for the content of a connector,
-  for example a website that only you change.
+  for example a website that only you change. `NAME` must start with
+  `klokast-`, so that the name shows that the repository belongs to Klokast;
+  `kk` refuses another name and creates nothing.
 - `grant OWNER/NAME --runner BOX-air` gives the runner push access with a
   deploy key titled `klokast runner BOX-air`. The runner makes the key; its
   private key stays there. A second grant with the same key changes nothing;

@@ -103,10 +103,10 @@ class RepoCommandTest(unittest.TestCase):
         self.assertIn('k002-air can push to klokast/klokast-print with its deploy key SHA256:', out)
 
     def test_create_without_a_runner_gives_no_key(self):
-        code, out, err = self.kk('create', 'family/site', '--description', 'Family website')
+        code, out, err = self.kk('create', 'family/klokast-site', '--description', 'Family website')
         self.assertEqual((code, err), (0, ''))
         self.assertIn('Push access: only your GitHub access; no runner gets a key', out)
-        self.assertEqual(self.calls, [['gh', 'repo', 'create', 'family/site', '--public', '--description', 'Family website']])
+        self.assertEqual(self.calls, [['gh', 'repo', 'create', 'family/klokast-site', '--public', '--description', 'Family website']])
         for action in ('grant', 'revoke'):
             with self.subTest(action=action), self.assertRaises(SystemExit):
                 self.kk(action, 'family/site')
@@ -159,6 +159,15 @@ class RepoCommandTest(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn(message, err)
         self.assertEqual(self.calls, [])
+
+    def test_create_refuses_a_name_without_the_klokast_prefix_and_says_why(self):
+        code, out, err = self.kk('create', 'klokast/air', '--runner', 'k002-air')
+        self.assertEqual(code, 2)
+        self.assertIn("the repository name 'air' does not start with 'klokast-'", err)
+        self.assertIn('Nothing was created. Use, for example: kk connector repo create klokast/klokast-air', err)
+        self.assertEqual(self.calls, [])
+        # An existing repository keeps its name: grant and revoke do not check it.
+        self.assertNotIn('does not start with', self.kk('grant', 'klokast/air', '--runner', 'k002-air')[2])
 
     def test_a_github_error_keeps_its_native_text(self):
         def refuse(argv, **kwargs):

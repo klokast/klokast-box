@@ -83,7 +83,7 @@ and replace the root.
 
 ### Runner source
 
-The runner setup moves to its own repository, `github.com/klokast/air`. The
+The runner setup moves to its own repository, `github.com/klokast/klokast-air`. The
 Instance field `airunner-source` pins it as it pins a
 [connector source](connectors.md#reconstruction): an HTTPS repository, a full
 commit ID, and an optional maintainer key. Without a key, only a development
