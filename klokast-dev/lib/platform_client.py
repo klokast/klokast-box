@@ -259,6 +259,7 @@ def read_updates(value,reachable):
             if kind=='owner':
                 problems,warned=nightly_health(run,box);issues+=problems;warnings+=warned
             else:issues+=guardian_issues(run,box)
+            problems,warned=nightly_paths(run,box,kind);issues+=problems;warnings+=warned
     return latest,unread,issues,warnings,help_lines,logs,causes
 
 
@@ -414,6 +415,17 @@ def show_instance_source(instance,box):
            'with its connector copies: `tailscale ssh smith@'+box+'-ops`, then '
            '`cd src/klokast/klokast-box && ansible/bin/platform-instance sync`')
     return [box+'-ops uses another Instance than your checkout.']
+
+
+def nightly_paths(run,box,kind):
+    """Return the problems and the warnings of the Tailnet path check of one nightly KIND run of BOX-ops."""
+    paths=run.get('paths') if isinstance(run.get('paths'),dict) else None
+    if paths is None:return [],[]
+    name='The nightly '+kind+' path check of '+box+'-ops'
+    if paths.get('state')=='failed':return [name+' failed: '+str(paths.get('error'))[-200:]],[]
+    # See doc/architecture.md#via-derp.
+    return ([name+': no reply on '+str(p)[-200:] for p in paths.get('failed') or []],
+            [name+': via-DERP, expected not-via-DERP, '+str(p)[-200:] for p in paths.get('via_derp') or []])
 
 
 def guardian_issues(run,box):

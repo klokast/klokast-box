@@ -53,6 +53,7 @@ class NightlyFixture(unittest.TestCase):
             (self.m, 'boot_check', {'return_value': {'state': 'complete', 'observed': 2}}),
             (self.m, 'health_check', {'return_value': {'state': 'complete', 'machines': []}}),
             (self.m, 'relay_check', {'return_value': {'state': 'complete', 'gateways': []}}),
+            (self.m, 'path_check', {'return_value': {'state': 'complete', 'box': 'boxa', 'via_derp': [], 'failed': []}}),
         ):
             mock = patch.object(target, name, **kwargs); value = mock.start(); self.addCleanup(mock.stop)
             setattr(self, 'mock_' + name, value)
@@ -206,6 +207,16 @@ class GuardianTests(NightlyFixture):
         self.assertFalse((state / 'owner-boxa.json').exists())
         self.mock_boot_check.assert_not_called(); self.mock_health_check.assert_not_called()
         self.assertTrue(all(p.name.endswith('-guardian-boxb.log') for p in state.glob('20*.log')))
+        # The guardian checks its own paths to the box that it replaces and updates.
+        self.mock_path_check.assert_called_once_with('boxb')
+        self.assertEqual(saved['paths']['state'], 'complete')
+
+    def test_a_failed_path_check_keeps_the_guardian_result(self):
+        self.mock_path_check.side_effect = RuntimeError('no Tailscale status')
+        code, state = self.scheduled('--guardian')
+        saved = json.loads((state / 'guardian-boxb.json').read_text())
+        self.assertEqual((code, saved['state'], saved['paths']),
+                         (0, 'complete', {'state': 'failed', 'error': 'RuntimeError: no Tailscale status'}))
 
     def test_the_dom0_and_the_services_belong_to_one_run_kind(self):
         for argv in (['--box', 'boxa', '--dom0'], ['--box', 'boxb', '--guardian', '--services'],
@@ -621,10 +632,13 @@ class NightlyHealthTests(NightlyFixture):
         self.mock_authority.side_effect = lambda: order.append('update') or self.view
         self.mock_relay_check.side_effect = lambda box: order.append('relays ' + box) or {'state': 'complete', 'gateways': []}
         self.mock_health_check.side_effect = lambda box: order.append('health ' + box) or {'state': 'complete', 'machines': []}
+        self.mock_path_check.side_effect = lambda box: order.append('paths ' + box) or {'state': 'complete', 'box': box}
         self.mock_log_retention.side_effect = lambda: order.append('logs') or {}
         code, state = self.scheduled()
         saved = json.loads((state / 'owner-boxa.json').read_text())
-        self.assertEqual((code, order, saved['health']), (0, ['update', 'relays boxa', 'health boxa', 'logs'], {'state': 'complete', 'machines': []}))
+        self.assertEqual((code, order, saved['health']),
+                         (0, ['update', 'relays boxa', 'health boxa', 'paths boxa', 'logs'], {'state': 'complete', 'machines': []}))
+        self.assertEqual(saved['paths'], {'state': 'complete', 'box': 'boxa'})
 
     def test_a_failed_check_keeps_the_update_result_and_also_runs_after_a_failed_update(self):
         self.mock_health_check.side_effect = RuntimeError('no answer')
@@ -639,6 +653,30 @@ class NightlyHealthTests(NightlyFixture):
     def test_a_plan_runs_no_check(self):
         with contextlib.redirect_stdout(None): self.m.main(['--dry-run-plan', '--box', 'boxa'])
         self.mock_health_check.assert_not_called(); self.mock_relay_check.assert_not_called()
+
+
+class NightlyPathCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.m = load('ops_nightly_path_test', ROOT / 'ansible/bin/ops-controller-nightly')
+
+    def run_check(self, returncode, stdout='', stderr=''):
+        done = self.m.subprocess.CompletedProcess([], returncode, stdout, stderr)
+        with patch.object(self.m.subprocess, 'run', return_value=done) as run:
+            return self.m.path_check('boxb'), run.call_args.args[0]
+
+    def test_via_derp_and_failed_paths_are_kept_apart(self):
+        paths = [{'host': 'boxb-dom0', 'from': 'boxa-ops', 'path': 'not-via-DERP', 'detail': '[2001:db8::1]:41641 250ms'},
+                 {'host': 'boxb-router', 'from': 'boxa-ops', 'path': 'via-DERP', 'detail': 'DERP(fra) 300ms'},
+                 {'host': 'boxb-ops', 'from': 'boxa-ops', 'path': 'failed', 'detail': 'timed out'},
+                 {'host': 'boxb-air', 'from': 'boxb-ops', 'path': 'offline', 'detail': 'skipped'}]
+        result, argv = self.run_check(1, json.dumps({'box': 'boxb', 'paths': paths, 'problems': 2}))
+        self.assertEqual(argv[1:], ['--box', 'boxb', '--json'])
+        self.assertEqual(result, {'state': 'complete', 'box': 'boxb', 'via_derp': ['boxa-ops -> boxb-router: DERP(fra) 300ms'],
+                                  'failed': ['boxa-ops -> boxb-ops: timed out']})
+
+    def test_a_check_that_cannot_run_keeps_its_native_error(self):
+        with self.assertRaisesRegex(RuntimeError, 'exit status 2: platform-tailnet-paths: no Tailnet machine of box boxb'):
+            self.run_check(2, stderr='platform-tailnet-paths: no Tailnet machine of box boxb is in the network map\n')
 
 
 class NightlyRelayCheckTests(unittest.TestCase):

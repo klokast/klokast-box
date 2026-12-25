@@ -572,6 +572,24 @@ def relay_check(box):
     return {'state': 'complete', 'gateways': results}
 
 
+def path_check(box):
+    """Report the Tailnet paths from this controller to BOX that are not not-via-DERP.
+
+    The owner run checks its own box and the guardian run the box it guards, after their updates: a
+    replaced router or ops VM can lose a not-via-DERP path. See doc/architecture.md#overlay-management-plane.
+    """
+    argv = [str(REPO / 'ansible/bin/platform-tailnet-paths'), '--box', box, '--json']
+    result = subprocess.run(argv, text=True, capture_output=True, timeout=600, cwd=REPO)
+    # Exit status 1 reports via-DERP or failed paths; 2 is a check that could not run.
+    if result.returncode not in (0, 1):
+        raise RuntimeError('platform-tailnet-paths --box ' + box + ' failed with exit status ' + str(result.returncode) +
+                           ': ' + (result.stderr.strip() or result.stdout.strip())[-500:])
+    paths = json.loads(result.stdout)['paths']
+    found = lambda kind: [item['from'] + ' -> ' + item['host'] + ': ' + item['detail'] for item in paths if item['path'] == kind]
+    # A via-DERP path works but is slow; a failed path has no reply.
+    return {'state': 'complete', 'box': box, 'via_derp': found('via-DERP'), 'failed': found('failed')}
+
+
 def health_check(box):
     """Run the role health checks of BOX after its updates; see doc/platform-updates.md#role-health-checks."""
     import machine_status
@@ -644,6 +662,11 @@ def owner_steps(args, result, updates):
     except Exception as error:
         traceback.print_exc()
         result['health'] = {'state': 'failed', 'error': describe(error)}
+    try:
+        result['paths'] = path_check(args.box)
+    except Exception as error:
+        traceback.print_exc()
+        result['paths'] = {'state': 'failed', 'error': describe(error)}
     # Each controller expires its own logs and those of the machines of its boxes, also
     # after a failed update. A signal or an exit skips this step.
     events.record(args.box, 'log retention started')
@@ -661,6 +684,12 @@ def guardian_steps(args, result, updates):
         traceback.print_exc()
         result['state'] = 'failed'
         result['error'] = describe(error)
+    # The paths from the guardian to the box it replaces and updates; see doc/architecture.md#authority.
+    try:
+        result['paths'] = path_check(args.box)
+    except Exception as error:
+        traceback.print_exc()
+        result['paths'] = {'state': 'failed', 'error': describe(error)}
     if args.chain:
         try:
             result['chain'] = chain(args.box, args.plan, result)

@@ -107,6 +107,17 @@ class ImageUpdate(unittest.TestCase):
                          (['The nightly health checks of k001-ops failed: no answer'],[]))
         self.assertEqual(client.nightly_health({},'k001'),([],[]))
 
+    def test_the_nightly_path_checks_give_problems_and_warnings(self):
+        run={'paths':{'state':'complete','box':'k002','via_derp':['k001-ops -> k002-router: DERP(fra) 300ms'],
+                      'failed':['k001-ops -> k002-ops: timed out']}}
+        self.assertEqual(client.nightly_paths(run,'k001','guardian'),
+                         (['The nightly guardian path check of k001-ops: no reply on k001-ops -> k002-ops: timed out'],
+                          ['The nightly guardian path check of k001-ops: via-DERP, expected not-via-DERP, k001-ops -> k002-router: DERP(fra) 300ms']))
+        self.assertEqual(client.nightly_paths({'paths':{'state':'failed','error':'no answer'}},'k002','owner'),
+                         (['The nightly owner path check of k002-ops failed: no answer'],[]))
+        # A record of a run before the path check has none.
+        self.assertEqual(client.nightly_paths({},'k002','owner'),([],[]))
+
     def test_status_of_one_application_does_not_connect(self):
         out=io.StringIO()
         with patch.object(client,'applications',return_value=[('music','present',True)]),patch.object(client,'remote') as remote, \

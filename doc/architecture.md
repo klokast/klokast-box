@@ -909,10 +909,12 @@ function of Instance only:
   With more than 12 boxes, the windows continue into the next 24 hours, so the
   windows of some boxes overlap.
 - The owner run of a box starts at the start of its window. It updates the
-  service VMs of that box and then checks them.
+  service VMs of that box and then checks them and the
+  [Tailnet paths](#via-derp) to the box.
 - The guardian run of a box starts at the middle of its window. It checks the
   guardian credentials, replaces the router and then the ops VM of the box
-  and, when it is selected, updates the dom0 of the box.
+  and, when it is selected, updates the dom0 of the box. Then it checks the
+  Tailnet paths from the guardian to the box.
 
 For `k001` and `k002` with the update time `19:00`:
 
@@ -1396,7 +1398,9 @@ check on both hops. Tailscale SSH on the guest sees the ops identity, which
 has the same `tag:ops` policy. Controller code that runs `tailscale ssh` itself
 does not use this hop. `platform-check --target paths` reports a via-DERP path from the
 controller to the dom0, router or ops of a box, or from the same-box ops to a
-guest.
+guest. The nightly owner run makes this check for its own box, and the nightly
+guardian run for the box it guards, after their updates; `kk status` shows
+each path that is not not-via-DERP.
 
 <a id="isp-firewall-traversal"></a>
 Tailscale does the firewall traversal. An ISP gateway needs no IPv6 firewall
