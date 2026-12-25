@@ -9,6 +9,7 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
 import connector_change as change
+import connector_operation as operation
 import connector_source
 import klokast_instance
 import platform_source as source
@@ -16,15 +17,31 @@ import platform_source as source
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('inspect', 'publish'))
+    parser.add_argument('action', choices=('inspect', 'publish', 'operations', 'operation'),
+                        help='operations: list the operations of --app; operation: run --operation of --app, '
+                             'with its input on stdin (doc/connectors.md#operations)')
     parser.add_argument('--approval', help='publish: the approval digest of the inspected report')
+    parser.add_argument('--app', help='operations and operation: the application')
+    parser.add_argument('--operation', help='operation: the operation ID')
+    parser.add_argument('--box', help='operation: the box of the VM, when several boxes take the operation')
     args = parser.parse_args(argv)
     if (args.action == 'publish') != bool(args.approval): parser.error('publish, and only publish, needs --approval')
+    if (args.action in ('operations', 'operation')) != bool(args.app): parser.error('operations and operation, and only they, need --app')
+    if (args.action == 'operation') != bool(args.operation): parser.error('operation, and only operation, needs --operation')
+    if args.box and args.action != 'operation': parser.error('only operation takes --box')
     try:
         if os.geteuid() == 0: raise source.SourceError('run platform-connector as smith')
         # The Instance is Platform-scope state; see doc/architecture.md#controller.
         status = source.require_controller()
         source.require_platform({'controllers': {'local': status['box'], 'platform_owner': status['platform_owner']}})
+        if args.action == 'operations':
+            print(json.dumps(operation.declared(args.app), sort_keys=True))
+            return 0
+        if args.action == 'operation':
+            # The input is never in an argument: it comes on stdin and stays in memory.
+            data = sys.stdin.buffer.read(platform_input_limit() + 1)
+            print(json.dumps(operation.run(args.app, args.operation, args.box, data), sort_keys=True))
+            return 0
         request = json.loads(sys.stdin.read(65536), object_pairs_hook=source.unique)
         change.require_published(source.INSTANCE)
         if args.action == 'inspect':
@@ -35,10 +52,16 @@ def main(argv=None):
             result['implementation'] = source.implementation()['commit']
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (change.ChangeError, connector_source.ConnectorError, klokast_instance.InstanceError, source.SourceError,
+    except (change.ChangeError, operation.OperationError, connector_source.ConnectorError, klokast_instance.InstanceError, source.SourceError,
             OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print('platform-connector: ' + str(error), file=sys.stderr)
         return 1
+
+
+def platform_input_limit():
+    """The largest input of an operation that the manifest schema accepts."""
+    schema = json.loads((REPO / klokast_instance.MANIFEST_SCHEMA).read_text())
+    return schema['$defs']['operation']['properties']['max_bytes']['maximum']
 
 
 if __name__ == '__main__': raise SystemExit(main())

@@ -228,6 +228,13 @@ another application, or a flow that the family admin did not approve. The base
 enforces this containment; the security of the base does not depend on the
 quality of a connector.
 
+The input of an [operation](connectors.md#operations), for example the token of
+a tunnel, goes from the family admin to the VM of its application. The platform
+owner keeps it only in memory, and sends it only to the Tailnet machine with
+the name and the only tag of that VM. A compromised connector can read the
+secrets of its own application, not those of another application. Only the
+controllers reach the operation port of a VM.
+
 <a id="network-censorship"></a>
 ## Network censorship (Great Firewall of China)
 

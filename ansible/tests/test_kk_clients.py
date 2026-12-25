@@ -135,6 +135,20 @@ sys.exit(int(os.environ.get("KLOKAST_TEST_EXIT", "0")))
         # Without help, the command still needs the Instance.
         self.rejected(self.run_kk('update', '--list', select=False), 'select a private Instance')
 
+    def test_an_application_with_a_connector_runs_no_client_of_this_computer(self):
+        # The stub shows the dispatch; test_app_operation.py tests the operation client itself.
+        (self.repo / 'klokast-dev/lib/app_operation.py').write_text(
+            'import sys\nprint("operation", *sys.argv[1:], sys.stdin.read())\n')
+        self.value['apps']['sample-tool']['source'] = {}
+        self.write_instance()
+        result = self.run_kk('app', 'sample-tool', 'tunnel-token', input='value')
+        self.assertEqual((result.returncode, result.stdout), (
+            0, 'operation --instance %s sample-tool tunnel-token value\n' % self.instance.resolve()), result.stderr)
+        self.assertFalse(self.marker.exists())
+        self.value['apps']['sample-tool']['desired-state'] = 'absent'
+        self.write_instance()
+        self.rejected(self.run_kk('app', 'sample-tool', 'tunnel-token'), 'declared absent')
+
     def test_undeclared_and_absent_apps_do_not_execute(self):
         self.rejected(self.run_kk('app', 'other', 'command'), 'not declared in Instance')
         self.value['apps']['sample-tool']['desired-state'] = 'absent'

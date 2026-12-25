@@ -71,7 +71,7 @@ Source: `ansible/bin/`.
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
 | `platform-image-build` | owner of the box | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
 | `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connectors.md#reconstruction). |
-| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connectors.md#declaration-and-lifecycle) command; the request comes on stdin. |
+| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connectors.md#declaration-and-lifecycle) command; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
 | `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles the development Instance network and installs the nightly schedules; accepts dry-run previews. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |

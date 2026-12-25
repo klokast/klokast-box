@@ -82,9 +82,11 @@ the full Instance before committing desired-state changes.
 
 This contract is the transition state. In the
 [connector design](../doc/connectors.md#connector), a connector supplies no
-MacBook client: `kk app NAME OPERATION` sends a named operation, which the
-manifest declares, to the entry point in the VM of the application. The
-in-tree clients stay until their applications move to connector repositories.
+MacBook client: for an application with a connector, `kk app NAME OPERATION`
+sends a named [operation](../doc/connectors.md#operations), which the image
+recipe declares, to the entry point in the VM of the application, and
+`kk app NAME` lists the operations. The in-tree clients stay until their
+applications move to connector repositories.
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
 [declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).

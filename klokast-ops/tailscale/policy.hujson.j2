@@ -449,7 +449,7 @@
 				"tag:music:60010",
 				"tag:music-upload:80",
 				"tag:music-upload:443",
-				"tag:music-upload:60010",{{ connector_denied_ports }}
+				"tag:music-upload:60010",{{ connector_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",
@@ -495,7 +495,7 @@
 				"tag:immich:443",
 				"tag:music:443",
 				"tag:music-upload:22",
-				"tag:torrent:443",
+				"tag:torrent:443",{{ connector_operation_ports }}
 				"tag:ops:22",
 				"tag:infra:22",
 				"tag:infra-agent:22",
@@ -587,7 +587,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -615,7 +615,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -643,7 +643,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -666,7 +666,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:torrent:443",
 			],
 		},
@@ -691,7 +691,7 @@
 				"tag:nextcloud:443",
 				"tag:immich:443",
 				"tag:music:443",
-				"tag:music-upload:22",{{ connector_grant_denied_ports }}
+				"tag:music-upload:22",{{ connector_grant_denied_ports }}{{ connector_operation_denied_ports }}
 			],
 		},
 		{
@@ -729,7 +729,7 @@
 				"tag:music:60010",
 				"tag:music-upload:80",
 				"tag:music-upload:443",
-				"tag:music-upload:60010",{{ connector_denied_ports }}
+				"tag:music-upload:60010",{{ connector_denied_ports }}{{ connector_operation_denied_ports }}
 				"tag:streamer:80",
 				"tag:streamer:443",
 				"tag:streamer:60010",

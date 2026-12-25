@@ -32,8 +32,9 @@ application, the Klokast developer, or another person. A connector contains:
   [target-local application runner](architecture.md#target-local-application-runner).
 - the **image recipes**: the inputs of the application images.
 - the **operations**: named commands, for example `upload` or `promote`. The
-  manifest declares each operation and its arguments. The family admin runs
-  one with `kk app NAME OPERATION`, and the entry point runs it inside the VM.
+  image recipe of a VM declares each operation and its input. The family admin
+  runs one with `kk app NAME OPERATION`, and the entry point runs it inside the
+  VM; see [operations](#operations).
 
 A connector contains no code for dom0, the router, a controller or the family
 admin's computer.
@@ -108,6 +109,8 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
   see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.
+- `operations`: the [operations](#operations) that the entry point of the VM
+  takes.
 
 The Platform owns the boot, the network and the Tailnet identity of the VM. The
 boot runlevel brings up the loopback interface `lo`. The Platform service
@@ -140,8 +143,8 @@ identity. The resource type
 `tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
 approves its route and lets operators and family members use it. A Tailnet
 grant of a manifest lets `group:family` or `group:operators` reach TCP ports
-of the VM, and nothing else: the compiler refuses another source, a `dst` and
-UDP ports. The renderer adds the policy tests: the operator test login
+of the VM, and nothing else: the compiler refuses another source, a `dst`, UDP
+ports and TCP 7700, the [operation port](#operations). The renderer adds the policy tests: the operator test login
 reaches the port, and the machine tags do not.
 
 <a id="home-lan-port"></a>
@@ -236,6 +239,58 @@ in no argument list, file or request; the Instance gets only its `rpcauth`
 line. A changed
 value needs a confirmation and applies at the next build of the VM, which the
 same command starts.
+
+## Operations
+
+An operation is a named action that the family admin runs in a VM of the
+application with `kk app NAME OPERATION`; `kk app NAME` lists them. The image
+recipe of a VM declares the operations that its entry point takes:
+
+```yaml
+image:
+  packages: [darkhttpd]
+  service: static-site
+  operations:
+    - {id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token of the Cloudflare Tunnel.}
+```
+
+- `input: none`: the operation takes no input.
+- `input: secret`: the family admin gives one value of at most `max_bytes`
+  bytes (at most 65536). `kk` reads it without echo, or from stdin without
+  one final line end. The value is in no argument list, file, record or log
+  on the MacBook or a controller.
+
+The path of a request:
+
+1. `kk` sends the request to `ansible/bin/platform-connector operation` on
+   the platform owner, with the input on stdin.
+2. The platform owner reads the compiled plan: the operation must be in the
+   recipe of the VM at the pinned commit. It checks the input against the
+   declaration. When more than one box has the VM, `--box BOX` selects one.
+3. It finds the VM in `tailscale status`: the one online machine with the
+   name of the VM and only the tag of the application. Else it sends nothing.
+4. It connects to TCP 7700 of the Tailnet IPv4 address of the VM. It sends
+   the operation ID, one line feed and the input, then it closes its sending
+   direction.
+5. The entry point answers with text and closes the connection. The last line
+   is `ok` when the operation succeeded; else the answer gives the cause. The
+   platform owner waits at most 5 minutes and reads at most 64 KiB. It
+   replaces each copy of the input and each control character in the answer,
+   and `kk` shows the answer.
+
+The event log of the platform owner records the start and the result of each
+operation with the name of the VM, without the input and without the answer
+(`kk log BOX-NAME`).
+
+The Tailnet policy lets `tag:ops` reach TCP 7700 of each VM that declares
+operations, and no other source: a connector grant cannot name that port, and
+the policy tests deny it to the other sources. The entry point accepts the
+port only on `tailscale0`, because other machines of the zone can reach
+`eth0`, and it runs each operation as an unprivileged account. A VM without
+operations needs no listener.
+
+A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
+text parameter is not a secret store.
 
 ## Declaration and lifecycle
 
@@ -368,7 +423,8 @@ These changes come before the first connector from another repository:
   application images on the controller.
 - No application name in the base. Today the Tailnet policy template, `ts-authkey-mint` and the
   resource compiler still name the applications of `apps/`.
-- Operations through `kk app NAME OPERATION` instead of the MacBook clients of
-  the [current client contract](../klokast-dev/README.md#application-client-contract).
+- [Operations](#operations) instead of the MacBook clients of the
+  [current client contract](../klokast-dev/README.md#application-client-contract):
+  the applications of `apps/` still use these clients.
 - [Flow control inside a zone](architecture.md#flow-control-inside-a-zone).
 - The apply request of `kk connector` for the generic VM path.

@@ -382,6 +382,43 @@ class ChangeTests(Case):
             compiled(['overlay'])
         self.assertIn('resource tunnel requires enabled capability edge-ingress on placement box ' + self.box, stderr.getvalue())
 
+    def test_an_operation_is_compiled_for_its_vm_and_opens_only_the_controller_port(self):
+        image = ('image: {packages: [darkhttpd], service: demo, operations: '
+                 '[{id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token.}, '
+                 '{id: republish, input: none, rationale: Publish again.}]}')
+        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
+                           'memory_mb: 512, ' + image + '}\n'
+                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        lines = change.capabilities(instance.connector_manifest('demo', text, 'a' * 40))
+        self.assertIn('VM demo: the operation tunnel-token (kk app demo tunnel-token) sends a secret of at most 4096 '
+                      'bytes from the family admin to the VM; the controllers reach it on TCP 7700 through the Tailnet', lines)
+        self.assertIn('VM demo: the operation republish (kk app demo republish) sends no input to the VM; '
+                      'the controllers reach it on TCP 7700 through the Tailnet', lines)
+        # A secret needs its size; an operation without input has none.
+        for bad in ('{id: x, input: secret, rationale: R.}', '{id: x, input: none, max_bytes: 1, rationale: R.}',
+                    '{id: x, input: file, rationale: R.}', '{id: x, input: secret, max_bytes: 65537, rationale: R.}'):
+            with self.subTest(operation=bad), self.assertRaisesRegex(instance.InstanceError, 'refuses'):
+                instance.connector_manifest('demo', text.replace('{id: republish, input: none, rationale: Publish again.}', bad),
+                                            'a' * 40)
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {},
+                 'app_vms': {'demo': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
+        def compiled(manifest):
+            registry = {'registry': {'schema_version': 1, 'apps': {'demo': entry}, 'boxes': {}},
+                        'registry_path': 'x', 'registry_sha512': '0' * 128}
+            with patch.object(connector, 'copy_text', return_value=manifest):
+                return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+        spec = compiled(text)['app_vm_specs'][0]
+        self.assertEqual([operation['id'] for operation in spec['image']['operations']], ['tunnel-token', 'republish'])
+        refused = {'the same id twice': (text.replace('id: republish', 'id: tunnel-token'), 'each operation needs its own id'),
+                   'a group grant on the port': (text.replace("hostname_pattern: '{box}-demo'}",
+                                                              "hostname_pattern: '{box}-demo', grants: [{src: group:family, "
+                                                              "tcp_ports: [7700]}]}"), 'only the controllers reach it')}
+        for case, (manifest, message) in refused.items():
+            stderr = io.StringIO()
+            with self.subTest(case=case), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiled(manifest)
+            self.assertIn(message, stderr.getvalue())
+
     def test_a_connector_never_falls_back_to_the_in_tree_manifest(self):
         value = {'apps': {'exit-node': {'source': self.source('a' * 40)}}}
         known, faults = instance.catalog(value)

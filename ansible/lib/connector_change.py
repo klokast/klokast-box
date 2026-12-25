@@ -61,6 +61,13 @@ def capabilities(manifest):
                 if testing:
                     lines.append('VM %s: Alpine packages without security support, from Alpine edge/testing: %s' % (
                         entry['id'], ' '.join(name.removesuffix('@testing') for name in testing)))
+                for operation in image.get('operations', ()):
+                    lines.append('VM %s: the operation %s (kk app %s %s) sends %s to the VM; the controllers reach it on '
+                                 'TCP %d through the Tailnet' % (
+                                     entry['id'], operation['id'], manifest['app'], operation['id'],
+                                     'no input' if operation['input'] == 'none' else
+                                     'a secret of at most %d bytes from the family admin' % operation['max_bytes'],
+                                     platform_resource_model.OPERATION_PORT))
         else:
             lines.append('Device %s in the zone iot: privilege %s' % (entry['id'], entry['privilege']))
     for entry in resources.get('network', ()):

@@ -34,7 +34,8 @@ Usage:
   kk --help
 
 PATH is a private Instance worktree. Set KLOKAST_INSTANCE to use it by default.
-Application names come from Instance. Each application owns its client commands.
+Application names come from Instance. kk app NAME lists the operations of a connector, and
+kk app NAME OPERATION runs one in its VM; an application of apps/ owns its client commands.
 Use status to list the machines and the applications, with the last update time of each machine,
 and the unfinished operations. Use status SECTION to show only machines, credentials, applications,
 controllers or runners. Use status TARGET to read the details of one machine or application.
@@ -347,6 +348,13 @@ if app not in apps:
     fail("application is not declared in Instance: " + app + ". List the declared applications with: kk status")
 if apps[app]["desired-state"] != "present":
     fail("application is declared absent in Instance: " + app)
+if "source" in apps[app]:
+    # A connector has no client on this computer: its VM runs the operation (doc/connectors.md#operations).
+    operation = Path(repo) / "klokast-dev" / "lib" / "app_operation.py"
+    try:
+        os.execv(sys.executable, [sys.executable, str(operation), "--instance", str(root), app, *arguments])
+    except OSError as error:
+        fail("cannot execute the operation client: " + str(error))
 tailnet = instance.get("tailscale")
 suffix = tailnet.get("tailnet-dns-name") if isinstance(tailnet, dict) else None
 if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*\.)+ts\.net", suffix):

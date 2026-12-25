@@ -131,6 +131,8 @@ def load_instance(path):
 
 
 CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+# platform_resource_model.OPERATION_PORT: the controllers send the operations of a connector there.
+OPERATION_PORT = 7700
 CONNECTOR_GRANT_PORT_RE = re.compile(r"^tcp:([1-9][0-9]{0,4})$")
 
 
@@ -149,7 +151,8 @@ def connector_grant(grant):
 
 
 def load_connectors(path):
-    """Read the compiled identity of each connector VM: its derived tag, whether it is an exit node, and its grants."""
+    """Read the compiled identity of each connector VM: its derived tag, whether it is an exit node, its grants,
+    and whether it takes operations."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -160,25 +163,29 @@ def load_connectors(path):
     for entry in data:
         if (
             not isinstance(entry, dict)
-            or set(entry) != {"tag", "exit_node", "grants"}
+            or set(entry) != {"tag", "exit_node", "grants", "operations"}
             or not isinstance(entry["tag"], str)
             or not CONNECTOR_TAG_RE.fullmatch(entry["tag"])
             or not isinstance(entry["exit_node"], bool)
             or not isinstance(entry["grants"], list)
+            or not isinstance(entry["operations"], bool)
         ):
-            die("a connector identity needs a tag:app-NAME tag, a Boolean exit_node and a list of grants")
+            die("a connector identity needs a tag:app-NAME tag, a Boolean exit_node, a list of grants and a Boolean operations")
         grants = [connector_grant(grant) for grant in entry["grants"]]
         if None in grants:
             die("a connector grant needs src from " + " or ".join(CONNECTOR_GRANT_SOURCES) + " and ip as tcp:PORT")
-        exit_node, known = result.get(entry["tag"], (False, set()))
-        result[entry["tag"]] = (exit_node or entry["exit_node"], known | set(grants))
-    return [(tag, exit_node, sorted(grants)) for tag, (exit_node, grants) in sorted(result.items())]
+        if any(OPERATION_PORT in numbers for _, numbers in grants):
+            die(f"a connector grant cannot open the operation port TCP {OPERATION_PORT}")
+        exit_node, known, operations = result.get(entry["tag"], (False, set(), False))
+        result[entry["tag"]] = (exit_node or entry["exit_node"], known | set(grants), operations or entry["operations"])
+    return [(tag, exit_node, sorted(grants), operations)
+            for tag, (exit_node, grants, operations) in sorted(result.items())]
 
 
 def connector_replacements(connectors):
     """Without a connector every marker is empty. Without an exit node there is no exit grant."""
-    tags = [tag for tag, _, _ in connectors]
-    exits = ", ".join(f'"{tag}"' for tag, exit_node, _ in connectors if exit_node)
+    tags = [tag for tag, _, _, _ in connectors]
+    exits = ", ".join(f'"{tag}"' for tag, exit_node, _, _ in connectors if exit_node)
     ports = [f"{tag}:{port}" for tag in tags for port in (22, 443, 60010)]
     # Web exit: public destinations only; the VM and the box router enforce the same web
     # ports. tcp:53 is not forwarded: an exit node answers the DNS of a client only if the
@@ -192,9 +199,14 @@ def connector_replacements(connectors):
     grants = "".join(
         '\t\t{\n\t\t\t"src": [' + ", ".join(f'"{s}"' for s in sources) + f'],\n\t\t\t"dst": ["{tag}"],\n'
         '\t\t\t"ip":  [' + ", ".join(f'"tcp:{port}"' for port in numbers) + '],\n\t\t},\n'
-        for tag, _, entries in connectors for sources, numbers in entries)
+        for tag, _, entries, _ in connectors for sources, numbers in entries)
+    # Only the controllers reach the operation port of a VM that takes operations.
+    operated = [f"{tag}:{OPERATION_PORT}" for tag, _, _, operations in connectors if operations]
+    grants += "".join(
+        '\t\t{\n\t\t\t"src": ["tag:ops"],\n' f'\t\t\t"dst": ["{tag}"],\n' f'\t\t\t"ip":  ["tcp:{OPERATION_PORT}"],\n\t\t}},\n'
+        for tag, _, _, operations in connectors if operations)
     # The operator test login is in both groups; the machine tags are in neither.
-    granted = sorted({f"{tag}:{port}" for tag, _, entries in connectors for _, numbers in entries for port in numbers})
+    granted = sorted({f"{tag}:{port}" for tag, _, entries, _ in connectors for _, numbers in entries for port in numbers})
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
         "{{ connector_exit_grant }}": (grant if exits else "", 1),
@@ -204,6 +216,8 @@ def connector_replacements(connectors):
         "{{ connector_granted_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 1),
         "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 6),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
+        "{{ connector_operation_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 1),
+        "{{ connector_operation_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 7),
     }
 
 
@@ -261,7 +275,7 @@ def main():
     parser.add_argument(
         "--connectors",
         type=Path,
-        help="JSON list of {tag, exit_node}; required when the Instance has a present connector",
+        help="JSON list of {tag, exit_node, grants, operations}; required when the Instance has a present connector",
     )
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     parser.add_argument("--output", type=Path, required=True)

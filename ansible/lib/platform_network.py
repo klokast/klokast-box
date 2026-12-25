@@ -68,7 +68,9 @@ def connectors():
             grants.setdefault((resource['app'], resource['node']), []).append(
                 {'src': sorted(sources), 'ip': ['tcp:%d' % port for port in ports]})
     return [{'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'],
-             'grants': grants.get((spec['app'], spec['node']), []) + grants.get((spec['app'], ''), [])}
+             'grants': grants.get((spec['app'], spec['node']), []) + grants.get((spec['app'], ''), []),
+             # The controllers reach the operation port of a VM that takes operations.
+             'operations': bool((spec['image'] or {}).get('operations'))}
             for spec in plan['app_vm_specs'] if 'image' in spec]
 
 

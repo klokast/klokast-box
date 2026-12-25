@@ -12,6 +12,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import platform_resource_model
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "ansible" / "bin" / "render-tailscale-policy"
@@ -26,8 +29,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "fe87917dd99d41903879c107c5df47c9897e48da389540beb3ea386e076f7f75"
-            "92061b88518d93b1bcb16755a1a481de62b344cdf68c9e1abbcfcb6d6bfaac94",
+            "9bc5008549a2eb318006c19cd32b6b94ab580319ed665562bc95643c588a8462"
+            "4ab3f3d6b03d3b10883f0ec4f4096e37eeae602d047ca75abd5ebd814a1a2b61",
         )
 
 
@@ -197,8 +200,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertNotIn("tag:exit", plain)
             self.assertNotIn("autogroup:internet", plain)
             self.assertNotIn("autoApprovers", plain)
-            path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true, "grants": []}, '
-                            '{"tag": "tag:app-demo", "exit_node": false, "grants": []}]')
+            path.write_text('[{"tag": "tag:app-exit-node", "exit_node": true, "grants": [], "operations": false}, '
+                            '{"tag": "tag:app-demo", "exit_node": false, "grants": [], "operations": false}]')
             deployment["connectors"] = MODULE.load_connectors(path)
             rendered = MODULE.render(TEMPLATE, deployment)
             self.assertIn('"tag:app-demo": ["tag:ops"],', rendered)
@@ -211,9 +214,11 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
             self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
             self.assertEqual(rendered.count('"tag:app-demo"'), 2)
-            for bad in ('[{"tag": "tag:ops", "exit_node": true, "grants": []}]',
-                        '[{"tag": "tag:app-x\\"", "exit_node": true, "grants": []}]',
-                        '[{"tag": "tag:app-x", "exit_node": true}]', '[{"tag": "tag:app-x"}]', '{}'):
+            for bad in ('[{"tag": "tag:ops", "exit_node": true, "grants": [], "operations": false}]',
+                        '[{"tag": "tag:app-x\\"", "exit_node": true, "grants": [], "operations": false}]',
+                        '[{"tag": "tag:app-x", "exit_node": true}]', '[{"tag": "tag:app-x"}]', '{}',
+                        '[{"tag": "tag:app-x", "exit_node": true, "grants": []}]',
+                        '[{"tag": "tag:app-x", "exit_node": true, "grants": [], "operations": 1}]'):
                 path.write_text(bad)
                 with self.subTest(bad=bad), self.assertRaises(SystemExit):
                     MODULE.load_connectors(path)
@@ -225,8 +230,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             path = root / "connectors.json"
             grant = '{"src": ["group:family"], "ip": ["tcp:631"]}'
             # The same identity on two boxes gives one grant.
-            path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}, '
-                            '{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}]' % (grant, grant))
+            path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s], "operations": false}, '
+                            '{"tag": "tag:app-print", "exit_node": false, "grants": [%s], "operations": false}]' % (grant, grant))
             deployment["connectors"] = MODULE.load_connectors(path)
             rendered = MODULE.render(TEMPLATE, deployment)
             self.assertEqual(rendered.count('\t\t\t"src": ["group:family"],\n\t\t\t"dst": ["tag:app-print"],\n'
@@ -244,9 +249,38 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             for bad in ('{"src": ["tag:ops"], "ip": ["tcp:631"]}', '{"src": ["group:family"], "ip": ["udp:631"]}',
                         '{"src": ["group:family"], "ip": ["tcp:65536"]}', '{"src": [], "ip": ["tcp:631"]}',
                         '{"src": ["group:family"], "ip": ["tcp:631"], "dst": ["tag:ops"]}'):
-                path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s]}]' % bad)
+                path.write_text('[{"tag": "tag:app-print", "exit_node": false, "grants": [%s], "operations": false}]' % bad)
                 with self.subTest(bad=bad), self.assertRaises(SystemExit):
                     MODULE.load_connectors(path)
+
+    def test_only_the_controllers_reach_the_operation_port(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            deployment = MODULE.load_deployment(self.deployment(root))
+            path = root / "connectors.json"
+            # The same identity on two boxes, one of them with operations, gives one grant.
+            path.write_text('[{"tag": "tag:app-site", "exit_node": false, "grants": [], "operations": true}, '
+                            '{"tag": "tag:app-site", "exit_node": false, "grants": [], "operations": false}, '
+                            '{"tag": "tag:app-demo", "exit_node": false, "grants": [], "operations": false}]')
+            deployment["connectors"] = MODULE.load_connectors(path)
+            rendered = MODULE.render(TEMPLATE, deployment)
+            import json, re
+            policy = json.loads(re.sub(r",(\s*[\]}])", r"\1", re.sub(r"(?m)^\s*//.*$", "", rendered)))
+            self.assertEqual([grant for grant in policy["grants"] if "tag:ops" in grant["src"] and
+                              any(dst.startswith("tag:app-") for dst in grant["dst"])],
+                             [{"src": ["tag:ops"], "dst": ["tag:app-site"], "ip": ["tcp:7700"]}])
+            self.assertNotIn("tag:app-demo:7700", rendered)
+            self.assertIn("tag:app-site:7700", next(t for t in policy["tests"] if t["src"] == "tag:ops")["accept"])
+            login = deployment["operator_test_login"]
+            for source in ("group:operators", "tag:infra", "tag:infra-agent", "tag:airunner", "tag:vm", "tag:back", login):
+                self.assertTrue(any(t["src"] == source and "tag:app-site:7700" in t.get("deny", ()) for t in policy["tests"]),
+                                source)
+            # A connector grant cannot open the operation port to a group.
+            path.write_text('[{"tag": "tag:app-site", "exit_node": false, "grants": '
+                            '[{"src": ["group:family"], "ip": ["tcp:7700"]}], "operations": false}]')
+            with self.assertRaises(SystemExit):
+                MODULE.load_connectors(path)
+            self.assertEqual(MODULE.OPERATION_PORT, platform_resource_model.OPERATION_PORT)
 
     def test_an_instance_with_a_connector_is_not_rendered_without_its_identity(self):
         with tempfile.TemporaryDirectory() as temporary:

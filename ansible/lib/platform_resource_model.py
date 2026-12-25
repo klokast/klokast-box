@@ -232,6 +232,9 @@ def validate_lan_print_announcement(field, resource):
 
 # The groups of the Instance that a connector can grant access to its own VM.
 CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+# The TCP port on which the entry point of a connector VM takes its operations from the
+# controllers (doc/connectors.md#operations). No connector grant opens it to a group.
+OPERATION_PORT = 7700
 
 
 def validate_connector_grant(app_name, resource_id, grant):
@@ -242,6 +245,8 @@ def validate_connector_grant(app_name, resource_id, grant):
         die(f"{field}: a connector grant comes only from {' or '.join(CONNECTOR_GRANT_SOURCES)}")
     if "dst" in grant or "udp_ports" in grant or not (grant.get("ports") or grant.get("tcp_ports")):
         die(f"{field}: a connector grant reaches only its own VM, on TCP ports")
+    if OPERATION_PORT in [*(grant.get("ports") or ()), *(grant.get("tcp_ports") or ())]:
+        die(f"{field}: TCP {OPERATION_PORT} is the operation port of the VM; only the controllers reach it")
 
 
 ARTIFACT_COMMON_FIELDS = {
@@ -1425,6 +1430,9 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']} cannot use the name of a Platform guest")
     if "-" in name:
         die(f"{app_name}.{resource['id']}: the VM name {name} must have no dash, so that BOX-NAME has one meaning")
+    operations = [operation["id"] for operation in image.get("operations") or ()]
+    if len(set(operations)) != len(operations):
+        die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
     return image
 
 

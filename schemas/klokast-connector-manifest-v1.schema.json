@@ -202,6 +202,62 @@
         "service": {
           "$ref": "#/$defs/id",
           "description": "The OpenRC service of the default runlevel; a file installs /etc/init.d/<service>."
+        },
+        "operations": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/operation"
+          },
+          "description": "The operations that the entry point of this VM takes from kk app NAME OPERATION."
+        }
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "input",
+        "rationale"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "input": {
+          "enum": [
+            "none",
+            "secret"
+          ],
+          "description": "secret: the family admin types a value; kk reads it without echo and sends it on stdin."
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "rationale": {
+          "$ref": "#/$defs/rationale"
+        }
+      },
+      "if": {
+        "properties": {
+          "input": {
+            "const": "secret"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "max_bytes"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "max_bytes"
+          ]
         }
       }
     },
