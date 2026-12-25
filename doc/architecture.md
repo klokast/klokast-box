@@ -1309,7 +1309,10 @@ VM of its zone, or use the address of another VM. The nftables table
   separates the VMs from the devices on a physical port of the zone.
 - Each frame and each ARP message of a guest carries its declared MAC address,
   and its declared IPv4 or IPv6 address. dom0 drops other frames before the
-  bridge learns their source.
+  bridge learns their source. The gateway can also use a public IPv4 source
+  address, because it answers a
+  [redirected connection](vpn-egress.md#router-redirection) with the address
+  of its destination; it cannot use the address of another VM.
 - A guest port without a declared address gets no network. The start of that VM
   fails, and the error names the VM.
 

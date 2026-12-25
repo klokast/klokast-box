@@ -68,7 +68,7 @@ class ZonePortsTest(unittest.TestCase):
 
     def test_each_guest_gets_only_its_declared_addresses(self):
         elements = self.m.elements(self.m.ports(xenstore(), PLATFORM))
-        self.assertEqual(elements['router'], [('vif1.0',)])
+        self.assertEqual((elements['router'], elements['gateway']), ([('vif1.0',)], [('vif4.0',)]))
         self.assertEqual(elements['mac'], [('vif2.0', MACS['victim']), ('vif3.0', MACS['attacker']),
                                            ('vif4.0', MACS['vpn-egress'])])
         self.assertEqual(elements['ipv4'], [('vif2.0', '192.168.200.2'), ('vif3.0', '192.168.200.3'),
@@ -79,6 +79,11 @@ class ZonePortsTest(unittest.TestCase):
         values = dict(xenstore(), **{'/local/domain/0/backend/vif/4/0/ip': '192.168.200.2'})
         self.assertEqual(self.m.ports(values, PLATFORM)['vif4.0']['addresses'],
                          [ipaddress.ip_address('192.168.200.41'), ipaddress.ip_address('fd09::41')])
+
+    def test_the_gateway_and_the_dom0_rules_use_the_same_private_networks(self):
+        sys.path.insert(0, str(ROOT / 'ansible/lib'))
+        import platform_vpn_egress
+        self.assertEqual(list(self.m.PRIVATE4), platform_vpn_egress.PRIVATE4)
 
     def test_a_stopped_guest_has_no_port(self):
         (self.m.NET / 'vif3.0').rmdir()
@@ -144,6 +149,9 @@ class ZonePortsTest(unittest.TestCase):
             'attacker arp': ['router'],
             'undeclared > router': [],
             'device > victim': ['router'],
+            'vpn-egress as public web server': ['router'],
+            'vpn-egress as victim': [],
+            'attacker as public web server': [],
             'vpn-egress ipv6': ['router'],
             'vpn-egress link-local': ['router'],
             'vpn-egress as other ipv6': [],
@@ -247,6 +255,9 @@ def real_bridge():
         'attacker arp': received('attacker', frame(M['attacker'], BROADCAST, 0x806, arp(M['attacker'], A['attacker'], A['router']))),
         'undeclared > router': received('undeclared', frame(M['undeclared'], M['router'], 0x800, ipv4(A['undeclared'], '192.0.2.1'))),
         'device > victim': received('device', frame(M['device'], BROADCAST, 0x800, ipv4(A['device'], A['victim']))),
+        'vpn-egress as public web server': received('vpn-egress', frame(M['vpn-egress'], M['router'], 0x800, ipv4('192.0.2.1', A['router']))),
+        'vpn-egress as victim': received('vpn-egress', frame(M['vpn-egress'], M['router'], 0x800, ipv4(A['victim'], A['router']))),
+        'attacker as public web server': received('attacker', frame(M['attacker'], M['router'], 0x800, ipv4('192.0.2.1', A['router']))),
         'vpn-egress ipv6': received('vpn-egress', frame(M['vpn-egress'], M['router'], 0x86dd, ipv6('fd09::41', 'fd09::1'))),
         'vpn-egress link-local': received('vpn-egress', frame(M['vpn-egress'], M['router'], 0x86dd, ipv6('fe80::216', 'fd09::1'))),
         'vpn-egress as other ipv6': received('vpn-egress', frame(M['vpn-egress'], M['router'], 0x86dd, ipv6('fd09::42', 'fd09::1'))),
