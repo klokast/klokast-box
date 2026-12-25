@@ -323,7 +323,7 @@ class RenderedFileTests(unittest.TestCase):
                 self.assertEqual((root / name).stat().st_mode & 0o777, mode, name)
             self.assertEqual(sorted(tuple(call[:-1]) for call in calls),
                              sorted(tuple(check) for check in guest.CHECKS.values()))
-            self.assertEqual(len(calls), 6)
+            self.assertEqual(len(calls), 4)
             self.assertEqual([p.name for p in root.rglob('.ops-file-*')], [])
 
     def test_the_declared_entry_point_is_valid_shell(self):
@@ -348,7 +348,7 @@ class RenderedFileTests(unittest.TestCase):
         guest.validate_ops_files({'infrastructure_creation': {'ops_files': files}})
         guest.validate_ops_files({'infrastructure_creation': {}})
         for change in ({'/etc/shadow': dict(files['/etc/conf.d/ntpd'])},
-                       {'/etc/sudoers.d/20-minion-immich': dict(files['/etc/sudoers.d/20-minion-immich'], mode='0644')},
+                       {'/etc/sudoers.d/10-smith-tailscale': dict(files['/etc/sudoers.d/10-smith-tailscale'], mode='0644')},
                        {'/home/smith/.gitconfig': dict(files['/home/smith/.gitconfig'], owner='root')},
                        {'/etc/conf.d/ntpd': dict(files['/etc/conf.d/ntpd'], content='')}):
             with self.subTest(change=list(change)), self.assertRaisesRegex(RuntimeError, 'rendered controller file'):

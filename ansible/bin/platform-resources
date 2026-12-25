@@ -131,7 +131,7 @@ def show_diff(compiled):
         print(
             f"  {device['node']} {device['app']}:{device['resource']} "
             f"{device['hostname']} {device['ipv4_address']} {device['mac']} "
-            f"{device['tailnet_tag']}"
+            f"{device['tailnet_tag'] or 'no Tailnet tag'}"
         )
     print("Managed app-resource cleanup scopes:")
     for item in compiled.get("app_resource_cleanup_scopes") or []:

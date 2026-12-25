@@ -22,7 +22,7 @@
 
 - *external users*: don't belong to the trusted entity of the admins, for example anonymous users who visit a website hosted on the Platform. Typically, they belong to the `group:family` Tailscale group.
 
-- *development agent*: the AI agent that develops the Platform, as user `agent` on `<box>-air`. It exists only in a development deployment. A production deployment has no AI agent with Platform authority; see [AI agents](threat-model.md#ai-agents). The retired cloud runner hosts used the role name *infra-agent* (`tag:infra-agent`).
+- *development agent*: the AI agent that develops the Platform, as user `agent` on `<box>-air`. It exists only in a development deployment. A production deployment has no AI agent with Platform authority; see [AI agents](threat-model.md#ai-agents).
 
 - *user-agent*: an AI agent inside one application service, for example a few related containers or a VM. It is a user workload in development and production: it has only the grants of its application and no Platform authority.
 

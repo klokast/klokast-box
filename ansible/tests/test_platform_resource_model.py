@@ -68,7 +68,7 @@ class ResourceModelTest(ResourceTestCase):
                 "tailnet": [
                     {
                         "id": "bad-ingress",
-                        "tag_default": "tag:infra",
+                        "tag_default": "tag:vpn-egress",
                     }
                 ]
             },

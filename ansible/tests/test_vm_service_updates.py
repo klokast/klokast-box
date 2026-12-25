@@ -1082,6 +1082,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly,'authority',return_value=self.view), \
              patch.object(self.nightly,'boot_check',return_value={}),patch.object(self.nightly,'log_retention',return_value={}), \
              patch.object(self.nightly,'relay_check',return_value={}),patch.object(self.nightly,'health_check',return_value={}), \
+             patch.object(self.nightly,'path_check',return_value={}), \
              patch.object(self.nightly,'service_runs',side_effect=RuntimeError('service reboot incomplete')):
             self.assertEqual(self.nightly.main(['--box','boxa','--services']),1)
             self.assertEqual(json.loads((Path(temporary)/'owner-boxa.json').read_text())['state'],'failed')

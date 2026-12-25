@@ -38,53 +38,8 @@
    "mode": "0755"
   },
   {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-infra",
-   "destination": "/usr/local/sbin/ts-authkey-infra",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-infra-agent",
-   "destination": "/usr/local/sbin/ts-authkey-infra-agent",
-   "mode": "0755"
-  },
-  {
    "source": "klokast-ops/tailscale/bin/ts-authkey-airunner",
    "destination": "/usr/local/sbin/ts-authkey-airunner",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-back",
-   "destination": "/usr/local/sbin/ts-authkey-back",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-usr",
-   "destination": "/usr/local/sbin/ts-authkey-usr",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-streamer",
-   "destination": "/usr/local/sbin/ts-authkey-streamer",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-nextcloud",
-   "destination": "/usr/local/sbin/ts-authkey-nextcloud",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-immich",
-   "destination": "/usr/local/sbin/ts-authkey-immich",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-music",
-   "destination": "/usr/local/sbin/ts-authkey-music",
-   "mode": "0755"
-  },
-  {
-   "source": "klokast-ops/tailscale/bin/ts-authkey-music-upload",
-   "destination": "/usr/local/sbin/ts-authkey-music-upload",
    "mode": "0755"
   },
   {

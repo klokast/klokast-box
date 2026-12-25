@@ -264,14 +264,14 @@ ARTIFACT_FIELDS_BY_TYPE = {
 
 
 RESERVED_APP_TAILNET_TAGS = {
+    "tag:airunner",
     "tag:bootstrap",
     "tag:dom0",
-    "tag:infra",
-    "tag:infra-agent",
     "tag:oob",
     "tag:ops",
     "tag:router",
     "tag:vm",
+    "tag:vpn-egress",
 }
 
 
@@ -436,7 +436,7 @@ def validate_tailnet_port_selectors(values, field):
 
 def validate_tag(value, field):
     if not isinstance(value, str) or not TAG_RE.fullmatch(value):
-        die(f"{field} must be a Tailscale tag like tag:nextcloud")
+        die(f"{field} must be a Tailscale tag like tag:app-print-server")
 
 
 def validate_app_tailnet_tag(value, field):

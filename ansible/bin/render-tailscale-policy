@@ -182,7 +182,7 @@ def load_connectors(path):
             for tag, (exit_node, grants, operations) in sorted(result.items())]
 
 
-def connector_replacements(connectors):
+def connector_replacements(connectors, operator_login):
     """Without a connector every marker is empty. Without an exit node there is no exit grant."""
     tags = [tag for tag, _, _, _ in connectors]
     exits = ", ".join(f'"{tag}"' for tag, exit_node, _, _ in connectors if exit_node)
@@ -207,17 +207,22 @@ def connector_replacements(connectors):
         for tag, _, _, operations in connectors if operations)
     # The operator test login is in both groups; the machine tags are in neither.
     granted = sorted({f"{tag}:{port}" for tag, _, entries, _ in connectors for _, numbers in entries for port in numbers})
+    # A list of a Tailnet test is written only when it has an entry; without a connector there is no test.
+    checks = [(name, values) for name, values in (("accept", granted), ("deny", ports + operated)) if values]
+    operator_test = ('\t\t{\n\t\t\t"src": ' + json.dumps(operator_login) + ',\n' + "".join(
+        f'\n\t\t\t"{name}": [' + "".join(f'\n\t\t\t\t"{port}",' for port in values) + '\n\t\t\t],\n'
+        for name, values in checks) + '\t\t},\n') if checks else ""
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
         "{{ connector_exit_grant }}": (grant if exits else "", 1),
         "{{ connector_grants }}": (grants, 1),
         "{{ connector_auto_approvers }}": (approvers if exits else "", 1),
-        "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 3),
-        "{{ connector_granted_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 1),
-        "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 6),
+        "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 2),
+        "{{ connector_operator_test }}": (operator_test, 1),
+        "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 3),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
         "{{ connector_operation_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 1),
-        "{{ connector_operation_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 7),
+        "{{ connector_operation_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 3),
     }
 
 
@@ -234,9 +239,9 @@ def render(template_path, deployment):
         "{{ family_json }}": (json.dumps(deployment["groups"]["family"]), 1),
         "{{ operator_test_login_json }}": (
             json.dumps(deployment["operator_test_login"]),
-            9,
+            5,
         ),
-        **connector_replacements(deployment.get("connectors", [])),
+        **connector_replacements(deployment.get("connectors", []), deployment["operator_test_login"]),
     }
     for marker, (value, expected_count) in replacements.items():
         if content.count(marker) != expected_count:

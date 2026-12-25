@@ -60,9 +60,7 @@ class MintGuardTests(unittest.TestCase):
         secret.write_text('TAILNET_ID="fixture"\nTS_OAUTH_CLIENT_ID="client"\nTS_OAUTH_CLIENT_SECRET="fixture-secret"\n')
         secret.chmod(0o600)
         self.stub(78)
-        for argv in (['--purpose', 'airunner', '--hostname', 'boxb-air', '--tags', 'tag:airunner'],
-                     ['--purpose', 'infra-agent', '--hostname', 'cloud-ops', '--tags', 'tag:infra-agent'],
-                     ['--purpose', 'ops', '--hostname', 'cloud-ops', '--tags', 'tag:ops,tag:infra-agent']):
+        for argv in (['--purpose', 'airunner', '--hostname', 'boxb-air', '--tags', 'tag:airunner'],):
             with self.subTest(argv=argv):
                 self.calls.unlink(missing_ok=True)
                 result = subprocess.run([str(MINT), *argv], capture_output=True, text=True,

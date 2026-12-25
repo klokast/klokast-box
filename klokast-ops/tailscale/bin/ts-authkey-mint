@@ -17,8 +17,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: ts-authkey-mint --purpose PURPOSE --hostname HOSTNAME --tags TAGS [--check-config|--dry-run]
 
-PURPOSE is one of: bootstrap, dom0, vm, ops, infra, infra-agent, airunner, back, usr, streamer, nextcloud, immich, music, music-upload, app.
-TAGS is a comma-separated list such as tag:vm,tag:myapp-alice.
+PURPOSE is one of: bootstrap, dom0, vm, ops, airunner, app.
+TAGS is a comma-separated list such as tag:vm,tag:vpn-egress.
 EOF
 }
 
@@ -112,21 +112,6 @@ require_exact_tags() {
   done
 }
 
-is_reserved_app_vm_tag() {
-  case "$1" in
-    # The app purpose alone mints the identity of an application.
-    tag:app-*)
-      return 0
-      ;;
-    tag:vm|tag:ops|tag:dom0|tag:bootstrap|tag:oob|tag:infra|tag:infra-agent|tag:airunner|tag:vpn-egress|tag:back|tag:dmz|tag:iot|tag:usr)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
 case "$purpose" in
   bootstrap)
     [[ "$hostname" == *-bootstrap ]] || die "bootstrap hostname must end in -bootstrap"
@@ -139,20 +124,9 @@ case "$purpose" in
     ;;
   vm)
     has_tag tag:vm || die "vm enrollment requires tag:vm"
-    if [[ "$hostname" =~ -usr-[a-z0-9-]+$ ]]; then
-      for tag in "${normalized_tags[@]}"; do
-        if [ "$tag" = "tag:vm" ]; then
-          continue
-        fi
-        ! is_reserved_app_vm_tag "$tag" \
-          || die "app VM may only add app-specific tags beside tag:vm"
-      done
-    elif [[ "$hostname" =~ -torrent$ ]]; then
-      require_exact_tags tag:vm tag:torrent
-    elif [[ "$hostname" =~ -vpn-egress$ ]]; then
+    # The app purpose alone mints the identity of an application VM.
+    if [[ "$hostname" =~ -vpn-egress$ ]]; then
       require_exact_tags tag:vm tag:vpn-egress
-    elif [[ "$hostname" =~ -household-vpn$ ]]; then
-      require_exact_tags tag:vm tag:household-vpn
     else
       [[ "$hostname" =~ -router$ ]] \
         || die "standard VM hostname must be a fixed role"
@@ -161,44 +135,11 @@ case "$purpose" in
     ;;
   ops)
     [[ "$hostname" == *-ops ]] || die "ops hostname must end in -ops"
-    has_tag tag:ops || die "ops enrollment requires tag:ops"
-    for tag in "${normalized_tags[@]}"; do
-      [[ "$tag" == "tag:ops" || "$tag" == "tag:infra" || "$tag" == "tag:infra-agent" ]] \
-        || die "ops enrollment may only use tag:ops, tag:infra, and tag:infra-agent"
-    done
-    ;;
-  infra)
-    require_exact_tags tag:infra
-    ;;
-  infra-agent)
-    require_exact_tags tag:infra-agent
+    require_exact_tags tag:ops
     ;;
   airunner)
     [[ "$hostname" == *-air ]] || die "airunner hostname must end in -air"
     require_exact_tags tag:airunner
-    ;;
-  back)
-    require_exact_tags tag:back
-    ;;
-  usr)
-    require_exact_tags tag:usr
-    ;;
-  streamer)
-    [[ "$hostname" == *-streamer ]] || die "streamer hostname must end in -streamer"
-    require_exact_tags tag:streamer
-    ;;
-  nextcloud)
-    require_exact_tags tag:nextcloud
-    ;;
-  immich)
-    require_exact_tags tag:immich
-    ;;
-  music)
-    require_exact_tags tag:music
-    ;;
-  music-upload)
-    [[ "$hostname" == *-music-upload ]] || die "music-upload hostname must end in -music-upload"
-    require_exact_tags tag:music-upload
     ;;
   app)
     # One identity for one application VM. Tailscale refuses the key unless the
@@ -217,7 +158,7 @@ esac
 
 # An AI runner identity exists only in a development deployment; see
 # doc/platform-lifecycle.md#development.
-if has_tag tag:airunner || has_tag tag:infra-agent; then
+if has_tag tag:airunner; then
   development_only=1
 fi
 

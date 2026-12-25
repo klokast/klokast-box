@@ -46,15 +46,14 @@ hostname, and the complete tag set, then mint short-lived, single-use keys
 through `ts-authkey-mint`. Use `--check-config` with the same hostname and tags
 as the enrollment call to verify the credential's permitted scope.
 
-Use `ts-authkey-vm` for router, shared-zone, and declared app VMs. Dedicated
-Torrent and household VPN VMs use their declared app tag with `tag:vm`.
-Application ingress identities use their purpose-specific wrappers. A VM of a
-connector application uses `ts-authkey-app`. See the
+Use `ts-authkey-vm` for the router and the gateway (`tag:vm`, and
+`tag:vpn-egress` for the gateway). A VM of a connector application uses
+`ts-authkey-app` and its derived `tag:app-<name>`. See the
 [CLI index](../../doc/cli-tools.md#tailscale-root-wrappers) for available tools.
 
-The controller uses `tag:ops`. Cloud AI runners use `tag:infra` and the declared
-SSH path to the controller as `smith`. In-Platform AI runner VMs and legacy containers use
-`tag:airunner`. Apps cannot grant themselves these identities.
+The controller uses `tag:ops`. The AI runner VMs use `tag:airunner` and the
+declared SSH path to the controller as `smith`. Apps cannot grant themselves
+these identities.
 
 ## Device lifecycle
 

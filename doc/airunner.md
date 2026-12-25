@@ -15,7 +15,7 @@ the runner or gives it access refuses outside development:
   `platform-source controllers`;
 - the Tailnet identity: `ts-authkey-mint` asks
   `klokast-controller-guard --require-development` before it mints a
-  `tag:airunner` or `tag:infra-agent` key;
+  `tag:airunner` key;
 - the network rules: the apply commands of `platform-resources`;
 - the Tailnet policy: `platform-apply network`;
 - the Git key: `ksa-air-git`.

@@ -29,8 +29,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "9bc5008549a2eb318006c19cd32b6b94ab580319ed665562bc95643c588a8462"
-            "4ab3f3d6b03d3b10883f0ec4f4096e37eeae602d047ca75abd5ebd814a1a2b61",
+            "06380ef570416ecdee8b5f55127f93db4f51947a86057fba80206a3088eaf14c"
+            "b47bb802a9fb7d2088231e627609942fab155e33833a5f586b57074bb852c0ad",
         )
 
 
@@ -65,9 +65,12 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             '"group:family": ["admin@example.com", "family@example.com"]',
             rendered,
         )
-        self.assertEqual(rendered.count('"src":    "admin@example.com"'), 2)
-        self.assertEqual(rendered.count('"src":   "admin@example.com"'), 4)
-        self.assertEqual(rendered.count('"src": "admin@example.com"'), 3)
+        # The operator test login is the source of the five SSH tests. Without a
+        # connector it has no access test, and no list of the policy is empty.
+        self.assertEqual(rendered.count('"src":   "admin@example.com"'), 3)
+        self.assertEqual(rendered.count('"src": "admin@example.com"'), 2)
+        self.assertNotIn('"src":    "admin@example.com"', rendered)
+        self.assertNotRegex(rendered, r"\[\s*\]")
         self.assertNotIn("{{", rendered)
 
     def test_installed_cli_uses_ansible_template_destination(self):
@@ -214,6 +217,12 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertEqual(rendered.count('"tag:app-demo:22"'), 3)
             self.assertNotIn('"dst": ["tag:app-demo"]', rendered)
             self.assertEqual(rendered.count('"tag:app-demo"'), 2)
+            # A connector without a grant gives the operator test login only a deny list.
+            import json, re
+            policy = json.loads(re.sub(r",(\s*[\]}])", r"\1", re.sub(r"(?m)^\s*//.*$", "", rendered)))
+            login = deployment["operator_test_login"]
+            self.assertEqual([sorted(t) for t in policy["tests"] if t["src"] == login], [["deny", "src"]])
+            self.assertNotRegex(rendered, r"\[\s*\]")
             for bad in ('[{"tag": "tag:ops", "exit_node": true, "grants": [], "operations": false}]',
                         '[{"tag": "tag:app-x\\"", "exit_node": true, "grants": [], "operations": false}]',
                         '[{"tag": "tag:app-x", "exit_node": true}]', '[{"tag": "tag:app-x"}]', '{}',
@@ -237,14 +246,14 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertEqual(rendered.count('\t\t\t"src": ["group:family"],\n\t\t\t"dst": ["tag:app-print"],\n'
                                             '\t\t\t"ip":  ["tcp:631"],'), 1)
             # The operator test login is in the group and reaches the port; the machine tags do not.
-            self.assertEqual(rendered.count('"tag:app-print:631"'), 7)
+            self.assertEqual(rendered.count('"tag:app-print:631"'), 4)
             # The rendered policy stays valid HuJSON: without comments and final commas it is JSON.
             import json, re
             policy = json.loads(re.sub(r",(\s*[\]}])", r"\1", re.sub(r"(?m)^\s*//.*$", "", rendered)))
             self.assertIn({"src": ["group:family"], "dst": ["tag:app-print"], "ip": ["tcp:631"]}, policy["grants"])
             login = deployment["operator_test_login"]
             self.assertIn("tag:app-print:631", next(t for t in policy["tests"] if t["src"] == login and "accept" in t)["accept"])
-            for tag in ("tag:ops", "tag:infra", "tag:infra-agent", "tag:airunner", "tag:vm", "tag:back"):
+            for tag in ("tag:ops", "tag:airunner", "tag:vm"):
                 self.assertIn("tag:app-print:631", next(t for t in policy["tests"] if t["src"] == tag)["deny"], tag)
             for bad in ('{"src": ["tag:ops"], "ip": ["tcp:631"]}', '{"src": ["group:family"], "ip": ["udp:631"]}',
                         '{"src": ["group:family"], "ip": ["tcp:65536"]}', '{"src": [], "ip": ["tcp:631"]}',
@@ -272,7 +281,7 @@ class RenderTailscalePolicyTest(unittest.TestCase):
             self.assertNotIn("tag:app-demo:7700", rendered)
             self.assertIn("tag:app-site:7700", next(t for t in policy["tests"] if t["src"] == "tag:ops")["accept"])
             login = deployment["operator_test_login"]
-            for source in ("group:operators", "tag:infra", "tag:infra-agent", "tag:airunner", "tag:vm", "tag:back", login):
+            for source in ("group:operators", "tag:airunner", "tag:vm", login):
                 self.assertTrue(any(t["src"] == source and "tag:app-site:7700" in t.get("deny", ()) for t in policy["tests"]),
                                 source)
             # A connector grant cannot open the operation port to a group.

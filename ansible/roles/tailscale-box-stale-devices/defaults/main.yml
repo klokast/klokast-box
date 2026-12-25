@@ -9,11 +9,6 @@ tailscale_box_device_managed_tags:
   - tag:vm
   - tag:bootstrap
   - tag:ops
-  - tag:back
-  - tag:dmz
-  - tag:iot
-  - tag:streamer
-  - tag:usr
 
 tailscale_box_device_apply: false
 tailscale_box_device_confirm: ""

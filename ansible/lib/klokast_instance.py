@@ -1400,7 +1400,8 @@ def _findings(projection, observation):
         online(controller['hostname'], 'tag:ops')
         running(prefixes.get(controller['box_id'], ''), 'ops')
     for runner in projection['control_plane']['airunners']:
-        online(runner, 'tag:airunner' if runner.endswith('-air') else 'tag:infra')
+        # Each runner has tag:airunner; the tag of a runner on a cloud VPS is open (plan AIR-11).
+        online(runner, 'tag:airunner')
         if runner.endswith('-air'):
             running(runner[:-4], 'air')
     findings.sort(key=lambda finding: (finding['path'], finding['code']))

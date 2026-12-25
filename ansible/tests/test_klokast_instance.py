@@ -578,7 +578,7 @@ def observation(two=False):
                 ('boxa-router', 'tag:vm')]
     boxes = ['boxa']
     if two:
-        machines += [('boxb-air', 'tag:airunner'), ('vultr-ops', 'tag:infra'), ('hetzner-ops', 'tag:infra')]
+        machines += [('boxb-air', 'tag:airunner'), ('vultr-ops', 'tag:airunner'), ('hetzner-ops', 'tag:airunner')]
         machines += [('boxb-' + role, {'dom0': 'tag:dom0', 'ops': 'tag:ops'}.get(role, 'tag:vm'))
                      for role in ('dom0', 'ops', 'router')]
         boxes.append('boxb')
@@ -653,13 +653,13 @@ class DoctorTests(Case):
             elif code == 'tailnet.offline':
                 machine(value, name)['online'] = False
             else:
-                machine(value, name)['tags'] = ['tag:infra']
+                machine(value, name)['tags'] = ['tag:vm']
             self.assertIn(code, {f['code'] for f in self.doctor(value, two=True)['findings']})
 
     def test_extra_resources_stay_healthy(self):
         value = observation()
         value['tailnet_machines'] = sorted(value['tailnet_machines'] + [
-            {'hostname': 'legacy-extra', 'online': True, 'tags': ['tag:infra']}], key=lambda m: m['hostname'])
+            {'hostname': 'legacy-extra', 'online': True, 'tags': ['tag:vm']}], key=lambda m: m['hostname'])
         for field in ('running_guests', 'configured_guests', 'autostart_guests'):
             value['boxes'][0][field] = sorted(value['boxes'][0][field] + ['legacy'])
         self.assertTrue(self.doctor(value)['healthy'])

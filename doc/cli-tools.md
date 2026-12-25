@@ -89,22 +89,13 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `ts-authkey-mint` | root wrapper | Validates purpose, hostname, and tags, then mints a short-lived one-use Tailscale auth key via OAuth. A `tag:airunner` or `tag:infra-agent` key also requires a development deployment. |
+| `ts-authkey-mint` | root wrapper | Validates purpose, hostname, and tags, then mints a short-lived one-use Tailscale auth key via OAuth. A `tag:airunner` key also requires a development deployment. |
 | `ts-authkey-bootstrap` | root wrapper | Calls `ts-authkey-mint --purpose bootstrap` for bootstrap live hosts. |
 | `ts-authkey-dom0` | root wrapper | Calls `ts-authkey-mint --purpose dom0` for steady-state dom0 identities. |
 | `ts-authkey-vm` | root wrapper | Calls `ts-authkey-mint --purpose vm` for router, app, and per-user VMs. |
 | `ts-authkey-ops` | root wrapper | Calls `ts-authkey-mint --purpose ops` for `<box>-ops` controller identities. |
-| `ts-authkey-infra` | root wrapper | Calls `ts-authkey-mint --purpose infra` for standalone infra-agent hosts. |
-| `ts-authkey-infra-agent` | root wrapper | Mints a one-use infra-agent enrollment key with `--purpose infra-agent`. |
 | `ts-authkey-airunner` | root wrapper | Calls `ts-authkey-mint --purpose airunner` for `<box>-air` runner identities. |
-| `ts-authkey-back` | root wrapper | Calls `ts-authkey-mint --purpose back` for backend builder/container identities. |
-| `ts-authkey-usr` | root wrapper | Calls `ts-authkey-mint --purpose usr` for user-zone endpoint identities. |
-| `ts-authkey-nextcloud` | root wrapper | Calls `ts-authkey-mint --purpose nextcloud` for Nextcloud private ingress. |
-| `ts-authkey-immich` | root wrapper | Calls `ts-authkey-mint --purpose immich` for Immich private ingress. |
-| `ts-authkey-music` | root wrapper | Calls `ts-authkey-mint --purpose music` for music private ingress. |
-| `ts-authkey-music-upload` | root wrapper | Calls `ts-authkey-mint --purpose music-upload` for music upload ingress. |
 | `ts-authkey-app` | root wrapper | Calls `ts-authkey-mint --purpose app` for one VM of a connector application, with only `tag:app-<name>`. |
-| `ts-authkey-streamer` | root wrapper | Calls `ts-authkey-mint --purpose streamer` for Raspberry Pi streamer identities. |
 | `ts-policy-pull` | root wrapper | Downloads the live Tailscale policy to the approved repo policy path. |
 | `ts-policy-validate` | root wrapper | Validates the repo Tailnet policy file through the Tailscale API. |
 | `ts-policy-mutate-internal` | Apply root boundary only | Performs fixed GET, validate, and conditional POST operations for one root-owned Apply work directory. It is not installed in sudoers. |

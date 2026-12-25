@@ -122,7 +122,8 @@ class ResourceCompilerTest(ResourceTestCase):
             compiled["managed_iot_devices"][0]["ipv4_address"],
             "192.168.150.78",
         )
-        self.assertEqual(compiled["managed_iot_devices"][0]["tailnet_tag"], "tag:iot")
+        # The printer is a LAN device: it has no Tailnet identity.
+        self.assertEqual(compiled["managed_iot_devices"][0]["tailnet_tag"], "")
         self.assertEqual(
             compiler.router_managed_dhcp_hosts(compiled),
             [

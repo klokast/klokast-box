@@ -49,7 +49,7 @@ before adding a dependency to an application design.
 
 - For an in-tree application of the transition, its `AGENTS.md` defines:
   - what containers are required
-  - if those containers need their own Tailscale identity, and with which tags. By default, containers inherit the network identity of their app VM; container Tailscale tags such as `tag:back` or `tag:usr` are opt-in for separate ACL boundaries.
+  - if those containers need their own Tailscale identity, and with which tags. By default, containers inherit the network identity of their app VM; a container Tailscale identity is opt-in for a separate ACL boundary.
   - paths to the `dockerfile` files
   - on which box and app VM those containers are deployed
   - dependencies between applications
@@ -68,6 +68,11 @@ before adding a dependency to an application design.
   - the users of the container. (By default, the containers run rootless as user `neo`, and user `root` is locked.)
 
 # In-tree applications (transition)
+
+No in-tree application has a Tailnet identity: the Tailnet policy has no tag
+for it, and the controller has no enrollment wrapper for it. An application
+enrolls when it becomes a connector, with `ts-authkey-app` and its derived
+`tag:app-<name>`.
 
 - `apps/bootstrap-iso-debian`: builder for the bootstrap iso of the platform. It has no build host; see [its status](bootstrap-iso-debian/build-bootstrap-iso.md#status).
 - `apps/nextcloud-v2`: target-local reconciler version of Nextcloud. Multi-user. Multi-site. Not deployable; see [its status](nextcloud-v2/README.md#status).

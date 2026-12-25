@@ -39,10 +39,6 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         result = self.run_mint('--purpose', 'vm', '--hostname', 'boxa-usr', '--tags', 'tag:vm', '--dry-run')
         self.assertNotEqual(result.returncode, 0)
 
-    def test_usr_endpoint_enrollment_remains_supported(self):
-        result = self.run_mint('--purpose', 'usr', '--hostname', 'boxa-user-endpoint', '--tags', 'tag:usr', '--dry-run')
-        self.assertEqual(result.returncode, 0, result.stderr)
-
     def run_mint(self, *args, env=None):
         return subprocess.run(
             [str(SCRIPT), *args],
@@ -66,75 +62,6 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
                 refused = self.run_mint('--purpose', 'vm', '--hostname', hostname,
                                         '--tags', tags, '--dry-run')
                 self.assertNotEqual(refused.returncode, 0)
-
-    def test_vm_app_enrollment_allows_vm_and_app_specific_tags(self):
-        result = self.run_mint(
-            "--purpose",
-            "vm",
-            "--hostname",
-            "boxa-usr-alice",
-            "--tags",
-            "tag:vm,tag:user-shell-alice",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        create = body["capabilities"]["devices"]["create"]
-        self.assertEqual(create["tags"], ["tag:vm", "tag:user-shell-alice"])
-        self.assertFalse(create["reusable"])
-        self.assertFalse(create["ephemeral"])
-        self.assertTrue(create["preauthorized"])
-
-    def test_ops_enrollment_can_include_infra_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "ops",
-            "--hostname",
-            "boxa-ops",
-            "--tags",
-            "tag:ops,tag:infra",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:ops", "tag:infra"],
-        )
-
-    def test_standalone_infra_enrollment_uses_only_infra_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "infra",
-            "--hostname",
-            "codex",
-            "--tags",
-            "tag:infra",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:infra"],
-        )
-
-    def test_legacy_standalone_infra_agent_enrollment_uses_only_infra_agent_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "infra-agent",
-            "--hostname",
-            "codex",
-            "--tags",
-            "tag:infra-agent",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:infra-agent"],
-        )
 
     def test_airunner_enrollment_uses_only_airunner_tag(self):
         result = self.run_mint(
@@ -182,69 +109,22 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unexpected tags", result.stderr)
 
-    def test_immich_enrollment_uses_only_immich_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "immich",
-            "--hostname",
-            "photos",
-            "--tags",
-            "tag:immich",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:immich"],
-        )
+    def test_ops_enrollment_has_only_the_ops_tag(self):
+        accepted = self.run_mint('--purpose', 'ops', '--hostname', 'boxa-ops', '--tags', 'tag:ops', '--dry-run')
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads(accepted.stdout)['capabilities']['devices']['create']['tags'], ['tag:ops'])
+        refused = self.run_mint('--purpose', 'ops', '--hostname', 'boxa-ops', '--tags', 'tag:ops,tag:airunner', '--dry-run')
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('unexpected tags for ops', refused.stderr)
 
-    def test_music_enrollment_uses_only_music_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "music",
-            "--hostname",
-            "boxb-music",
-            "--tags",
-            "tag:music",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:music"],
-        )
-
-    def test_music_upload_enrollment_uses_only_music_upload_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "music-upload",
-            "--hostname",
-            "boxb-music-upload",
-            "--tags",
-            "tag:music-upload",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:music-upload"],
-        )
-
-    def test_music_upload_rejects_unscoped_hostname(self):
-        result = self.run_mint(
-            "--purpose",
-            "music-upload",
-            "--hostname",
-            "music",
-            "--tags",
-            "tag:music-upload",
-            "--dry-run",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("music-upload hostname must end in -music-upload", result.stderr)
+    def test_the_purposes_of_the_retired_hosts_and_in_tree_apps_are_unknown(self):
+        # An application VM enrolls with the app purpose; the cloud runners and shared zone VMs are gone.
+        for purpose in ('infra', 'infra-agent', 'back', 'usr', 'streamer', 'nextcloud', 'immich', 'music', 'music-upload'):
+            with self.subTest(purpose=purpose):
+                result = self.run_mint('--purpose', purpose, '--hostname', 'boxb-' + purpose,
+                                       '--tags', 'tag:' + purpose, '--dry-run')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('unknown purpose: ' + purpose, result.stderr)
 
     def test_the_print_purpose_is_removed(self):
         # The print server is a connector VM: it enrolls with the app purpose and tag:app-print-server.
@@ -268,58 +148,8 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
                 refused = app(hostname, tags)
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn(message, refused.stderr)
-        # The per-user VM branch accepts application tags, but not a derived one.
+        # The vm purpose mints only the identities of the Platform VMs.
         self.assertNotEqual(app('boxb-usr-alice', 'tag:vm,tag:app-a', 'vm').returncode, 0)
-
-    def test_usr_app_vm_rejects_a_reserved_platform_tag(self):
-        result = self.run_mint(
-            "--purpose", "vm", "--hostname", "boxa-usr-alice", "--tags", "tag:vm,tag:vpn-egress", "--dry-run",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("app-specific tags", result.stderr)
-
-    def test_streamer_enrollment_uses_only_streamer_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "streamer",
-            "--hostname",
-            "boxb-streamer",
-            "--tags",
-            "tag:streamer",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:streamer"],
-        )
-
-    def test_streamer_rejects_unscoped_hostname(self):
-        result = self.run_mint(
-            "--purpose",
-            "streamer",
-            "--hostname",
-            "boxb-audio",
-            "--tags",
-            "tag:streamer",
-            "--dry-run",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("streamer hostname must end in -streamer", result.stderr)
-
-    def test_streamer_rejects_extra_tags(self):
-        result = self.run_mint(
-            "--purpose",
-            "streamer",
-            "--hostname",
-            "boxb-streamer",
-            "--tags",
-            "tag:streamer,tag:iot",
-            "--dry-run",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unexpected tags", result.stderr)
 
     def test_standard_vm_rejects_extra_app_tag(self):
         result = self.run_mint(
@@ -346,36 +176,6 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("standard VM hostname must be a fixed role", result.stderr)
-
-    def test_usr_app_vm_rejects_reserved_usr_tag(self):
-        result = self.run_mint(
-            "--purpose",
-            "vm",
-            "--hostname",
-            "boxa-usr-alice",
-            "--tags",
-            "tag:vm,tag:usr",
-            "--dry-run",
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("app-specific tags", result.stderr)
-
-    def test_household_vpn_enrollment_uses_vm_and_household_vpn_tags(self):
-        result = self.run_mint(
-            "--purpose",
-            "vm",
-            "--hostname",
-            "boxb-household-vpn",
-            "--tags",
-            "tag:vm,tag:household-vpn",
-            "--dry-run",
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        body = json.loads(result.stdout)
-        self.assertEqual(
-            body["capabilities"]["devices"]["create"]["tags"],
-            ["tag:vm", "tag:household-vpn"],
-        )
 
     def test_check_config_requests_tag_scoped_oauth_token(self):
         requests = []
@@ -413,11 +213,11 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
                 }
                 result = self.run_mint(
                     "--purpose",
-                    "ops",
+                    "vm",
                     "--hostname",
-                    "boxa-ops",
+                    "boxa-vpn-egress",
                     "--tags",
-                    "tag:ops,tag:infra",
+                    "tag:vm,tag:vpn-egress",
                     "--check-config",
                     env=env,
                 )
@@ -432,7 +232,7 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         self.assertEqual(requests[0][0], "/api/v2/oauth/token")
         self.assertEqual(requests[0][1]["grant_type"], ["client_credentials"])
         self.assertEqual(requests[0][1]["scope"], ["auth_keys"])
-        self.assertEqual(requests[0][1]["tags"], ["tag:ops tag:infra"])
+        self.assertEqual(requests[0][1]["tags"], ["tag:vm tag:vpn-egress"])
 
 
 if __name__ == "__main__":

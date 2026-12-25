@@ -82,20 +82,6 @@
           Defaults:{{ ops_infra_user }} !requiretty
           Cmnd_Alias KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS = {{ ops_controller_secret_authority_wrappers | map('regex_replace', '^(.*)$', '/usr/local/sbin/\1 *') | join(', ') }}
           {{ ops_infra_user }} ALL=(root) NOPASSWD: KLOKAST_INFRA_SECRET_AUTHORITY_WRAPPERS
-      /etc/sudoers.d/20-minion-immich:
-        mode: '0440'
-        owner: root
-        group: root
-        content: |
-          Defaults:{{ ops_app_user }} !requiretty
-          {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-immich --hostname photos --tags tag\:immich
-      /etc/sudoers.d/20-minion-nextcloud:
-        mode: '0440'
-        owner: root
-        group: root
-        content: |
-          Defaults:{{ ops_app_user }} !requiretty
-          {{ ops_app_user }} ALL=(root) NOPASSWD: /usr/local/sbin/ts-authkey-nextcloud --hostname next --tags tag\:nextcloud
       # Each rule names one root command; doas reads /etc/doas.d after /etc/doas.conf.
       /etc/doas.d/20-klokast-controller.conf:
         mode: '0600'

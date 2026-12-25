@@ -7,9 +7,11 @@ The builder produces two artifacts:
 ## Status
 
 No build host. The builder ran in the backend Podman VM `<box>-bak`, which is
-removed. It needs an isolated build VM; see
-[what runs where](../../doc/connectors.md#what-runs-where). The code below is
-kept for that work. The bootstrap artifacts that exist stay usable.
+removed. The Tailnet policy has no `tag:back` and the controller has no
+`ts-authkey-back` wrapper, so the upload path below cannot run. The builder
+becomes a Platform build tool beside the dom0 image builder: a networkless Xen
+build VM under the controller. The code below is kept for that work. The bootstrap artifacts that
+exist stay usable.
 
 The builder runs in the backend Podman VM of one box, `<box>-bak`. Give this
 host to each `bootstrap-live-iso` command with `--builder-host`. The builder runs from the
@@ -51,7 +53,7 @@ The upload path:
 
 - build inside the `bootstrap-live-builder` container on `<box>-bak`
 - enroll that builder container as a Tailscale `tag:back` identity through the
-  existing `/usr/local/sbin/ts-authkey-back` wrapper
+  `/usr/local/sbin/ts-authkey-back` wrapper (both removed; see [Status](#status))
 - keep public DNS resolvers on the builder container for Debian mirror access;
   the container resolves the NanoKVM target dynamically with `tailscale ip`
 - upload from the builder container to the remote KVM device
