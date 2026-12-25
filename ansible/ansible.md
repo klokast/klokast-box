@@ -146,6 +146,8 @@ inputs or images. Three trees are scratch, so all their files expire:
 `~/private/klokast/evidence/` on the controllers, the files in the operations
 journal that are not entries, and the workspace checkpoints and older Codex
 handoff exports of the runners.
+On a runner, the program changes from root to `agent` before it reads a path:
+each deletion rule there is below `/home/agent`, which the agent controls.
 Retention does not follow links, does not cross into another file system, and
 keeps a file that changed after the scan. It removes the directories that a
 deletion empties. A log file that no rule owns is `unregistered`: retention

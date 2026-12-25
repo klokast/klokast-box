@@ -13,6 +13,7 @@ import fcntl
 import glob
 import json
 import os
+import pwd
 import re
 import socket
 import sqlite3
@@ -278,11 +279,22 @@ def summary(machine, found, rows, files=False):
     return result
 
 
+def become_agent():
+    """Work as the agent account on a runner, from root.
+
+    Each deletion rule of a runner is below AGENT. The agent controls these paths and the
+    Codex database: root would delete another file when a directory becomes a link after the check.
+    """
+    account = pwd.getpwnam('agent')
+    os.initgroups(account.pw_name, account.pw_gid)
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+    os.environ.update(HOME=account.pw_dir, USER=account.pw_name, LOGNAME=account.pw_name)
+
+
 def codex_delete(prefix, session):
-    """Delete one Codex session with the native command, as the runner account."""
+    """Delete one Codex session with the native command."""
     argv = [prefix + CODEX, 'delete', '--force', session]
-    # BusyBox su reads options after USER too: '--' keeps the Codex options, such as --force, for Codex.
-    if os.geteuid() == 0: argv = ['su', '-s', '/bin/sh', '-c', 'exec "$0" "$@"', '--', 'agent', *argv]
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, cwd='/')
     if result.returncode:
         raise RuntimeError('codex delete failed: ' + (result.stderr or result.stdout).strip()[-300:])
@@ -351,6 +363,7 @@ def main(argv=None):
     try:
         if socket.gethostname().split('.')[0] != args.machine:
             raise ValueError('this machine is ' + socket.gethostname() + ', not ' + args.machine)
+        if role_of(args.machine) == 'air' and os.geteuid() == 0: become_agent()
         if args.action == 'scan':
             _, found, rows, _ = scan(args.machine)
             value = summary(args.machine, found, rows, args.files)

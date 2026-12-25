@@ -1,5 +1,7 @@
 """Log retention deletes only expired log files and whole old evidence entries."""
+from contextlib import redirect_stdout
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -218,13 +220,38 @@ class CodexSessionTests(unittest.TestCase):
         self.assertIn('codex delete kept the session file', result['errors'][0])
 
 
-class CodexCommandTests(unittest.TestCase):
-    def test_the_native_command_runs_as_the_runner_account(self):
-        with patch.object(retention.os, 'geteuid', return_value=0), \
-                patch.object(retention.subprocess, 'run', return_value=type('R', (), {'returncode': 0})()) as run:
+class RunnerAccountTests(unittest.TestCase):
+    """Root on a runner must not follow paths that the agent controls."""
+
+    def main(self, machine, uid):
+        steps = []
+        account = type('P', (), {'pw_name': 'agent', 'pw_uid': 1004, 'pw_gid': 1004, 'pw_dir': '/home/agent'})()
+        with patch.object(retention.socket, 'gethostname', return_value=machine), \
+                patch.object(retention.os, 'umask'), patch.object(retention.os, 'geteuid', return_value=uid), \
+                patch.object(retention.pwd, 'getpwnam', return_value=account), \
+                patch.object(retention.os, 'initgroups', side_effect=lambda *a: steps.append(('initgroups', *a))), \
+                patch.object(retention.os, 'setgid', side_effect=lambda *a: steps.append(('setgid', *a))), \
+                patch.object(retention.os, 'setuid', side_effect=lambda *a: steps.append(('setuid', *a))), \
+                patch.dict(os.environ, HOME='/root'), redirect_stdout(io.StringIO()), \
+                patch.object(retention, 'clean', side_effect=lambda *a: steps.append(('clean', os.environ['HOME'])) or {}):
+            self.assertEqual(retention.main(['--machine', machine, 'clean', '--apply']), 0)
+        return steps
+
+    def test_a_runner_leaves_root_before_it_reads_a_path(self):
+        self.assertEqual(self.main('boxa-air', 0), [
+            ('initgroups', 'agent', 1004), ('setgid', 1004), ('setuid', 1004), ('clean', '/home/agent')])
+        self.assertEqual(self.main('boxa-air', 1004)[0][0], 'clean')
+        self.assertEqual(self.main('boxa-dom0', 0), [('clean', '/root')])
+
+    def test_each_deletion_rule_of_a_runner_is_below_its_home(self):
+        for entry in retention.POLICY:
+            if entry.rule != 'audit' and {'air', '*'} & set(entry.roles):
+                self.assertTrue(entry.root.startswith(retention.AGENT + '/'), entry)
+
+    def test_the_native_command_deletes_a_session(self):
+        with patch.object(retention.subprocess, 'run', return_value=type('R', (), {'returncode': 0})()) as run:
             retention.codex_delete('', '00000000-0000-0000-0000-000000000001')
-        self.assertEqual(run.call_args.args[0][:7], ['su', '-s', '/bin/sh', '-c', 'exec "$0" "$@"', '--', 'agent'])
-        self.assertEqual(run.call_args.args[0][7:], [retention.CODEX, 'delete', '--force', '00000000-0000-0000-0000-000000000001'])
+        self.assertEqual(run.call_args.args[0], [retention.CODEX, 'delete', '--force', '00000000-0000-0000-0000-000000000001'])
 
 
 if __name__ == '__main__': unittest.main()
