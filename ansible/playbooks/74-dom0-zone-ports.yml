@@ -1,0 +1,66 @@
+---
+# Install the flow control inside a zone on existing dom0 hosts. Provisioning installs it in
+# 26-dom0-network-bridges.yml. This playbook restarts no machine. First rebuild each connector
+# VM whose Xen vif has no ip= address: the rules give it no network, so this playbook stops.
+- name: Install the dom0 zone port rules
+  hosts: dom0
+  gather_facts: false
+  serial: 1
+  pre_tasks:
+    - name: Require the owner of the box
+      ansible.builtin.command: /usr/local/sbin/klokast-controller-guard --require-box {{ node_name }}
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Read the pending dom0 update
+      ansible.builtin.stat:
+        path: /mnt/dom0_data/klokast-dom0-updates/pending.json
+      register: dom0_zone_ports_pending
+
+    # The persistence step saves every pending change, so nothing else may be pending. A
+    # retry can find the files of an interrupted installation.
+    - name: Read the unsaved dom0 changes
+      ansible.builtin.command: /usr/sbin/lbu status
+      changed_when: false
+      register: dom0_zone_ports_lbu
+
+    - name: Require a dom0 without an unfinished change
+      ansible.builtin.assert:
+        that:
+          - not dom0_zone_ports_pending.stat.exists
+          - dom0_zone_ports_lbu.stderr | trim == ''
+          - >-
+            dom0_zone_ports_lbu.stdout_lines
+            | reject('search', ' usr/local/sbin/klokast-zone-ports$')
+            | reject('search', ' etc/klokast/zone-ports\.json$')
+            | reject('search', ' etc/xen/scripts/vif-post\.d(/klokast-zone-ports\.hook)?$')
+            | reject('search', ' etc/apk/protected_paths\.d/lbu\.list$') | list | length == 0
+        fail_msg: >-
+          dom0 has a pending update or unsaved changes, so the installation stopped before any change:
+          {{ dom0_zone_ports_lbu.stdout_lines }} {{ dom0_zone_ports_lbu.stderr }}
+
+    # A guest port without an address gets no network, so find it before the hook exists.
+    - name: Find connector VMs without a declared address
+      ansible.builtin.shell: |
+        set -eu
+        for config in /etc/xen/auto/*.cfg; do
+          name=$(basename "$config" .cfg)
+          case $name in router|ops|air|vpn-egress) continue ;; esac
+          if ! grep -Eq "^vif = \[.*,ip=[0-9.]+.\]$" "$config"; then
+            echo "$name: $(grep '^vif = ' "$config" || echo 'no vif line')"
+          fi
+        done
+      args:
+        executable: /bin/sh
+      changed_when: false
+      register: dom0_zone_ports_undeclared
+
+    - name: Require an address for each connector VM
+      ansible.builtin.assert:
+        that: dom0_zone_ports_undeclared.stdout == ''
+        fail_msg: >-
+          Rebuild these VMs with ansible/bin/platform-connector-vm build, because their Xen
+          configuration has no ip= address: {{ dom0_zone_ports_undeclared.stdout_lines }}
+  roles:
+    - dom0-zone-ports

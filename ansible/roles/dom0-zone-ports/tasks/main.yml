@@ -1,0 +1,102 @@
+#
+# Summary:
+# - Installs the program that lets each guest port reach only the router, with its declared addresses.
+# - Installs the hook that runs it for each guest port before the guest starts.
+# - Persists both in the diskless overlay and verifies the saved overlay.
+# - Applies the rules to the running guests, unless dom0_zone_ports_apply is false because no guest runs yet.
+# See doc/architecture.md#flow-control-inside-a-zone.
+#
+---
+- name: Create the directories of the zone port files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/klokast
+    - /etc/xen/scripts/vif-post.d
+
+- name: Install the zone port program
+  ansible.builtin.copy:
+    src: klokast-zone-ports
+    dest: /usr/local/sbin/klokast-zone-ports
+    owner: root
+    group: root
+    mode: '0755'
+  register: dom0_zone_ports_program
+
+- name: Install the fixed addresses of the Platform guests
+  ansible.builtin.copy:
+    content: "{{ dom0_zone_ports_platform_guests | to_nice_json(sort_keys=true) }}\n"
+    dest: /etc/klokast/zone-ports.json
+    owner: root
+    group: root
+    mode: '0644'
+  register: dom0_zone_ports_guests
+  vars:
+    dom0_zone_ports_platform_guests:
+      ops:
+        - "{{ platform_control_zones.ops.vm_ipv4_address }}"
+        - "{{ platform_control_zones.ops.vm_ipv6_address }}"
+      air:
+        - "{{ platform_air.ipv4_address }}"
+      vpn-egress:
+        - "{{ platform_vpn_egress.ipv4_address }}"
+        - "{{ platform_vpn_egress.ipv6_address }}"
+
+# The hook comes last: from now on, each guest start needs the two files above.
+- name: Install the Xen hook for each guest port
+  ansible.builtin.copy:
+    src: klokast-zone-ports.hook
+    dest: /etc/xen/scripts/vif-post.d/klokast-zone-ports.hook
+    owner: root
+    group: root
+    mode: '0755'
+  register: dom0_zone_ports_hook
+
+- name: Include the zone port program in diskless persistence
+  ansible.builtin.lineinfile:
+    path: /etc/apk/protected_paths.d/lbu.list
+    line: "+usr/local/sbin/klokast-zone-ports"
+    create: true
+    mode: '0644'
+  register: dom0_zone_ports_include
+
+- name: Persist the zone port files
+  ansible.builtin.include_tasks: ../../../playbooks/tasks/dom0-persist.yml
+  when: >-
+    dom0_zone_ports_program is changed or dom0_zone_ports_guests is changed or
+    dom0_zone_ports_hook is changed or dom0_zone_ports_include is changed
+
+- name: Verify that the saved overlay contains the zone port files
+  ansible.builtin.shell: |
+    set -eu
+    archives=$(find /media -maxdepth 2 -type f -name '*.apkovl.tar.gz' -print)
+    count=$(printf '%s\n' "$archives" | awk 'NF {n++} END {print n+0}')
+    if [ "$count" -ne 1 ]; then
+      echo "Expected one persisted dom0 apkovl archive, found: $archives" >&2
+      exit 1
+    fi
+    saved=$(tar -tzf "$archives" | sed 's#^\./##')
+    for path in usr/local/sbin/klokast-zone-ports etc/klokast/zone-ports.json \
+      etc/xen/scripts/vif-post.d/klokast-zone-ports.hook; do
+      if ! printf '%s\n' "$saved" | grep -Fqx "$path"; then
+        echo "The saved dom0 overlay $archives lacks $path" >&2
+        exit 1
+      fi
+    done
+  args:
+    executable: /bin/sh
+  changed_when: false
+
+- name: Apply the rules to the running guests
+  ansible.builtin.command: /usr/local/sbin/klokast-zone-ports apply
+  changed_when: false
+  when: dom0_zone_ports_apply | default(true) | bool
+
+- name: Check the rules of the running guests
+  ansible.builtin.command: /usr/local/sbin/klokast-zone-ports check
+  changed_when: false
+  when: dom0_zone_ports_apply | default(true) | bool

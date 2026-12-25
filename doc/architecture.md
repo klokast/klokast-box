@@ -118,7 +118,8 @@ overlay after a new boot starts is forbidden. See
 - Keep application workloads off dom0 and privileged control-plane VMs.
 - Give each [connector](connectors.md) its own VMs. Two connectors never share
   a VM, because the family admin trusts their maintainers separately. A zone
-  has no shared VM; see [flow control inside a zone](#flow-control-inside-a-zone).
+  has no shared VM; dom0 lets each VM reach only the router; see
+  [flow control inside a zone](#flow-control-inside-a-zone).
 
 ### `<box>-router`
 
@@ -128,8 +129,6 @@ Responsibilities:
 
 - routing between Platform networks;
 - inter-zone firewall enforcement;
-- enforcement of flows between the VMs of one zone, when
-  [flow control inside a zone](#flow-control-inside-a-zone) is implemented;
 - WAN egress policy;
 - DHCP and DNS where applicable;
 - enforcement of network resources compiled by the Platform.
@@ -433,10 +432,8 @@ process or provider, and a compromised public list maintainer:
   [WAN uplinks](#wan-uplinks). Redirected Tailscale control and DERP
   connections leave through the gateway without the VPN, so an outage can
   also stop them for a VM. Its not-via-DERP peer UDP path stays available.
-- Until [flow control inside a zone](#flow-control-inside-a-zone) is
-  implemented, a same-zone guest with root can spoof an underlay address; source-IP access is
-  not a new authenticated identity boundary. Do not authorize a same-zone client
-  when that distinction is required.
+- dom0 makes the underlay source address of each VM authentic; see
+  [flow control inside a zone](#flow-control-inside-a-zone).
 - A compromised gateway or upstream path can observe proxy destinations and
   delay or refuse downloads. HTTPS certificate checks and artifact signatures and
   checksums reject changed content.
@@ -1300,28 +1297,42 @@ Both WAN clients must notice a change of the upstream LAN; see
 
 ### Flow control inside a zone
 
-Not implemented. A zone is a network segment: one bridge, one subnet and one
-router interface. It has no shared VM. With one VM for each
-connector, VMs of different maintainers share a zone bridge. Today the dom0
-bridge forwards their frames directly. The router does not see a flow between
-two VMs of one zone, and a VM with root can use the address of another VM.
+A zone is a network segment: one bridge, one subnet and one router interface.
+It has no shared VM. With one VM for each connector, VMs of different
+maintainers share a zone bridge.
 
 The attacker in scope is a compromised connector VM. It must not reach another
-VM of its zone without a declared flow, or use the address of another VM.
+VM of its zone, or use the address of another VM. The nftables table
+`bridge klokast` of dom0 enforces this for each guest port on each bridge:
 
-- dom0 sets the bridge flag `isolated` on each guest port when it starts the
-  VM (`/sys/class/net/<vif>/brport/isolated`). An isolated port sends frames
-  only to ports that are not isolated: the router port. Thus each flow between
-  two VMs of a zone goes through the router.
-- dom0 adds one nftables `bridge` rule for each guest port: its frames and its
-  ARP messages must carry the declared MAC and IPv4 address of that VM.
-- The router enables `proxy_arp` and `proxy_arp_pvlan` on each zone interface.
-  A VM then sends the traffic for another VM of its subnet to the router, which
-  filters it and routes it back into the same interface.
+- A guest port exchanges frames only with a port of the router. This also
+  separates the VMs from the devices on a physical port of the zone.
+- Each frame and each ARP message of a guest carries its declared MAC address,
+  and its declared IPv4 or IPv6 address. dom0 drops other frames before the
+  bridge learns their source.
+- A guest port without a declared address gets no network. The start of that VM
+  fails, and the error names the VM.
+
+The Xen script `vif-bridge` runs the hook
+`/etc/xen/scripts/vif-post.d/klokast-zone-ports.hook` for each guest port before
+the guest starts. The hook runs `/usr/local/sbin/klokast-zone-ports apply`, which
+builds all rules again from the running guests in xenstore, under a lock, and
+replaces the table in one step. A connector VM declares its address in the
+`ip=` of its Xen `vif`, from the compiled plan. The addresses of `ops`, `air`
+and the gateway are fixed (`/etc/klokast/zone-ports.json`, from the inventory
+policy). `klokast-zone-ports check` compares the live rules with the running
+guests.
 
 Because dom0 makes the source address authentic for the flows inside the box,
-a router rule can name one VM, not only a zone. dom0 already has `nftables` and
-`bridge-utils`, so this adds no package, daemon or VM. Flows over the Tailnet
+a router rule can name one VM, not only a zone. No resource type declares a
+flow between two VMs of one zone, so the router needs no change: such traffic
+stops at dom0. A future type for it also needs `proxy_arp_pvlan` on the zone
+interface of the router, because the VMs do not hear the ARP requests of each
+other.
+
+These rules do not separate a VM from dom0 itself on `br-bak` and `br-ops`,
+where dom0 has an address. dom0 listens there only on the Tailscale UDP port.
+Flows over the Tailnet
 do not pass through the router; the
 [Tailnet policy](#overlay-management-plane) controls them.
 

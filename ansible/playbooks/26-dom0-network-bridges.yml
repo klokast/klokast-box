@@ -20,3 +20,10 @@
         name: dom0-wan-uplink
       vars:
         dom0_wan_uplink_start: false
+
+    # The rules start with the first guest, after the reboot into Xen and the bridges.
+    - name: Let each guest reach only the router of its zone
+      ansible.builtin.import_role:
+        name: dom0-zone-ports
+      vars:
+        dom0_zone_ports_apply: false

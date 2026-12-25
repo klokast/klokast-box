@@ -86,6 +86,13 @@ class ApplianceDriverTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'is missing, but .* records it'):driver.data_disk('a'*24)
             self.assertNotIn('lvcreate',calls)
 
+    def test_the_vif_of_the_vm_declares_its_address(self):
+        # dom0 gives a guest port without a declared address no network: doc/architecture.md#flow-control-inside-a-zone.
+        source=(FILES/'appliance-dom0.py').read_text()
+        self.assertIn("ipv4=ipaddress.IPv4Address(public['ipv4'])",source)
+        self.assertIn("""[f'bridge={public["bridge"]},mac={public["mac"]},ip={ipv4}']""",source)
+        self.assertIn("ipv4=spec['vm_ipv4_address']",(FILES.parents[2]/'lib/appliance_build.py').read_text())
+
     def test_a_rebuild_or_a_retirement_removes_only_the_vm_disk(self):
         source=(FILES/'appliance-dom0.py').read_text()
         removals=[ast.unparse(n) for n in ast.walk(ast.parse(source)) if isinstance(n,ast.List) and "'lvremove'" in ast.unparse(n)]

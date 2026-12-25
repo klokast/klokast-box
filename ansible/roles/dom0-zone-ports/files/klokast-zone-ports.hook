@@ -1,0 +1,5 @@
+# The Xen script vif-bridge sources this file after it adds the port to its bridge and
+# before the guest starts: doc/architecture.md#flow-control-inside-a-zone.
+if [ "$command" = online ]; then
+  zone_ports_error=$(/usr/local/sbin/klokast-zone-ports apply "$dev" 2>&1) || fatal "$zone_ports_error"
+fi

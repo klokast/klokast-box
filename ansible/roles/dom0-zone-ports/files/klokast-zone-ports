@@ -1,0 +1,171 @@
+#!/usr/bin/python3
+"""Flow control inside a zone, on dom0: doc/architecture.md#flow-control-inside-a-zone.
+
+klokast-zone-ports apply [PORT]  Replace the rules from the running guests. Fail if the
+                                 guest port PORT has no declared address.
+klokast-zone-ports check         Fail if the live rules do not fit the running guests.
+
+The Xen network script runs `apply PORT` for each guest port before the guest starts.
+Each run builds all rules again from xenstore, so no list can become old. A guest port
+that has no entry in the rules sends and receives nothing.
+"""
+import fcntl
+import ipaddress
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+XENSTORE_LS = '/usr/bin/xenstore-ls'
+NFT = '/usr/sbin/nft'
+NET = Path('/sys/class/net')
+LOCK = Path('/run/klokast-zone-ports.lock')
+# The fixed addresses of the Platform guests. A connector VM has its address in the ip= of its Xen vif.
+PLATFORM = Path('/etc/klokast/zone-ports.json')
+# The router joins the zones: its ports carry the traffic of every other machine.
+ROUTER = 'router'
+LINK_LOCAL = 'fe80::/10'
+SETS = {'router': 'ifname', 'mac': 'ifname . ether_addr', 'ipv4': 'ifname . ipv4_addr', 'ipv6': 'ifname . ipv6_addr'}
+RULES = {
+    # Before the bridge learns the source MAC address of the frame.
+    'source': ('prerouting priority -300', (
+        ('not-a-guest', 'iifname != "vif*" accept'),
+        ('router', 'iifname @router accept'),
+        ('declared-mac', 'iifname . ether saddr != @mac drop'),
+        ('arp-mac', 'ether type arp iifname . arp saddr ether != @mac drop'),
+        ('arp-ipv4', 'ether type arp iifname . arp saddr ip @ipv4 accept'),
+        ('ipv4', 'ether type ip iifname . ip saddr @ipv4 accept'),
+        ('ipv6', 'ether type ip6 iifname . ip6 saddr @ipv6 accept'),
+        ('undeclared-source', 'drop'))),
+    'zone': ('forward priority 0', (
+        ('guest-to-router-only', 'iifname "vif*" iifname != @router oifname != @router drop'),
+        ('router-to-guest-only', 'oifname "vif*" oifname != @router iifname != @router drop'))),
+}
+
+
+def run(argv, content=None):
+    result = subprocess.run(argv, input=content, capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(' '.join(argv) + ' failed: ' + (result.stderr or result.stdout).strip())
+    return result.stdout
+
+
+def xenstore():
+    """Return the values below /local/domain. Only dom0 can write the paths that ports() reads."""
+    values = {}
+    for line in run([XENSTORE_LS, '-f', '/local/domain']).splitlines():
+        found = re.fullmatch(r'(/local/domain/\S+) = "(.*)"', line)
+        if found:
+            values[found[1]] = found[2]
+    return values
+
+
+def ports(values, platform):
+    """Return {port: {'guest', 'mac', 'addresses'}} of the guest ports that exist on dom0."""
+    found = {}
+    for path, mac in values.items():
+        part = re.fullmatch(r'/local/domain/0/backend/vif/([0-9]+)/([0-9]+)/mac', path)
+        if part is None or not (NET / f'vif{part[1]}.{part[2]}').exists():
+            continue
+        guest = values.get(f'/local/domain/{part[1]}/name', '')
+        declared = platform.get(guest) or values.get(path.removesuffix('mac') + 'ip', '').split()
+        found[f'vif{part[1]}.{part[2]}'] = {'guest': guest, 'mac': mac.lower(),
+                                            'addresses': [ipaddress.ip_address(value) for value in declared]}
+    return found
+
+
+def elements(found):
+    """Return the elements of each set of the table for the guest ports FOUND."""
+    result = {name: [] for name in SETS}
+    for port, value in sorted(found.items()):
+        if value['guest'] == ROUTER:
+            result['router'].append((port,))
+        elif value['addresses']:
+            result['mac'].append((port, value['mac']))
+            for address in value['addresses']:
+                result['ipv%d' % address.version].append((port, str(address)))
+            if any(address.version == 6 for address in value['addresses']):
+                result['ipv6'].append((port, LINK_LOCAL))
+    return result
+
+
+def ruleset(found):
+    lines = ['destroy table bridge klokast', 'table bridge klokast {']
+    for name, members in elements(found).items():
+        lines.append(f'  set {name} {{ type {SETS[name]};' + (' flags interval;' if name == 'ipv6' else ''))
+        if members:
+            lines.append('    elements = { ' + ', '.join(
+                ' . '.join([f'"{member[0]}"', *member[1:]]) for member in members) + ' }')
+        lines.append('  }')
+    for chain, (hook, rules) in RULES.items():
+        lines.append(f'  chain {chain} {{ type filter hook {hook}; policy accept;')
+        lines += [f'    {rule} comment "{comment}"' for comment, rule in rules]
+        lines.append('  }')
+    return '\n'.join(lines) + '\n}\n'
+
+
+def undeclared(found):
+    return [f'the guest {value["guest"] or "without a name"} on {port} has no network: it is not a Platform guest '
+            f'in {PLATFORM}, and its Xen vif has no ip= address'
+            for port, value in sorted(found.items()) if value['guest'] != ROUTER and not value['addresses']]
+
+
+def live():
+    """Return the elements of each set and the rule comments of each chain of the live table."""
+    sets, chains = {}, {}
+    for entry in json.loads(run([NFT, '-j', 'list', 'table', 'bridge', 'klokast']))['nftables']:
+        if 'set' in entry:
+            members = []
+            for element in entry['set'].get('elem', ()):
+                parts = element['concat'] if isinstance(element, dict) and 'concat' in element else [element]
+                members.append(tuple('%s/%d' % (part['prefix']['addr'], part['prefix']['len'])
+                                     if isinstance(part, dict) else part for part in parts))
+            sets[entry['set']['name']] = members
+        elif 'rule' in entry:
+            chains.setdefault(entry['rule']['chain'], []).append(entry['rule'].get('comment'))
+    return sets, chains
+
+
+def check(found):
+    """Return the differences between the live rules and the guest ports FOUND."""
+    problems = undeclared(found)
+    sets, chains = live()
+    if chains != {chain: [comment for comment, _ in rules] for chain, (_, rules) in RULES.items()}:
+        problems.append(f'the live rules of table bridge klokast are {chains}, not the rules of this program')
+    for name, members in elements(found).items():
+        # An element of a stopped guest matches no port; the next guest start removes it.
+        current = {member for member in sets.get(name, ()) if (NET / member[0]).exists()}
+        if current != set(members):
+            problems.append(f'the live set {name} has {sorted(current)}, and the running guests need {members}')
+    return problems
+
+
+def main(arguments):
+    if arguments[:1] not in (['apply'], ['check']) or len(arguments) > (2 if arguments[0] == 'apply' else 1):
+        raise RuntimeError('usage: klokast-zone-ports apply [PORT] | check')
+    platform = json.loads(PLATFORM.read_text())
+    with LOCK.open('a') as lock:
+        # Two guests can start at the same time: the last writer must have read the ports of both.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        found = ports(xenstore(), platform)
+        if arguments[0] == 'check':
+            problems = check(found)
+        else:
+            run([NFT, '-f', '-'], ruleset(found))
+            problems = []
+            if arguments[1:]:
+                port = arguments[1]
+                if port not in found:
+                    raise RuntimeError(f'xenstore has no guest port {port}')
+                problems = undeclared({port: found[port]})
+    if problems:
+        raise RuntimeError('; '.join(problems))
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print('klokast-zone-ports: ' + str(error), file=sys.stderr)
+        sys.exit(1)

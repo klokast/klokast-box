@@ -160,6 +160,15 @@ hosts, one at a time, from the owner of the box. It stops before any change
 when a dom0 has a pending update or other unsaved changes. See
 [WAN uplink change](../../doc/architecture.md#wan-uplink-change).
 
+## Zone port rules
+
+`74-dom0-zone-ports.yml` installs the `dom0-zone-ports` role on existing dom0
+hosts, one at a time, from the owner of the box, and applies the rules to the
+running guests without a restart. It stops before any change when a dom0 has a
+pending update or other unsaved changes, or when the Xen configuration of a
+connector VM has no address: rebuild that VM first. See
+[flow control inside a zone](../../doc/architecture.md#flow-control-inside-a-zone).
+
 ## k002 CPU frequency
 
 `74-k002-xen-cpufreq.yml` makes k002-dom0 load `xen-acpi-processor` at each
