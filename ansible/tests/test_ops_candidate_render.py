@@ -51,7 +51,7 @@ class ControllerRender(unittest.TestCase):
                     'ops_git_user_name': GROUP['ops_git_user_name'], 'ops_git_user_email': 'smith@k001-ops',
                     'ops_controller_tailscale_wrappers': GROUP['ops_controller_tailscale_wrappers'],
                     'ops_github_known_hosts': GROUP['ops_github_known_hosts'],
-                    'ops_controller_secret_authority_wrappers': ['ksa-instance-key', 'ksa-air-git'],
+                    'ops_controller_secret_authority_wrappers': ['ksa-air-git'],
                     'ops_controller_nightly_time': '03:00',
                     **{key: GROUP[key] for key in ('ops_controller_nightly_enabled', 'ops_controller_nightly_service_roles',
                                                    'ops_controller_nightly_dom0')}, **nightly}

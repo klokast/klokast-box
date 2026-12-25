@@ -85,19 +85,12 @@ class OpsControllerPackagePolicyTest(unittest.TestCase):
 
     def test_controller_tools_include_apply_helpers(self):
         variables = yaml.safe_load(OPS_VARS.read_text(encoding="utf-8"))
-        wrapper_template = NativeEnvironment().from_string(
-            variables["ops_controller_secret_authority_wrappers"]
-        )
-        self.assertEqual(
-            wrapper_template.render(platform_download_sources={"country": "FR"}),
-            ["ksa-instance-key", "ksa-air-git"],
-        )
+        self.assertEqual(variables["ops_controller_secret_authority_wrappers"], ["ksa-air-git"])
 
         import json
         tree = OPS_VARS.parents[2] / "roles/ops-controller/files/tree-files.json"
         installed_destinations = {entry["destination"] for entry in json.loads(tree.read_text())["files"]}
-        self.assertTrue({"/usr/local/sbin/ksa-instance-key",
-                         "/usr/local/sbin/ksa-air-git", "/usr/local/sbin/platform-resources"} <= installed_destinations)
+        self.assertTrue({"/usr/local/sbin/ksa-air-git", "/usr/local/sbin/platform-resources"} <= installed_destinations)
         self.assertIn("/usr/local/libexec/klokast/ts-policy-mutate-internal", installed_destinations)
         self.assertIn("/usr/local/sbin/render-tailscale-policy", installed_destinations)
         self.assertNotIn("tailscale-policy.env", tree.read_text())

@@ -32,11 +32,7 @@ PRESERVE = (
 CREDENTIALS = 'etc/klokast/secret-authority'
 PROVIDER_FILES = (CREDENTIALS + '/tailscale-policy.env', CREDENTIALS + '/tailscale-devices.env',
                   'etc/klokast/secret-authority/air-git.json',
-                  'home/smith/.ssh/github-klokast-instance-write',
-                  'etc/klokast/secret-authority/instance-bootstrap/github-app.env',
-                  'etc/klokast/secret-authority/instance-bootstrap/github-app.pem',
-                  'etc/klokast/secret-authority/instance-development/github-app.env',
-                  'etc/klokast/secret-authority/instance-development/github-app.pem')
+                  'home/smith/.ssh/github-klokast-instance-write')
 
 # Git credentials live in retained SSH directories.
 READ_ONLY_CREDENTIALS = ('etc/klokast/secret-authority/github-metadata.json',)

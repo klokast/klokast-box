@@ -68,11 +68,6 @@
    "mode": "0755"
   },
   {
-   "source": "klokast-ops/secret-authority/bin/ksa-instance-key",
-   "destination": "/usr/local/sbin/ksa-instance-key",
-   "mode": "0755"
-  },
-  {
    "source": "klokast-ops/secret-authority/bin/ksa-air-git",
    "destination": "/usr/local/sbin/ksa-air-git",
    "mode": "0755"
@@ -195,12 +190,6 @@
   },
   {
    "path": "/etc/klokast/secret-authority/apps/static-site",
-   "owner": "root",
-   "group": "root",
-   "mode": "0700"
-  },
-  {
-   "path": "/etc/klokast/secret-authority/instance-bootstrap",
    "owner": "root",
    "group": "root",
    "mode": "0700"

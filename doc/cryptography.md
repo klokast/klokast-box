@@ -321,8 +321,8 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    human registers each new public key at GitHub, then the old key is
    removed. These are the runner Git key (`air-user-bootstrap`), the
    Instance keys (`68-ops-instance-git.yml`, `ops-controller`), the static
-   site and source repository keys, and the checks in `controller_setup.py`,
-   `ksa-air-git` and `ksa-instance-key`. The keys for Platform OpenSSH
+   site and source repository keys, and the checks in `controller_setup.py`
+   and `ksa-air-git`. The keys for Platform OpenSSH
    servers (router first contact, VM bootstrap, out-of-band upload) change to
    `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
    violation.

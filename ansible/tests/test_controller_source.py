@@ -400,9 +400,7 @@ class TreeFileTests(unittest.TestCase):
         import yaml
         variables = yaml.safe_load((ROOT / 'ansible/inventory-policy/group_vars/ops.yml').read_text())
         installed = {entry['destination'] for entry in self.value['files']}
-        secret = ['ksa-instance-key', 'ksa-air-git']
-        self.assertIn(str(secret), variables['ops_controller_secret_authority_wrappers'].replace('"', "'"))
-        for name in variables['ops_controller_tailscale_wrappers'] + secret:
+        for name in variables['ops_controller_tailscale_wrappers'] + variables['ops_controller_secret_authority_wrappers']:
             self.assertIn('/usr/local/sbin/' + name, installed)
         self.assertEqual(len(installed), len(self.value['files']))
 
