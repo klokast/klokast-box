@@ -102,6 +102,16 @@ class RepoCommandTest(unittest.TestCase):
         self.assertEqual(self.calls[1][-2:], ['agent@k002-air', 'python3 -I -B ' + cc.RUNNER_TOOL + ' public klokast/klokast-print'])
         self.assertIn('k002-air can push to klokast/klokast-print with its deploy key SHA256:', out)
 
+    def test_create_without_a_runner_gives_no_key(self):
+        code, out, err = self.kk('create', 'family/site', '--description', 'Family website')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('Push access: only your GitHub access; no runner gets a key', out)
+        self.assertEqual(self.calls, [['gh', 'repo', 'create', 'family/site', '--public', '--description', 'Family website']])
+        for action in ('grant', 'revoke'):
+            with self.subTest(action=action), self.assertRaises(SystemExit):
+                self.kk(action, 'family/site')
+        self.assertEqual(len(self.calls), 1)
+
     def test_a_refusal_changes_nothing(self):
         code, out, _ = self.kk('create', 'klokast/klokast-print', '--runner', 'k002-air', answer='n')
         self.assertEqual((code, self.calls), (1, []))

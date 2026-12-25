@@ -21,7 +21,7 @@ kk vpn list [--box BOX]
 kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]... [--set ID=VALUE]... [--new-rpcauth ID=USER]
 kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]... [--new-rpcauth ID=USER]
 kk connector remove NAME
-kk connector repo create OWNER/NAME --runner BOX-air [--private] [--description TEXT]
+kk connector repo create OWNER/NAME [--runner BOX-air] [--private] [--description TEXT]
 kk connector repo grant OWNER/NAME --runner BOX-air
 kk connector repo revoke OWNER/NAME --runner BOX-air
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
@@ -96,7 +96,9 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
 `gh auth login`), with the right to create repositories in `OWNER`.
 
 - `create OWNER/NAME --runner BOX-air` asks for a confirmation, creates the
-  repository (public, or private with `--private`), then grants.
+  repository (public, or private with `--private`), then grants. Without
+  `--runner`, no runner gets access: use this for the content of a connector,
+  for example a website that only you change.
 - `grant OWNER/NAME --runner BOX-air` gives the runner push access with a
   deploy key titled `klokast runner BOX-air`. The runner makes the key; its
   private key stays there. A second grant with the same key changes nothing;

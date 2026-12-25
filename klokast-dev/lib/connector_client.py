@@ -312,7 +312,8 @@ def grant_key(repository, runner):
 
 
 def repo(args):
-    repository, runner = repository_name(args.repository), runner_name(args.instance, args.runner)
+    repository = repository_name(args.repository)
+    runner = runner_name(args.instance, args.runner) if args.runner else None
     if args.repo_action == 'revoke':
         found = deploy_keys(repository, KEY_TITLE % runner)
         for key in found:
@@ -328,18 +329,21 @@ def repo(args):
         client.bullet('%s: %s' % (runner, 'its key for %s is deleted' % repository if deleted else 'it had no key for ' + repository))
         return 0
     if args.repo_action == 'create':
-        print('Create the connector repository ' + repository)
+        print('Create the repository ' + repository)
         client.bullet('Visibility: ' + ('private' if args.private else 'public'))
         client.bullet('Description: ' + args.description)
     else:
         print('Give %s push access to %s' % (runner, repository))
-    client.bullet('Push access: a deploy key of %s, titled "%s"; its private key stays on %s' % (runner, KEY_TITLE % runner, runner))
+    client.bullet('Push access: a deploy key of %s, titled "%s"; its private key stays on %s' % (runner, KEY_TITLE % runner, runner)
+                  if runner else 'Push access: only your GitHub access; no runner gets a key')
     if not confirm('Continue?'):
         print('Nothing was changed.')
         return 1
     if args.repo_action == 'create':
         gh('repo', 'create', repository, '--private' if args.private else '--public', '--description', args.description)
         client.bullet('https://github.com/%s is created.' % repository)
+        if not runner:
+            return 0
         try:
             grant_key(repository, runner)
         except (RuntimeError, subprocess.SubprocessError, ValueError) as error:
@@ -360,14 +364,14 @@ def main(argv=None):
                      help='a box of the placement; repeat it for more boxes (active, then passive)')
     repos = sub.add_parser('repo', help='create a connector repository on GitHub and give a runner push access to it')
     repo_sub = repos.add_subparsers(dest='repo_action', required=True)
-    create = repo_sub.add_parser('create', help='create the repository with your gh login, then grant')
+    create = repo_sub.add_parser('create', help='create the repository with your gh login; with --runner, then grant')
     create.add_argument('--private', action='store_true', help='a private repository; the default is public')
     create.add_argument('--description', default='Klokast connector', metavar='TEXT')
     grant = repo_sub.add_parser('grant', help='give the runner push access to an existing repository')
     revoke = repo_sub.add_parser('revoke', help='delete the deploy key of the runner, then its private key')
     for command in (create, grant, revoke):
         command.add_argument('repository', metavar='OWNER/NAME')
-        command.add_argument('--runner', required=True, metavar='BOX-air')
+        command.add_argument('--runner', required=command is not create, metavar='BOX-air')
     update = sub.add_parser('update', help='select another commit or maintainer key')
     remove = sub.add_parser('remove', help='make the application absent and keep its data')
     for command in (add, update, remove):

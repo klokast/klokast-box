@@ -22,7 +22,7 @@ Usage:
   kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]...
   kk connector update NAME --commit ID [--key KEY]
   kk connector remove NAME
-  kk connector repo create OWNER/NAME --runner BOX-air [--private] [--description TEXT]
+  kk connector repo create OWNER/NAME [--runner BOX-air] [--private] [--description TEXT]
   kk connector repo grant OWNER/NAME --runner BOX-air
   kk connector repo revoke OWNER/NAME --runner BOX-air
   kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
@@ -52,7 +52,8 @@ The controller of a box updates its VMs; the guardian of the box updates its ops
 Use reboot BOX-dom0 to reboot a box on its current boot generation, with the same checks as update.
 Use vpn list to test the servers of the VPN gateway and select one when the connection is broken;
 the automatic selection continues. Name the box with --box when several boxes have a gateway.
-Use connector repo create to make a connector repository with your gh login and let a runner push to it;
+Use connector repo create to make a repository for a connector or for its content, for example a website,
+with your gh login; --runner also lets a runner push to it;
 grant gives a runner push access to an existing one, and revoke ends it after a release.
 Use log files to review the log files of all machines; log clean shows the expired files and --apply deletes them.
 Use log view or log get on the MacBook to read one file in vi or download it.
