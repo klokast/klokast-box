@@ -26,7 +26,8 @@ import platform_resource_runtime
 import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
-FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network', 'app-selftest')
+FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network',
+         'klokast-containers.openrc', 'klokast-containers', 'klokast-podman', 'app-selftest')
 # The seconds that a started VM has to enroll and connect to the Tailscale control server.
 ENROLL_DEADLINE = 300
 
@@ -53,12 +54,15 @@ def context(app, box):
     # The data disk outlives the VM: dom0 creates it once and keeps it (doc/connectors.md#data-disk).
     if spec.get('data'):
         vm['data'] = {'lv': spec['data']['lv'], 'size': spec['data']['size']}
+    # Only a VM with container images has Podman and a root disk of its own size.
+    if spec['image'].get('containers'):
+        vm['containers_root'] = guest['lv_size']
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
               **guest_values(app, box, spec['node_hostname'], compiled),
-              'packages': spec['image']['packages'],
+              'packages': spec['image']['packages'], 'containers': spec['image'].get('containers', []),
               'files': [{'name': 'connector-file-%d' % index, 'target': entry['target'], 'mode': entry['mode']}
                         for index, entry in enumerate(spec['image'].get('files', ()))]}
     return spec, declared['source'], vm, config

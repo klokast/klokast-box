@@ -11,7 +11,7 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
-                files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+                containers=[],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
     def configure(self,services=(),**change):
         import app_image,json,shutil,tempfile
@@ -21,7 +21,8 @@ class ConnectorImageTest(unittest.TestCase):
         (root/'etc/init.d').mkdir(parents=True)
         for name in services:(root/'etc/init.d'/name).write_text('#!/sbin/openrc-run\n')
         (root/'etc/runlevels/default/crond').symlink_to('/etc/init.d/crond')
-        for name in ('klokast-storage.openrc','klokast-storage','klokast-network.openrc','klokast-network','app-selftest'):shutil.copy(FILES/name,inputs)
+        for name in ('klokast-storage.openrc','klokast-storage','klokast-network.openrc','klokast-network',
+                     'klokast-containers.openrc','klokast-containers','klokast-podman','app-selftest'):shutil.copy(FILES/name,inputs)
         (inputs/'connector-file-0').write_text('#!/sbin/openrc-run\n')
         app_image.configure(root,{},dict(self.CONFIG,**change),inputs)
         return root
@@ -55,6 +56,35 @@ class ConnectorImageTest(unittest.TestCase):
         self.assertEqual(len(loopback),1)
         self.assertEqual(len(service),1)
         self.assertLess(loopback[0],service[0])
+
+    def test_only_an_image_with_container_images_has_podman(self):
+        import app_image,appliance_common
+        root=self.configure()
+        self.assertFalse((root/'etc/containers').exists() or (root/'etc/init.d/klokast-containers').exists())
+        self.assertIn('usr/bin/podman',appliance_common.ADMINISTRATIVE)
+        images=[dict(name='server',image='ghcr.io/team/app@sha256:'+'a'*64,manifest='b'*64)]
+        root=self.configure(containers=images)
+        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},
+                         {'klokast-storage','klokast-containers','klokast-network','demo'})
+        # The VM runs only the images of its sealed root.
+        self.assertEqual((root/'etc/containers/policy.json').read_text(),'{"default":[{"type":"reject"}]}\n')
+        self.assertIn('additionalimagestores = ["/'+app_image.STORE+'"]',(root/'etc/containers/storage.conf').read_text())
+        self.assertEqual((root/'etc/subuid').read_text(),'containers:100000:65536\n')
+        with self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
+            self.configure(containers=images,files=[dict(name='connector-file-0',target='/etc/containers/policy.json',mode='0644')])
+
+    def test_the_account_of_the_containers_keeps_its_number(self):
+        # The number owns the files of the data disk (R-DATA-ONLY), and the scripts of the VM use it.
+        import app_image
+        root=self.configure()
+        for name,text in (('passwd','root:x:0:0::/:/bin/sh\n'),('group','root:x:0:\n'),('shadow','root:!::0:::::\n')):
+            (root/'etc'/name).write_text(text)
+        app_image.add_account(root)
+        self.assertEqual((root/'etc/passwd').read_text().splitlines()[1],'containers:x:1000:1000::/run/containers-home:/sbin/nologin')
+        self.assertEqual((root/'etc/shadow').read_text().splitlines()[1],'containers:!::0:::::')
+        with self.assertRaisesRegex(RuntimeError,'already uses the account'):app_image.add_account(root)
+        self.assertIn('--reuid=1000 --regid=1000 --clear-groups',(FILES/'klokast-podman').read_text())
+        self.assertIn('chown 1000:1000',(FILES/'klokast-containers').read_text())
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.

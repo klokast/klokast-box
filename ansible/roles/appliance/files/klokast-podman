@@ -1,0 +1,5 @@
+#!/bin/sh
+# Run Podman as the unprivileged account of the containers.
+export HOME=/run/containers-home XDG_RUNTIME_DIR=/run/user/1000 PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd /
+exec /bin/setpriv --reuid=1000 --regid=1000 --clear-groups /usr/bin/podman "$@"

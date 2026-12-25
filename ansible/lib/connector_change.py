@@ -57,6 +57,9 @@ def capabilities(manifest):
             if image:
                 lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
                     entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))
+                for container in image.get('containers', ()):
+                    lines.append('VM %s: the container image %s, as %s; Klokast does not check its content' % (
+                        entry['id'], container['image'], container['name']))
                 testing = [name for name in image['packages'] if name.endswith('@testing')]
                 if testing:
                     lines.append('VM %s: Alpine packages without security support, from Alpine edge/testing: %s' % (

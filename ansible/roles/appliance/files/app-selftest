@@ -17,7 +17,10 @@ inputs=
 for arg in $(cat /proc/cmdline); do
     case "$arg" in klokast_operation=*) operation=${arg#*=};; klokast_inputs=*) inputs=${arg#*=};; esac
 done
-for file in /sbin/apk /usr/bin/python3 /usr/sbin/sshd /usr/bin/podman /usr/bin/doas /bin/su; do
+# Only an image with container images has Podman.
+podman=/usr/bin/podman
+if [ -e /etc/init.d/klokast-containers ]; then podman=; fi
+for file in /sbin/apk /usr/bin/python3 /usr/sbin/sshd /usr/bin/doas /bin/su $podman; do
     if [ -e "$file" ] || [ -L "$file" ]; then fail "administrative executable $file"; fi
 done
 if grep -q '/bin/sh\|/bin/ash' /etc/passwd; then fail 'an account has a login shell'; fi
@@ -35,6 +38,12 @@ echo default >/run/openrc/softlevel
 if [ -n "${KLOKAST_DATA_DIR:-}" ]; then mkdir -p "$KLOKAST_DATA_DIR"; fi
 # The boot runlevel brings up lo before the service, as here.
 /etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
+if [ -z "$podman" ]; then
+    mkdir -p /dev/shm /dev/pts
+    mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+    mount -t devpts devpts /dev/pts 2>/dev/null || :
+    /etc/init.d/klokast-containers --nodeps start >/dev/console 2>&1 || fail 'the container runtime does not start'
+fi
 "/etc/init.d/$KLOKAST_SERVICE" --nodeps start >/dev/console 2>&1 || fail "the service $KLOKAST_SERVICE does not start"
 printf '{"kind":"klokast.app-test.v1","operation_id":"%s","inputs_sha512":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
 sync

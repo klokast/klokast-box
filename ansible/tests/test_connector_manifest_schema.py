@@ -116,6 +116,30 @@ class ManifestSchema(unittest.TestCase):
         both['datasets'][0]['size'] = '40G'
         self.assertTrue(errors(both))
 
+    def test_a_container_image_has_a_digest_and_a_known_registry(self):
+        good = 'ghcr.io/team/app-server@sha256:' + 'a' * 64
+        for image, valid in ((good, True), ('docker.io/library/redis@sha256:' + 'a' * 64, True), ('ghcr.io/team/app:v1', False),
+                             ('quay.io/team/app@sha256:' + 'a' * 64, False), ('ghcr.io/../app@sha256:' + 'a' * 64, False),
+                             ('ghcr.io/team/app@sha256:' + 'a' * 63, False)):
+            manifest = yaml.safe_load(EXIT_MANIFEST)
+            manifest['resources']['compute'][0]['image']['containers'] = [{'name': 'server', 'image': image}]
+            with self.subTest(image=image):
+                self.assertEqual(errors(manifest) == [], valid)
+        vm = {k: v for k, v in yaml.safe_load(EXIT_MANIFEST)['resources']['compute'][0].items() if k != 'container_runtime'}
+        images = [{'name': 'server', 'image': good}]
+        for change, containers, message in (({'lv_size': '12G'}, images, None), ({'lv_size': '65G'}, images, 'from 4G to 64G'),
+                                            ({'lv_size': '12G'}, [], 'lv_size must be 4G'), ({}, images * 2, 'its own name'),
+                                            ({'container_runtime': 'none'}, images, 'leave out container_runtime')):
+            resource = dict(vm, **change, image=dict(vm['image'], **({'containers': containers} if containers else {})))
+            with self.subTest(change=change, count=len(containers)):
+                if message is None:
+                    self.assertEqual(model.app_vm_image('demo', {'source': {}}, resource)['containers'], images)
+                    continue
+                output = io.StringIO()
+                with redirect_stderr(output), self.assertRaises(SystemExit):
+                    model.app_vm_image('demo', {'source': {}}, resource)
+                self.assertIn(message, output.getvalue())
+
     def test_only_a_connector_can_declare_an_image_and_its_vm_has_one_safe_name(self):
         vm = self.pilot()['resources']['compute'][0]
         self.assertEqual(model.app_vm_image('exit-node', {'source': {}}, vm)['service'], 'exit-node')

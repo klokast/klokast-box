@@ -61,6 +61,10 @@ class ConnectorVmRecordTest(unittest.TestCase):
                          ('lv_demo_node', {'lv': 'lv_data.demo.chain', 'size': '40G'}, '/var/lib/data/chain'))
         _, _, vm, config = context({k: v for k, v in spec.items() if k != 'data'})
         self.assertEqual(('data' in vm, config['data_dir']), (False, ''))
+        self.assertEqual(('containers_root' in vm, config['containers']), (False, []))
+        images = [{'name': 'server', 'image': 'ghcr.io/team/app@sha256:' + 'a' * 64}]
+        _, _, vm, config = context(dict(spec, image=dict(spec['image'], containers=images), guest_spec=dict(guest, lv_size='12G')))
+        self.assertEqual((vm['containers_root'], config['containers']), ('12G', images))
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

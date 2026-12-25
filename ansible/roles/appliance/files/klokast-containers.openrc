@@ -1,0 +1,9 @@
+#!/sbin/openrc-run
+description="Klokast application VM: rootless Podman for the images of the sealed root"
+depend() {
+    need klokast-storage
+    after modules
+}
+start() {
+    /usr/local/libexec/klokast-containers
+}

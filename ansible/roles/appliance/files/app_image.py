@@ -1,15 +1,39 @@
 """Image content of a connector VM; executes only in the isolated builder."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import tarfile
 import appliance_common
 from appliance_common import put
 
 # loopback brings up lo before the default runlevel: the connector service starts before the network,
 # and musl resolves even a bind to 0.0.0.0 only when 127.0.0.1 answers (AI_ADDRCONFIG).
 RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': ['hostname', 'modules', 'localmount', 'loopback'],
-             'default': ['klokast-storage', 'klokast-network'], 'shutdown': ['killprocs', 'mount-ro']}
+             # klokast-containers exists only in an image with container images.
+             'default': ['klokast-storage', 'klokast-containers', 'klokast-network'], 'shutdown': ['killprocs', 'mount-ro']}
+# The account that runs the containers: rootless Podman maps container user 0 to it and the others to SUBIDS.
+# These numbers own the files of the data disk, so they never change.
+ACCOUNT, UID, SUBIDS = 'containers', 1000, (100000, 65536)
+STORE = 'usr/lib/klokast/images'
+CONTAINER_RUNTIME = ['podman', 'setpriv']
+STORAGE_CONF = '''[storage]
+driver = "overlay"
+runroot = "/run/user/%d/containers"
+graphroot = "/var/lib/containers/storage"
+[storage.options]
+additionalimagestores = ["/%s"]
+''' % (UID, STORE)
+# The process limits of a container are the VM itself. The log of a container is on the volatile /var.
+CONTAINERS_CONF = '''[containers]
+cgroups = "disabled"
+log_size_max = 1048576
+[engine]
+events_logger = "none"
+'''
 RUNTIME = ['alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
 
 
@@ -48,7 +72,22 @@ def base_files(config, inputs):
         'etc/init.d/klokast-network': (text('klokast-network.openrc'), 0o755),
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),
         'usr/local/libexec/klokast-network': (text('klokast-network'), 0o755),
-        'usr/local/libexec/app-selftest': (text('app-selftest'), 0o755)}
+        'usr/local/libexec/app-selftest': (text('app-selftest'), 0o755),
+        **(container_files(text) if config['containers'] else {})}
+
+
+def container_files(text):
+    return {
+        'etc/modules': ('tun\noverlay\nxen-netfront\n', 0o644),
+        'etc/init.d/klokast-containers': (text('klokast-containers.openrc'), 0o755),
+        'usr/local/libexec/klokast-containers': (text('klokast-containers'), 0o755),
+        'usr/local/bin/klokast-podman': (text('klokast-podman'), 0o755),
+        'etc/containers/storage.conf': (STORAGE_CONF, 0o644),
+        'etc/containers/containers.conf': (CONTAINERS_CONF, 0o644),
+        # The VM runs only the images of its sealed root: it refuses each pull.
+        'etc/containers/policy.json': ('{"default":[{"type":"reject"}]}\n', 0o644),
+        'etc/subuid': ('%s:%d:%d\n' % (ACCOUNT, *SUBIDS), 0o644),
+        'etc/subgid': ('%s:%d:%d\n' % (ACCOUNT, *SUBIDS), 0o644)}
 
 
 def configure(root, manifest, config, inputs):
@@ -83,7 +122,85 @@ def configure(root, manifest, config, inputs):
         else: path.unlink(missing_ok=True)
 
 
+def add_account(root):
+    """Add the account of the containers with its fixed number."""
+    for name, line in (('passwd', '%s:x:%d:%d::/run/containers-home:/sbin/nologin' % (ACCOUNT, UID, UID)),
+                       ('group', '%s:x:%d:' % (ACCOUNT, UID)), ('shadow', ACCOUNT + ':!::0:::::')):
+        path = root/'etc'/name
+        lines = path.read_text().splitlines()
+        if any(old.split(':')[0] == ACCOUNT or name != 'shadow' and old.split(':')[2] == str(UID) for old in lines):
+            raise RuntimeError('a package already uses the account '+ACCOUNT+' or the number '+str(UID)+' in /etc/'+name)
+        path.write_text('\n'.join([*lines, line])+'\n')
+
+
+def mapped(argv, environment):
+    """Run ARGV as root of a user namespace with the user mapping of rootless Podman.
+
+    So the files of the store have the owners that rootless Podman expects. With other owners it copies
+    each layer to the writable store at the first start.
+    """
+    ready, go = os.pipe(), os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS)
+            os.write(ready[1], b'1')
+            os.read(go[0], 1)
+            os.setresgid(0, 0, 0)
+            os.setgroups([])
+            os.setresuid(0, 0, 0)
+            os.execve(argv[0], argv, environment)
+        except OSError as error:
+            print('cannot start '+argv[0]+' in a user namespace: '+str(error), flush=True)
+        os._exit(127)
+    os.close(ready[1])
+    if os.read(ready[0], 1):
+        for name in ('uid_map', 'gid_map'):
+            Path('/proc/%d/%s' % (child, name)).write_text('0 %d 1\n1 %d %d\n' % (UID, *SUBIDS))
+        os.write(go[1], b'1')
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    for descriptor in (ready[0], *go):
+        os.close(descriptor)
+    if status:
+        # The native error text is on the console of the build VM.
+        raise RuntimeError(' '.join(argv)[-300:]+' failed with exit status '+str(status))
+
+
+def import_containers(root, containers, device):
+    """Import the frozen images from DEVICE into the read-only store of the image. No image content runs.
+
+    Podman checks each layer against its digest in the manifest; the digest of the manifest is in the capsule.
+    """
+    store, work = root/STORE, root/'.klokast-import'
+    # Podman needs both, also for an import.
+    Path('/dev/shm').mkdir(exist_ok=True)
+    subprocess.run(['mount', '-t', 'tmpfs', '-o', 'mode=1777,nosuid,nodev', 'tmpfs', '/dev/shm'], check=True)
+    subprocess.run(['mount', '-t', 'cgroup2', 'cgroup2', '/sys/fs/cgroup'], check=True)
+    for path in (store, work, Path('/run/lock'), Path('/run/containers-import')):
+        path.mkdir(parents=True)
+        os.chown(path, UID, UID)
+    # The layers are on the target disk, not in the memory of the build VM.
+    with open(device, 'rb') as stream, tarfile.open(fileobj=stream, mode='r|') as archive:
+        archive.extractall(work/'images', filter='data')
+    environment = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/run/containers-import', 'TMPDIR': str(work)}
+    podman = ['/usr/bin/podman', '--root', str(store), '--runroot', '/run/containers-import/run', '--tmpdir',
+              '/run/containers-import/tmp', '--storage-driver', 'overlay', '--events-backend', 'none']
+    for image in containers:
+        layout = work/'images'/image['name']
+        raw = (layout/'manifest.json').read_bytes()
+        if hashlib.sha256(raw).hexdigest() != image['manifest']:  # SHA-256 upstream: OCI image digests
+            raise RuntimeError('the manifest of the container image '+image['name']+' differs from its digest')
+        (layout/'version').write_text('Directory Transport Version: 1.1\n')
+        mapped([*podman, 'pull', '--quiet', 'dir:'+str(layout)], environment)
+        mapped([*podman, 'tag', json.loads(raw)['config']['digest'], 'localhost/'+image['name']+':sealed'], environment)
+        shutil.rmtree(layout)
+    shutil.rmtree(work)
+    subprocess.run(['umount', '/dev/shm', '/sys/fs/cgroup'], check=True)
+
+
 def seal(root, manifest):
     config = json.loads(Path('/inputs/appliance.json').read_text())
+    runtime = [*RUNTIME, *(CONTAINER_RUNTIME if config['containers'] else ())]
     # A tag selects only the repository of the build; the sealed image has no APK.
-    return appliance_common.seal(root, 'app', sorted({*RUNTIME, *(name.removesuffix('@testing') for name in config['packages'])}))
+    return appliance_common.seal(root, 'app', sorted({*runtime, *(name.removesuffix('@testing') for name in config['packages'])}),
+                                 permitted=('usr/bin/podman',) if config['containers'] else ())

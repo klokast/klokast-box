@@ -17,8 +17,9 @@ def main():
     try:
         manifest = base.unpack(args)
         config = json.loads((base.INPUT / 'appliance.json').read_text())
-        # Fixed MBR layout: read-only OS followed by disposable identity state.
-        subprocess.run(['sfdisk', '/dev/xvdb'], input='label: dos\nstart=2048,size=8124416,type=83\nstart=8126464,size=262144,type=83\n',
+        # MBR layout: the read-only OS, then 128 MiB of disposable identity state at the end of the disk.
+        state = int(Path('/sys/class/block/xvdb/size').read_text()) - 262144
+        subprocess.run(['sfdisk', '/dev/xvdb'], input=f'label: dos\nstart=2048,size={state-2048},type=83\nstart={state},size=262144,type=83\n',
                        text=True, capture_output=True, check=True)
         base.run(['mdev','-s'])
         base.DISKS['root'] = Path('/dev/xvdb1')
@@ -34,6 +35,9 @@ def main():
         def baseline(m):
             base.install_tailscale(m)
             appliance_image.configure(base.ROOT, m, config, base.INPUT)
+            if config['containers']:
+                appliance_image.add_account(base.ROOT)
+                appliance_image.import_containers(base.ROOT, config['containers'], '/dev/xvdf')
         base.baseline = baseline
         export = base.export_file
         sealed = {}

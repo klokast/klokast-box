@@ -113,7 +113,10 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   network.
   The build removes `apk` and `su`, and refuses an image that has
   `/usr/bin/python3`, `sshd`, `podman` or `doas`, also from a dependency. Thus
-  write the programs of a connector for BusyBox `sh`.
+  write the programs of a connector for BusyBox `sh`. Only an image with
+  `containers` has `podman`.
+- `containers`: [container images](#container-images) of the upstream project,
+  each by its digest.
 - `files`: files of the connector commit, with their target below `/etc` or
   `/usr/local`. A target has no empty part (`//` or a final `/`). A file that
   belongs to the Platform is refused. Each file is
@@ -149,7 +152,8 @@ The qualification of an image starts the connector service in a VM without a
 network. A service that cannot start there is refused.
 
 In this release, an application has one VM on each box, with a disk of 4 GiB
-and at most one [data disk](#data-disk). A rebuild makes a new Tailnet
+(4 to 64 GiB with [container images](#container-images)) and at most one
+[data disk](#data-disk). A rebuild makes a new Tailnet
 identity. The resource type
 `tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
 approves its route and lets operators and family members use it. A Tailnet
@@ -188,6 +192,57 @@ Each build records the VM that it installed in
 `/var/lib/klokast/connector-vms/VM/installed.json` on that controller. `retire`
 reads only these records, not the Instance, so it also removes a VM that the
 Instance no longer declares.
+
+## Container images
+
+When Alpine has no package of an application, and its upstream publishes
+container images, the recipe can name them:
+
+```yaml
+lv_size: 12G
+image:
+  packages: [nginx]
+  containers:
+    - {name: server, image: "ghcr.io/team/app-server@sha256:DIGEST"}
+  service: app
+```
+
+The digest names an image, or an index that has exactly one image for
+`linux/amd64`. The registries are `ghcr.io` and `docker.io`. A VM has at most
+8 images, at most 2 GiB together in compressed form. `lv_size` is the root
+disk, from `4G` to `64G`: it must hold the images, and during the build also
+the compressed layers and one decompressed layer. Leave out
+`container_runtime`.
+
+The maintainer chooses each digest, and the signature of the connector covers
+it. Klokast does not check the content of an image: `kk connector add` and
+`update` show each one for the confirmation. An image gets no security update
+without a new connector revision.
+
+- The controller downloads the manifests and the layers by digest
+  (`ansible/lib/container_images.py`), before the previous VM stops. It reads
+  only the JSON manifests and never decompresses a layer. It keeps the layers
+  of the last build of each VM.
+- The isolated build VM has no network. It checks the digest of each manifest,
+  and Podman checks each layer. It imports the images into a read-only store of
+  the sealed root. No image content runs, and there is no `podman build`.
+- The VM has rootless Podman. The containers run as the account `containers`,
+  number 1000; container user 0 is that account, and container user `N` is
+  the number `99999 + N`. These numbers never change, because they own the
+  files of the data disk.
+- The service declares `need klokast-containers` and starts an image with
+  `klokast-podman run --pull=never ... localhost/NAME:sealed`.
+  `klokast-podman` is Podman as the account `containers`. The VM refuses each
+  pull.
+- The writable state of a container is on the volatile `/var` (64 MiB). Use
+  `--read-only`, `--cap-drop=all` and `--security-opt=no-new-privileges`, and
+  give each container only its own directory of the data disk. A container that
+  needs no network gets `--network=none`; it can speak to another container
+  through a Unix socket in a shared directory below `/run`.
+- The containers of a VM share its kernel. They separate the parts of one
+  application; the VM separates the application from the Platform.
+- The image qualification starts the service with its containers, without a
+  network, in a VM with the declared memory.
 
 ## Data disk
 

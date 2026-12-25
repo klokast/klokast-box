@@ -1,0 +1,123 @@
+"""The pinned container images of a connector VM: doc/connectors.md#container-images."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+LIB = Path(__file__).resolve().parents[1] / 'lib'
+sys.path.insert(0, str(LIB))
+import container_images
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()  # SHA-256 upstream: OCI image digests
+
+
+class Registry:
+    """Serve one multi-platform image and record each request."""
+
+    def __init__(self, layer=b'layer bytes', layer_type=container_images.LAYERS[1], platforms=(('amd64', None),)):
+        self.content, self.asked = {}, []
+        config = self.add('blobs', b'{"config": 1}')
+        data = self.add('blobs', layer)
+        manifest = self.add('manifests', json.dumps({
+            'schemaVersion': 2, 'mediaType': container_images.MANIFESTS[0],
+            'config': {'digest': 'sha256:' + config, 'size': 13},
+            'layers': [{'digest': 'sha256:' + data, 'size': len(layer), 'mediaType': layer_type}]}).encode())
+        entries = [{'digest': 'sha256:' + manifest, 'platform': {
+            'architecture': name, 'os': 'linux', **({'variant': variant} if variant else {})}} for name, variant in platforms]
+        entries.append({'digest': 'sha256:' + '0' * 64, 'platform': {'architecture': 'unknown', 'os': 'unknown'}})
+        self.index = self.add('manifests', json.dumps({
+            'schemaVersion': 2, 'mediaType': container_images.INDEXES[0], 'manifests': entries}).encode())
+        self.manifest, self.layer = manifest, data
+
+    def add(self, kind, raw):
+        self.content[kind + '/sha256:' + digest(raw)] = raw
+        return digest(raw)
+
+    def request(self, url, token=None):
+        self.asked.append(url)
+        if '/token?' in url:
+            return io.BytesIO(b'{"token": "anonymous"}')
+        assert token == 'anonymous'
+        return io.BytesIO(self.content[url.split('/v2/team/app/')[1]])
+
+
+class ContainerImagesTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+
+    def fetch(self, registry, name='images.tar'):
+        with mock.patch.object(container_images, 'request', registry.request):
+            return container_images.fetch([{'name': 'server', 'image': 'ghcr.io/team/app@sha256:' + registry.index}],
+                                          self.base / 'cache', self.base / name)
+
+    def test_an_index_gives_the_one_linux_amd64_image_as_a_directory(self):
+        registry = Registry()
+        records = self.fetch(registry)
+        self.assertEqual(records, [{'name': 'server', 'image': 'ghcr.io/team/app@sha256:' + registry.index,
+                                    'manifest': registry.manifest}])
+        with tarfile.open(self.base / 'images.tar') as archive:
+            members = {member.name: member for member in archive}
+            self.assertEqual(digest(archive.extractfile('server/manifest.json').read()), registry.manifest)
+        self.assertEqual(set(members), {'server/manifest.json', 'server/' + digest(b'{"config": 1}'), 'server/' + registry.layer})
+        # The import runs as an unprivileged account.
+        self.assertEqual({(member.mode, member.uid) for member in members.values()}, {(0o644, 0)})
+
+    def test_the_next_build_reads_the_checked_cache_which_holds_only_the_current_images(self):
+        first = Registry(layer=b'old layer')
+        self.fetch(first, 'first.tar')
+        damaged = self.base / 'cache' / first.layer
+        damaged.write_bytes(b'bad layer')
+        first.asked.clear()
+        self.fetch(first, 'second.tar')
+        self.assertEqual([url.rsplit(':', 1)[1] for url in first.asked if '/blobs/' in url], [first.layer])
+        second = Registry(layer=b'new layer')
+        self.fetch(second, 'third.tar')
+        names = {path.name for path in (self.base / 'cache').iterdir()}
+        self.assertIn(second.layer, names)
+        self.assertNotIn(first.layer, names)
+
+    def test_changed_content_is_refused_and_not_kept(self):
+        for change, message in ((b'other bytes', 'has the digest sha256:'), (b'layer bytes and more', 'is larger than 11 bytes')):
+            registry = Registry()
+            registry.content['blobs/sha256:' + registry.layer] = change
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, message):
+                self.fetch(registry)
+            self.assertFalse((self.base / 'cache' / registry.layer).exists())
+
+    def test_an_image_without_one_amd64_platform_or_with_an_unknown_layer_type_is_refused(self):
+        for registry, message in ((Registry(platforms=(('arm64', None),)), 'has 0 images for linux/amd64'),
+                                  (Registry(platforms=(('amd64', None), ('amd64', None))), 'has 2 images for linux/amd64'),
+                                  (Registry(layer_type='application/x-foreign'), "unsupported type 'application/x-foreign'")):
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                self.fetch(registry)
+        # A second build variant of the processor is not a second image.
+        self.fetch(Registry(platforms=(('amd64', None), ('amd64', 'v3'))))
+
+    def test_all_images_of_a_vm_have_one_size_limit(self):
+        registry = Registry()
+        with mock.patch.object(container_images, 'MAX_BYTES', 20), self.assertRaisesRegex(RuntimeError, 'are larger than'):
+            self.fetch(registry)
+        self.assertFalse(any('/blobs/' in url for url in registry.asked))
+
+    def test_a_redirect_without_tls_is_refused_and_the_token_stays_with_the_registry(self):
+        asked = container_images.urllib.request.Request('https://ghcr.io/v2/x')
+        with self.assertRaisesRegex(RuntimeError, 'without TLS'):
+            container_images.HttpsRedirect().redirect_request(asked, None, 302, 'Found', {}, 'http://cdn.example/x')
+        opened = []
+        with mock.patch.object(container_images.urllib.request.OpenerDirector, 'open',
+                               lambda self, request, timeout: opened.append(request)):
+            container_images.request('https://ghcr.io/v2/x', 'secret')
+        self.assertEqual((opened[0].headers.get('Authorization'), opened[0].unredirected_hdrs['Authorization']), (None, 'Bearer secret'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -16,7 +16,7 @@ def put(root, name, content, mode=0o644):
     path.chmod(mode)
 
 
-def seal(root, kind, runtime):
+def seal(root, kind, runtime, permitted=()):
     # Resolve runtime dependencies while APK is still available, then remove
     # the build-only package closure. Keep package metadata as inventory evidence.
     put(root,'etc/apk/world','\n'.join(runtime)+'\n')
@@ -58,7 +58,7 @@ def seal(root, kind, runtime):
     (root/'bin/su').unlink(missing_ok=True)
     for name in ADMINISTRATIVE:
         path=root/name
-        if path.exists() or path.is_symlink():
+        if name not in permitted and (path.exists() or path.is_symlink()):
             raise RuntimeError('unexpected administrative executable in '+kind+' runtime: '+name)
     return sealed_packages(root, stripped)
 

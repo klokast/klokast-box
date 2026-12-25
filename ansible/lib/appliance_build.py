@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import subprocess
 import tarfile
 import tempfile
 import time
 
+import container_images
 import platform_source
 import platform_resource_runtime
 import router_tailscale
@@ -20,6 +22,8 @@ from platform_update_runtime import CACHE
 
 REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
+# The rootless container runtime of a VM with container images.
+CONTAINER_PACKAGES=('podman','setpriv')
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
 # The only kind is app: one VM of a connector. VM is its compiled name, disk, memory and CPUs.
 # The kind names the image profile app-alpine-v1, the key wrapper ts-authkey-app and the image job.
@@ -29,6 +33,11 @@ def cache():
     """The image input cache on the retained data volume (platform_update_runtime.CACHE)."""
     CACHE.mkdir(mode=0o700, exist_ok=True)
     return CACHE
+
+
+def blobs(vm):
+    """The container layers of the last build of a VM (container_images.fetch)."""
+    return cache()/('containers-'+vm['name'])
 
 
 def root(kind,vm=None):
@@ -105,6 +114,7 @@ def retire(kind,box,hostname,tag,vm=None):
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
             playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(hostname,tag)
+            if blobs(vm).exists():shutil.rmtree(blobs(vm))
     print(label(kind,vm)+': retired; evidence '+str(evidence),flush=True)
 
 
@@ -121,6 +131,9 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
     directory,operation,evidence=operation_context(kind,vm)
     profile_name=kind+'-alpine-v1'
     profile=json.loads((REPO/'ansible/update-profiles'/(profile_name+'.json')).read_text())
+    containers=config.get('containers') or []
+    # The builder imports the images with the Podman of its own boot archive, which holds these packages.
+    packages=[*packages,*(CONTAINER_PACKAGES if containers else ())]
     profile['packages']=[*profile['packages'],*[name for name in packages if name not in profile['packages']]]
     branch,_=mirror_stable_branch(profile['architecture'])
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:
@@ -129,6 +142,10 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
+            if containers:
+                # Before the previous VM stops: a failed download changes nothing.
+                config=dict(config,containers=container_images.fetch(containers,blobs(vm),work/'images.tar'))
+                (evidence/'containers.json').write_text(json.dumps(config['containers'],indent=2)+'\n')
             playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(config['hostname'],tag)
             inputs=vm_template_inputs.freeze_local(work/'inputs',profile,branch,implementation['commit'],expected_profile=profile_name,
@@ -156,6 +173,7 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
                          files={'capsule.tar':record(work/'capsule.tar'),'bootstrap-kernel':boot['kernel'],'bootstrap-initramfs':boot['initramfs']},
                          public=dict(bridge=spec['guest_spec']['vifs'][0]['bridge'],mac=spec['guest_spec']['vifs'][0]['mac'],
                                      ipv4=spec['vm_ipv4_address']))
+            if containers:request['files']['images.tar']=record(work/'images.tar')
             (work/'request.json').write_text(json.dumps(request)+'\n')
             playbook(kind,box,operation,work,evidence,'build',inventory,vm)
     print(label(kind,vm)+': installed; evidence '+str(evidence),flush=True)

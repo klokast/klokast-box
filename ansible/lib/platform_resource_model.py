@@ -1409,8 +1409,9 @@ def render_tailnet_resource_value(value, box):
     return value.replace("{box}", box)
 
 
-# The sealed image layout of an app VM has a fixed 4 GiB disk.
+# The disk of a sealed app VM. Only an image with container images can have a larger one.
 IMAGE_LV_SIZE = "4G"
+CONTAINER_LV_GIB = range(4, 65)
 # Guest names of the Platform on each box; an application VM cannot take one.
 # appliance-dom0.py RESERVED holds the same names; a test compares them.
 PLATFORM_GUEST_NAMES = frozenset({"dom0", "ops", "router", "air", "vpn-egress", "bootstrap", "oob"})
@@ -1423,7 +1424,14 @@ def app_vm_image(app_name, entry, resource):
         return None
     if "source" not in entry:
         die(f"{app_name}.{resource['id']}: only a connector can declare an image recipe")
-    if resource.get("lv_size", IMAGE_LV_SIZE) != IMAGE_LV_SIZE:
+    containers = image.get("containers") or ()
+    if len({container["name"] for container in containers}) != len(containers):
+        die(f"{app_name}.{resource['id']}.image.containers: each container image needs its own name")
+    if containers and int(resource.get("lv_size", IMAGE_LV_SIZE).removesuffix("G")) not in CONTAINER_LV_GIB:
+        die(f"{app_name}.{resource['id']}.lv_size must be from {CONTAINER_LV_GIB[0]}G to {CONTAINER_LV_GIB[-1]}G for a VM with container images")
+    if containers and "container_runtime" in resource:
+        die(f"{app_name}.{resource['id']}: leave out container_runtime; image.containers gives the VM rootless Podman")
+    if not containers and resource.get("lv_size", IMAGE_LV_SIZE) != IMAGE_LV_SIZE:
         die(f"{app_name}.{resource['id']}.lv_size must be {IMAGE_LV_SIZE}, the size of the sealed image; a dataset with vm and size gives a data disk")
     name = resource.get("hostname_suffix") or resource["id"]
     if name in PLATFORM_GUEST_NAMES:

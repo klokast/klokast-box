@@ -20,6 +20,8 @@ SLOTS={'root':4096*MIB,'kernel':32*MIB,'initramfs':128*MIB,'result':MIB}
 # platform_resource_model.PLATFORM_GUEST_NAMES holds the same names; a test compares them.
 RESERVED=('Domain-0','dom0','ops','router','air','vpn-egress','bootstrap','oob')
 KIND=BASE=LV=TEST=VM=None
+# A VM with container images has a larger root disk and a second read-only build input.
+INPUTS={'capsule.tar','bootstrap-kernel','bootstrap-initramfs'}
 # The data disks of the connector VMs: one record for each LV, kept when a VM is rebuilt or retired.
 DATA=Path('/mnt/dom0_data/klokast-app-data')
 
@@ -31,15 +33,19 @@ def valid_data(data):
 
 
 def select(kind,vm=None):
-    global KIND,BASE,LV,TEST,VM
+    global KIND,BASE,LV,TEST,VM,SLOTS,INPUTS
     if kind!='app':raise RuntimeError('unsupported appliance kind')
-    if (not isinstance(vm,dict) or set(vm)-{'data'}!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
+    if (not isinstance(vm,dict) or set(vm)-{'data','containers_root'}!={'name','lv','memory','vcpus'} or vm['name'] in RESERVED or
             not re.fullmatch('[a-z0-9][a-z0-9-]{0,40}',str(vm['name'])) or not re.fullmatch('lv_[a-z0-9_]{1,100}',str(vm['lv'])) or
             type(vm['memory']) is not int or not 128<=vm['memory']<=65536 or type(vm['vcpus']) is not int or not 1<=vm['vcpus']<=16 or
-            ('data' in vm and not valid_data(vm['data']))):
+            ('data' in vm and not valid_data(vm['data'])) or
+            ('containers_root' in vm and not re.fullmatch('([4-9]|[1-5][0-9]|6[0-4])G',str(vm['containers_root'])))):
         raise RuntimeError('invalid compiled application VM')
     KIND,BASE,TEST,VM=vm['name'],Path('/mnt/dom0_data/klokast-app-'+vm['name']),'app',vm
     LV='/dev/vg0/'+VM['lv']
+    if 'containers_root' in VM:
+        SLOTS=dict(SLOTS,root=int(VM['containers_root'][:-1])*1024*MIB)
+        INPUTS=INPUTS|{'images.tar'}
 
 
 def configuration(work,name,identity,kernel,initramfs,extra,disks,vifs=(),memory=4096,vcpus=2):
@@ -147,7 +153,7 @@ def main(box,operation,action):
     safe_file(work/'request.json',MIB)
     request=json.loads((work/'request.json').read_text())
     if request['box']!=box or request['operation_id']!=operation:raise RuntimeError(KIND+' request mismatch')
-    if set(request['files']) != {'capsule.tar','bootstrap-kernel','bootstrap-initramfs'}:
+    if set(request['files']) != INPUTS:
         raise RuntimeError('incomplete '+KIND+' input set')
     public=request['public']
     if (not re.fullmatch(r'br[a-z0-9_-]{1,20}',public['bridge']) or
@@ -156,7 +162,6 @@ def main(box,operation,action):
     # dom0 drops each frame of the VM with another source address: klokast-zone-ports.
     ipv4=ipaddress.IPv4Address(public['ipv4'])
     for name,record in request['files'].items():
-        if name not in ('capsule.tar','bootstrap-kernel','bootstrap-initramfs'):raise RuntimeError('unexpected '+KIND+' input')
         path=work/name;safe_file(path,2100*MIB)
         if path.stat().st_size!=record['bytes'] or checksum(path)!=record['sha512']:raise RuntimeError(KIND+' input bytes changed')
     request['capsule']=request['files']['capsule.tar']
@@ -168,12 +173,14 @@ def main(box,operation,action):
             with (work/(name+'.slot')).open('xb') as stream:stream.truncate(size)
         loops['input']=attach_loop(work/'capsule.tar',readonly=True)
         for name in SLOTS:loops[name]=attach_loop(work/(name+'.slot'))
+        if 'images.tar' in INPUTS:loops['images']=attach_loop(work/'images.tar',readonly=True)
         extra=(f'console=hvc0 panic=1 klokast_operation={operation} klokast_inputs={request["inputs_sha512"]} '
                f'klokast_capsule={request["capsule"]["sha512"]} klokast_capsule_bytes={request["capsule"]["bytes"]}')
         name=KIND+'-build-'+operation;identity=str(uuid.uuid4())
         disks=[f'phy:{loops["input"]},xvda,r']+[f'phy:{loops[n]},xvd{letter},w' for n,letter in zip(SLOTS,'bcde')]
+        if 'images' in loops:disks.append(f'phy:{loops["images"]},xvdf,r')
         config=configuration(work,name,identity,work/'bootstrap-kernel',work/'bootstrap-initramfs',extra,disks)
-        boot_guest(work,name,identity,config,request,timeout=900)
+        boot_guest(work,name,identity,config,request,timeout=1800)
         result=read_slot(work/'result.slot')
         if (result.get('success') is not True or result.get('operation_id')!=operation or
                 result.get('inputs_sha512')!=request['inputs_sha512']):raise RuntimeError(KIND+' build failed; inspect isolated console')
@@ -188,18 +195,20 @@ def main(box,operation,action):
         test_name=KIND+'-test-'+operation
         config=configuration(work,test_name,str(uuid.uuid4()),work/'kernel.slot',work/'initramfs.slot',
                 f'console=hvc0 root=/dev/xvda1 ro modules=ext4 init=/usr/local/libexec/{TEST}-selftest klokast_operation={operation} klokast_inputs={request["inputs_sha512"]}',
-                [f'phy:{loops["root"]},xvda,r',f'phy:{test_loop},xvdb,w'],memory=2048)
-        boot_guest(work,test_name,str_identity(config),config,request,slot='test-result.slot',kind='klokast.'+TEST+'-test.v1',timeout=180)
+                [f'phy:{loops["root"]},xvda,r',f'phy:{test_loop},xvdb,w'],
+                # The containers of an application need its declared memory.
+                memory=max(2048,VM['memory']) if 'containers_root' in VM else 2048)
+        boot_guest(work,test_name,str_identity(config),config,request,slot='test-result.slot',kind='klokast.'+TEST+'-test.v1',timeout=600)
         test=read_slot(work/'test-result.slot')
         if test.get('success') is not True:raise RuntimeError(KIND+' image qualification failed')
         write(work/'build-result.json',dict(result,qualification=test))
     finally:
         for name,device in reversed(list(loops.items())):
-            path=work/('capsule.tar' if name=='input' else 'test-result.slot' if name=='test' else name+'.slot')
+            path=work/({'input':'capsule.tar','images':'images.tar','test':'test-result.slot'}.get(name) or name+'.slot')
             detach_loop(path,device)
     # Qualification succeeded. Delete the previous appliance before installation.
     stop_appliance()
-    created=run(['lvcreate','--yes','--wipesignatures','y','-L','4G','-n',VM['lv'],'vg0'],check=False)
+    created=run(['lvcreate','--yes','--wipesignatures','y','-L',str(SLOTS['root']//MIB)+'M','-n',VM['lv'],'vg0'],check=False)
     if created.returncode:raise RuntimeError(KIND+' disk allocation failed: '+created.stderr[-1000:])
     # Record ownership immediately so an interrupted copy can be safely rebuilt.
     identity=str(uuid.uuid4())

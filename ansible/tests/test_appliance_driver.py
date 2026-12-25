@@ -86,6 +86,15 @@ class ApplianceDriverTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'is missing, but .* records it'):driver.data_disk('a'*24)
             self.assertNotIn('lvcreate',calls)
 
+    def test_only_a_vm_with_container_images_has_a_larger_root_and_the_image_archive(self):
+        vm=dict(name='photos',lv='lv_demo_photos',memory=8192,vcpus=4)
+        driver=load_driver();driver.select('app',vm)
+        self.assertEqual((driver.SLOTS['root'],driver.INPUTS),(4096*driver.MIB,{'capsule.tar','bootstrap-kernel','bootstrap-initramfs'}))
+        driver=load_driver();driver.select('app',dict(vm,containers_root='12G'))
+        self.assertEqual((driver.SLOTS['root'],'images.tar' in driver.INPUTS),(12*1024*driver.MIB,True))
+        for size in ('3G','65G','12','12G ',12):
+            with self.subTest(size=size),self.assertRaises(RuntimeError):load_driver().select('app',dict(vm,containers_root=size))
+
     def test_the_vif_of_the_vm_declares_its_address(self):
         # dom0 gives a guest port without a declared address no network: doc/architecture.md#flow-control-inside-a-zone.
         source=(FILES/'appliance-dom0.py').read_text()

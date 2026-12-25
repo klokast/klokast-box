@@ -51,11 +51,14 @@
             mode: '0600'
           vars:
             ansible_remote_tmp: '/mnt/dom0_data/.ansible-{{ appliance_kind }}-{{ appliance_operation }}'
-          loop:
-            - {source: capsule.tar, dest: capsule.tar}
-            - {source: request.json, dest: request.json}
-            - {source: boot/kernel, dest: bootstrap-kernel}
-            - {source: boot/initramfs, dest: bootstrap-initramfs}
+            appliance_inputs:
+              - {source: capsule.tar, dest: capsule.tar}
+              - {source: request.json, dest: request.json}
+              - {source: boot/kernel, dest: bootstrap-kernel}
+              - {source: boot/initramfs, dest: bootstrap-initramfs}
+            appliance_containers:
+              - {source: images.tar, dest: images.tar}
+          loop: "{{ appliance_inputs + (appliance_containers if 'containers_root' in appliance_vm else []) }}"
           no_log: true
           when: appliance_action | default('build') == 'build'
       always:
@@ -76,7 +79,8 @@
     - name: Build, qualify and start the VM without mounting its filesystem on dom0
       ansible.builtin.command:
         argv: [/usr/bin/python3, '{{ appliance_staging }}/appliance-dom0.py', '{{ appliance_box }}', '{{ appliance_kind }}', '{{ appliance_operation }}', '{{ appliance_action | default("build") }}', '{{ appliance_vm | to_json }}']
-      async: 1500
+      # The import of large container images takes most of this time.
+      async: 3600
       poll: 10
       vars:
         ansible_async_dir: '{{ appliance_staging }}/async'

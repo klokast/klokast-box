@@ -1,0 +1,16 @@
+#!/bin/sh
+# Prepare the volatile state of rootless Podman. The account containers has the fixed number 1000.
+set -eu
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+modprobe -a overlay tun
+# Podman reads the cgroup version from this mount.
+mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+# A container with a network of its own reaches it through a tun device (pasta).
+chmod 0666 /dev/net/tun
+# A container sees the later mounts of its volumes.
+mount --make-rshared /
+mkdir -p /run/user /run/lock /var/lib/containers /run/containers-home /run/user/1000
+chown 1000:1000 /var/lib/containers /run/containers-home /run/user/1000
+chmod 0700 /var/lib/containers /run/containers-home /run/user/1000
+# The images of the recipe must be complete and readable before the application starts.
+klokast-podman images --quiet >/dev/null
