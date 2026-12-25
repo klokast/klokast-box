@@ -101,6 +101,23 @@ class ConnectorOperationTest(unittest.TestCase):
             with self.subTest(message=message), self.assertRaisesRegex(operation.OperationError, message):
                 operation.peer_address('k002-site', 'tag:app-static-site', value)
 
+    def test_a_long_operation_keeps_its_connection_in_the_filters(self):
+        # The connection tracking forgets a half-closed connection after 60 seconds without a packet.
+        fake, connect, options = FakeEntryPoint(b'ok\n'), socket.create_connection, []
+
+        class Recorder(socket.socket):
+            def setsockopt(self, *option):
+                options.append(option)
+                super().setsockopt(*option)
+
+        def recorded(*arguments, **named):
+            return Recorder(fileno=connect(*arguments, **named).detach())
+        with patch.object(operation.socket, 'create_connection', recorded):
+            self.assertEqual(operation.exchange('127.0.0.1', fake.port, b'status\n'), b'ok\n')
+        self.assertIn((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1), options)
+        for name in (socket.TCP_KEEPIDLE, socket.TCP_KEEPINTVL):
+            self.assertLess(next(value for _, option, value in options if option == name), 60)
+
     def test_a_closed_port_names_the_vm_address(self):
         with socket.create_server(('127.0.0.1', 0)) as server:
             port = server.getsockname()[1]

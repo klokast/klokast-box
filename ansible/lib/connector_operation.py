@@ -20,6 +20,9 @@ REPO = Path(__file__).resolve().parents[2]
 ANSWER_LIMIT = 64 * 1024
 CONNECT_TIMEOUT = 30
 DEADLINE = 300
+# After the end of the input, a connection without a packet leaves the connection tracking in 60
+# seconds (nf_conntrack_tcp_timeout_close_wait). The filters then drop a later answer.
+KEEPALIVE = 20
 
 
 class OperationError(RuntimeError):
@@ -90,6 +93,9 @@ def exchange(address, port, request):
     start = time.monotonic()
     try:
         with socket.create_connection((address, port), timeout=CONNECT_TIMEOUT) as connection:
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, KEEPALIVE)
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, KEEPALIVE)
             connection.sendall(request)
             connection.shutdown(socket.SHUT_WR)
             answer = b''

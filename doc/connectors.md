@@ -339,7 +339,8 @@ The path of a request:
    name of the VM and only the tag of the application. Else it sends nothing.
 4. It connects to TCP 7700 of the Tailnet IPv4 address of the VM. It sends
    the operation ID, one line feed and the input, then it closes its sending
-   direction.
+   direction. TCP keepalive holds the connection open in the filters while a
+   long operation runs.
 5. The entry point answers with text and closes the connection. The last line
    is `ok` when the operation succeeded; else the answer gives the cause. The
    platform owner waits at most 5 minutes and reads at most 64 KiB. It
