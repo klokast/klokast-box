@@ -104,6 +104,9 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   with a tagged package fetches all its packages from the mirror. APK
   verifies the packages with the Alpine keys, and the build VM has no
   network.
+  The build removes `apk` and `su`, and refuses an image that has
+  `/usr/bin/python3`, `sshd`, `podman` or `doas`, also from a dependency. Thus
+  write the programs of a connector for BusyBox `sh`.
 - `files`: files of the connector commit, with their target below `/etc` or
   `/usr/local`. A file that belongs to the Platform is refused. Each file is
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
