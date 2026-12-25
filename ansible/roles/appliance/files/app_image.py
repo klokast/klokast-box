@@ -20,6 +20,8 @@ RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': 
 ACCOUNT, UID, SUBIDS = 'containers', 1000, (100000, 65536)
 STORE = 'usr/lib/klokast/images'
 CONTAINER_RUNTIME = ['podman', 'setpriv']
+# klokast-storage grows the file system of the data disk with resize2fs. The seal removes e2fsprogs unless it is here.
+DATA_DISK_RUNTIME = ['e2fsprogs', 'e2fsprogs-extra']
 STORAGE_CONF = '''[storage]
 driver = "overlay"
 runroot = "/run/user/%d/containers"
@@ -200,7 +202,7 @@ def import_containers(root, containers, device):
 
 def seal(root, manifest):
     config = json.loads(Path('/inputs/appliance.json').read_text())
-    runtime = [*RUNTIME, *(CONTAINER_RUNTIME if config['containers'] else ())]
+    runtime = [*RUNTIME, *(CONTAINER_RUNTIME if config['containers'] else ()), *(DATA_DISK_RUNTIME if config['data_dir'] else ())]
     # A tag selects only the repository of the build; the sealed image has no APK.
     return appliance_common.seal(root, 'app', sorted({*runtime, *(name.removesuffix('@testing') for name in config['packages'])}),
                                  permitted=('usr/bin/podman',) if config['containers'] else ())

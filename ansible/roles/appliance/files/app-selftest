@@ -35,7 +35,10 @@ for directory in daemons exclusive failed hotplugged inactive options scheduled 
 done
 echo default >/run/openrc/softlevel
 # This guest has no data disk: the data directory is on the volatile /var.
-if [ -n "${KLOKAST_DATA_DIR:-}" ]; then mkdir -p "$KLOKAST_DATA_DIR"; fi
+if [ -n "${KLOKAST_DATA_DIR:-}" ]; then
+    mkdir -p "$KLOKAST_DATA_DIR"
+    command -v resize2fs >/dev/null || fail 'resize2fs of the data disk is missing'
+fi
 # The boot runlevel brings up lo before the service, as here.
 /etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
 if [ -z "$podman" ]; then

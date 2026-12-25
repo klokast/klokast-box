@@ -24,6 +24,8 @@ REPO=Path(__file__).resolve().parents[2]
 FILES=REPO/'ansible/roles/appliance/files'
 # The rootless container runtime of a VM with container images.
 CONTAINER_PACKAGES=('podman','setpriv')
+# resize2fs of a VM with a data disk (klokast-storage); the profile has e2fsprogs.
+DATA_DISK_PACKAGES=('e2fsprogs-extra',)
 PLAYBOOK=REPO/'ansible/playbooks/80-platform-appliance.yml'
 # The only kind is app: one VM of a connector. VM is its compiled name, disk, memory and CPUs.
 # The kind names the image profile app-alpine-v1, the key wrapper ts-authkey-app and the image job.
@@ -133,7 +135,7 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
     profile=json.loads((REPO/'ansible/update-profiles'/(profile_name+'.json')).read_text())
     containers=config.get('containers') or []
     # The builder imports the images with the Podman of its own boot archive, which holds these packages.
-    packages=[*packages,*(CONTAINER_PACKAGES if containers else ())]
+    packages=[*packages,*(CONTAINER_PACKAGES if containers else ()),*(DATA_DISK_PACKAGES if config['data_dir'] else ())]
     profile['packages']=[*profile['packages'],*[name for name in packages if name not in profile['packages']]]
     branch,_=mirror_stable_branch(profile['architecture'])
     with platform_resource_runtime.vm_update_installation_lock(), (directory/'build.lock').open('a') as lock:

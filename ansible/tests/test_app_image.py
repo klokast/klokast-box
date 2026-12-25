@@ -5,6 +5,7 @@ import unittest
 
 FILES=Path(__file__).resolve().parents[1]/'roles/appliance/files'
 sys.path.insert(0,str(FILES))
+sys.path.insert(0,str(FILES.parents[2]/'lib'))
 CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 
 
@@ -89,7 +90,20 @@ class ConnectorImageTest(unittest.TestCase):
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.
         mounts=[line.strip() for line in (FILES/'klokast-storage').read_text().splitlines() if '/dev/xvdb' in line]
-        self.assertEqual(mounts,['mount -t ext4 -o nosuid,nodev,noexec /dev/xvdb "$KLOKAST_DATA_DIR"'])
+        self.assertEqual(mounts,['mount -t ext4 -o nosuid,nodev,noexec /dev/xvdb "$KLOKAST_DATA_DIR"','resize2fs /dev/xvdb'])
+
+    def test_only_an_image_with_a_data_disk_keeps_the_resize_tool(self):
+        import app_image,appliance_build,json
+        from unittest import mock
+        kept=[]
+        with mock.patch.object(app_image.appliance_common,'seal',lambda root,kind,runtime,permitted:kept.append(set(runtime))):
+            for data_dir in ('/var/lib/data/chain',''):
+                with mock.patch.object(app_image.Path,'read_text',lambda path:json.dumps(dict(self.CONFIG,data_dir=data_dir))):
+                    app_image.seal(Path('/'),{})
+        self.assertEqual(kept[0]-kept[1],{'e2fsprogs','e2fsprogs-extra'})
+        # The build input holds each kept package: the profile or the build adds it.
+        profile=json.loads((FILES.parents[2]/'update-profiles/app-alpine-v1.json').read_text())['packages']
+        self.assertLessEqual(set(app_image.DATA_DISK_RUNTIME),{*profile,*appliance_build.DATA_DISK_PACKAGES})
 
 
 

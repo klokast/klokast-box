@@ -15,4 +15,6 @@ mount -o nosuid,nodev,noexec /dev/xvda2 /var/lib/tailscale
 if [ -n "${KLOKAST_DATA_DIR:-}" ]; then
     mkdir -p "$KLOKAST_DATA_DIR"
     mount -t ext4 -o nosuid,nodev,noexec /dev/xvdb "$KLOKAST_DATA_DIR"
+    # dom0 grows only the disk. Without a larger disk, this changes nothing.
+    resize2fs /dev/xvdb
 fi

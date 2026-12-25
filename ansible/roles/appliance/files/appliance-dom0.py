@@ -96,7 +96,7 @@ def stop_appliance():
 def data_disk(operation):
     """Return the data disk of the VM, or None. Create and format it only when its LV is absent.
 
-    An LV that exists is never formatted or resized: it holds the retained data of the application.
+    An LV that exists is never formatted or made smaller: it holds the retained data of the application.
     """
     if 'data' not in VM:return None
     lv,size=VM['data']['lv'],VM['data']['size']
@@ -115,16 +115,28 @@ def data_disk(operation):
     installed=json.loads(record.read_text())
     if run(['lvs','--noheadings','-o','lv_uuid',str(path)]).stdout.strip()!=installed.get('lv_uuid'):
         raise RuntimeError('data disk '+lv+' identity changed; refusing to attach it')
-    if installed.get('size')!=size:
-        raise RuntimeError('the data disk '+lv+' has '+str(installed.get('size'))+', and the manifest asks for '+size+
-                           '; a size change is not implemented')
+    if int(size[:-1])<int(installed['size'][:-1]):
+        raise RuntimeError('the data disk '+lv+' has '+installed['size']+', and the manifest asks for '+size+
+                           '; a data disk can only grow')
     if installed.get('state')=='formatting':
         # No guest used the LV yet: the format before the record of its end is safe to repeat.
         formatted=run(['mkfs.ext4','-q','-F','-m','0',str(path)],check=False,timeout=300)
         if formatted.returncode:raise RuntimeError('data disk '+lv+' format failed: '+(formatted.stderr or formatted.stdout)[-1000:])
-        write(record,dict(installed,state='formatted'))
+        installed=dict(installed,state='formatted')
+        write(record,installed)
     elif installed.get('state')!='formatted':
         raise RuntimeError('invalid data disk record '+str(record))
+    if installed['size']!=size:
+        # Only the LV grows here. The VM grows its file system (klokast-storage): dom0 never reads guest data.
+        try:
+            # An interrupted run can leave a larger LV with the old record.
+            current=int(run(['lvs','--noheadings','--units','b','--nosuffix','-o','lv_size',str(path)]).stdout)
+            if current<int(size[:-1])*1024*MIB:
+                grown=run(['lvextend','-L',size,str(path)],check=False)
+                if grown.returncode:raise RuntimeError('data disk '+lv+' growth to '+size+' failed: '+grown.stderr[-1000:])
+            write(record,dict(installed,size=size))
+        finally:
+            persist()
     return path
 
 

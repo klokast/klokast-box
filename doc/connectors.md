@@ -263,8 +263,10 @@ renamed VM keeps its data.
   then records its LV UUID in `/mnt/dom0_data/klokast-app-data/LV.json` on
   dom0. dom0 never formats an LV that exists and never mounts it.
 - A build refuses an LV without a record or with another UUID, a record
-  without its LV, and a size that is not the recorded size. A resize is not
-  implemented.
+  without its LV, and a size that is smaller than the recorded size.
+- A larger size grows the disk at the next build and keeps the data. dom0
+  extends only the LV. The VM grows its file system at its start, so dom0
+  never reads data that a guest wrote.
 - The VM gets the disk as `xvdb`. `klokast-storage` mounts it with
   `nosuid,nodev,noexec` at `/var/lib/data/DATASET` (`KLOKAST_DATA_DIR`). The
   disk holds data, never programs: the programs are in the sealed image.

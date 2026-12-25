@@ -40,16 +40,20 @@ class ApplianceDriverTest(unittest.TestCase):
                      {'lv':'lv_data.a.b','size':'4G','path':'/dev/sda'},'lv_data.a.b'):
             with self.subTest(data=data),self.assertRaises(RuntimeError):driver.select('app',dict(vm,data=data))
 
-    def data_driver(self,root,lvs):
+    def data_driver(self,root,lvs,size='40G',lv_bytes=40<<30,extend_error=''):
         """A driver with a data disk, a fake LVM of the LV names in LVS and a record directory in ROOT."""
         driver=load_driver()
-        driver.select('app',dict(name='demo',lv='lv_demo_demo',memory=512,vcpus=1,data={'lv':'lv_data.demo.chain','size':'40G'}))
+        driver.select('app',dict(name='demo',lv='lv_demo_demo',memory=512,vcpus=1,data={'lv':'lv_data.demo.chain','size':size}))
         driver.DATA=Path(root)/'data'
         calls=[]
         def run(argv,check=True,timeout=60):
             calls.append(argv[0])
             if argv[0]=='lvcreate':lvs['/dev/vg0/'+argv[argv.index('-n')+1]]='uuid-'+str(len(lvs))
             stdout=lvs.get(str(argv[-1]),'') if argv[0]=='lvs' else ''
+            if 'lv_size' in argv:stdout='  '+str(lv_bytes)+'\n'
+            if argv[0]=='lvextend':
+                self.assertEqual(argv,['lvextend','-L',size,'/dev/vg0/lv_data.demo.chain'])
+                return subprocess.CompletedProcess(argv,5 if extend_error else 0,stdout='',stderr=extend_error)
             return subprocess.CompletedProcess(argv,0,stdout=stdout,stderr='')
         for patch in (mock.patch.object(driver,'run',run),mock.patch.object(driver,'persist',lambda:calls.append('persist')),
                       mock.patch.object(driver.Path,'exists',lambda path:str(path) in lvs if str(path).startswith('/dev/') else os.path.lexists(path))):
@@ -77,14 +81,29 @@ class ApplianceDriverTest(unittest.TestCase):
             driver.DATA.mkdir(exist_ok=True)
             record=driver.DATA/'lv_data.demo.chain.json'
             for value,message in ((dict(lv_uuid='uuid-y',size='40G',state='formatted'),'identity changed'),
-                                  (dict(lv_uuid='uuid-x',size='20G',state='formatted'),'has 20G, and the manifest asks for 40G'),
+                                  (dict(lv_uuid='uuid-x',size='50G',state='formatted'),'has 50G, and the manifest asks for 40G; a data disk can only grow'),
                                   (dict(lv_uuid='uuid-x',size='40G',state='mounted'),'invalid data disk record')):
                 record.write_text(json.dumps(value))
                 with self.subTest(message=message),self.assertRaisesRegex(RuntimeError,message):driver.data_disk('a'*24)
-            self.assertNotIn('mkfs.ext4',calls);self.assertNotIn('lvcreate',calls)
+            for command in ('mkfs.ext4','lvcreate','lvextend'):self.assertNotIn(command,calls)
             del lvs['/dev/vg0/lv_data.demo.chain']
             with self.assertRaisesRegex(RuntimeError,'is missing, but .* records it'):driver.data_disk('a'*24)
             self.assertNotIn('lvcreate',calls)
+
+    def test_a_data_disk_grows_without_a_format_and_an_interrupted_growth_completes(self):
+        old=dict(lv_uuid='uuid-x',size='40G',state='formatted',vm='demo')
+        for lv_bytes,error,expected in ((40<<30,'',['lvs','lvs','lvextend','persist']),(300<<30,'',['lvs','lvs','persist']),
+                                        (40<<30,'insufficient free space',['lvs','lvs','lvextend','persist'])):
+            with self.subTest(lv_bytes=lv_bytes,error=error),tempfile.TemporaryDirectory() as root:
+                driver,calls=self.data_driver(root,{'/dev/vg0/lv_data.demo.chain':'uuid-x'},'300G',lv_bytes,error)
+                driver.DATA.mkdir()
+                record=driver.DATA/'lv_data.demo.chain.json'
+                record.write_text(json.dumps(old))
+                if error:
+                    with self.assertRaisesRegex(RuntimeError,'growth to 300G failed: insufficient free space'):driver.data_disk('a'*24)
+                else:driver.data_disk('a'*24)
+                self.assertEqual(calls,expected)
+                self.assertEqual(json.loads(record.read_text()),old if error else dict(old,size='300G'))
 
     def test_only_a_vm_with_container_images_has_a_larger_root_and_the_image_archive(self):
         vm=dict(name='photos',lv='lv_demo_photos',memory=8192,vcpus=4)
