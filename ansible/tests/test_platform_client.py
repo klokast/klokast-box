@@ -145,6 +145,13 @@ class ImageUpdate(unittest.TestCase):
         self.assertEqual([c[1] for c in calls],['start','status','status','status'])
         self.assertTrue(all(c[-1]=='c'*24 for c in calls[1:]))
 
+    def test_a_complete_update_ends_with_its_duration(self):
+        running=dict(operation='c'*24,box='k001',state='updating',reason='x',created_at=1000.5,changed_at=1100.5)
+        done=dict(running,state='complete',reason='update of k001-air is complete',result={'image':'d'*24},changed_at=1000.5+754)
+        code,out,_calls=self.run_update([],[running,done])
+        self.assertEqual(code,0);self.assertEqual(out.count('took'),1)
+        self.assertTrue(out.endswith(' k001-ops k001-air: Update of k001-air is complete; image '+'d'*24+'; took 12min\n'),out)
+
     def test_update_prints_each_short_stage_between_two_status_checks(self):
         now=client.time.time()
         stage=dict(operation='c'*24,box='k001',state='updating',reason='x',progress='a',progress_at=now,stages=[[now,'a']])

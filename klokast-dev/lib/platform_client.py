@@ -757,6 +757,9 @@ def describe(record,target):
         text+='; cancel requested: the job stops before it changes '+target
     result=record.get('result')
     if state=='complete' and isinstance(result,dict) and result.get('image'):text+='; image '+str(result['image'])
+    # A complete job last changed when it ended; a restart sets a new start. kk update --list shows the same duration.
+    times=(record.get('created_at'),record.get('changed_at'))
+    if state=='complete' and all(type(t) in (int,float) for t in times):text+='; took '+duration(times[1]-times[0])
     return text
 
 

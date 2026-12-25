@@ -219,6 +219,10 @@ commands to follow and to stop the job, for example:
 2026-11-30T12:00:43Z k002-ops k001-air: failed update restarted. Ctrl-C or closing the terminal does not stop the job. Follow progress with `kk log -f k001-air`. Stop job before it changes k001-air with `kk update --cancel 041ccd154114f0e0c2e150bb`
 ```
 
+The completion line of a job gives its duration, for example `took 12min`:
+the time from the start, or the last restart, of the job to its end, with its
+waits.
+
 `kk update BOX-ROLE` retries a job after a failure without a second job. After
 an uncertain SSH delivery, a new request names the job that runs.
 To follow a job again after Ctrl-C, use `kk log -f BOX-ROLE`: it never
