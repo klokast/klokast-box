@@ -126,7 +126,11 @@ finalizer reads it from the read-only disk `xvdf`:
   `core.sshCommand` to the retained Instance write key, or to the read key when
   the controller has no write key. Before the guardian allocates disks, the old
   root reports its checkout: local changes stop the replacement. Commits that
-  are not on Instance `main` are not kept.
+  are not on Instance `main` are not kept. The Instance does not move during
+  the replacement: `platform-instance sync` and `update-time` and
+  `platform-connector` hold the operation lock of their controller, or refuse
+  and name the operation that holds it. A move after the freeze would go to the
+  old root and be lost.
 - It installs the static controller files of the cloned public tree as
   `root`: the files and Python module directories of
   `ansible/roles/ops-controller/files/tree-files.json`. It creates the
@@ -200,6 +204,20 @@ stop, so a probe of an older root still answers; only the comparison of the
 new root fails. An operation that was frozen before the source disk existed
 skips these checks. The `ops-controller-verification` role keeps the same
 checks for `ansible/playbooks/72-platform-check-ops.yml`.
+
+<a id="running-controller"></a>
+An update that finds the same image and the same
+[configuration identity](platform-updates.md#configuration-identity) keeps the
+root and runs the same probe. Two approved commands moved the checkouts of that
+running controller after its boot, so the frozen commits do not apply:
+
+- The Instance checkout must be at the published commit, which is the one of
+  the guardian. An older commit means a sync that failed: run
+  `platform-instance sync` on that controller.
+- The public checkout must be at a commit of `main` from the frozen commit to
+  the one of the guardian.
+
+Both must be clean, with their approved origin.
 
 ## Frozen inputs and recovery repair
 

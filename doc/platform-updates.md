@@ -514,8 +514,9 @@ Instance controller list are checked independently before disk transitions.
 Each accepted root records two identities: its qualified image and its
 configuration identity. The configuration identity is a SHA-512 of the public
 files that configure the root, which are the playbooks that render its files
-before boot or configure it after boot, their roles and the files that these
-roles copy, and of the declared inputs of
+before boot or configure it after boot, their roles, the files that these
+roles copy and, for a controller, each file and Python module that the
+finalizer installs, and of the declared inputs of
 that root: its Instance inventory values, its group policy and the role values
 that the replacement freezes. It also holds the domain kernel arguments
 (`kernel_arguments` in `ansible/lib/vm_lifecycle_roles.py`), which the dom0

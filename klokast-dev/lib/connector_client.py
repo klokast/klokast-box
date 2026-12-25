@@ -132,24 +132,26 @@ def change(instance, request, before_publish=None):
                                          if request['action'] != 'remove' else 'Remove this application?'):
         print('Nothing was changed.')
         return 1
+    # A controller that updates or does not answer would keep the previous Instance: stop before the publication.
+    controllers = client.declared_controllers(instance)
+    blocked = client.sync_instance(controllers)
+    if blocked:
+        raise RuntimeError('; '.join('%s-ops cannot take a new Instance now: %s' % item for item in blocked.items()) +
+                           '. Nothing was published')
     if before_publish:
         before_publish()
     result = client.remote('smith', owner + '-ops', [program, 'publish', '--approval', report['approval']],
                            data=data, timeout=600, show=True)
     print('The Instance ' + ('is published: ' if result['changed'] else 'did not change: ') + result['commit'][:12])
-    failed = []
-    for box in client.declared_controllers(instance):
-        if box == owner:
-            continue
-        try:
-            client.remote('smith', box + '-ops', [client.REMOTE_REPO + '/ansible/bin/platform-instance', 'sync'],
-                          timeout=600, show=True)
+    others = [box for box in controllers if box != owner]
+    behind = client.sync_instance(others)
+    for box in others:
+        if box not in behind:
             client.bullet(box + '-ops uses the published Instance.')
-        except (RuntimeError, subprocess.SubprocessError) as error:
-            failed.append(box + '-ops still uses the previous Instance: ' + str(error))
-    if failed:
+    if behind:
         # A controller with the previous Instance would apply the previous declaration.
-        raise RuntimeError('. '.join(failed) + '. Nothing was applied')
+        raise RuntimeError('. '.join('%s-ops still uses the previous Instance: %s' % item for item in behind.items()) +
+                           '. Nothing was applied')
     try:
         apply(owner, request, result)
     except (RuntimeError, subprocess.SubprocessError) as error:

@@ -162,10 +162,6 @@ class RepoCommandTest(unittest.TestCase):
         self.assertIn('`gh repo create klokast/klokast-print` failed with exit status 1: GraphQL: klokast-mac cannot create', err)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class NewRpcauthTest(unittest.TestCase):
     """kk connector --new-rpcauth: the password stays on the Mac and in Apple Passwords."""
 
@@ -180,10 +176,13 @@ class NewRpcauthTest(unittest.TestCase):
             remote.append((argv[-1] if argv[-1] in ('inspect',) else argv[1], json.loads(data) if data else None))
             if argv[1] == 'inspect':
                 return {'confirm': True, 'approval': 'a', 'source': {}, 'request': json.loads(data)}
-            raise RuntimeError('published')
+            if argv[1] == 'sync':
+                return {}
+            raise RuntimeError('the fake publication failed')
         argv = ['add', 'bitcoin', '--repository', 'https://example.com/b', '--commit', 'c' * 40, '--box', 'k002',
                 '--new-rpcauth', 'rpcauth=sparrow', *extra]
         with mock.patch.object(cc.client, 'authority', return_value={'platform_owner': 'k002'}), \
+                mock.patch.object(cc.client, 'declared_controllers', return_value=['k002']), \
                 mock.patch.object(cc.client, 'remote', side_effect=fake_remote), \
                 mock.patch.object(cc, 'show'), mock.patch.object(cc, 'confirm', return_value=confirmed), \
                 mock.patch.object(cc, 'clipboard', side_effect=clips.append), \
@@ -197,7 +196,7 @@ class NewRpcauthTest(unittest.TestCase):
     def test_a_correct_copy_publishes_only_the_rpcauth_line(self):
         code, clips, remote, err = self.run_add(lambda clips: clips[0])
         # The fake publication fails after the check: the request was sent to publish.
-        self.assertIn('published', err)
+        self.assertIn('the fake publication failed', err)
         password = clips[0]
         self.assertEqual((len(password), clips[1:]), (43, ['']))
         request = remote[0][1]
@@ -211,7 +210,7 @@ class NewRpcauthTest(unittest.TestCase):
         code, clips, remote, err = self.run_add(lambda clips: 'other')
         self.assertEqual(code, 2)
         self.assertIn('the pasted password differs from the new one; nothing was published', err)
-        self.assertEqual([step for step, _ in remote], ['inspect'])
+        self.assertEqual([step for step, _ in remote], ['inspect', 'sync'])
         self.assertEqual(clips[1:], [''])
         code, clips, remote, _ = self.run_add(lambda clips: clips[0], confirmed=False)
         self.assertEqual((code, clips, [step for step, _ in remote]), (1, [], ['inspect']))
@@ -231,6 +230,8 @@ class ApplyStopTest(unittest.TestCase):
         def fake_remote(user, host, argv, data=None, **_):
             if argv[1] == 'inspect':
                 return {'confirm': False, 'approval': 'a', 'source': {}, 'request': json.loads(data)}
+            if argv[1] == 'sync':
+                return {}
             if argv[1] == 'publish':
                 return {'changed': True, 'commit': '59fd2e655d37' + '0' * 28, 'implementation': 'd' * 40,
                         'vm_boxes': ['k002'], 'previous_boxes': []}
@@ -250,3 +251,7 @@ class ApplyStopTest(unittest.TestCase):
                                         {'implementation': 'e', 'previous_boxes': ['k001'], 'vm_boxes': []})[0],
                          '`tailscale ssh smith@k001-ops %s/ansible/bin/platform-connector-vm apply --app b --box k001 --commit e --remove`'
                          % cc.client.REMOTE_REPO)
+
+
+if __name__ == '__main__':
+    unittest.main()

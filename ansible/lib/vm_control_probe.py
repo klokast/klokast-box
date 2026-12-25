@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'roles/vm-template-bu
 from vm_controller_state import PROVIDER_FILES
 import vm_control_personalize as finalizer
 
+REPO = Path(__file__).resolve().parents[2]
 # The controller paths that the probe reads on an ops root. The finalizer
 # writes the rendered files and installs the tree; doc/controller.md#controller-checks.
 CONTROLLER = {'public': str(finalizer.PUBLIC), 'instance': '/home/smith/private/klokast/instance',
@@ -219,7 +220,12 @@ def probe(box, role, *, repair=False):
     return value
 
 
-def verify(before, after, state, *, unfinished=True):
+def verify(before, after, state, *, unfinished=True, sources=None):
+    """Compare the probe of a root with its operation.
+
+    SOURCES is for a controller that already runs: the approved public and Instance commits of the guardian
+    (doc/controller.md#running-controller). A new root has none: it must have the frozen commits.
+    """
     config=state['requested_configuration']
     if before is None:
         # A creation has no earlier generation: the frozen inputs give the accounts,
@@ -240,7 +246,7 @@ def verify(before, after, state, *, unfinished=True):
     if state['role']=='ops' and not after.get('disposable_root'):
         raise RuntimeError('the replacement controller root is not disposable: / is not a tmpfs overlay (OPS-1)')
     if state['role']=='ops' and 'controller_source' in config:
-        verify_controller(after['controller'],config,before['accounts'])
+        verify_controller(after['controller'],config,before['accounts'],sources)
     image=config['image_evidence']
     if after['kernel']!=image['kernel_release'] or after['packages_sha512']!=image['packages_sha512']:
         raise RuntimeError('infrastructure packages or kernel differ from the qualified image')
@@ -249,17 +255,45 @@ def verify(before, after, state, *, unfinished=True):
     return {k:True for k in ('boot','kernel_modules','identity','firewall','retained_state','workloads_unchanged','service','reboot')}
 
 
-def verify_controller(report, config, accounts):
-    """Compare the controller report of the new root with the frozen inputs; see doc/controller.md#controller-checks."""
+def contains(newer, older, repo=REPO):
+    """Whether the public commit NEWER contains OLDER, in the history of the guardian checkout."""
+    result = subprocess.run(['git', '-C', str(repo), 'merge-base', '--is-ancestor', older, newer],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    if result.returncode not in (0, 1):
+        raise RuntimeError('cannot compare the public commits ' + older + ' and ' + newer + ' in ' + str(repo) + ': ' +
+                           (result.stderr.strip() or 'git exit status ' + str(result.returncode))[-300:])
+    return result.returncode == 0
+
+
+def approved_sources(report, source, sources):
+    """Return the public and the Instance commit that a running controller must have, and their name for an error.
+
+    Two approved commands move the checkouts of a running controller. The Instance must be the published
+    one. The public checkout moves forward on main at each run of the controller, so it can be at any commit
+    from the frozen one to the one of the guardian.
+    """
+    head = report['public']['head']
+    # A compromised controller can report any text; only a commit ID enters the Git command.
+    if not isinstance(head, str) or not re.fullmatch('[0-9a-f]{40}', head):
+        raise RuntimeError('the public checkout reports an invalid commit: ' + repr(head)[:80])
+    if head != sources['public_commit'] and not (contains(sources['public_commit'], head) and contains(head, source['public_commit'])):
+        head = sources['public_commit']
+    return head, sources['instance_commit'], 'approved'
+
+
+def verify_controller(report, config, accounts, sources=None):
+    """Compare a controller report with the frozen inputs of its root; see doc/controller.md#controller-checks."""
     failed = [name + ': ' + text for name, text in sorted(report['checks'].items()) if text]
     if failed:
         raise RuntimeError('controller checks failed: ' + '; '.join(failed))
     source = config['controller_source']
-    for name, wanted in (('public', {'head': source['public_commit'], 'origin': finalizer.PUBLIC_ORIGIN, 'clean': True}),
-                         ('instance', {'head': source['instance_commit'], 'origin': source['instance_origin'], 'clean': True})):
+    public, instance, kind = ((source['public_commit'], source['instance_commit'], 'frozen') if sources is None else
+                              approved_sources(report, source, sources))
+    for name, wanted in (('public', {'head': public, 'origin': finalizer.PUBLIC_ORIGIN, 'clean': True}),
+                         ('instance', {'head': instance, 'origin': source['instance_origin'], 'clean': True})):
         if report[name] != wanted:
             raise RuntimeError('the ' + name + ' checkout ' + json.dumps(report[name], sort_keys=True) +
-                               ' differs from the frozen ' + json.dumps(wanted, sort_keys=True))
+                               ' differs from the ' + kind + ' ' + json.dumps(wanted, sort_keys=True))
     if 'collection' in source and report['collection'] != '/usr/local/share/klokast/ansible/' + source['collection']['version']:
         raise RuntimeError('the current controller collection ' + repr(report['collection']) + ' is not the frozen ' +
                            source['collection']['version'])

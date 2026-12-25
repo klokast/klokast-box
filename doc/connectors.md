@@ -317,15 +317,18 @@ the report and asks for the confirmation.
    [application dependencies](klokast-instance-specification.md#application-dependencies).
 5. In production, refuse a manifest that needs a resource type that the
    installed release does not have. That needs a new Platform release.
-6. Write the [application source](klokast-instance-specification.md#application-source),
+6. Run `platform-instance sync` on each controller. It takes the operation
+   lock of the controller, so a controller that updates or does not answer
+   stops the change here, before the publication.
+7. Write the [application source](klokast-instance-specification.md#application-source),
    the placement and the
    [VM addresses](klokast-instance-specification.md) in a private clone of the Instance, check and compile it
    there, and push it. The live checkout never holds an unchecked change. A
    publication stops if the Instance or the connector changed after the
    confirmation.
-7. Run `platform-instance sync` on each other controller. If a sync fails,
+8. Run `platform-instance sync` on each other controller. If a sync fails,
    stop: that controller would apply the previous declaration.
-8. Apply: `platform-apply network` on the platform owner, then an apply job on
+9. Apply: `platform-apply network` on the platform owner, then an apply job on
    the owner of each box with a VM of the application. The job applies the
    router rules (`platform-resources --app NAME apply`), then builds the VM
    (`platform-connector-vm build`). `kk` follows the steps of the job and

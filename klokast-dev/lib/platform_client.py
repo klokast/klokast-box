@@ -39,6 +39,19 @@ def remote(user,host,argv,*,data=None,timeout=90,last_json=False,show=False):
     except ValueError:raise RuntimeError(host+' returned an invalid operation result') from None
 
 
+def sync_instance(boxes):
+    """Bring the Instance checkout of each controller to the published commit. Return the error of each box that failed.
+
+    The sync holds the operation lock of the controller, so it fails while an update runs there. Before a
+    publication, it thus proves that each controller can take the next Instance.
+    """
+    failed={}
+    for box in boxes:
+        try:remote('smith',box+'-ops',[REMOTE_REPO+'/ansible/bin/platform-instance','sync'],timeout=600,show=True)
+        except (RuntimeError,subprocess.SubprocessError) as error:failed[box]=str(error)
+    return failed
+
+
 def declared_controllers(instance):
     """Return the controller boxes of Instance in ring order."""
     path=Path(instance).expanduser()/'klokast-instance.json'
@@ -1310,7 +1323,12 @@ def main(argv=None):
             if value and not re.fullmatch(r'([01][0-9]|2[0-3]):[0-5][0-9]',value):raise ValueError('use HH:MM in UTC, from 00:00 through 23:59')
             # The nightly time is Platform-scope desired state; the platform owner publishes it.
             owner=authority(args.instance)['platform_owner']
+            others=[b for b in declared_controllers(args.instance) if b!=owner] if value else []
+            blocked=sync_instance(others)
+            if blocked:raise RuntimeError('; '.join(b+'-ops cannot take a new Instance now: '+e for b,e in blocked.items())+'. Nothing was published')
             result=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/platform-instance','update-time',*([value] if value else [])],timeout=600,show=True,last_json=True)
+            behind=sync_instance(others)
+            if behind:raise RuntimeError('the update time is published, but '+'; '.join(b+'-ops still uses the previous Instance: '+e for b,e in behind.items()))
             print('Nightly updates: '+result['time']+' UTC'+(' (default)' if result.get('default') else ''))
             return 0
         if args.action=='update' and args.cancel is not None:return cancel_job(args.instance,args.cancel)

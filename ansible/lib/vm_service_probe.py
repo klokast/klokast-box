@@ -136,10 +136,11 @@ def probe(box, role, *, repair=False):
     return result
 
 
-def verify(before, after, state, *, unfinished=True):
+def verify(before, after, state, *, unfinished=True, sources=None):
+    """Compare the probe of a root with its operation. SOURCES: see vm_control_probe.verify."""
     if state["role"] in ("ops", "air"):
         import vm_control_probe
-        return vm_control_probe.verify(before, after, state, unfinished=unfinished)
+        return vm_control_probe.verify(before, after, state, unfinished=unfinished, sources=sources)
     if state['role'] == 'router':
         import vm_router_updates
         return vm_router_updates.verify(before, after, state, unfinished=unfinished)

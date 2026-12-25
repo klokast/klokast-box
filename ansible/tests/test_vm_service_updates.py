@@ -414,6 +414,14 @@ class ServiceDecisions(unittest.TestCase):
         self.assertEqual([c.args[2] for c in self.step.call_args_list],['status'])
         self.identity.assert_called_once_with('boxa','vpn-egress')
 
+    def test_a_kept_root_is_checked_against_the_approved_commits(self):
+        # The Instance sync moved the checkout of a running controller; its frozen commit is no longer the wanted one.
+        sources={'public_commit':'c'*40,'instance_commit':'c'*40}
+        with patch.object(probe,'verify') as verify:
+            updates.execute('boxa','vpn-egress',image='a'*24)
+            updates.execute('boxa','vpn-egress',resume='b'*24)
+        self.assertEqual([call.kwargs for call in verify.call_args_list],[{'unfinished':False,'sources':sources}]*2)
+
     def test_changed_configuration_replaces_the_root_with_the_same_image(self):
         for installed in ('e'*128, None):
             with self.subTest(installed=installed):

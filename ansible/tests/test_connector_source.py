@@ -464,6 +464,30 @@ class ChangeTests(Case):
         self.assertEqual(tool.count('connector_change.require_published(source.INSTANCE)'), 1)
         self.assertEqual(tool.count('connector_change.advance(source.INSTANCE'), 1)
 
+    def test_no_command_moves_the_instance_while_an_update_holds_the_lock(self):
+        # An update freezes one Instance commit for the new root of a controller; a later move would be lost.
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        import platform_maintenance
+        def tool(name):
+            loader = SourceFileLoader(name.replace('-', '_'), str(REPO_ROOT / 'ansible/bin' / name))
+            module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(module)
+            return module
+        busy = platform_source.SourceError('another operation holds the installation lock: PID 7: vm-image-update worker')
+        moves = (('platform-instance', ['sync']), ('platform-instance', ['update-time', '04:30']),
+                 ('platform-connector', ['inspect']), ('platform-connector', ['publish', '--approval', 'd' * 128]))
+        for name, argv in moves:
+            module, err = tool(name), io.StringIO()
+            with self.subTest(argv=argv), patch.object(platform_maintenance, 'operation_lock', side_effect=busy), \
+                    patch.object(platform_source, 'require_controller', return_value={'box': 'boxb', 'platform_owner': 'boxb'}), \
+                    patch.object(platform_source, 'require_platform'), patch.object(module.os, 'geteuid', return_value=1002), \
+                    patch.object(platform_source, 'command', side_effect=AssertionError('the checkout was used')), \
+                    patch.object(change, 'git', side_effect=AssertionError('the checkout was used')), \
+                    patch.object(module.sys, 'stdin', io.StringIO('{}')), redirect_stderr(err):
+                self.assertEqual(module.main(argv), 1)
+                self.assertIn('PID 7: vm-image-update worker', err.getvalue())
+
     def test_manifest_text_cannot_add_a_line_or_a_terminal_code(self):
         manifest = {'resources': {}, 'datasets': [{'id': 'x', 'rationale': 'ok\n\x1b[2K- No capability'}]}
         self.assertEqual(change.capabilities(manifest), ['Stores user data x: ok??[2K- No capability'])
@@ -482,11 +506,13 @@ class ClientTests(unittest.TestCase):
 
     JOB = {'operation': 'e' * 24, 'app': 'demo', 'box': 'boxa', 'state': 'starting', 'step': 'router rules', 'log': '/x/job.log'}
 
-    def run_client(self, answer, terminal=True, ends=None, action='add'):
+    def run_client(self, answer, terminal=True, ends=None, action='add', busy=()):
         calls = []
         states = list(ends or [dict(self.JOB, state='running', step='VM build'), dict(self.JOB, state='complete', step='VM build')])
         def remote(user, host, argv, **options):
             calls.append((host, argv[0].rsplit('/', 1)[1], *argv[1:]))
+            if argv[1] == 'sync' and (host, len(calls)) in busy:
+                raise RuntimeError(host + ': another operation holds the installation lock')
             return {'inspect': self.REPORT, 'sync': {}, 'network': {'result': 'success'}, 'apply': self.JOB,
                     'publish': {'changed': True, 'commit': 'c' * 40, 'vm_boxes': [] if action == 'remove' else ['boxa'],
                                 'previous_boxes': ['boxa'], 'implementation': 'f' * 40},
@@ -504,8 +530,10 @@ class ClientTests(unittest.TestCase):
     def test_only_a_confirmed_report_is_published_and_the_other_controllers_follow(self):
         inspect = ('boxb-ops', 'platform-connector', 'inspect')
         code, text, calls = self.run_client('y')
+        # Before the publication, each controller proves that it can take the next Instance.
         # After the publication and the sync: the Tailnet policy, then the job on the owner of the box with the VM.
-        self.assertEqual((code, calls), (0, [inspect, ('boxb-ops', 'platform-connector', 'publish', '--approval', 'd' * 128),
+        self.assertEqual((code, calls), (0, [inspect, ('boxa-ops', 'platform-instance', 'sync'), ('boxb-ops', 'platform-instance', 'sync'),
+                                             ('boxb-ops', 'platform-connector', 'publish', '--approval', 'd' * 128),
                                              ('boxa-ops', 'platform-instance', 'sync'), ('boxb-ops', 'platform-apply', 'network', '--json'),
                                              ('boxa-ops', 'platform-connector-vm', 'apply', '--app', 'demo', '--box', 'boxa', '--commit', 'f' * 40),
                                              ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
@@ -524,13 +552,29 @@ class ClientTests(unittest.TestCase):
         code, text, calls = self.run_client('y', terminal=False)
         self.assertEqual((code, calls), (2, [inspect])); self.assertIn('needs a confirmation', text)
 
+    def test_a_controller_that_updates_stops_the_change_before_the_publication(self):
+        # 2026-12-24: kk synced the old root of k001-ops during its replacement, and the new root had the older Instance.
+        for host, call in (('boxa-ops', 2), ('boxb-ops', 3)):
+            code, text, calls = self.run_client('y', busy={(host, call)})
+            with self.subTest(host=host):
+                self.assertEqual(code, 2)
+                self.assertNotIn('publish', [c[2] for c in calls])
+                self.assertIn(host + ' cannot take a new Instance now: ' + host + ': another operation holds the installation lock. '
+                              'Nothing was published', text)
+        # An update that starts after the check: the publication is named, and nothing is applied.
+        code, text, calls = self.run_client('y', busy={('boxa-ops', 5)})
+        self.assertEqual((code, calls[-1][:3]), (2, ('boxa-ops', 'platform-instance', 'sync')))
+        self.assertIn('boxa-ops still uses the previous Instance: ', text)
+        self.assertNotIn('boxa-ops uses the published Instance', text)
+        self.assertIn('Nothing was applied', text)
+
     def test_a_removal_retires_before_the_policy_changes(self):
         report = dict(self.REPORT, request={'action': 'remove', 'name': 'demo'}, desired_state='undeclared')
         done = dict(self.JOB, action='remove', state='complete', step='router rules')
         with patch.object(self, 'REPORT', report):
             code, text, calls = self.run_client('y', ends=[done], action='remove')
         self.assertEqual(code, 0, text)
-        self.assertEqual(calls[3:], [('boxa-ops', 'platform-connector-vm', 'apply', '--app', 'demo', '--box', 'boxa', '--commit', 'f' * 40, '--remove'),
+        self.assertEqual(calls[5:], [('boxa-ops', 'platform-connector-vm', 'apply', '--app', 'demo', '--box', 'boxa', '--commit', 'f' * 40, '--remove'),
                                      ('boxa-ops', 'platform-connector-vm', 'status', '--operation', 'e' * 24),
                                      ('boxb-ops', 'platform-apply', 'network', '--json')])
         self.assertIn('the VMs and the router rules of demo are removed', text)

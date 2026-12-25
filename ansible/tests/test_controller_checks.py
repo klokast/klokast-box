@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,50 @@ class Comparison(unittest.TestCase):
             change(value)
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
                 probe.verify_controller(value, config(), {'smith': [1002, 1002], 'minion': [1003, 1003]})
+
+    def test_a_running_controller_follows_the_approved_commits_and_a_new_root_does_not(self):
+        accounts = {'smith': [1002, 1002], 'minion': [1003, 1003]}
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*arguments):
+                return subprocess.run(['git', '-C', directory, '-c', 'user.name=t', '-c', 'user.email=t@example.test', *arguments],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+            def commit(name):
+                git('commit', '-q', '--allow-empty', '-m', name)
+                return git('rev-parse', 'HEAD')
+            git('init', '-q', '-b', 'main')
+            older, frozen_commit, between, guardian = [commit(n) for n in ('older', 'frozen', 'between', 'guardian')]
+            git('checkout', '-q', '--detach', frozen_commit)
+            foreign = commit('not on main')
+            frozen = config()
+            frozen['controller_source']['public_commit'] = frozen_commit
+            sources = {'public_commit': guardian, 'instance_commit': 'd' * 40}
+            def verify(public, instance, sources=sources):
+                value = report()
+                value['public']['head'], value['instance']['head'] = public, instance
+                original = probe.contains
+                from unittest.mock import patch
+                with patch.object(probe, 'contains', lambda newer, older: original(newer, older, directory)):
+                    probe.verify_controller(value, frozen, accounts, sources)
+            # The kk sync moved the Instance; a run of the controller moved the public checkout.
+            for public in (frozen_commit, between, guardian):
+                verify(public, 'd' * 40)
+            # The frozen Instance is no longer the published one: a lost sync is a fault, not a pass.
+            with self.assertRaisesRegex(RuntimeError, 'the instance checkout .*b{40}.* differs from the approved .*d{40}'):
+                verify(guardian, 'b' * 40)
+            for public in (older, foreign):
+                with self.subTest(public=public), self.assertRaisesRegex(RuntimeError, 'public checkout .* differs from the approved'):
+                    verify(public, 'd' * 40)
+            with self.assertRaisesRegex(RuntimeError, 'cannot compare the public commits .*: fatal: Not a valid commit name e{40}'):
+                verify('e' * 40, 'd' * 40)
+            # The report comes from the controller that is checked: only a commit ID enters the Git command.
+            for text in ('--help', 'main', None, guardian + '\n'):
+                with self.subTest(text=text), self.assertRaisesRegex(RuntimeError, 'reports an invalid commit'):
+                    verify(text, 'd' * 40)
+            # A new root must have the frozen commits, also when they are no longer the approved ones.
+            with self.assertRaisesRegex(RuntimeError, 'the public checkout .* differs from the frozen'):
+                verify(between, 'b' * 40, None)
+            with self.assertRaisesRegex(RuntimeError, 'the instance checkout .* differs from the frozen'):
+                verify(frozen_commit, 'd' * 40, None)
 
     def test_an_operation_frozen_before_the_rendered_files_checks_the_rest(self):
         value, frozen = report(), config()

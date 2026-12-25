@@ -12,6 +12,7 @@ import connector_change as change
 import connector_operation as operation
 import connector_source
 import klokast_instance
+import platform_maintenance as maintenance
 import platform_source as source
 
 
@@ -43,11 +44,15 @@ def main(argv=None):
             print(json.dumps(operation.run(args.app, args.operation, args.box, data), sort_keys=True))
             return 0
         request = json.loads(sys.stdin.read(65536), object_pairs_hook=source.unique)
-        change.require_published(source.INSTANCE)
+        # Both actions move the Instance checkout, and an update of a controller freezes one Instance commit:
+        # they hold the operation lock, or refuse (doc/controller.md#controller-source).
+        with maintenance.operation_lock():
+            change.require_published(source.INSTANCE)
+            if args.action == 'publish':
+                result = change.publish(request, source.INSTANCE, args.approval, REPO)
         if args.action == 'inspect':
             result = change.prepare(request, source.INSTANCE)[0]
         else:
-            result = change.publish(request, source.INSTANCE, args.approval, REPO)
             # The owner of each box applies with the implementation that checked the change.
             result['implementation'] = source.implementation()['commit']
         print(json.dumps(result, sort_keys=True))

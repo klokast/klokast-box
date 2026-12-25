@@ -67,8 +67,10 @@ def file_digest(path):
 
 
 def tree_sources(name, *, repo=REPO):
-    """The public sources that a tree file list installs."""
-    return [entry['source'] for entry in json.loads((repo / name).read_text())['files']]
+    """The public sources that a tree file list installs: its files, and each Python module of its module directories."""
+    value = json.loads((repo / name).read_text())
+    return ([entry['source'] for entry in value['files']] +
+            [str(path.relative_to(repo)) for entry in value['modules'] for path in sorted((repo / entry['source']).glob('*.py'))])
 
 FORMER_KERNEL_ARGUMENTS = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 modules=ext4 rw'
 
@@ -177,7 +179,10 @@ def describe(box, role, *, repo=REPO):
     groups = {}
     for name, checksum in value['recipe'].items():
         inside = name.startswith(ROLE_DIRECTORY)
-        groups.setdefault('role ' + name[len(ROLE_DIRECTORY):].split('/')[0] if inside else name, {})[name] = checksum
+        # One component for each module directory keeps the update history short.
+        component = ('role ' + name[len(ROLE_DIRECTORY):].split('/')[0] if inside else
+                     'Python modules of ' + name.rsplit('/', 1)[0] if name.endswith('.py') else name)
+        groups.setdefault(component, {})[name] = checksum
     components = {name: digest(files) for name, files in groups.items()}
     components.update({'group policy ' + name: checksum for name, checksum in value['inventory']['group_vars'].items()})
     components['Instance values'] = digest({key: value['inventory'][key] for key in ('hostvars', 'groups')})

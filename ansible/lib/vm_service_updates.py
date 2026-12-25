@@ -197,6 +197,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                         'busy_processes':len(before_idle['busy_pids']), 'hold_seconds':before_idle['hold_seconds']}
         revision = inputs.revision(REPO, True)
         instance = inputs.revision(inputs.INSTANCE, True)
+        # The approved commits for the check of a controller that keeps its root.
+        sources = {'public_commit': revision, 'instance_commit': instance}
         pending = observed['pending']
         assignment = observed.get('assignment')
         if assignment and assignment.get('stage') in ('complete','recovered') and (
@@ -225,7 +227,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             if record.get('stage') == 'abandoned' and not abandon:
                 raise RuntimeError('VM operation '+resume+' was abandoned and installed nothing; request a new update')
             if not pending and not abandon:
-                vm_service_probe.verify(record['requested_configuration'].get('before'), vm_service_probe.probe(box,role), record, unfinished=False)
+                vm_service_probe.verify(record['requested_configuration'].get('before'), vm_service_probe.probe(box,role), record, unfinished=False, sources=sources)
                 if role == 'air':
                     import air_maintenance
                     air_maintenance.release(box, resume)
@@ -246,7 +248,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 image=built['operation_id']
             if installed and image==installed['image'] and not rebuild:
                 if current==wanted:
-                    vm_service_probe.verify(installed['requested_configuration']['before'], vm_service_probe.probe(box,role), installed, unfinished=False)
+                    vm_service_probe.verify(installed['requested_configuration']['before'], vm_service_probe.probe(box,role), installed, unfinished=False, sources=sources)
                     return {'state':'complete','box':box,'role':role,'image':image,'replaced':False}
                 # One kind of change: a new configuration also gets a new root, from the same image.
                 progress('the image is unchanged and the configuration changed; replacing the root of '+box+'-'+role)

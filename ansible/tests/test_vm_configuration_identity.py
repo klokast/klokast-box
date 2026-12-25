@@ -150,9 +150,27 @@ class RecipeCompleteness(unittest.TestCase):
         with patch.object(Path, 'read_bytes', read):
             altered = infrastructure_images.qualify_profile(profile, repo=ROOT)
         self.assertNotEqual(altered['recipe_sha512'], qualified['recipe_sha512'])
-        for role in ('air', 'vpn-egress', 'ops'):
+        for role in ('air', 'vpn-egress'):
             self.assertNotIn('ansible/lib/air_workspace.py', identity.recipe(role))
         self.assertNotIn('ansible/roles/air-workspace/tasks/main.yml', identity.recipe('ops'))
+
+
+    def test_each_module_that_a_controller_installs_is_part_of_its_identity(self):
+        # A changed module once left the installed one in place: the image and the listed files were the same.
+        names = {'ansible/lib/' + p.name for p in (ROOT / 'ansible/lib').glob('*.py')}
+        names |= {'ansible/lib/app_support/' + p.name for p in (ROOT / 'ansible/lib/app_support').glob('*.py')}
+        self.assertLessEqual(names, set(identity.recipe('ops')))
+        self.assertIn('ansible/lib/platform_maintenance.py', names)
+        original = Path.read_bytes
+        def read(path):
+            return original(path) + (b'\n# changed\n' if path.name == 'platform_maintenance.py' else b'')
+        with patch.object(identity, 'host_inventory', return_value={'group_vars': {}, 'hostvars': {}, 'groups': {}}), \
+                patch.object(identity, 'instance_inventory', return_value={}), patch.object(identity, 'declared', return_value={}):
+            first = identity.describe('boxa', 'ops')
+            with patch.object(Path, 'read_bytes', read):
+                second = identity.describe('boxa', 'ops')
+        self.assertNotEqual(first[0], second[0])
+        self.assertEqual([name for name in first[1] if first[1][name] != second[1][name]], ['Python modules of ansible/lib'])
 
 
 class RecipeDigest(unittest.TestCase):
