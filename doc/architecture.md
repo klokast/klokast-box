@@ -1324,7 +1324,7 @@ replaces the table in one step. A connector VM declares its address in the
 `ip=` of its Xen `vif`, from the compiled plan. The addresses of `ops`, `air`
 and the gateway are fixed (`/etc/klokast/zone-ports.json`, from the inventory
 policy). `klokast-zone-ports check` compares the live rules with the running
-guests.
+guests; the dom0 health check runs it.
 
 Because dom0 makes the source address authentic for the flows inside the box,
 a router rule can name one VM, not only a zone. No resource type declares a

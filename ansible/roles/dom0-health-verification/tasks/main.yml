@@ -622,6 +622,14 @@
            "klokast-wan-uplink is not in the default runlevel; run 74-dom0-wan-uplink.yml")
     expect(capture(["rc-service", "klokast-wan-uplink", "status"])["rc"] == 0,
            "klokast-wan-uplink is not running; read the syslog lines with tag klokast-wan-uplink")
+    # Each guest reaches only the router of its zone: doc/architecture.md#flow-control-inside-a-zone.
+    zone_ports = "/usr/local/sbin/klokast-zone-ports"
+    zone_ports_hook = "/etc/xen/scripts/vif-post.d/klokast-zone-ports.hook"
+    zone_ports_missing = [path for path in (zone_ports, zone_ports_hook) if not os.access(path, os.X_OK)]
+    expect(not zone_ports_missing, f"{zone_ports_missing} is missing or not executable; run 74-dom0-zone-ports.yml")
+    if not zone_ports_missing:
+        zone_ports_check = capture([zone_ports, "check"])
+        expect(zone_ports_check["rc"] == 0, zone_ports_check["stderr"].strip())
     expect(dom0_admin_user_name in wheel_members, f"{dom0_admin_user_name} is not listed in group wheel")
     expect(
         re.search(r"(?m)^permit nopass :wheel$", doas_conf) is not None,

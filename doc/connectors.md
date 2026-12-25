@@ -296,8 +296,8 @@ operation with the name of the VM, without the input and without the answer
 The Tailnet policy lets `tag:ops` reach TCP 7700 of each VM that declares
 operations, and no other source: a connector grant cannot name that port, and
 the policy tests deny it to the other sources. The entry point accepts the
-port only on `tailscale0`, because other machines of the zone can reach
-`eth0`, and it runs each operation as an unprivileged account. A VM without
+port only on `tailscale0`, because the Tailnet policy does not control `eth0`,
+and it runs each operation as an unprivileged account. A VM without
 operations needs no listener.
 
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
@@ -440,5 +440,4 @@ These changes come before the first connector from another repository:
 - [Operations](#operations) instead of the MacBook clients of the
   [current client contract](../klokast-dev/README.md#application-client-contract):
   the applications of `apps/` still use these clients.
-- [Flow control inside a zone](architecture.md#flow-control-inside-a-zone).
 - The apply request of `kk connector` for the generic VM path.
