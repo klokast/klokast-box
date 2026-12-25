@@ -39,6 +39,9 @@ if [ -n "${KLOKAST_DATA_DIR:-}" ]; then
     mkdir -p "$KLOKAST_DATA_DIR"
     command -v resize2fs >/dev/null || fail 'resize2fs of the data disk is missing'
 fi
+# The initramfs leaves /dev/null closed to each user except root. The sysinit runlevel applies
+# /etc/mdev.conf, as here: without it, git and others do not run as the user of a daemon.
+/etc/init.d/mdev --nodeps start >/dev/console 2>&1 || fail 'the device manager mdev does not start'
 # The boot runlevel brings up lo before the service, as here.
 /etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
 if [ -z "$podman" ]; then

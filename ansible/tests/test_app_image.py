@@ -58,6 +58,18 @@ class ConnectorImageTest(unittest.TestCase):
         self.assertEqual(len(service),1)
         self.assertLess(loopback[0],service[0])
 
+    def test_device_modes_are_set_before_the_connector_service(self):
+        # The initramfs leaves /dev/null at mode 0660; git as nobody then refuses to start.
+        root=self.configure(services=('devfs','mdev'))
+        self.assertTrue((root/'etc/runlevels/sysinit/mdev').is_symlink())
+        lines=(FILES/'app-selftest').read_text().splitlines()
+        mdev=[i for i,line in enumerate(lines) if line.startswith('/etc/init.d/mdev --nodeps start')]
+        openrc=[i for i,line in enumerate(lines) if line.startswith('echo default >/run/openrc/softlevel')]
+        service=[i for i,line in enumerate(lines) if line.startswith('"/etc/init.d/$KLOKAST_SERVICE" --nodeps start')]
+        self.assertEqual([len(mdev),len(openrc),len(service)],[1,1,1])
+        self.assertLess(openrc[0],mdev[0])
+        self.assertLess(mdev[0],service[0])
+
     def test_only_an_image_with_container_images_has_podman(self):
         import app_image,appliance_common
         root=self.configure()
