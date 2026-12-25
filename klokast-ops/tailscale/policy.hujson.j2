@@ -16,7 +16,9 @@
 
 		// The AI runner VM of a box (`<box>-air`). It is a remote terminal,
 		// not a trusted controller.
-		"tag:airunner": ["group:operators", "tag:ops"],
+		// A device with this tag keeps its SSH access to tag:ops without a new check, so only a
+		// controller gives it (ts-authkey-airunner).
+		"tag:airunner": ["tag:ops"],
 
 		// The "Out Of Band" access to the nodes, via Remote KVM devices.
 		"tag:oob": ["group:operators"],
@@ -87,13 +89,6 @@
 			"ip":  ["tcp:22"],
 		},
 		{
-			// App-managed VM-to-VM backup replication uses OpenSSH/SFTP with
-			// per-app keys and host-level sshd restrictions.
-			"src": ["tag:vm"],
-			"dst": ["tag:vm"],
-			"ip":  ["tcp:22220"],
-		},
-		{
 			"src": ["tag:ops"],
 
 			"dst": [
@@ -116,19 +111,15 @@
 			"action":      "check",
 			"checkPeriod": "12h0m0s",
 		},
-		// Connection of the admin to ops controllers, which use `smith` and `minion`.
+		// Connection of the admin to the accounts of a controller.
 		{
 			"src": ["group:operators"],
 			"dst": ["tag:ops"],
 
 			"users": [
 				"neo",
-				"codex",
 				"smith",
 				"minion",
-				"klokast-infra",
-				"klokast-app",
-				"agent",
 			],
 
 			"action":      "check",
@@ -153,14 +144,14 @@
 		{
 			"src":    ["tag:airunner"],
 			"dst":    ["tag:ops"],
-			"users":  ["smith", "klokast-infra"],
+			"users":  ["smith"],
 			"action": "accept",
 		},
 		// Controller-to-controller access: the guardian of a box replaces its ops VM.
 		{
 			"src":    ["tag:ops"],
 			"dst":    ["tag:ops"],
-			"users":  ["smith", "klokast-infra"],
+			"users":  ["smith"],
 			"action": "accept",
 		},
 		// Connection from the admin to the mini PC host during bootstrap phase, usually for tests only,
@@ -288,8 +279,7 @@
 			],
 		},
 		{
-			"src":    "tag:vm",
-			"accept": ["tag:vm:22220"],
+			"src": "tag:vm",
 
 			"deny": [
 				"tag:vm:22",
@@ -310,7 +300,6 @@
 
 			"deny": [
 				"neo",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -321,14 +310,11 @@
 
 			"check": [
 				"neo",
-				"codex",
 				"smith",
 				"minion",
-				"klokast-infra",
-				"klokast-app",
 			],
 
-			"deny": ["root", "xiaoju", "one"],
+			"deny": ["root", "agent", "xiaoju", "one"],
 		},
 		{
 			"src":   {{ operator_test_login_json }},
@@ -337,12 +323,8 @@
 
 			"deny": [
 				"root",
-				"codex",
 				"smith",
 				"minion",
-				"klokast-infra",
-				"klokast-app",
-				"ml-agent",
 				"xiaoju",
 				"one",
 			],
@@ -354,7 +336,6 @@
 
 			"deny": [
 				"neo",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -370,7 +351,6 @@
 			"deny": [
 				"root",
 				"neo",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -382,7 +362,6 @@
 
 			"deny": [
 				"neo",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -394,7 +373,6 @@
 
 			"deny": [
 				"neo",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -411,7 +389,6 @@
 
 			"deny": [
 				"root",
-				"codex",
 				"xiaoju",
 				"one",
 			],
@@ -419,14 +396,12 @@
 		{
 			"src":    "tag:ops",
 			"dst":    ["tag:ops"],
-			"accept": ["smith", "klokast-infra"],
+			"accept": ["smith"],
 
 			"deny": [
 				"root",
 				"neo",
-				"codex",
 				"minion",
-				"klokast-app",
 				"xiaoju",
 				"one",
 			],
@@ -438,12 +413,8 @@
 
 			"deny": [
 				"root",
-				"codex",
-				"ml-agent",
 				"smith",
 				"minion",
-				"klokast-infra",
-				"klokast-app",
 				"xiaoju",
 				"one",
 			],
@@ -451,26 +422,16 @@
 		{
 			"src":    "tag:airunner",
 			"dst":    ["tag:ops"],
-			"accept": ["smith", "klokast-infra"],
+			"accept": ["smith"],
 
 			"deny": [
 				"root",
 				"neo",
-				"codex",
 				"minion",
-				"klokast-app",
 				"agent",
-				"ml-agent",
 				"xiaoju",
 				"one",
 			],
-		},
-	],
-
-	"nodeAttrs": [
-		{
-			"target": ["autogroup:member"],
-			"attr":   ["funnel"],
 		},
 	],
 }

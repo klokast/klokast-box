@@ -29,10 +29,20 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "06380ef570416ecdee8b5f55127f93db4f51947a86057fba80206a3088eaf14c"
-            "b47bb802a9fb7d2088231e627609942fab155e33833a5f586b57074bb852c0ad",
+            "8f0d1569a9906df5d40145edd689ac8935513ac149c9380eabddcea060e3c581"
+            "c9b1dd015ebd38f856a9b13fac30317b16726d492fe3444f558a707cb77bdf09",
         )
 
+
+    def test_the_policy_names_only_accounts_that_exist_and_no_public_service(self):
+        text = TEMPLATE.read_text()
+        # In "ssh", each rule gives its accounts; root is only on the NanoKVM and the bootstrap host.
+        rules = text[text.index('"ssh": ['):text.index('"tests": [')]
+        accounts = {name for users in re.findall(r'"users":\s*\[([^]]*)\]', rules) for name in re.findall(r'"([^"]+)"', users)}
+        self.assertEqual(accounts, {'root', 'neo', 'smith', 'minion', 'agent'})
+        self.assertNotIn('funnel', text)
+        # A device with tag:airunner reaches tag:ops without a new check of a person.
+        self.assertIn('"tag:airunner": ["tag:ops"],', text)
 
     def deployment(self, root):
         path = root / "deployment.yml"
