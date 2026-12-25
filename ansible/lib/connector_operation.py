@@ -20,7 +20,6 @@ REPO = Path(__file__).resolve().parents[2]
 ANSWER_LIMIT = 64 * 1024
 CONNECT_TIMEOUT = 30
 DEADLINE = 300
-PRINTABLE = re.compile(r'[^\t\n\x20-\x7e\xa0-\U0010ffff]')
 
 
 class OperationError(RuntimeError):
@@ -115,7 +114,8 @@ def answer_text(answer, data):
     """The answer as printable text, without the input. Its last line is `ok` when the operation succeeded."""
     if data:
         answer = answer.replace(data, b'[the input]')
-    lines = PRINTABLE.sub('?', answer.decode('utf-8', errors='replace')).rstrip('\n').split('\n')
+    text = ''.join(c if c.isprintable() or c in '\t\n' else '?' for c in answer.decode('utf-8', errors='replace'))
+    lines = text.rstrip('\n').split('\n')
     return lines[-1] == 'ok', '\n'.join(lines[:-1] if lines[-1] == 'ok' else lines).strip()
 
 

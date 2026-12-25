@@ -49,6 +49,18 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(location=location):
                 self.assertIn(location, errors(manifest))
 
+    def test_no_manifest_text_can_control_a_terminal(self):
+        import klokast_instance
+        for text in ('Clean.\\e[2K\\e[1A', 'Clean.\\u202eevil', 'One line.\\nAnother line.', '\\x9b2J'):
+            manifest = EXIT_MANIFEST.replace('Tailnet members select this VM as their exit node.', '"' + text + '"')
+            self.assertNotEqual(manifest, EXIT_MANIFEST)
+            with self.subTest(text=text), self.assertRaises(klokast_instance.InstanceError) as caught:
+                klokast_instance.read_manifest(manifest, 'exit-node@test')
+            self.assertIn('exit-node@test has a control or format character in', str(caught.exception))
+            self.assertTrue(str(caught.exception).isprintable())
+        with self.assertRaisesRegex(klokast_instance.InstanceError, 'control or format character'):
+            klokast_instance.read_manifest('app: x\n"\\u202ekey": 1\n', 'x@test')
+
     def pilot(self):
         # The manifest of the exit-node connector (MOVE-1), as the connector repository holds it.
         return yaml.safe_load(EXIT_MANIFEST)
@@ -56,7 +68,8 @@ class ManifestSchema(unittest.TestCase):
     def test_the_exit_pilot_types_pass_and_unsafe_file_targets_are_refused(self):
         self.assertEqual(errors(self.pilot()), [])
         for target in ('/etc/klokast-infrastructure.json', '/etc/ssh/sshd_config', '/etc/fstab', '/etc/hostname',
-                       '/usr/bin/tailscale', '/root/.profile', '/etc/apk/repositories', '/usr/local/../bin/x'):
+                       '/usr/bin/tailscale', '/root/.profile', '/etc/apk/repositories', '/usr/local/../bin/x',
+                       '/etc//passwd', '/etc//ssh/sshd_config', '/etc/passwd/', '/etc/hostname/', '/usr/local//x'):
             manifest = self.pilot()
             manifest['resources']['compute'][0]['image']['files'][0]['target'] = target
             with self.subTest(target=target):

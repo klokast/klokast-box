@@ -65,6 +65,10 @@ class ConnectorOperationTest(unittest.TestCase):
             self.run_operation(b'bad token secret-token\n\x1b[31m\n')
         self.assertNotIn('secret-token', str(caught.exception))
 
+    def test_an_answer_keeps_its_lines_but_no_format_character(self):
+        self.assertEqual(operation.answer_text('one\ttab\nréseau \u202eliam\x9b\nok\n'.encode(), b''),
+                         (True, 'one\ttab\nréseau ?liam?'))
+
     def test_an_answer_is_bounded(self):
         with self.assertRaisesRegex(operation.OperationError, 'larger than 65536 bytes'):
             self.run_operation(b'x' * (operation.ANSWER_LIMIT + 1))

@@ -25,7 +25,9 @@ application, the Klokast developer, or another person. A connector contains:
   requests; see [app manifests](architecture.md#app-manifests). The manifest
   declares the manifest interface version that it uses. It is the file
   `platform-resources.yml` at the root of the repository, at most 256 KiB, and
-  its `app` is the application name in the Instance.
+  its `app` is the application name in the Instance. No text in it has a
+  control or format character, because the family admin reads it on a
+  terminal: write a long text with `>-`.
 - the **entry point**: one fixed program that the Platform starts in each VM
   of the application. It configures, starts, verifies, backs up and stops the
   application inside that VM. It is the
@@ -71,8 +73,13 @@ or removes the key.
 | Connector part | Where it runs | Account |
 | --- | --- | --- |
 | Manifest | Read as data by the [resource compiler](architecture.md#resource-compiler) on the controller | None: it is not executed |
-| Entry point and operations | Only in the VMs of the application | An unprivileged account |
+| Entry point and operations | Only in the VMs of the application | The account that the connector selects, also `root` of the VM |
 | Image recipes | An isolated build VM | The build VM account |
+
+The boundary of a connector is its VM, dom0 and the router, not an account in
+the VM. OpenRC starts the service of the connector as `root`, and the Platform
+does not check the account that an entry point or an operation uses. A
+connector uses an unprivileged account where it can.
 
 No connector code runs on dom0, the router, a controller or the family admin's
 computer. Thus a compromised connector reaches only its own VMs, its own data
@@ -108,7 +115,8 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   `/usr/bin/python3`, `sshd`, `podman` or `doas`, also from a dependency. Thus
   write the programs of a connector for BusyBox `sh`.
 - `files`: files of the connector commit, with their target below `/etc` or
-  `/usr/local`. A file that belongs to the Platform is refused. Each file is
+  `/usr/local`. A target has no empty part (`//` or a final `/`). A file that
+  belongs to the Platform is refused. Each file is
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
   see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.

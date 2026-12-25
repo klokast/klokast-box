@@ -190,6 +190,15 @@ def _strings(value):
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
+def _unprintable(value):
+    """Return the strings and keys of VALUE that hold a control or format character."""
+    if isinstance(value, str):
+        return [] if value.isprintable() else [value]
+    if isinstance(value, dict):
+        value = [item for pair in value.items() for item in pair]
+    return [text for item in value for text in _unprintable(item)] if isinstance(value, list) else []
+
+
 def read_manifest(text, where):
     """Parse the text of one application manifest from WHERE."""
     try:
@@ -198,6 +207,11 @@ def read_manifest(text, where):
     except (ValueError, TypeError, RecursionError, yaml.YAMLError) as error:
         raise InstanceError('application manifest ' + where + ' is not safe JSON-compatible YAML: ' +
                             command_failure.detail(error)) from error
+    # A maintainer writes this text and the family admin reads it on a terminal (doc/connectors.md#trust).
+    unprintable = _unprintable(value)
+    if unprintable:
+        raise InstanceError('application manifest ' + where + ' has a control or format character in ' +
+                            ', '.join(ascii(item)[:80] for item in unprintable))
     if not isinstance(value, dict) or not isinstance(value.get('app'), str) or not value['app']:
         raise InstanceError('application manifest ' + where + ' has no app ID')
     return value

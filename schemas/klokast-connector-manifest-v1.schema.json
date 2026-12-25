@@ -186,8 +186,8 @@
               },
               "target": {
                 "type": "string",
-                "pattern": "^(?!.*/\\.\\.?(?:/|$))/(?:etc/(?!klokast|hostname$|hosts$|fstab$|inittab$|network/|resolv\\.conf$|ssh/|shadow|passwd$|group$|apk/)|usr/local/)[A-Za-z0-9._/-]+$",
-                "description": "A path in the VM root. The base owns its identity, network, mounts and boot files."
+                "pattern": "^(?!.*/\\.\\.?(?:/|$))/(?:etc/(?!klokast|hostname$|hosts$|fstab$|inittab$|network/|resolv\\.conf$|ssh/|shadow|passwd$|group$|apk/)|usr/local/)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$",
+                "description": "A path in the VM root, without an empty part. The base owns its identity, network, mounts and boot files."
               },
               "mode": {
                 "enum": [
