@@ -84,16 +84,17 @@ class Artifact(unittest.TestCase):
                     with self.assertRaises(UpdateError):
                         resolver.latest()
 
-    def test_a_failed_apk_step_names_only_the_http_status(self):
+    def test_a_failed_apk_step_keeps_its_native_text_without_the_url_query(self):
         resolver = claude_artifact.Resolver.__new__(claude_artifact.Resolver)
         resolver.options = ['/sbin/apk']
         for stderr, expected in (
                 ('WARNING: updating and opening https://x/APKINDEX.tar.gz?t=SECRET: HTTP 403: Forbidden <b>\n',
-                 'Claude Code APK update failed (exit 1); downloads.claude.ai answered HTTP 403: '
-                 'it refuses the network path in use'),
+                 'Claude Code APK update failed (exit status 1: WARNING: updating and opening '
+                 'https://x/APKINDEX.tar.gz[redacted] HTTP 403: Forbidden <b>); '
+                 'downloads.claude.ai refuses the network path in use'),
                 ('ERROR: HTTP 503: Service Unavailable\n',
-                 'Claude Code APK update failed (exit 1); downloads.claude.ai answered HTTP 503'),
-                ('ERROR: DNS lookup error\n', 'Claude Code APK update failed (exit 1)')):
+                 'Claude Code APK update failed (exit status 1: ERROR: HTTP 503: Service Unavailable)'),
+                ('ERROR: DNS lookup error\n', 'Claude Code APK update failed (exit status 1: ERROR: DNS lookup error)')):
             with self.subTest(stderr=stderr), \
                     patch.object(claude_artifact.subprocess, 'run', return_value=Mock(returncode=1, stdout='', stderr=stderr)):
                 with self.assertRaises(UpdateError) as caught:
