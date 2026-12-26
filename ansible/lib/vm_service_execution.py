@@ -6,6 +6,7 @@ import sys
 import time
 
 import command_failure
+import harness_catalog
 import platform_source
 from platform_maintenance import progress
 import vm_service_probe
@@ -34,7 +35,7 @@ def release_runner(box, operation):
     result=air_maintenance.release(box,operation)
     if result.get('workspace','restored')=='restored': return {}
     print('AIR update: '+box+'-air tmux workspace '+result['workspace']+
-          '; native histories are retained: reopen them with codex resume or claude --resume',file=sys.stderr)
+          '; native histories are retained: '+harness_catalog.resume_text(),file=sys.stderr)
     return {'workspace':result['workspace']}
 
 
@@ -197,9 +198,9 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                 vm_service_probe.probe(box, role)  # Recheck the live guarded controller and its credential custody before stopping it.
             if role == 'air' and state.get('journal', {}).get('stage') == 'armed':
                 import air_maintenance
-                if config.get('codex_version'):
+                if harness_catalog.recorded_versions(config):
                     import air_image_update
-                    air_image_update.require_current(box,config['codex_version'],config.get('claude_version'),
+                    air_image_update.require_current(name,harness_catalog.recorded_versions(config),
                                                      installed=config.get('fenced_versions'))
                 # A fenced runner is stopped, and the operation that closed it holds its closure.
                 if not config.get('fenced_operation'):
@@ -268,7 +269,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             progress('verifying the '+name+' network')
             service.authority(box,role)
             vm_router_updates.verify_network(box,work,variables['router_verification'])
-        if role=='air' and config.get('codex_version'):
+        if role=='air' and harness_catalog.recorded_versions(config):
             import air_maintenance
             progress('restoring the tmux workspace on '+name)
             air_maintenance.remote(box,'image-restore',operation=closure)

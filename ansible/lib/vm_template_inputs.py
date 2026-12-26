@@ -367,14 +367,11 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         raise UpdateError("template package closure lacks required packages: " + ",".join(lacking))
     tailscale = component_resolver(directory)
     if expected_profile == 'air-alpine-v1':
-        if profile.get('codex') != {'channel': 'stable', 'target': 'x86_64-unknown-linux-musl'}:
-            raise UpdateError('runner profile must select current stable native Codex')
-        if profile.get('claude') != {'channel': 'stable'}:
-            raise UpdateError('runner profile must select current stable Claude Code')
-        import codex_artifact
-        import claude_artifact
-        codex = codex_artifact.resolve(directory)
-        claude = claude_artifact.resolve(directory)
+        import harness_catalog
+        for name in harness_catalog.NAMES:
+            if profile.get(name) != harness_catalog.harness(name)['image_profile']:
+                raise UpdateError('runner profile must select the current stable ' + harness_catalog.harness(name)['name'])
+        harnesses = {name: harness_catalog.artifact(name).resolve(directory) for name in harness_catalog.NAMES}
     manifest = {"kind": KIND, "engine_commit": engine_commit, "profile": profile["profile"],
                 "profile_sha512": digest(profile), "branch": branch, "architecture": "x86_64",
                 "world": sorted(world), "repositories": repositories, "keys": key_hashes,
@@ -384,8 +381,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         manifest['dom0_linux_args'] = profile.get('dom0_linux_args')
     manifest['tailscale'] = tailscale
     if expected_profile == 'air-alpine-v1':
-        manifest['codex'] = codex
-        manifest['claude'] = claude
+        manifest.update(harnesses)
         # The root files are inputs too: frozen with the commit that the profile names.
         if 'airunner_source' not in profile:
             raise UpdateError('the runner profile names no runner commit (airunner-source)')
@@ -461,16 +457,16 @@ def verify_inputs(directory, manifest, *, expected_profile):
         if {'tailscale', 'tailscale-openrc'} & names:
             raise UpdateError('image package closure must not contain the Alpine Tailscale package')
     if expected_profile == 'air-alpine-v1':
-        import codex_artifact
-        codex_artifact.verify(directory, manifest['codex'])
+        import harness_catalog
+        for name in harness_catalog.NAMES:
+            # The field check above permits only an image older than Claude Code to lack one.
+            if name in manifest:
+                harness_catalog.artifact(name).verify(directory, manifest[name])
         if 'air_root' in manifest:
             frozen = directory / 'air-root.json'
             if (frozen.is_symlink() or not frozen.is_file() or
                     hashlib.sha512(frozen.read_bytes()).hexdigest() != manifest['air_root'].get('sha512')):
                 raise UpdateError('frozen runner root files differ from the input manifest')
-        if 'claude' in manifest:
-            import claude_artifact
-            claude_artifact.verify(directory, manifest['claude'])
     # Only the legacy first-contact router image has a server; its finalizer removes it.
     if expected_profile != 'router-alpine-v2' and {'openssh', 'openssh-server', 'openssh-openrc'} & names:
         raise UpdateError('image package closure must not contain an OpenSSH server')
@@ -657,11 +653,11 @@ def capsule(directory, output, guest_job, smoke_job, *, expected_profile):
             if 'air_root' not in manifest:
                 raise UpdateError('runner inputs have no frozen root files; freeze the inputs again')
             archive.add(directory / 'air-root.json', arcname='air-root.json', recursive=False)
-            archive.add(directory / manifest['codex']['file'], arcname=manifest['codex']['file'], recursive=False)
-            if 'claude' in manifest:
-                import claude_artifact
-                for relative in claude_artifact.files(manifest['claude']):
-                    archive.add(directory / relative, arcname=relative, recursive=False)
+            import harness_catalog
+            for name in harness_catalog.NAMES:
+                if name in manifest:
+                    for relative in harness_catalog.artifact(name).files(manifest[name]):
+                        archive.add(directory / relative, arcname=relative, recursive=False)
         archive.add(guest_job, arcname="build.py", recursive=False)
         if expected_profile in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
             archive.add(Path(guest_job).with_name('vm-infrastructure-finalize'), arcname='infrastructure-finalize.py', recursive=False)

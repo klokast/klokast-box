@@ -107,11 +107,9 @@ class Resolver:
         self.temporary.cleanup()
 
 
-def current_version():
-    def latest():
-        with Resolver() as resolver:
-            return resolver.latest()
-    return latest()
+def latest():
+    with Resolver() as resolver:
+        return resolver.latest()
 
 
 def resolve(directory):

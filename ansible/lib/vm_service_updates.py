@@ -292,18 +292,16 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['routing_profile'] = selected
             if role=='air':
                 import air_image_update
-                frozen=receipt['files']['inputs.json']
-                claude=frozen.get('claude',{}).get('version')
-                progress('checking that the image has the latest Codex and Claude Code releases')
+                import harness_catalog
+                versions=harness_catalog.frozen_versions(receipt['files']['inputs.json'])
+                progress('checking that the image has the latest '+harness_catalog.names_text()+' releases')
                 if failed:
                     # The runner is stopped. The failed candidate used the retained home last,
                     # so its frozen versions are the oldest tools that the new image may have.
-                    recorded=failed['requested_configuration']
-                    config['fenced_versions']={'codex':[recorded['codex_version']] if recorded.get('codex_version') else [],
-                                               'claude':[recorded['claude_version']] if recorded.get('claude_version') else []}
-                air_image_update.require_current(box,frozen['codex']['version'],claude,installed=config.get('fenced_versions'))
-                config['codex_version']=frozen['codex']['version']
-                if claude:config['claude_version']=claude
+                    config['fenced_versions']={name:[version] for name,version in
+                                               harness_catalog.recorded_versions(failed['requested_configuration']).items()}
+                air_image_update.require_current(box+'-'+role,versions,installed=config.get('fenced_versions'))
+                config.update({name+'_version':version for name,version in versions.items()})
             release = receipt['files']['release-evidence.json']
             if role in ('ops','air'):
                 from platform_updates import no_application_release

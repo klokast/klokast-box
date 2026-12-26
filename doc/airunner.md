@@ -67,6 +67,21 @@ before shutdown. Retain all discussion, authentication and configuration state.
 Local reconstruction uses native resume and retained files, independent of
 cross-machine storage adapters.
 
+### Harness catalog
+
+A harness is the coding agent program of a runner. `ansible/lib/harness_catalog.py`
+is the only list of the supported harnesses: `claude` (Claude Code) and `codex`
+(Codex). For each one it names the controller module that gets and verifies
+the release, the program and how it prints its version, the state in the
+[retained home](#retained-home), the prompt history, and the setting that turns
+the self-update off. Each image contains all of them.
+
+Code that runs alone on dom0, in the image builder or in the guest repeats
+these names; `ansible/tests/test_harness_catalog.py` compares them. To add a
+harness: add its catalog entry and its release module, then follow the
+failures of that test. The state folders come first: each boot deletes a home
+entry that `AIR_HOME` does not name.
+
 ### Runner configuration
 
 The runner is the pilot of the rule that a root is

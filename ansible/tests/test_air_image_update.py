@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import ANY,Mock,patch
+REAL_RUN=subprocess.run
 import authority_fixture
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'lib'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -710,25 +711,42 @@ class ControllerJobs(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text()),record)
 
     def test_versions_compare_numerically_and_reject_unverified_channels(self):
-        self.assertGreater(self.fresh.version('0.170.0'),self.fresh.version('0.99.9'))
-        with self.assertRaisesRegex(RuntimeError,'unsupported'):self.fresh.version('0.170.0-alpha')
+        import codex_artifact
+        self.assertGreater(codex_artifact.version('0.170.0'),codex_artifact.version('0.99.9'))
+        with self.assertRaisesRegex(RuntimeError,'unsupported'):
+            self.fresh.require_current('boxa-air',{'codex':'0.170.0-alpha'},installed={})
 
     def test_pre_shutdown_freshness_check_stops_when_metadata_is_rate_limited(self):
         import github_metadata
         with patch.object(github_metadata,'fetch',side_effect=RuntimeError('GitHub metadata is rate limited')) as fetch, \
                 patch.object(self.fresh.subprocess,'run') as remote:
             with self.assertRaisesRegex(RuntimeError,'rate limited'):
-                self.fresh.require_current('boxa','1.2.3')
+                self.fresh.require_current('boxa-air',{'codex':'1.2.3'})
         fetch.assert_called_once_with('codex-stable');remote.assert_not_called()
 
     def test_fenced_runner_uses_its_frozen_versions_without_a_connection(self):
         import github_metadata, codex_artifact
         with patch.object(github_metadata,'fetch',return_value={}),patch.object(codex_artifact,'selection',return_value={'version':'1.2.3'}), \
                 patch.object(self.fresh.subprocess,'run') as remote:
-            self.fresh.require_current('boxa','1.2.3',installed={'codex':['1.2.3'],'claude':[]})
+            self.fresh.require_current('boxa-air',{'codex':'1.2.3'},installed={'codex':['1.2.3']})
             with self.assertRaisesRegex(RuntimeError,'downgrade Codex'):
-                self.fresh.require_current('boxa','1.2.3',installed={'codex':['1.3.0'],'claude':[]})
+                self.fresh.require_current('boxa-air',{'codex':'1.2.3'},installed={'codex':['1.3.0'],'claude':[]})
+            with self.assertRaisesRegex(RuntimeError,'names no harness'):
+                self.fresh.require_current('boxa-air',{})
         remote.assert_not_called()
+
+    def test_installed_versions_come_from_the_named_runner(self):
+        import github_metadata, codex_artifact, claude_artifact
+        answer=Mock(returncode=0,stdout=json.dumps({'codex':['codex-cli 1.2.4\n'],'claude':['2.1.3 (Claude Code)\n']}))
+        with patch.object(codex_artifact,'latest',return_value='1.2.3'),patch.object(claude_artifact,'latest',return_value='2.1.3'), \
+                patch.object(self.fresh.subprocess,'run',return_value=answer) as remote:
+            with self.assertRaisesRegex(RuntimeError,'downgrade Codex'):
+                self.fresh.require_current('boxa-air-test',{'codex':'1.2.3','claude':'2.1.3-r1'})
+        self.assertIn('agent@boxa-air-test',remote.call_args.args[0])
+        # The script that the runner gets is valid shell and Python, and reads the real programs.
+        script=remote.call_args.kwargs['input']
+        self.assertEqual(json.loads(REAL_RUN(['sh','-s'],input=script.replace('/usr/local/bin/','/nonexistent/').replace('/usr/bin/claude','/nonexistent/claude').replace('/home/agent/','/nonexistent/'),
+            capture_output=True,text=True,check=True).stdout),{'codex':[],'claude':[]})
 
 class PendingImageJob(unittest.TestCase):
     def tearDown(self):

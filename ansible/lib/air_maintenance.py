@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 
+import harness_catalog
 from platform_maintenance import progress
 
 
@@ -58,5 +59,5 @@ def reopen(box, owner, held):
     result = release(box, held['operation'])
     if result.get('workspace', 'restored') != 'restored':
         progress(box + '-air tmux workspace ' + result['workspace'] +
-                 '; native histories are retained: reopen them with codex resume or claude --resume')
+                 '; native histories are retained: ' + harness_catalog.resume_text())
     return None

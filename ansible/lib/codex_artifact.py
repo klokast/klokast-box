@@ -12,6 +12,20 @@ ASSET = 'codex-package-' + TARGET + '.tar.gz'
 MAX_BYTES = 512 * 1024 * 1024
 
 
+def version(value):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value):
+        raise UpdateError('unsupported Codex version: ' + value)
+    return tuple(map(int, value.split('.')))
+
+
+def latest():
+    return selection(github_metadata.fetch('codex-stable'))['version']
+
+
+def files(record):
+    return [record['file']]
+
+
 def selection(release):
     tag = release.get('tag_name', '')
     if (release.get('draft') is not False or release.get('prerelease') is not False or
