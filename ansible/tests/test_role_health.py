@@ -35,6 +35,24 @@ class TailnetIdentity(unittest.TestCase):
         self.assertEqual(expired[2]['state'],'failed')
 
 
+class Dom0(unittest.TestCase):
+    OUTPUT='Package0: 43°C\nCPU0: 43°C\nCPU4: 41°C\n'
+
+    def test_the_cpu_temperature_has_a_limit(self):
+        self.assertEqual(health_checks.cpu_temperature(self.OUTPUT),{'name':'CPU temperature','state':'ok','detail':'43 °C'})
+        hot=health_checks.cpu_temperature(self.OUTPUT.replace('Package0: 43','Package0: 80'))
+        self.assertEqual(hot['state'],'failed');self.assertIn('80 °C, limit 80 °C; check that the fan turns',hot['detail'])
+
+    def test_a_missing_value_is_an_error_with_the_output(self):
+        with self.assertRaisesRegex(RuntimeError,'no package temperature: Unable to fetch'):
+            health_checks.cpu_temperature('Unable to fetch temperature (19 - No such device)\n')
+
+    def test_the_dom0_health_only_reads_the_temperature(self):
+        with patch.object(machine_status,'run_probe',return_value=self.OUTPUT) as probe:
+            self.assertEqual(states(machine_status.health('k001-dom0')),{'CPU temperature':'ok'})
+        probe.assert_called_once_with('k001-dom0','doas -n /usr/sbin/xenpm get-core-temp\n')
+
+
 class Runner(unittest.TestCase):
     STATUS={'available':True,'readiness_errors':[],'maintenance':False,'reservation':None,'workspace':True,
             'sessions':[{'name':'main','attached':1,'activity':0}],'attached':1,'busy_pids':[12],'codex_threads':[]}
@@ -142,7 +160,7 @@ class Nightly(unittest.TestCase):
         # An in-tree application VM has no image record of a connector, so it has no health check here.
         plan={'app_vm_specs':[dict(SPEC),dict(SPEC,node_hostname='k001-exit',runtime_state='stopped'),
                               {'app':'music','node_hostname':'k001-music','runtime_state':'running'}]}
-        self.assertEqual(machine_status.health_targets(instance,plan),['k001-air','k001-vpn-egress','k002-air','k002-exit'])
+        self.assertEqual(machine_status.health_targets(instance,plan),['k001-air','k001-dom0','k001-vpn-egress','k002-air','k002-dom0','k002-exit'])
 
     def test_each_machine_is_checked_in_turn_and_summarized(self):
         rows={'k001-air':dict(target='k001-air',state='reachable',health=[health_checks.check('Disk /','warning','91% used'),

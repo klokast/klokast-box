@@ -8,6 +8,10 @@
 - Documentation:
   - `https://cwwk.net/products/6-lan-firewall-appliance-2-5g-router-12th-gen-intel-i3-n305-n100-ddr5-2-nvme-2-sata3-0-fanless-mini-pc-esxi-proxmox-host`
 - UEFI: AMI Aptio, version `2.22.1287` or `2.22.1288`
+- Fan: one external 12 V PWM fan on a 4-pin connector of the board. The fan
+  curve of the firmware controls it, also when dom0 does not run. The fan chip
+  is an ITE IT8613E, which has no driver in the Alpine kernel, so dom0 does not
+  show the fan speed.
 
 ## Box inventory
 

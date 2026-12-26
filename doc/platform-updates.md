@@ -493,6 +493,11 @@ and the errors. A failure there needs attention but does not change the update
 result. In the `kk status` Summary, a failed check is an item that needs
 attention.
 
+The health check of a dom0 reads the CPU package temperature from Xen with
+`xenpm get-core-temp`. It fails at `CPU_TEMPERATURE_LIMIT` or more
+(`ansible/lib/health_checks.py`). The [firmware](../ops/ops.md#hardware-of-boxes)
+controls the fan; the Platform does not.
+
 ## Replacement contract
 
 The [architecture](architecture.md#routine-service-vm-replacement) owns the

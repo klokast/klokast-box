@@ -392,7 +392,8 @@ declared state and if it supplies a client. For each stopped operation it prints
 it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
-each runner and the [connector VM health](../doc/connectors.md#image-recipe) of
+each runner, the [CPU temperature](../doc/platform-updates.md#role-health-checks)
+of each dom0 and the [connector VM health](../doc/connectors.md#image-recipe) of
 a connector VM such as `BOX-exit` or `BOX-print`. A connector VM has no login: its
 status shows the declared state, the Health section and the packages of the
 [image build record](../doc/platform-updates.md#connector-vm-image-lifecycle).

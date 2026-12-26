@@ -5,12 +5,15 @@ a name, a state in STATES and one detail line. The checks only read state.
 """
 import calendar
 import json
+import re
 import subprocess
 import time
 
 STATES = ('ok', 'warning', 'failed', 'skipped')
 # A key that expires within this time needs a new enrollment soon.
 KEY_EXPIRY_WARNING = 30 * 86400
+# Degrees Celsius. Under full load with a working fan, k001 reached 51 and k002 42 on 2026-12-26.
+CPU_TEMPERATURE_LIMIT = 80
 
 
 def check(name, state, detail):
@@ -50,6 +53,16 @@ def tailnet_identity(hostname, tags, devices, now):
         result.append(check('Tailscale key', 'failed' if expires <= now else 'warning' if expires - now < KEY_EXPIRY_WARNING
                             else 'ok', 'expires ' + time.strftime('%Y-%m-%d', time.gmtime(expires))))
     return result
+
+
+def cpu_temperature(output):
+    """Check the CPU package temperature from the output of `xenpm get-core-temp`."""
+    match = re.search(r'^Package0: *([0-9]{1,3})°C$', output, re.MULTILINE)
+    if not match: raise RuntimeError('xenpm get-core-temp returned no package temperature: ' + output.strip()[-200:])
+    value = int(match[1])
+    if value < CPU_TEMPERATURE_LIMIT: return check('CPU temperature', 'ok', '%d °C' % value)
+    return check('CPU temperature', 'failed', '%d °C, limit %d °C; check that the fan turns and that the air can flow'
+                 % (value, CPU_TEMPERATURE_LIMIT))
 
 
 def xen_checks(guest, output):

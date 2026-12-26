@@ -8,7 +8,7 @@ import socket
 import subprocess
 import time
 
-from health_checks import STATES as HEALTH_STATES
+import health_checks
 import platform_events as events
 import platform_source
 from update_history import TRIGGERS
@@ -80,6 +80,8 @@ LIMIT = 4 * 1024 * 1024
 HEALTH = {'vpn-egress': lambda target: [str(REPO / 'ansible/bin/platform-vpn-egress'), 'health', '--box', box_of(target)],
           'air': lambda target: [str(REPO / 'ansible/bin/airunner'), 'health', '--name', target]}
 HEALTH_SECONDS = 400
+# Xen hides the CPU sensor from Linux, so no dom0 driver can read it; xenpm asks Xen.
+DOM0_HEALTH_PROBE = 'doas -n /usr/sbin/xenpm get-core-temp\n'
 # A connector VM has no login, so the package probe cannot read it. `show` reports its declared
 # state, health and image build record. The dom0 keeps the record of the installed image and of
 # its build, readable by root only. neo reads these fixed files with its existing doas access.
@@ -300,8 +302,13 @@ def drift(instance, plan, rows):
     return {'vms': vms}
 
 
+def has_health(role):
+    return role == 'dom0' or vm_roles.kind(role) in HEALTH
+
+
 def health(target):
-    """Run the health command of the role of the machine. Return its checks."""
+    """Run the health check of the role of the machine. Return its checks."""
+    if role_of(target) == 'dom0': return [health_checks.cpu_temperature(run_probe(target, DOM0_HEALTH_PROBE))]
     return command_checks(HEALTH[vm_roles.kind(role_of(target))](target))
 
 
@@ -313,7 +320,7 @@ def command_checks(argv):
         checks = json.loads(result.stdout.strip().splitlines()[-1])['checks']
         # restart_requires names the human action that a VM needs before it can work again.
         if not isinstance(checks, list) or any(set(item) - {'restart_requires'} != {'name', 'state', 'detail'}
-                                               or item['state'] not in HEALTH_STATES
+                                               or item['state'] not in health_checks.STATES
                                                or not all(isinstance(item[key], str) for key in item) for item in checks):
             raise ValueError()
     except (ValueError, KeyError, IndexError, TypeError):
@@ -400,7 +407,7 @@ def appliance(target):
 
 def health_targets(instance, plan):
     """The declared running machines whose role has a health check, in a fixed order."""
-    targets = [name for name in machines(instance) if vm_roles.kind(role_of(name)) in HEALTH]
+    targets = [name for name in machines(instance) if has_health(role_of(name))]
     targets += [spec['node_hostname'] for spec in plan['app_vm_specs']
                 if is_appliance(spec) and spec.get('runtime_state', 'running') == 'running']
     return sorted(targets)
@@ -448,7 +455,7 @@ def report(target=None):
         if row['state'] == 'reachable' and role != 'dom0':
             try: histories = history(run_probe(target[:-len(role)] + 'dom0', HISTORY_PROBE).splitlines()[1:])
             except (RuntimeError, OSError) as error: row['history_error'] = str(error)[-300:]
-        if row['state'] == 'reachable' and vm_roles.kind(role) in HEALTH:
+        if row['state'] == 'reachable' and has_health(role):
             try: row['health'] = health(target)
             except (RuntimeError, OSError) as error: row['health_error'] = str(error)[-300:]
         return dict(add_updates(row, histories), observed_at=int(time.time()))
