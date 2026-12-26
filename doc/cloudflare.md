@@ -2,7 +2,7 @@
 
 These are manual instructions for a person who sets up the Cloudflare zone of
 public ingress. Each application connector owns the setup of its own tunnel;
-see for example the [static site](../apps/static-site/README.md#cloudflare).
+see for example the [static site](https://github.com/klokast/klokast-static#install).
 
 ## Agent reminder
 

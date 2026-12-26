@@ -163,7 +163,7 @@ class InputAbsenceTest(unittest.TestCase):
             self.assertEqual(data['controller'],'boxb-ops')
             self.assertEqual(data['inventory']['hostvars']['boxa-ops']['ansible_memtotal_mb'],123)
             commands = data['controller-commands']['commands']
-            for app in ('household-vpn', 'local-ingress', 'music', 'torrent', 'static-site', 'immich'):
+            for app in ('household-vpn', 'local-ingress', 'music', 'torrent', 'immich'):
                 self.assertIn(app + '/verify', commands)
                 self.assertIn(app + '/install', commands)
             self.assertIn('nextcloud-v2/infra-prepare', commands)

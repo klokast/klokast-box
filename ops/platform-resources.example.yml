@@ -61,12 +61,6 @@ apps:
     ingress_mode: tailscale
     resources: {}
 
-  static-site:
-    enabled: false
-    placement:
-      active_master: ""
-    resources: {}
-
   music:
     enabled: false
     placement:

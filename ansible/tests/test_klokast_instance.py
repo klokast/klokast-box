@@ -211,8 +211,6 @@ class CheckTests(Case):
         self.valid(self.prepare('two', nextcloud))
         self.require(self.prepare('two', lambda v: nextcloud(v, capability=False)), 'resource.capability')
         self.require(self.prepare('two', lambda v: nextcloud(v, 'unknown')), 'feature.value')
-        self.require(self.prepare('two', lambda v: v['apps'].update({'static-site': {
-            'desired-state': 'present', 'placement': {'mode': 'single-box', 'box': 'boxa'}}})), 'resource.capability')
 
     def test_secrets_and_generated_state_are_reported_without_values(self):
         secret = 'super-secret-token-value'

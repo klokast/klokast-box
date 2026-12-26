@@ -17,7 +17,7 @@ import sys
 
 
 APPS = ('household-vpn', 'local-ingress', 'music', 'torrent',
-        'nextcloud-v2', 'static-site', 'immich')
+        'nextcloud-v2', 'immich')
 CONTRACT = 'controller-wrapper-commands-v3'
 
 
@@ -145,8 +145,7 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
     # Install tests get fixture values only; no inherited controller secrets.
     for name in ('NEXTCLOUD_ADMIN_PASSWORD', 'NEXTCLOUD_POSTGRES_PASSWORD',
                  'NEXTCLOUD_CLOUDFLARED_TOKEN_ACTIVE', 'NEXTCLOUD_CLOUDFLARED_TOKEN_PASSIVE',
-                 'IMMICH_POSTGRES_PASSWORD',
-                 'STATIC_SITE_CLOUDFLARED_TOKEN'):
+                 'IMMICH_POSTGRES_PASSWORD'):
         environment[name] = 'isolated-test-only'
     return environment
 
@@ -216,8 +215,6 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
             common, box = pair, active
         if app in ('local-ingress',):
             common += ['--local-domain', 'home.example.test']
-        if app == 'static-site':
-            common += ['--domain', 'app.example.test']
         enabled = bool(entry.get('enabled'))
         expectation = 'success' if enabled else 'undeclared'
         if app == 'nextcloud-v2':

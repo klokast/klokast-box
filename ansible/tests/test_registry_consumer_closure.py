@@ -59,7 +59,6 @@ class RegistryConsumerClosureTest(unittest.TestCase):
     def test_shell_app_readers_have_no_legacy_registry_existence_gate(self):
         for relative in (
             "apps/nextcloud-v2/bin/nextcloud-v2ctl",
-            "apps/static-site/bin/static-sitectl",
             "apps/immich/bin/immichctl",
         ):
             with self.subTest(relative=relative):

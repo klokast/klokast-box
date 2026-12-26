@@ -135,7 +135,6 @@ Source: `apps/*/bin/`.
 | `musicctl` | controller | Runs Music preflight, backend install, Pi endpoint install, full install, verification, and guarded removal. |
 | `nextcloud-v2ctl` | controller | Grant-based Nextcloud v2 image build, infra-prepare, install/start/stop/verify/backup/promote/remove wrapper. |
 | `immichctl` | controller | Immich active/passive preflight, image checks, private ingress identity, install, verify, backup, promote/failback, and remove wrapper. |
-| `static-sitectl` | controller | Static-site bootstrap-repo, preflight, install, verify, and remove wrapper. |
 
 ## Application Client Tools
 
@@ -172,9 +171,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | `torrent-vpn-render` | torrent target | Renders Mihomo config for the torrent VPN isolation path. |
 | `torrent-vpn-refresh` | torrent target | Refreshes torrent VPN subscription/config and restarts Mihomo when needed. |
 | `torrent-local` | torrent target | Local qBittorrent helper for status, pause-all, resume-all, and data paths. |
-| `static-site-web-deploy` | static-site target | Starts or refreshes the static web server container. |
-| `static-site-publisher` | static-site target | Polls the private Git repo and atomically publishes the configured static source tree. |
-| `static-site-cloudflared-check` | static-site target | Verifies the static-site Cloudflare tunnel connector. |
 | `immich-backend-deploy` | Immich target | Starts or refreshes Immich backend containers. |
 | `immich-private-ingress-converge` | Immich target | Converges Immich private Tailnet ingress. |
 | `immich-image-source-preflight` | Immich target | Checks Immich image source/pin expectations before install. |

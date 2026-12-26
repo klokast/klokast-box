@@ -9,7 +9,7 @@ from platform_resource_test_support import REPO_ROOT
 import platform_resource_model as model
 
 # The manifests whose compute needs a removed shared zone VM; the compiler refuses them when enabled.
-NOT_DEPLOYABLE = {'bootstrap-iso-debian', 'immich', 'local-ingress', 'music', 'nextcloud-v2', 'static-site'}
+NOT_DEPLOYABLE = {'bootstrap-iso-debian', 'immich', 'local-ingress', 'music', 'nextcloud-v2'}
 
 
 def errors(manifest):

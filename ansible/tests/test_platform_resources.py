@@ -349,7 +349,6 @@ class ResourceCompilerTest(ResourceTestCase):
                  for box in ("boxa", "boxb")}
         entries = {
             "immich": {"placement": {"active_master": "boxa", "passive_backup": "boxb"}, "resources": {}},
-            "static-site": {"placement": {"active_master": "boxa"}, "resources": {}},
             "local-ingress": {"placement": {"active_master": "boxb"}},
             "music": {"placement": {"boxes": ["boxa"]}, "devices": {"local-audio-endpoint": {"boxa": {
                 "mac": "b8:27:eb:00:00:01", "ipv4_address": "192.168.150.60"}}}},
@@ -449,7 +448,7 @@ class DeclaredContainersTest(unittest.TestCase):
             model.validate_compute_resource_shape("demo", dict(without_zone, containers=["demo-web"]), topology)
 
     def test_the_catalog_lists_the_containers_of_each_fixed_container_application(self):
-        for app in ("immich", "music", "static-site"):
+        for app in ("immich", "music"):
             manifest = model.app_manifest(app, repo_root=REPO_ROOT)
             names = [n for r in manifest["resources"]["compute"] for n in r.get("containers", [])]
             with self.subTest(app=app):

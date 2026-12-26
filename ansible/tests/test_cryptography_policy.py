@@ -70,7 +70,7 @@ KNOWN_VIOLATIONS = {
         'ansible/roles/bootstrap-live-builder/tasks/main.yml',
         'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
-        'apps/static-site/ansible/roles/static-site-runtime/tasks/main.yml', 'klokast-dev/lib/controller_setup.py',
+        'klokast-dev/lib/controller_setup.py',
         'klokast-ops/secret-authority/bin/ksa-air-git',
     },
 }
@@ -165,9 +165,6 @@ class PolicyInstallation(unittest.TestCase):
         # The runner Git command uses -F /dev/null, so it gives the options itself.
         runner_git = (ROOT / 'ansible/roles/air-user-bootstrap/tasks/main.yml').read_text()
         self.assertIn(POLICY_LOOKUP, runner_git)
-        static_site = (ROOT / 'apps/static-site/ansible/roles/static-site-runtime/templates/'
-                              'static-site-git-ssh-config.j2').read_text()
-        self.assertIn('ansible/lib/ssh-crypto-policy.conf', static_site)
 
     def test_rsa_host_keys_have_3072_bits_before_clients_require_them(self):
         # doc/cryptography.md#rollout: the rollout ended 2026-12-07; the probe of each

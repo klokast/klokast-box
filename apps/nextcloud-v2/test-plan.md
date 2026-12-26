@@ -202,31 +202,11 @@ Expected:
 - both app resource verifications pass;
 - if Immich runtime is installed, `https://photos.<tailnet>` is reachable.
 
-### S4: Add Static Site Egress Resources
-
-Enable `static-site` on `boxa` and apply only that app:
-
-```sh
-ansible/bin/platform-resources \
-  --registry "$REGISTRY" \
-  --app static-site \
-  --approved-commit "$(git rev-parse HEAD)" \
-  apply
-ansible/bin/platform-resources --registry "$REGISTRY" --app static-site verify
-```
-
-Expected:
-
-- `static-site` adds GitHub SSH-over-HTTPS egress on TCP `443`;
-- Cloudflare egress snippets for TCP/UDP `7844` are added;
-- Nextcloud v2 backend HTTP snippets are unchanged;
-- static-site is reachable if runtime secrets/images are configured.
-
-### S5: Remove Nextcloud v2 Without Wiping Data
+### S4: Remove Nextcloud v2 Without Wiping Data
 
 Remove app runtime while its grant and placement are still available. Then
 set Nextcloud v2 to absent in the Instance, keep placement explicit, and
-reconcile its resources. Keep `static-site` present.
+reconcile its resources.
 
 Run:
 
@@ -251,30 +231,10 @@ Expected:
 - Nextcloud v2 runtime, timer, desired JSON, status JSON, rendered kube files,
   containers, and local config are removed;
 - named Podman volumes are preserved;
-- Nextcloud v2 TCP `8080` resources are removed because `static-site` no
-  longer consumes the Nextcloud backend WebDAV endpoint;
+- Nextcloud v2 TCP `8080` resources are removed;
 - `next.<tailnet>` no longer serves v2.
 
-### S6: Remove Static Site Resources
-
-Disable `static-site` and apply only that app:
-
-```sh
-ansible/bin/platform-resources \
-  --registry "$REGISTRY" \
-  --app static-site \
-  --approved-commit "$(git rev-parse HEAD)" \
-  apply
-ansible/bin/platform-resources --registry "$REGISTRY" --app static-site verify
-```
-
-Expected:
-
-- static-site TCP `443` GitHub egress is removed;
-- static-site Cloudflare egress snippets are removed;
-- controller SSH still works to all selected hosts.
-
-### S7: Destructive Wipe Test
+### S5: Destructive Wipe Test
 
 Run only on a test box or after explicit backup confirmation:
 
@@ -307,8 +267,6 @@ Expected:
 
 - Test boxes are `boxa` active and `boxb` passive.
 - The owner of the active-master box is `boxa-ops`.
-- Static-site is the shared-ownership test app because it reuses Nextcloud
-  backend TCP `8080`.
 - Immich is the independent coexistence test app because it uses backend TCP
   `2283`.
 - Runtime cutover to `next.<tailnet>` happens in a maintenance window if

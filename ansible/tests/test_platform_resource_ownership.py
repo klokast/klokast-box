@@ -146,12 +146,12 @@ class ResourceOwnershipTest(ResourceTestCase):
         self.assertEqual([item["owners"] for item in compiler.build_app_resource_ledger([rule])["effective_files"]],
                          [["app-a"]])
 
-    def test_disabled_static_site_compiles_single_cleanup_scope(self):
+    def test_disabled_single_box_app_compiles_single_cleanup_scope(self):
         path = self.write_registry(
             {
                 "schema_version": 1,
                 "apps": {
-                    "static-site": {
+                    "torrent": {
                         "enabled": False,
                         "placement": {"active_master": "boxa"},
                         "resources": {},
@@ -159,16 +159,16 @@ class ResourceOwnershipTest(ResourceTestCase):
                 },
             }
         )
-        compiled = compiler.compile_registry(path, ["static-site"], repo_root=REPO_ROOT)
+        compiled = compiler.compile_registry(path, ["torrent"], repo_root=REPO_ROOT)
         self.assert_no_raw_rule_arrays(compiled)
-        self.assertEqual(compiled["apps"]["static-site"]["boxes"], ["boxa"])
+        self.assertEqual(compiled["apps"]["torrent"]["boxes"], ["boxa"])
         self.assertEqual(
             compiled["app_resource_cleanup_scopes"],
             [
                 {
                     "schema_version": 1,
                     "node": "boxa",
-                    "app": "static-site",
+                    "app": "torrent",
                     "host_roles": ["router"],
                     "reason": "disabled-app",
                 }

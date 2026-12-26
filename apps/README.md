@@ -77,7 +77,7 @@ enrolls when it becomes a connector, with `ts-authkey-app` and its derived
 - `apps/bootstrap-iso-debian`: builder for the bootstrap iso of the platform. It has no build host; see [its status](bootstrap-iso-debian/build-bootstrap-iso.md#status).
 - `apps/nextcloud-v2`: target-local reconciler version of Nextcloud. Multi-user. Multi-site. Not deployable; see [its status](nextcloud-v2/README.md#status).
 - `apps/immich`: Immich is a private photo and video server. Multi-user. Multi-site. Not deployable; see [its status](immich/README.md#status).
-- `apps/static-site`: public static page hosting through Cloudflare Tunnel, with a private Git repository as the publishing source. Not deployable; see [its status](static-site/README.md#status).
+- `static-site` is a [connector](../doc/connectors.md), `github.com/klokast/klokast-static`: a DMZ VM that serves a static website from a public Git repository through a Cloudflare Tunnel.
 - `apps/music`: local music playback through a backend MPD/Snapcast stack and a Raspberry Pi USB-DAC endpoint. Not deployable; see [its status](music/README.md#status).
 - `print-server` is a [connector](../doc/connectors.md), `github.com/klokast/klokast-print`: a disposable native CUPS VM with private LAN and Tailnet printing to an IoT Ethernet printer.
 - `exit-node` is a [connector](../doc/connectors.md), `github.com/klokast/klokast-exit`: a disposable DMZ VM that is a Tailscale web exit node through the box's public address. See the [exit node](../doc/architecture.md#exit-node).

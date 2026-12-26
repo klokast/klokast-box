@@ -183,18 +183,6 @@
    "mode": "0700"
   },
   {
-   "path": "/etc/klokast/secret-authority/apps",
-   "owner": "root",
-   "group": "root",
-   "mode": "0700"
-  },
-  {
-   "path": "/etc/klokast/secret-authority/apps/static-site",
-   "owner": "root",
-   "group": "root",
-   "mode": "0700"
-  },
-  {
    "path": "/etc/sudoers.d",
    "owner": "root",
    "group": "root",

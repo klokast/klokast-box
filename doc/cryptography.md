@@ -181,7 +181,7 @@ Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
 | OpenSSL | 3.5.10 (`k001-dom0`: 3.5.9) | Controllers and dom0 | TLS, key generation. Has ML-KEM-1024 and ML-DSA-87. |
 | `tailscaled` | 1.106.4 | Each Platform host and the NanoKVM | WireGuard, Tailscale SSH host keys (RSA, ECDSA P-256, Ed25519) |
 | nginx | Alpine package | `local-ingress` (not deployed: no controller has its certificate) | Browser TLS |
-| `cloudflared` | Pinned in the `nextcloud-v2` images and the static site roles | DMZ | Post-quantum key exchange to the Cloudflare edge |
+| `cloudflared` | Pinned in the `nextcloud-v2` images; each other public connector installs its own | DMZ | Post-quantum key exchange to the Cloudflare edge |
 | NanoKVM firmware | `kvm-4729` | Each box | Tailscale SSH (RSA 3072), vendor password transport |
 | MacBook OpenSSH | Not measured | Operator | SSH client of `kk` |
 | Browsers and mobile apps | Not measured | Household | Browser TLS |
@@ -256,7 +256,7 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 ### Done
 
 - The SSH policy file, the client policy on controllers and runners, the
-  runner Git command and the static site Git client.
+  runner Git command.
 - `platform-known-hosts` and the router first-contact pin return only the RSA
   key. The pinned `github.com` key is the RSA key: a controller holds it in a
   root file, and the runner convergence removes the other types from

@@ -41,23 +41,6 @@ class BoxAccessTest(ResourceTestCase):
             with redirect_stderr(io.StringIO()):
                 compiler.compile_registry(path, ["nextcloud"], repo_root=REPO_ROOT)
 
-    def test_required_capability_fails_closed(self):
-        path = self.write_registry(
-            {
-                "schema_version": 1,
-                "apps": {
-                    "static-site": {
-                        "enabled": True,
-                        "placement": {"active_master": "boxa"},
-                        "resources": {},
-                    }
-                },
-            }
-        )
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                compiler.compile_registry(path, ["static-site"], repo_root=REPO_ROOT)
-
     def test_registry_rejects_the_removed_shared_guests_field(self):
         for shared_guests, expected in (
             ({"iot": {"runtime_state": "stopped"}}, "unsupported field(s): shared_guests"),

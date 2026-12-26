@@ -113,7 +113,7 @@ class ResourceRuntimeTest(ResourceTestCase):
     def test_app_scoped_apply_skips_unrelated_app_vm_convergence(self):
         compiled = self.compiled_for_run()
         compiled["apps"] = {
-            "static-site": {"boxes": ["boxa"]},
+            "torrent": {"boxes": ["boxa"]},
             "user-shell": {"boxes": ["boxa"]},
         }
         compiled["app_vm_specs"] = [
@@ -126,7 +126,7 @@ class ResourceRuntimeTest(ResourceTestCase):
                 compiled,
                 "example.ts.net",
                 "abc123",
-                scope_apps=["static-site"], repo_root=REPO_ROOT
+                scope_apps=["torrent"], repo_root=REPO_ROOT
             )
 
         playbook_calls = [
