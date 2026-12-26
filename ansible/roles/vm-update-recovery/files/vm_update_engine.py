@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -13,7 +14,7 @@ import socket
 import stat
 import time
 import uuid
-from vm_update_native import (BASE, XEN, OP, RETAINED_KIND, SERVICE_KINDS, ROLES, POST_BOOT, HEX, LV, PRE_ACCEPT, TERMINAL, FINISHED, HELPER, Refused, canonical, digest, unique, secure, syncdir, atomic, store, read, command, configuration, Native)
+from vm_update_native import (BASE, XEN, OP, RETAINED_KIND, SERVICE_KINDS, ROLES, POST_BOOT, HEX, LV, PRE_ACCEPT, TERMINAL, FINISHED, HELPER, Refused, kind, canonical, digest, unique, secure, syncdir, atomic, store, read, command, configuration, Native)
 from vm_update_native import ROUTER_PROFILE
 
 
@@ -43,10 +44,16 @@ def control_link(box):
     return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
 
 
-def creation_link(box, role):
-    """Return the only Xen NIC of a new ROLE guest of BOX: br-ops, with a fixed MAC address."""
+def creation_link(box, role, addresses):
+    """Return the only Xen NIC of a new ROLE guest of BOX: its zone bridge, with a fixed MAC address.
+
+    The NIC states its addresses. Without them dom0 gives no network to a guest
+    name that it does not know: an enrollment boot or an additional runner
+    (doc/architecture.md#flow-control-inside-a-zone).
+    """
     digest_value = hashlib.sha256((box + '-' + role).encode()).hexdigest()  # SHA-256 label
-    return 'bridge=br-ops,mac=02:' + ':'.join(digest_value[i:i+2] for i in range(0, 10, 2))
+    return ('bridge=' + ('br-usr' if kind(role) == 'air' else 'br-ops') + ',mac=02:' +
+            ':'.join(digest_value[i:i+2] for i in range(0, 10, 2)) + ',ip=' + ' '.join(addresses))
 
 
 def network_interfaces(role, box, old):
@@ -86,7 +93,7 @@ RETURN_ROLES = {'router', 'vpn-egress', 'ops'}
 AUTOMATIC_RETURN = {'vpn-egress'}
 # A creation request has no old side: it makes the first generation of one of
 # these roles on a box that has none. See doc/platform-updates.md#vm-creation.
-CREATION_ROLES = {'ops'}
+CREATION_ROLES = {'ops', 'air'}
 RETURNABLE = {'starting', 'booted', 'tested'}
 VPN_DATA_BYTES = 64 * 1024**2
 
@@ -94,6 +101,13 @@ VPN_DATA_BYTES = 64 * 1024**2
 def preserves_generation(request, stage):
     """Return True when recovery keeps the booted service generation of this stage."""
     return stage in POST_BOOT and not (request['role'] in AUTOMATIC_RETURN and stage in RETURNABLE)
+
+
+def pointer_role(path):
+    """The role that an active pointer file names."""
+    if path.suffix != '.json' or kind(path.stem) not in ROLES:
+        raise Refused('unexpected active transaction pointer: ' + path.name)
+    return path.stem
 
 
 def pointer_operation(value):
@@ -137,7 +151,7 @@ class Transaction:
             if any(type(r.get(key)) is not int or not 60 <= r[key] <= 86400 or r[key] % 60
                    for key in ('replacement_seconds', 'recovery_seconds')):
                 raise Refused('transaction budgets must be positive whole minutes within one day')
-            profile = ROUTER_PROFILE if r.get('role') == 'router' else str(r.get('role')) + '-alpine-v1'
+            profile = ROUTER_PROFILE if r.get('role') == 'router' else str(kind(r.get('role'))) + '-alpine-v1'
             if r.get('image_profile') != profile:
                 raise Refused('service image profile differs from its role')
         if isinstance(r, dict) and r.get('role') == 'router':
@@ -150,7 +164,7 @@ class Transaction:
                 raise Refused('the migration of a legacy router is retired; replace only a router with a common assignment')
         if isinstance(r, dict) and r.get('kind') == RETAINED_KIND:
             fields.add('retained_disks')
-            if r.get('role') not in ROLES:
+            if kind(r.get('role')) not in ROLES:
                 raise Refused('persistent service disks require a role with retained data')
         self.replacement_seconds = r.get('replacement_seconds', 1800) if isinstance(r, dict) else 1800
         self.recovery_seconds = r.get('recovery_seconds', 1800) if isinstance(r, dict) else 1800
@@ -158,14 +172,14 @@ class Transaction:
         if (not isinstance(r, dict) or set(r) != fields or r['kind'] not in SERVICE_KINDS or
                 r['operation_id'] != work.name or not OP.fullmatch(work.name) or
                 not isinstance(r['box'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,30}', r['box']) or
-                r['role'] not in ROLES or type(r['autostart']) is not bool or
-                (r['role'] in ('ops','air') and r['kind'] != RETAINED_KIND) or
+                kind(r['role']) not in ROLES or type(r['autostart']) is not bool or
+                (kind(r['role']) in ('ops', 'air') and r['kind'] != RETAINED_KIND) or
                 not isinstance(r['engine_commit'], str) or not re.fullmatch(r'[0-9a-f]{40}', r['engine_commit'])):
             raise Refused('invalid or unsupported transaction request')
         if not isinstance(r['image'], str) or not OP.fullmatch(r['image']):
             raise Refused('transaction has an invalid release identity')
         self.creation = r['old_uuid'] is None
-        if self.creation and (r['role'] not in CREATION_ROLES or r['kind'] != RETAINED_KIND or
+        if self.creation and (kind(r['role']) not in CREATION_ROLES or r['kind'] != RETAINED_KIND or
                               r['autostart'] is not True or r['old_disks'] != {} or r['old_artifacts'] != {}):
             raise Refused('a creation request without an old side is supported only for ' +
                           ', '.join(sorted(CREATION_ROLES)) + ', with retained data and autostart')
@@ -470,11 +484,18 @@ class Transaction:
         the role may exist.
         """
         role, box = self.request['role'], self.request['box']
-        if self.configs['new'].get('vif') != [creation_link(box, role)]:
+        links = self.configs['new'].get('vif')
+        addresses = links[0].partition(',ip=')[2].split(' ') if isinstance(links, list) and links and isinstance(links[0], str) else []
+        try:
+            versions = [ipaddress.ip_address(value).version for value in addresses]
+        except ValueError as error:
+            raise Refused(role + ' candidate NIC has an invalid address: ' + str(error)) from error
+        if versions != ([4, 6] if kind(role) == 'air' else [4]):
+            raise Refused(role + ' candidate NIC does not state its declared addresses')
+        if links != [creation_link(box, role, addresses)]:
             raise Refused(role + ' candidate NICs differ from the Platform network topology')
         for existing in sorted((BASE / 'active').iterdir()):
-            if existing.name not in {name + '.json' for name in ROLES}:
-                raise Refused('unexpected active transaction pointer')
+            pointer_role(existing)
             older = Transaction(BASE / 'operations' / pointer_operation(read(existing)), self.native, self.clock)
             if existing.name != older.request['role'] + '.json':
                 raise Refused('active transaction pointer does not match its request')
@@ -502,8 +523,7 @@ class Transaction:
         """
         previous_assignment = None; fenced = False
         for existing in sorted((BASE / 'active').iterdir()):
-            if existing.name not in {role + '.json' for role in ROLES}:
-                raise Refused('unexpected active transaction pointer')
+            pointer_role(existing)
             previous = read(existing)
             older = Transaction(BASE / 'operations' / pointer_operation(previous), self.native, self.clock)
             if existing.name != older.request['role'] + '.json':
@@ -810,7 +830,8 @@ def require_dom0():
 
 def fence_autostart():
     """Fence managed services; an unconverted router and ops keep recovering."""
-    for role in sorted(ROLES):
+    runners = {pointer_role(path) for path in (BASE / 'active').glob('air-*.json')}
+    for role in sorted(ROLES | runners):
         if role in ('router','ops','air') and not ((BASE / 'active' / (role+'.json')).exists() or (BASE / 'active' / (role+'.json')).is_symlink()):
             continue
         path = XEN / 'auto' / (role + '.cfg')
@@ -824,7 +845,7 @@ def fence_autostart():
 
 @contextmanager
 def current_assignment(role, native=None, *, lock_held=False):
-    if role not in ROLES:
+    if kind(role) not in ROLES:
         raise Refused('assignment requires a supported service VM role')
     pointer = BASE / 'active' / (role + '.json')
     with budget(180), (nullcontext() if lock_held else operation_lock(BASE)):

@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import vm_lifecycle_roles as vm_roles
+
 ROOT = r'''
 import grp, hashlib, json, os, pathlib, pwd, signal, socket, subprocess
 P = pathlib.Path
@@ -112,7 +114,7 @@ def filesystem_uuid(value):
 
 
 def probe(box, role, *, repair=False):
-    if role in ("ops", "air"):
+    if vm_roles.kind(role) in vm_roles.INFRASTRUCTURE:
         import vm_control_probe
         return vm_control_probe.probe(box, role, repair=repair)
     if role == 'router':
@@ -138,7 +140,7 @@ def probe(box, role, *, repair=False):
 
 def verify(before, after, state, *, unfinished=True, sources=None):
     """Compare the probe of a root with its operation. SOURCES: see vm_control_probe.verify."""
-    if state["role"] in ("ops", "air"):
+    if vm_roles.kind(state["role"]) in vm_roles.INFRASTRUCTURE:
         import vm_control_probe
         return vm_control_probe.verify(before, after, state, unfinished=unfinished, sources=sources)
     if state['role'] == 'router':

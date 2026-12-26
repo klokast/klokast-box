@@ -277,8 +277,7 @@ Controller migration follows
 
 New controller and runner VMs use their role-specific qualified images. The
 guardian creates a controller with [`platform-update create`](#vm-creation).
-`airunner provision --box BOX` builds the current runner profile before
-cloning a declared runner.
+The [creation](#vm-creation) of a runner builds the current runner profile first.
 Finalization runs inside a networkless Xen guest and grows the cloned root to
 its declared size. It sets public account and network configuration;
 enrollment follows through the [common enrollment transport](architecture.md#guest-image-and-enrollment). Repeated provisioning
@@ -867,7 +866,7 @@ the last accepted root, stopped, and deletes the failed candidate root. The
 controller then deletes the images that no root uses and keeps the image of the
 last accepted root (`platform-update cleanup` with that image). The error
 message reports the fence and the deleted images. The runner then stays
-stopped. The next `kk update BOX-air`, or
+stopped. The next `kk update` of that runner, or
 `platform-update update --box BOX --role air`, creates a new root from current
 inputs on the same retained data volume. It does not wait for an idle runner,
 because no agent can run on a stopped runner. Its source root is the last
@@ -921,9 +920,16 @@ do not edit its snapshot or request.
 ## VM creation
 
 The creation of the first generation of a role on a box that has none is a
-mode of the common VM transaction. Today only `ops` has this mode
-(`CREATION_ROLES` in `vm_update_engine.py`). The guardian of the box runs it
-as `smith`:
+mode of the common VM transaction. `ops` and the runners have this mode
+(`CREATION_ROLES` in `vm_update_engine.py`).
+
+The owner of the box creates a runner: `kk air add` and `kk update NAME` start
+the update job of a declared runner, and the job creates the VM when dom0 has no
+accepted generation of it. A failed creation also takes this path. The job
+prepares the current runner image, as for an update. The nightly run creates no
+runner: it skips one without an accepted generation.
+
+The guardian of the box creates its controller, as `smith`:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible/bin/platform-update create --box BOX --role ops --image OPERATION_ID
@@ -944,13 +950,20 @@ controller source and the accounts. Before the enrollment boot, it refuses
 a Tailnet device that already has the name `BOX-ops`, and it mints the key
 with the broker `ts-authkey-ops`. After the boot, it measures the Alpine mirrors of the
 new controller once for the country of the Instance. The checks after the
-boot compare the controller with the frozen inputs instead of with an
-earlier generation.
+boot compare the VM with the frozen inputs instead of with an earlier
+generation. A runner freezes its rendered files, its firewall rules and the
+account `agent`, and gets its key from `ts-authkey-airunner`. Between the first
+boot and the checks, the controller gives it its
+[Git access](airunner.md#git-credentials).
 
 A creation request has no old side: `old_uuid` is null, it has no old disks,
 no old boot artifacts and no `old.cfg`. It has retained data and autostart.
-Its only NIC is on `br-ops`, with a MAC address made from the box and the
-role. The engine arms it only when the box has no boot definition and no
+Its only NIC is on `br-ops`, or on `br-usr` for a runner, with a MAC address made
+from the box and the role. The NIC states its addresses, because the
+[zone ports](architecture.md#flow-control-inside-a-zone) of dom0 do not know the
+name of the enrollment boot or of an additional runner. The router gets the IPv4
+rules of a new runner before its boot, and the IPv6 rules with its next
+replacement by the guardian; until then, the runner uses IPv4. The engine arms it only when the box has no boot definition and no
 guest of the role, and when the role has no accepted generation; a failed
 earlier creation does not stop it. The `stop` step does nothing. A recovery
 before the boot records the failure. After a failure, the engine removes the
@@ -987,6 +1000,27 @@ after use. The guest writes its Tailscale state to the retained disk, and
 dom0 shuts it down gracefully. The operation record keeps only the host
 name, the tags and the device ID. If the guest gives no result in 300
 seconds, dom0 shuts it down and the step fails.
+
+## Runner removal
+
+`kk air remove` calls `ansible/bin/airunner remove --name NAME` on the owner of
+the box, after the Instance no longer declares the runner. The command refuses a
+declared runner. It holds the installation lock and runs these steps:
+
+1. `ksa-air-git revoke` deletes the `klokast-box` deploy key on GitHub.
+2. The dom0 step `remove` (`vm_service_removal.py`) takes the VM and its disks
+   from the operation records of the role. It refuses a guest that no record
+   names, a disk with another LVM UUID, and a disk that another VM records.
+   Then it deletes the boot definition and the boot pointer, stops the VM, and
+   deletes the root and data LVs, the records and the retirement state. A VM
+   that does not shut down is stopped by force: its data goes in any case.
+3. `69-air-remove.yml` waits until the Tailnet shows the device offline and
+   deletes it.
+4. The router rules are reconciled.
+
+Each step accepts that an earlier run completed it, so the same command
+continues an interrupted removal. The images of the runner profile stay for the
+next runner; the usual [image cleanup](#explicit-image-cleanup) removes them.
 
 ## Repair a read-only router verifier in development
 

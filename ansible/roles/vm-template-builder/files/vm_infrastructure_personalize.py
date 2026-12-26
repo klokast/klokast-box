@@ -35,6 +35,11 @@ def validate_runner_files(value):
         raise RuntimeError('the rendered runner files are incomplete or invalid')
 
 
+def hostname(value):
+    """The machine name: BOX-ROLE, and BOX-air-SLUG for an additional runner (doc/airunner.md#runner-names)."""
+    return value['box'] + '-' + value['role'] + ('-' + value['slug'] if 'slug' in value else '')
+
+
 def validate(value):
     replacement = value.get('replacement')
     if value.get('role') == 'ops':
@@ -50,7 +55,7 @@ def validate(value):
         raise RuntimeError('bootstrap DNS requires two distinct public IPv4 resolvers') from None
     base = {k: v for k, v in value.items() if k not in ('replacement', 'bootstrap_dns', 'routing_profile', 'vpn_inputs', 'data_uuid', 'ops_data_uuid',
                                                    'public_key', 'bootstrap_source', 'runner_files', 'ops_files',
-                                                   'address6', 'gateway6')}
+                                                   'address6', 'gateway6', 'slug')}
     required = {'kind', 'box', 'role', 'address', 'gateway', 'bridge', 'agent_uid', 'agent_gid'}
     if (set(base) != required or
             value['kind'] != 'klokast.infrastructure-config.v1' or value['role'] not in ('air', 'ops', 'vpn-egress') or
@@ -58,6 +63,9 @@ def validate(value):
         raise RuntimeError('invalid infrastructure guest configuration')
     if value['bridge'] != {'air': 'br-usr', 'ops': 'br-ops', 'vpn-egress': 'br-dmz'}[value['role']]:
         raise RuntimeError('infrastructure guest bridge differs from its Platform zone')
+    if 'slug' in value and (value['role'] != 'air' or not isinstance(value['slug'], str) or
+                            not re.fullmatch('[a-z0-9]{1,12}', value['slug'])):
+        raise RuntimeError('only an additional runner has a slug of 1 to 12 letters and digits')
     address = ipaddress.IPv4Interface(value['address'])
     if ipaddress.IPv4Address(value['gateway']) not in address.network:
         raise RuntimeError('guest gateway is outside its assigned subnet')
@@ -147,7 +155,7 @@ def finalize(value, digest):
         raise RuntimeError('refusing to change an existing guest assignment')
     # Raw ext4 roots grow inside the VM; dom0 never interprets the filesystem.
     run(['resize2fs', '/dev/xvda'])
-    name = value['box'] + '-' + value['role']
+    name = hostname(value)
     account('neo', 1000, 1000, wheel=True)
     if value['role'] == 'air':
         account('agent', value['agent_uid'], value['agent_gid'], shell='/bin/bash')

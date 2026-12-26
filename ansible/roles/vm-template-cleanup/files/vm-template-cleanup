@@ -127,6 +127,14 @@ def trial_cleanup():
             raise Refused('a recovery test has incomplete cleanup evidence')
 
 
+# The same rule as vm_lifecycle_roles.kind(): an additional runner has the role air-SLUG.
+RUNNER = re.compile(r'air(?:-[a-z0-9]{1,12})?')
+
+
+def common_role(role):
+    return 'air' if isinstance(role, str) and RUNNER.fullmatch(role) else role
+
+
 def service_retired(work, record):
     proof_path = work/'retired.json'
     if not proof_path.exists(): return False
@@ -136,13 +144,13 @@ def service_retired(work, record):
     # A generation from before role-qualified names has the operation only.
     root='/dev/vg0/vmupd_'+work.name+'_root'
     if not initial and root not in record['new_disks']: root='/dev/vg0/vmupd_'+record['role']+'_'+work.name+'_root'
-    expected_kind='klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in ('router','ops','air') else 'klokast.vpn-generation-retired.v1'
+    expected_kind='klokast.'+record['role']+'-generation-retired.v1' if common_role(record.get('role')) in ('router','ops','air') else 'klokast.vpn-generation-retired.v1'
     # Same rule as vm_service_retirement.released(): a generation with a data
     # LV (a retained role, or a gateway since its data LV) retires its root.
     expected_roots=([record.get('root_lv','/dev/vg0/lv_'+record['role'])] if initial else
-                    [root] if (record.get('role') in ('router','ops','air') or 'retained_disks' in request)
+                    [root] if (common_role(record.get('role')) in ('router','ops','air') or 'retained_disks' in request)
                     and root in record['new_disks'] else list(record['new_disks']))
-    if (proof.get('kind') != expected_kind or record.get('role') not in ('vpn-egress','router','ops','air') or
+    if (proof.get('kind') != expected_kind or common_role(record.get('role')) not in ('vpn-egress','router','ops','air') or
             expected_roots != [proof.get('root_lv')]):
         raise Refused('retired service proof differs; preserve image references')
     disk=Path(proof['root_lv'])
@@ -218,7 +226,7 @@ def recovery_references():
             requests[work.name] = request
             retired_requests.add(work.name)
             if (journal['stage'] == 'recovered' and service.get('stage') == 'abandoned' or
-                    journal['stage'] == 'failed') and service.get('role') in ('ops','air'):
+                    journal['stage'] == 'failed') and common_role(service.get('role')) in ('ops','air'):
                 # The pointer records recovery to the accepted source, or a
                 # failed runner stopped on its last accepted root. Its
                 # unused candidate can be retired before the next build.
@@ -253,7 +261,7 @@ def recovery_references():
                      source.get('new_uuid') == request.get('old_uuid') and request.get('old_uuid') and
                      all(source.get('new_'+field) == request.get('old_'+field) for field in ('disks','artifacts')) and
                      source.get('image') == previous.get('image') and
-                     source.get('image_profile') == previous.get('profile') == request['role']+'-alpine-v1']
+                     source.get('image_profile') == previous.get('profile') == common_role(request['role'])+'-alpine-v1']
             if len(matches) != 1:
                 raise Refused('retired recovered candidate lacks one accepted source; preserve images')
     return texts

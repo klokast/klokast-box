@@ -57,6 +57,7 @@ class RunnerKeyTest(unittest.TestCase):
 
 class RepoCommandTest(unittest.TestCase):
     def setUp(self):
+        known = mock.patch.object(cc.air, 'learn_host'); known.start(); self.addCleanup(known.stop)
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         self.instance = Path(directory.name)
         (self.instance / 'klokast-instance.json').write_text(json.dumps({

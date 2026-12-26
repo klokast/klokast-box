@@ -71,43 +71,23 @@ def selection(box):
     return path, state, result
 
 
-def air_bootstrap(box):
-    pointer=TRANSACTIONS/'active/air.json'
-    if pointer.exists() or pointer.is_symlink():
-        sys.path.insert(0,'/usr/local/sbin')
-        import vm_update_engine as engine
-        with engine.current_assignment('air') as tx:
-            if tx is None or tx.request['box'] != box:
-                raise RuntimeError('runner common assignment belongs to another box')
-            record=read(tx.work/'service.json')
-            if record.get('box')!=box or record.get('role')!='air' or record.get('operation_id')!=tx.work.name:
-                raise RuntimeError('runner common service record differs')
-            config=record['requested_configuration']
-            selected=config['infrastructure_creation'] if tx.journal['stage'] in ('stopped','starting','booted','tested','accepted','complete') else config['before']
-            return {'bootstrap_dns':selected['bootstrap_dns']}
-    work=BASE.parent/'air'
-    if not (work/'assignment.json').exists(): return {'bootstrap_dns': None}
-    state=read(work/'assignment.json')
-    if (state.get('kind') != 'klokast.infrastructure-assignment.v1' or
-            state.get('box') != box or state.get('role') != 'air'):
-        raise RuntimeError('runner DNS assignment belongs to another VM')
-    config=state.get('configuration')
-    if config is None:
-        # Older infrastructure assignments retain their exact input slot.
-        path=work/'config.slot'
-        for parent in (path, *path.parents):
-            info=parent.lstat()
-            if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
-                raise RuntimeError('runner input slot has unsafe ownership')
-        if not path.is_file() or path.stat().st_size > 1024*1024:
-            raise RuntimeError('runner input slot is not bounded')
-        raw=path.read_bytes().split(b'\0',1)[0]
-        import hashlib
-        if hashlib.sha512(raw).hexdigest()!=state['config_sha512']:
-            raise RuntimeError('runner input slot differs from its assignment')
-        config=json.loads(raw)
-    # Missing DNS is the historical v1 finalizer's fixed default, not current policy.
-    return {'bootstrap_dns': config.get('bootstrap_dns', ['1.1.1.1','8.8.8.8'])}
+def air_bootstrap(box, role):
+    """The bootstrap DNS of the installed generation of a runner, or None without an accepted generation."""
+    if not re.fullmatch('air(-[a-z0-9]{1,12})?', role): raise RuntimeError('invalid runner role')
+    pointer=TRANSACTIONS/'active'/(role+'.json')
+    if not pointer.exists() and not pointer.is_symlink(): return {'bootstrap_dns': None}
+    sys.path.insert(0,'/usr/local/sbin')
+    import vm_update_engine as engine
+    with engine.current_assignment(role) as tx:
+        if tx is None or tx.request['box'] != box:
+            raise RuntimeError('runner common assignment belongs to another box')
+        record=read(tx.work/'service.json')
+        if record.get('box')!=box or record.get('role')!=role or record.get('operation_id')!=tx.work.name:
+            raise RuntimeError('runner common service record differs')
+        config=record['requested_configuration']
+        # Before its boot, a creation has no earlier generation.
+        selected=config['infrastructure_creation'] if tx.journal['stage'] in ('stopped','starting','booted','tested','accepted','complete') else config.get('before')
+        return {'bootstrap_dns':selected['bootstrap_dns'] if selected else None}
 
 
 def main(value):
@@ -115,7 +95,7 @@ def main(value):
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', box) or socket.gethostname().split('.')[0] != box+'-dom0' or os.geteuid() != 0:
         raise RuntimeError('routing assignment requires its selected dom0')
     action = value.get('action')
-    if action == 'read-air': return air_bootstrap(box)
+    if action == 'read-air': return air_bootstrap(box, value.get('role', ''))
     if action not in ('read', 'adopt'): raise RuntimeError('unsupported routing assignment action')
     # Use the existing VM transaction lock when it exists. Never create a new lock namespace.
     lock = TRANSACTIONS / 'transaction.lock'

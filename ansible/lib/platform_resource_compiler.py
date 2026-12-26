@@ -7,6 +7,7 @@ import json
 
 import platform_resource_model as model
 import platform_resource_guests as guests
+import vm_lifecycle_roles as vm_roles
 
 # A WAN grant carries public traffic only: the WAN side of the router is the household LAN.
 NON_PUBLIC_DESTINATIONS = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
@@ -322,7 +323,7 @@ def _plan_metadata(registry_path, registry_input):
 
 
 def compile_airunners(registry, topology, *, installed_bootstrap=None, redirected=frozenset()):
-    """Compile runner VMs and their router grants from the ordered Instance list.
+    """Compile runner VMs and their router grants from the declared runner names.
 
     On a box in `redirected`, the router answers the runner's DNS, and the
     compiler makes the web grant allow only the gateway path.
@@ -330,22 +331,17 @@ def compile_airunners(registry, topology, *, installed_bootstrap=None, redirecte
     runners = registry.get('airunners', [])
     if not isinstance(runners, list) or any(not isinstance(v, str) for v in runners) or len(set(runners)) != len(runners):
         model.die('airunners must be a list of unique runtime names')
-    if not any(v.endswith('-air') for v in runners):
-        return [], []
-    allocation = topology['air']
-    zone = topology['zones'][allocation['zone']]
-    # This address is owned by Platform topology, never by an app declaration.
-    address = allocation['ipv4_address']
-    if address not in zone.get('reserved_ipv4_addresses', []):
-        model.die('Platform runner address must be reserved in its zone')
     rules, guests = [], []
     for runner in runners:
-        if not runner.endswith('-air'):
+        box, role = vm_roles.runner(runner) or (None, None)
+        if box is None:
             continue
-        box = runner[:-4]
         if box not in registry.get('boxes', {}):
             model.die('airunner references an unknown box: ' + box)
-        guests.append({'node': box, 'hostname': runner, 'guest_name': 'air',
+        allocation = topology['air']
+        zone = topology['zones'][allocation['zone']]
+        address = model.runner_network(topology, runner_number(registry, runner))['ipv4']
+        guests.append({'node': box, 'hostname': runner, 'guest_name': role,
                        'zone': allocation['zone'], 'vm_ipv4_address': address,
                        'memory_mb': allocation['memory_mb'], 'vcpus': allocation['vcpus'],
                        'expected_tags': ['tag:airunner']})
@@ -354,11 +350,11 @@ def compile_airunners(registry, topology, *, installed_bootstrap=None, redirecte
                           'in_interface': incoming, 'out_interface': outgoing,
                           'source': source, 'destination': destination,
                           'protocol': protocol, 'ports': ports, 'exclusive': True,
-                          'comment': 'platform-air-' + resource})
+                          'comment': 'platform-' + role + '-' + resource})
         wan = topology['realms']['wan']['router_interface']
         add('web', zone['router_interface'], wan, address, '', 'tcp', [80, 443])
         for protocol in ('tcp', 'udp') if box not in redirected else ():
-            for resolver in ((installed_bootstrap or {}).get(box) or model.bootstrap_dns(registry['boxes'][box])):
+            for resolver in ((installed_bootstrap or {}).get(runner) or model.bootstrap_dns(registry['boxes'][box])):
                 add('dns', zone['router_interface'], wan, address, resolver, protocol, [53])
         add('tailscale', zone['router_interface'], wan, address, '', 'udp', [3478, 41641])
     return guests, rules
@@ -689,32 +685,38 @@ def vpn_egress_redirect(box_configs, registry_input, topology):
             for box in platform_vpn_egress.redirected_boxes(box_configs, installed)}
 
 
+def runner_number(registry, runner):
+    """The number of a runner in its box: 1 for BOX-air, else the declared number."""
+    return (registry.get('airunner_numbers') or {}).get(runner, 1)
+
+
 def air_ipv6(registry, topology):
     """Router input of the runner IPv6 for each box that declares a runner.
 
     The runner uses IPv6 only for Tailscale UDP; see doc/architecture.md#runner-ipv6.
     """
-    runners = registry.get('airunners') or []
-    boxes = sorted({v[:-4] for v in runners if isinstance(v, str) and v.endswith('-air')} &
-                   set(registry.get('boxes') or {}))
-    if not boxes:
+    declared = {}
+    for name in registry.get('airunners') or []:
+        box, _ = vm_roles.runner(name) or (None, None)
+        if box in (registry.get('boxes') or {}):
+            declared.setdefault(box, []).append(model.runner_network(topology, runner_number(registry, name)))
+    if not declared:
         return {}
     allocation = topology['air']
     zone = topology['zones'][allocation['zone']]
     try:
         router6 = ipaddress.IPv6Interface(zone['router_ipv6_address'] + '/' + str(zone['ipv6_prefix_length']))
-        runner6 = ipaddress.IPv6Address(allocation['ipv6_address'])
-        port = allocation['tailscale_nat_port']
     except (KeyError, TypeError, ValueError) as error:
         model.die('the runner IPv6 allocation is invalid: ' + str(error))
-    if (not router6.network.subnet_of(ipaddress.ip_network('fc00::/7')) or runner6 not in router6.network
-            or runner6 == router6.ip or type(port) is not int or not 1024 <= port <= 65535
-            or port in (41641, topology['control_zones']['ops'].get('tailscale_nat_port'))):
-        model.die('the runner IPv6 must be a unique local address in the subnet of its router, '
-                  'with its own router port')
-    value = {'runner': allocation['ipv4_address'], 'runner6': str(runner6),
-             'router6': str(router6), 'nat_port': port}
-    return {box: value for box in boxes}
+    for value in (value for rows in declared.values() for value in rows):
+        runner6, port = ipaddress.IPv6Address(value['ipv6']), value['nat_port']
+        if (not router6.network.subnet_of(ipaddress.ip_network('fc00::/7')) or runner6 not in router6.network
+                or runner6 == router6.ip or type(port) is not int or not 1024 <= port <= 65535
+                or port in (41641, topology['control_zones']['ops'].get('tailscale_nat_port'))):
+            model.die('the runner IPv6 must be a unique local address in the subnet of its router, '
+                      'with its own router port')
+    return {box: {'router6': str(router6), 'runners': sorted(rows, key=lambda row: row['nat_port'])}
+            for box, rows in sorted(declared.items())}
 
 
 def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):

@@ -127,7 +127,6 @@ class Finalization(unittest.TestCase):
             if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='add_argument' and isinstance(node.func.value,ast.Name):
                 choices=next((k.value for k in node.keywords if k.arg=='choices'),None)
                 if choices is not None and isinstance(choices,ast.Tuple):selectors[(node.func.value.id,ast.literal_eval(node.args[0]))]=ast.literal_eval(choices)
-        self.assertIn('router',selectors[('update_parser','--role')])
         self.assertIn('router-alpine-v3',selectors[('prepare_parser','--profile')])
         self.assertNotIn('router-alpine-v2',selectors[('prepare_parser','--profile')])
 
@@ -192,7 +191,7 @@ class RunnerSourceEvidence(unittest.TestCase):
 
     def test_a_controller_creation_has_no_source_and_the_declared_accounts(self):
         import vm_control_personalize as personalize
-        accounts=dict(personalize.CREATION_ACCOUNTS)
+        accounts=dict(personalize.CREATION_ACCOUNTS['ops'])
         def creation(**change):
             storage=dict({'role':'ops','box':'boxa','accounts':accounts,'operation':'c'*24,'migrate':False,
                           'initialize':True,'machine_id':None,'creation':True},**change.pop('storage',{}))

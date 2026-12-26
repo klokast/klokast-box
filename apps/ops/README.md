@@ -103,4 +103,4 @@ sandboxes.
 
 ## AI Runner
 
-The runners are native VMs `<box>-air`; see [the AI runner](../../doc/airunner.md).
+The runners are native VMs `<box>-air` and `<box>-air-<slug>`; see [the AI runner](../../doc/airunner.md).

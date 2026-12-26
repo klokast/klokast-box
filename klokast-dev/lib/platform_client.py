@@ -119,13 +119,19 @@ def declared_boxes(instance):
     return sorted(boxes)
 
 
+def target_role(target):
+    """Return the role of a machine name, air-SLUG for an additional runner, or None."""
+    runner=air.vm_roles.runner(target)
+    return runner[1] if runner else next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
+
+
 def update_target(instance,target):
     """Split BOX-ROLE. The controller checks the declaration and authority."""
-    boxes=declared_boxes(instance)
-    for role in ('dom0',)+ROLES:
+    boxes=declared_boxes(instance);role=target_role(target)
+    if role:
         box=target[:-len(role)-1]
-        if target.endswith('-'+role) and box in boxes and air.BOX.fullmatch(box):return box,role
-    raise ValueError('update needs a BOX-ROLE target on a declared box; roles: '+', '.join(ROLES)+'. '+LIST_HINT)
+        if box in boxes and air.BOX.fullmatch(box):return box,role
+    raise ValueError('update needs a BOX-ROLE target on a declared box; roles: '+', '.join(ROLES)+' and air-SLUG. '+LIST_HINT)
 
 
 def utc(seconds,*,full=False):
@@ -353,21 +359,21 @@ class Status:
         for box in reachable:self.issues+=show_instance_source(self.instance,box)
 
     def runners(self):
-        try:runners=air.declarations(self.instance)[1]
+        try:runners=air.runners(self.instance)
         except ValueError as error:
             self.issues.append('The runners are not shown.');bullet('Not shown: '+str(error));return
         rows=[('TARGET','STATE','WORKSPACE','CLIENTS','WORK','DETAIL')]
-        for box in runners:
-            status=air.probe(box)
+        for name in runners:
+            status=air.probe(name)
             if status.get('error'):
-                self.issues.append(box+'-air is unreachable.')
-                rows.append((box+'-air','unreachable','unknown','-','-',status['error']));continue
+                self.issues.append(name+' is unreachable.')
+                rows.append((name,'unreachable','unknown','-','-',status['error']));continue
             workspace='present' if status['workspace'] else 'none'
             detail=[]
             if not status['available']:
-                detail.append(air.unavailable_reason(status));self.issues.append(box+'-air is unavailable: '+detail[-1]+'.')
+                detail.append(air.unavailable_reason(status));self.issues.append(name+' is unavailable: '+detail[-1]+'.')
             if status['maintenance']:detail.append(air.closed_reason(status))
-            rows.append((box+'-air','available' if status['available'] else 'unavailable',workspace,str(status['attached']),
+            rows.append((name,'available' if status['available'] else 'unavailable',workspace,str(status['attached']),
                          str(len(status['busy_pids'])),'; '.join(detail)))
         if runners:table(rows)
 
@@ -563,7 +569,7 @@ def target_status(instance,target):
     owner=authority(instance)['owners'][box]
     machine=remote('smith',owner+'-ops',[REMOTE_REPO+'/ansible/bin/machine-status','show','--target',target],timeout=480)
     # The guardian runs the jobs of the ops VM, the router and the dom0; the owner runs the other jobs.
-    role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
+    role=target_role(target)
     jobs=authority(instance)['guardians'][box] if role in GUARDED else None
     return machine_report(owner,target,machine,jobs=jobs)
 
@@ -684,7 +690,7 @@ def machine_report(controller,target,machine,jobs=None):
     if machine.get('updates') or machine.get('history_error'):
         section('Update history')
         show_history(machine)
-    role=next((r for r in ('dom0',)+ROLES if target.endswith('-'+r)),None)
+    role=target_role(target)
     if role:
         section('Updates')
         box=target[:-len(role)-1]
@@ -885,9 +891,9 @@ def dom0_update(args,box,reboot=False):
     # job checks it while the reboot has not started.
     prior=remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','status','--box',box,'--role','dom0'],timeout=120)
     if not (prior.get('state') in ('waiting','updating') or prior.get('state')=='failed' and bool(prior.get('reboot'))==reboot):
-        # The reboot stops only the runner of this box.
-        runner=box in air.declarations(args.instance)[1]
-        say('Checking that no agent session is open on '+box+'-air.' if runner else 'Checking that '+target+' can be '+work+'ed.')
+        # The reboot stops only the runners of this box.
+        runners=[name for name in air.runners(args.instance) if air.vm_roles.runner(name)[0]==box]
+        say('Checking that no agent session is open on '+', '.join(runners)+'.' if runners else 'Checking that '+target+' can be '+work+'ed.')
         remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/platform-update','dom0-preflight','--box',box],timeout=240)
         say('All checks passed.')
     record=remote('smith',guardian+'-ops',[REMOTE_REPO+'/ansible/bin/vm-image-update','start','--box',box,'--role','dom0',

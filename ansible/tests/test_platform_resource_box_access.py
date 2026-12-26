@@ -319,8 +319,8 @@ class BoxAccessTest(ResourceTestCase):
             {item["node"] for item in value["router_managed_dhcp_hosts"]},
             {"boxa"},
         )
-        runner = {"runner": "192.168.175.11", "runner6": "fd09:bc4e:6b1a:175::11",
-                  "router6": "fd09:bc4e:6b1a:175::254/64", "nat_port": 41643}
+        runner = {"router6": "fd09:bc4e:6b1a:175::254/64", "runners": [
+            {"ipv4": "192.168.175.11", "ipv6": "fd09:bc4e:6b1a:175::11", "nat_port": 41643}]}
         compiled["air_ipv6"] = {"boxb": runner}
         self.assertNotIn("router_air_ipv6", compiler.box_access_router_vars(compiled, "boxa"))
         self.assertEqual(compiler.box_access_router_vars(compiled, "boxb")["router_air_ipv6"], runner)
@@ -330,8 +330,12 @@ class BoxAccessTest(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         registry = {"boxes": {"boxa": {}, "boxb": {}}, "airunners": ["boxb-air"]}
         value = compiler.air_ipv6(registry, topology)
-        self.assertEqual(value, {"boxb": {"runner": "192.168.175.11", "runner6": "fd09:bc4e:6b1a:175::11",
-                                          "router6": "fd09:bc4e:6b1a:175::254/64", "nat_port": 41643}})
+        first = {"ipv4": "192.168.175.11", "ipv6": "fd09:bc4e:6b1a:175::11", "nat_port": 41643}
+        self.assertEqual(value, {"boxb": {"router6": "fd09:bc4e:6b1a:175::254/64", "runners": [first]}})
+        # An additional runner takes the addresses and the router port of its number (doc/airunner.md#runner-names).
+        several = dict(registry, airunners=["boxb-air", "boxb-air-codex"], airunner_numbers={"boxb-air-codex": 9})
+        self.assertEqual(compiler.air_ipv6(several, topology)["boxb"]["runners"],
+                         [first, {"ipv4": "192.168.175.19", "ipv6": "fd09:bc4e:6b1a:175::19", "nat_port": 41651}])
         self.assertEqual(compiler.air_ipv6({"boxes": {"boxa": {}}, "airunners": []}, topology), {})
         self.assertEqual(compiler.air_ipv6({"boxes": {"boxa": {}}, "airunners": ["boxc-air"]}, topology), {})
         for change in ({"ipv6_address": "2001:db8::11"}, {"ipv6_address": "fd09:bc4e:6b1a:176::11"},

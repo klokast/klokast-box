@@ -6,14 +6,15 @@ The controller of the box owns its runner; see doc/architecture.md#controller.
 import argparse,re,secrets,socket,subprocess
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',nargs='?',default='start',choices=('start','status','resume'));p.add_argument('operation',nargs='?');a=p.parse_args()
 hostname=socket.gethostname().split('.')[0]
-if not hostname.endswith('-air'):p.error('this host is not an AIR runner')
-box=hostname[:-4]
-if not re.fullmatch('[a-z][a-z0-9-]{0,30}',box):p.error('this host is not an AIR runner')
+# BOX-air, or BOX-air-SLUG for an additional runner (doc/airunner.md#runner-names).
+match=re.fullmatch('([a-z][a-z0-9-]{0,30})-(air(?:-[a-z0-9]{1,12})?)',hostname)
+if not match:p.error('this host is not an AIR runner')
+box,role=match.groups()
 if a.action=='resume' and not a.operation:p.error('resume needs an operation ID')
 operation=a.operation or (secrets.token_hex(12) if a.action=='start' else None)
 if operation and not re.fullmatch('[0-9a-f]{24}',operation):p.error('invalid operation ID')
 if operation:print('AIR operation: '+operation,flush=True)
-argv=['ansible/bin/air-image-update','status' if a.action=='status' else 'start','--box',box]
+argv=['ansible/bin/vm-image-update','status' if a.action=='status' else 'start','--box',box,'--role',role]
 if operation:argv+=['--operation',operation]
 SCRIPT='set -eu\ncd /home/smith/src/klokast/klokast-box\nexec "$@"\n'
 print('Controller: '+box+'-ops',flush=True)

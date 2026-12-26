@@ -75,7 +75,7 @@ def status(box, role, *, lock_held=False):
     if assignment and assignment.get('stage') == 'complete':
         path = t.BASE / 'operations' / assignment['operation_id'] / 'service.json'
         if path.exists(): installed = read(path)
-    elif assignment and assignment.get('stage') == 'recovered' and role in roles.INFRASTRUCTURE:
+    elif assignment and assignment.get('stage') == 'recovered' and roles.kind(role) in roles.INFRASTRUCTURE:
         installed = vm_infrastructure_source.recovered_service(sys.modules[__name__],box,role,assignment)
     result = {'assignment': assignment, 'pending': pending(box), 'installed': installed,
               'present':domain(role) is not None}
@@ -110,8 +110,26 @@ def allocate(path, size, tag, recorded):
 def require_memory():
     info = {key.strip(): value.strip() for line in run(['xl','info']).stdout.splitlines()
             if ':' in line for key, value in [line.split(':', 1)]}
-    if int(info.get('free_memory', '0')) < 4352:
-        raise RuntimeError('insufficient free Xen memory for the isolated service copy')
+    free = int(info.get('free_memory', '0'))
+    if free < 4352:
+        raise RuntimeError('insufficient free Xen memory: a 4 GiB guest needs 4352 MiB, and dom0 has ' + str(free) + ' MiB free')
+
+
+def require_disk_space(needed):
+    free = float(run(['vgs', '--noheadings', '--units', 'b', '--nosuffix', '-o', 'vg_free', 'vg0']).stdout.strip())
+    if free < needed:
+        raise RuntimeError('insufficient LVM capacity for independent service disks: %.1f GiB necessary, %.1f GiB free in vg0'
+                           % (needed / 1024**3, free / 1024**3))
+
+
+def require_creation(box, role):
+    """Refuse a new ROLE guest that this dom0 cannot hold, or that has records of an earlier guest."""
+    observed = status(box, role)
+    if observed['present'] or observed['assignment'] or any(record['role'] == role for record in observed['pending']):
+        raise RuntimeError(box + '-dom0 already has a VM or records of ' + box + '-' + role)
+    require_disk_space((roles.ROOT_GIB[roles.kind(role)] + roles.DATA_GIB) * 1024**3)
+    require_memory()
+    return {'state': 'ready', 'box': box, 'role': role}
 
 
 def replacement_checks(box, role, config, current, fenced, old_uuid):
@@ -139,7 +157,7 @@ def replacement_checks(box, role, config, current, fenced, old_uuid):
     elif not auto.is_symlink() or auto.resolve() != path:
         raise RuntimeError('running service lacks its declared autostart link')
     router = role == 'router'
-    infrastructure = role in roles.INFRASTRUCTURE
+    infrastructure = roles.kind(role) in roles.INFRASTRUCTURE
     if infrastructure:
         vm_infrastructure_source.require(sys.modules[__name__], box, role, config, old_uuid, old_disks, old_content)
     if router:
@@ -177,7 +195,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
         fenced = None if creation else fenced_generation(role)
         if creation:
             # The first generation of the role on this box (doc/platform-updates.md#vm-creation).
-            if role not in t.CREATION_ROLES:
+            if roles.kind(role) not in t.CREATION_ROLES:
                 raise RuntimeError('a creation is supported only for ' + ', '.join(sorted(t.CREATION_ROLES)))
             path = t.XEN / (role + '.cfg')
             if current or path.exists() or path.is_symlink():
@@ -192,16 +210,12 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
             old_content, disks, old_disks = replacement_checks(box, role, config, current, fenced, old_uuid)
         router = role == 'router'
         vpn = role == 'vpn-egress'
-        root_bytes = (4 * 1024 * MIB if router else roles.ROOT_GIB[role] * 1024**3 if creation
+        root_bytes = (4 * 1024 * MIB if router else roles.ROOT_GIB[roles.kind(role)] * 1024**3 if creation
                       else old_disks[disks[0]]['bytes'])
         if receipt['files']['candidate.json']['artifacts']['root']['bytes'] > root_bytes:
             raise RuntimeError('qualified service image exceeds the existing root capacity')
         data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
-        needed = root_bytes + (data_bytes if len(disks) < 2 else 0)
-        free = float(run(['vgs', '--noheadings', '--units', 'b', '--nosuffix', '-o', 'vg_free', 'vg0']).stdout.strip())
-        if free < needed:
-            raise RuntimeError('insufficient LVM capacity for independent service disks: %.1f GiB necessary, %.1f GiB free in vg0'
-                               % (needed / 1024**3, free / 1024**3))
+        require_disk_space(root_bytes + (data_bytes if len(disks) < 2 else 0))
         require_memory()
         status = run(['lbu','status']).stdout.strip()
         if status:
@@ -234,7 +248,7 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
     router = role == 'router'
     vpn = role == 'vpn-egress'
     data_bytes = 1024*MIB if router else VPN_DATA_BYTES if vpn else roles.DATA_GIB * 1024**3
-    root_bytes = (4*1024*MIB if router else roles.ROOT_GIB[role] * 1024**3 if creation
+    root_bytes = (4*1024*MIB if router else roles.ROOT_GIB[roles.kind(role)] * 1024**3 if creation
                   else state['old_disks'][disks[0]]['bytes'])
     targets = [(state['root_lv'], root_bytes, 'root')]
     if state['initialize_data']:
@@ -269,7 +283,10 @@ def prepare(box, role, operation, config_path, receipt_path, inputs_sha512, trig
             mac = '02:' + ':'.join(hashlib.sha256((box+'-'+role).encode()).hexdigest()[i:i+2] for i in range(0,10,2))  # SHA-256 label
             new.update(name=role, type='pvh', memory=1024, maxmem=1024, vcpus=2, vif=['bridge='+public['bridge']+',mac='+mac])
             new.pop('cpus', None)
-        new['vif'] = [t.creation_link(box, role)] if creation else t.network_interfaces(role, box, new.get('vif'))
+        # Each address of the frozen guest configuration, without its prefix length.
+        addresses = [config['infrastructure_creation'][name].split('/')[0] for name in ('address', 'address6')
+                     if name in config['infrastructure_creation']] if creation else []
+        new['vif'] = [t.creation_link(box, role, addresses)] if creation else t.network_interfaces(role, box, new.get('vif'))
         t.atomic(work / 'new.cfg', ('\n'.join(k + ' = ' + repr(v) for k, v in new.items()) + '\n').encode())
         request = {'kind': t.RETAINED_KIND, 'operation_id': operation, 'box': box, 'role': role,
                    'engine_commit': state['requested_configuration']['engine_commit'],

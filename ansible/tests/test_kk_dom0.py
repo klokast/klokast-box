@@ -31,7 +31,7 @@ class ManualDom0(unittest.TestCase):
     def run_update(self, args, box, remote, authority=AUTHORITY, nightly=False):
         output = io.StringIO()
         with patch.object(client, 'authority', return_value=authority), \
-                patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
+                patch.object(client.air, 'runners', return_value=['boxa-air', 'boxb-air']), \
                 patch.object(client, 'remote', side_effect=remote), \
                 patch.object(client, 'show_nightly', return_value=nightly) as self.nightly, contextlib.redirect_stdout(output):
             code = client.dom0_update(args, box)
@@ -68,7 +68,7 @@ class ManualDom0(unittest.TestCase):
         output = io.StringIO()
         with patch.object(client, 'authority', return_value=AUTHORITY), \
                 patch.object(client, 'declared_boxes', return_value=['boxa', 'boxb']), \
-                patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa', 'boxb'])), \
+                patch.object(client.air, 'runners', return_value=['boxa-air', 'boxb-air']), \
                 patch.object(client, 'remote', side_effect=remote), \
                 patch.object(client, 'show_nightly', return_value=False), contextlib.redirect_stdout(output):
             code = client.main(['--instance', 'fixture', 'reboot', 'boxa-dom0'])
@@ -97,7 +97,7 @@ class ManualDom0(unittest.TestCase):
 
     def test_busy_runner_prevents_the_update(self):
         with patch.object(client, 'authority', return_value=AUTHORITY), \
-                patch.object(client.air, 'declarations', return_value=('tail0.ts.net', ['boxa'])), \
+                patch.object(client.air, 'runners', return_value=['boxa-air']), \
                 patch.object(client, 'show_nightly', return_value=False), \
                 patch.object(client, 'remote', side_effect=[{'state': 'absent'}, RuntimeError('waiting Claude main:8')]) as remote:
             with self.assertRaisesRegex(RuntimeError, 'main:8'), contextlib.redirect_stdout(io.StringIO()):
@@ -173,7 +173,7 @@ class ManualDom0(unittest.TestCase):
         # The reboot of boxb does not stop boxa-air, so its work does not matter.
         with patch.object(dom0_updates.air_maintenance, 'remote', return_value=ready) as remote:
             dom0_updates.preflight('boxb', view=view)
-        remote.assert_called_once_with('boxb', 'image-idle')
+        remote.assert_called_once_with('boxb-air', 'image-idle')
         with patch.object(dom0_updates.air_maintenance, 'remote', return_value=dict(ready,
                 reservation={'operation':'other','owner':'air'})):
             with self.assertRaisesRegex(RuntimeError, 'open on boxb-air, which the boxb-dom0 reboot stops: '
@@ -287,7 +287,8 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual(events, ['reading the update state of boxa-dom0', 'status',
                                   'checking that no agent session is open on boxa-air', 'preflight',
                                   'saving the boxa-air workspace and closing it to new sessions', 'close',
-                                  'checking the health of boxa-dom0 before the reboot', 'health', 'open'])
+                                  'checking the health of boxa-dom0 before the reboot', 'health',
+                                  'opening boxa-air', 'open'])
 
     def test_cancelled_reboot_stops_before_the_host_changes_and_opens_the_runner(self):
         view = {'instance': {'airunners': ['boxa-air']}, 'controllers': {'active': 'boxb'}}
@@ -353,7 +354,7 @@ class ManualDom0(unittest.TestCase):
         self.assertEqual(events, ['reading the update state of boxa-dom0', 'status',
                                   'boxa-dom0 passed and recorded the verified reboot in an earlier run; '
                                   'its VMs do not stop again',
-                                  'restoring the boxa-air workspace', 'open'])
+                                  'opening boxa-air', 'open'])
         self.assertEqual((result['state'], result['image'], result['replaced'], result['reboot_verified']),
                          ('complete', 'b' * 24, False, True))
 

@@ -26,8 +26,9 @@ def personalization_fixture(repo, manifest, *, runner=True):
                       'router_ops_vm_ipv4_address': '198.18.5.10', 'router_ops_vm_ipv6_address': 'fd00:0:0:5::10',
                       'router_ops_tailscale_nat_port': 41642})
     if runner:
-        variables['router_air_ipv6'] = {'runner': '198.18.4.11', 'runner6': 'fd00:0:0:4::11',
-                                        'router6': 'fd00:0:0:4::254/64', 'nat_port': 41643}
+        variables['router_air_ipv6'] = {'router6': 'fd00:0:0:4::254/64', 'runners': [
+            {'ipv4': '198.18.4.11', 'ipv6': 'fd00:0:0:4::11', 'nat_port': 41643},
+            {'ipv4': '198.18.4.12', 'ipv6': 'fd00:0:0:4::12', 'nat_port': 41644}]}
     files = {'etc/hostname': 'boxa-router\n',
              'etc/hosts': '127.0.0.1 localhost\n::1 localhost\n',
              'etc/resolv.conf': 'nameserver 192.0.2.53\n',

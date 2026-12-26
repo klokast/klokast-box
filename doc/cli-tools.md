@@ -94,7 +94,7 @@ Source: `klokast-ops/tailscale/bin/`; installed as root wrappers under
 | `ts-authkey-dom0` | root wrapper | Calls `ts-authkey-mint --purpose dom0` for steady-state dom0 identities. |
 | `ts-authkey-vm` | root wrapper | Calls `ts-authkey-mint --purpose vm` for router, app, and per-user VMs. |
 | `ts-authkey-ops` | root wrapper | Calls `ts-authkey-mint --purpose ops` for `<box>-ops` controller identities. |
-| `ts-authkey-airunner` | root wrapper | Calls `ts-authkey-mint --purpose airunner` for `<box>-air` runner identities. |
+| `ts-authkey-airunner` | root wrapper | Calls `ts-authkey-mint --purpose airunner` for `<box>-air` and `<box>-air-<slug>` runner identities. |
 | `ts-authkey-app` | root wrapper | Calls `ts-authkey-mint --purpose app` for one VM of a connector application, with only `tag:app-<name>`. |
 | `ts-policy-pull` | root wrapper | Downloads the live Tailscale policy to the approved repo policy path. |
 | `ts-policy-validate` | root wrapper | Validates the repo Tailnet policy file through the Tailscale API. |

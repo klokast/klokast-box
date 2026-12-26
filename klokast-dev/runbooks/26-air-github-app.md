@@ -48,8 +48,8 @@ Each controller replacement also installs the broker.
 
 ## Provision or repair a runner
 
-New `ansible/bin/airunner provision --box BOX` operations include Git bootstrap
-and push verification. To repair Git access on an existing declared runner,
+The [creation of a runner](../../doc/airunner.md#runner-commands) includes Git
+bootstrap and push verification. To repair Git access on an existing declared runner,
 run on the controller of the runner's box:
 
 ```sh
@@ -59,7 +59,7 @@ ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv \
 ```
 
 The role keeps the runner's existing generated key. It registers the public
-key with title `Klokast BOX-air public source`, then selects that key for the
+key with title `Klokast NAME public source`, then selects that key for the
 public checkout. A previously registered key must have that title and write
 access; update the title in GitHub if it was registered manually. The runner
 home retains only this key, so each boot removes legacy keys with other
@@ -77,13 +77,12 @@ also checks the checkout's push access. No SSH agent is required.
 On the controller of the runner's box, revoke its managed key even if its VM is offline:
 
 ```sh
-ansible/bin/secret-authority air-git revoke --box BOX
+ansible/bin/secret-authority air-git revoke --runner NAME
 ```
 
-This deletes only keys with the exact managed runner title. Ordinary retirement
-calls it after the VM is stopped. A failed revocation stops retirement before
-it reports success; rerun after provider access is restored. Synthetic test
-VM retirement does not require a GitHub credential.
+This deletes only keys with the exact managed runner title. `kk air remove`
+calls it before it deletes the VM. A failed revocation stops the removal; run the
+same command again after provider access is restored.
 
 For a compromised or lost key, revoke its GitHub grant, stop the runner, and
 rebuild its identity. Do not replace a healthy runner's key during routine

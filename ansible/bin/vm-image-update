@@ -5,13 +5,14 @@ import argparse,json,os,re,sys,subprocess
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'lib'))
 import vm_image_update as update
-from vm_lifecycle_roles import PROFILES
+import vm_lifecycle_roles as vm_roles
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('action',choices=('start','status','cancel','worker','list','history'));p.add_argument('--box')
-p.add_argument('--role',choices=('dom0',)+tuple(PROFILES))
+p.add_argument('--role',help='dom0, '+', '.join(vm_roles.PROFILES)+' or air-SLUG')
 p.add_argument('--operation',help='status and worker: the job; cancel: the ID of a job, of a nightly run or of a nightly machine update; start selects a new job itself')
 p.add_argument('--reboot',action='store_true',help='start only: reboot the dom0 on its accepted generation and verify it')
 a=p.parse_args();os.umask(0o077)
+if a.role and a.role!='dom0' and vm_roles.kind(a.role) not in vm_roles.PROFILES:p.error('unsupported role: '+a.role)
 if a.reboot and (a.action!='start' or a.role!='dom0'):p.error('--reboot needs start and --role dom0')
 if a.action in ('list','history') and (a.box or a.role or a.operation):p.error(a.action+' accepts no --box, --role or --operation')
 # An ID selects the job to cancel, so that a cancel never stops another job of the same target.

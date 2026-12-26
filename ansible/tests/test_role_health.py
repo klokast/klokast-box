@@ -61,11 +61,11 @@ class Runner(unittest.TestCase):
         with patch.object(air_health.air_maintenance,'remote',side_effect=RuntimeError('runner maintenance failed')), \
                 patch.object(air_health,'tailnet_devices',return_value=[DEVICE]), \
                 patch.object(air_health.subprocess,'run',return_value=run) as called:
-            checks=air_health.report('k001',registry)['checks']
+            checks=air_health.report('k001-air',registry)['checks']
         self.assertEqual(checks[0]['detail'],'declared runner; web traffic through k001-vpn-egress')
         self.assertEqual(states(checks)['Workspace'],'failed');self.assertEqual(states(checks)['Web traffic: Google'],'ok')
         self.assertEqual(called.call_args[0][0][:5],['tailscale','ssh','neo@k001-air','sh','-s'])
-        self.assertEqual(air_health.report('k002',registry)['checks'][0]['state'],'failed')
+        self.assertEqual(air_health.report('k002-air',registry)['checks'][0]['state'],'failed')
 
 
 OPERATION='8fddb1f889560300d38c842f';IMAGE='4a59'*16

@@ -2,7 +2,7 @@
 - name: Require the selected infrastructure clone target
   ansible.builtin.assert:
     that:
-      - infrastructure_role in ['air', 'ops', 'vpn-egress']
+      - infrastructure_role == 'vpn-egress'
       - inventory_hostname == infrastructure_box ~ '-dom0'
       - infrastructure_image is match('^[0-9a-f]{24}$')
       - infrastructure_config.box == infrastructure_box
@@ -10,7 +10,7 @@
 
 - name: Check controller authority before cloning
   ansible.builtin.command:
-    argv: [/usr/local/sbin/klokast-controller-guard, "{{ '--require-guardian' if infrastructure_role == 'ops' else '--require-box' }}", '{{ infrastructure_box }}']
+    argv: [/usr/local/sbin/klokast-controller-guard, --require-box, '{{ infrastructure_box }}']
   delegate_to: localhost
   become: false
   changed_when: false
@@ -106,22 +106,6 @@
     owner: root
     group: root
     mode: '0700'
-
-- name: Retain a recorded failed runner disk before retrying with a corrected image
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - /mnt/dom0_data/klokast-infrastructure/staging/infrastructure-guest-dom0
-      - --box
-      - '{{ infrastructure_box }}'
-      - --role
-      - '{{ infrastructure_role }}'
-      - --archive-failed
-  environment:
-    PATH: /usr/sbin:/usr/bin:/sbin:/bin
-  register: infrastructure_archive
-  changed_when: infrastructure_archive.rc == 0 and (infrastructure_archive.stdout | from_json).changed
-  when: infrastructure_archive_failed | default(false) | bool
 
 - name: Clone and finalize the infrastructure root in its isolated VM
   ansible.builtin.command:

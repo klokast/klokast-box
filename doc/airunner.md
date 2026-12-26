@@ -1,6 +1,7 @@
 # AI runner
 
-This document describes the mechanisms of the Platform AI runner `<box>-air`.
+This document describes the mechanisms of the Platform AI runners, `<box>-air` and
+`<box>-air-<slug>`.
 The [architecture](architecture.md#box-air) owns its role, authority and trust
 boundary. Operator commands are in the
 [runner runbook](../klokast-ops/runbooks/07-codex-on-ops.md).
@@ -20,16 +21,79 @@ the runner or gives it access refuses outside development:
 - the Tailnet policy: `platform-apply network`;
 - the Git key: `ksa-air-git`.
 
+## Runner names
+
+A box can have several runners, for example for another project or another
+harness. The first one is `<box>-air`. Each additional one is
+`<box>-air-<slug>`: the slug is a label of the operator, 1 to 12 lowercase
+letters and digits, and it selects nothing. The machine name is the name of
+the Tailnet device, of the `kk` commands and of the Instance declaration. The
+VM role and the Xen guest name are the part after the box: `air` or
+`air-<slug>`. The code reads both parts with `runner()` of
+`ansible/lib/vm_lifecycle_roles.py`; the image, storage and policy rules of
+the role `air` apply to each runner.
+
+Each additional runner has a declared `number` from 2 to 9; `<box>-air` has
+the implicit number 1. The number N gives the fixed addresses and the router
+port: `192.168.175.(10+N)`, `fd09:bc4e:6b1a:175::1N` and the Tailscale port
+`41642+N`. `kk air add` selects the lowest free number of the box.
+
+## Runner commands
+
+```text
+kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
+kk air remove NAME [--discard]
+kk air list
+kk air [NAME]
+```
+
+`kk air NAME` opens the [workspace](#workspace) of the runner. Without NAME it
+opens the only declared runner; with several runners it lists the names and
+stops. `kk air list` shows each runner, its closure and its running work.
+
+`kk air add` gives the runner this access, and shows it before one
+confirmation:
+
+| Access | How the runner gets it |
+| --- | --- |
+| Tailnet with `tag:airunner`, thus a `smith` terminal on each controller | The owner of the box mints a one-use key for the first boot |
+| Push to `klokast/klokast-box` | [`ksa-air-git`](#git-credentials) registers the public key of the runner |
+| Push to each `--repo` | `kk connector repo grant` code, with the GitHub login of the operator |
+| The provider of the harness | The operator logs in on the runner, one time |
+
+Before any change it checks the name, the harness, the GitHub rights, the App
+credential of the owner, and the RAM and disk space of the dom0
+(`airunner check`). Then the platform owner publishes the declaration
+(`platform-connector airunner-publish`), and the owner of the box starts the
+[creation](platform-updates.md#vm-creation) as the update job of the runner.
+If the job fails, `kk update NAME` starts it again. The confirmation of the
+operator on the MacBook is the authorization. No runner holds an Instance
+credential, so an agent cannot add a runner.
+
+`kk air remove` reads the repositories with a key of the runner, and each
+clone with a commit, a change or a stash that is not pushed. It stops when such
+work exists or when the runner does not answer, unless `--discard`. The
+operator types the runner name. Then it publishes the Instance without the
+runner, deletes the deploy keys, and the owner of the box
+[deletes the VM and its data](platform-updates.md#runner-removal). When the runner
+did not answer, its list of repositories is missing: the command names the key
+title to delete on GitHub. Run the same command again to finish an interrupted
+removal. The Instance needs at least one runner, so the last one cannot go.
+
+The MacBook records the SSH host key of a new runner from the Tailscale network
+map with [`platform-known-hosts`](cryptography.md#ssh-host-keys), so the first
+connection asks nothing. `add` and `remove` delete an older key of the name.
+
 ## Virtual machine
 
-- Xen guest name `air`; Alpine Linux; 2 vCPUs, 4096 MiB RAM, a 50 GiB root LV
-  and a separate 50 GiB data LV after lifecycle migration.
+- Xen guest name `air` or `air-<slug>`; Alpine Linux; 2 vCPUs, 4096 MiB RAM, a
+  50 GiB root LV and a separate 50 GiB data LV.
 - Runs Codex and Claude Code directly as unprivileged `agent`. Preserve its
   numeric UID and GID and `/home/agent` during migration. `neo` provides
   maintenance and recovery; root password login is locked.
-- Uses the `usr` bridge and reserved address `192.168.175.11`. The resource
-  compiler rejects workload allocations at this address. Its private IPv6
-  address carries only Tailscale UDP ([runner IPv6](architecture.md#runner-ipv6)).
+- Uses the `usr` bridge and the addresses of its [number](#runner-names). The
+  resource compiler rejects workload allocations at these addresses. Its private
+  IPv6 address carries only Tailscale UDP ([runner IPv6](architecture.md#runner-ipv6)).
 - Uses exactly `tag:airunner` and a fresh single-use enrollment credential from
   the existing controller broker. Never transfer another runner's Tailscale state.
 
@@ -170,7 +234,7 @@ with the `ts-authkey-airunner` broker.
 Normal boots and replacement images preserve this runner's Tailscale state and
 do not enroll again. An uncertain enrollment result requires recovery of the
 exact recorded attempt, not a new credential or OpenSSH fallback. See
-[runner creation and recovery](platform-deploy.md#runner-creation-and-recovery).
+[VM creation](platform-updates.md#vm-creation).
 
 ## Controller access in development
 
@@ -205,7 +269,7 @@ for each connector repository, in
 family admin creates the repository and grants the key with
 `kk connector repo create` or `grant` on the MacBook, with their own GitHub
 login: the runner gives only the public key, and GitHub has it as a
-write-enabled deploy key titled `klokast runner BOX-air`, on that repository
+write-enabled deploy key titled `klokast runner NAME`, on that repository
 only. A runner that misuses the key can change that connector repository, but
 cannot deploy it: a deploy still needs `kk connector add` or `update` with the
 exact commit and the family admin's
@@ -234,15 +298,14 @@ repository administration token, another runner's key, or Instance credentials.
 Public source writes do not admit a production Platform release. The controller
 is the credential trust boundary; development `smith` remains privileged.
 
-Provisioning checks the App capability before creating the VM. After enrollment
-and network closure it bootstraps Git, registers the key, and checks a dry-run
-push as `agent`. Missing credentials, denied registration or failed push access
-stop provisioning. Repeated registration preserves the same key. A conflicting
-key for the same runner stops the operation until its old grant is revoked.
+`kk air add` checks the App capability before any change. After the first boot,
+the creation deletes an older key of the runner name, bootstraps Git, registers
+the new key, and checks a dry-run push as `agent`. A failure stops the creation.
+Repeated registration preserves the same key.
 
-Retirement revokes the runner's managed deploy key after stopping the VM.
-The broker can revoke by runner name while that VM is offline or absent from
-Instance. For compromise, revoke first, fence the runner through the existing
+[Removal](platform-updates.md#runner-removal) revokes the managed deploy key
+first. The broker can revoke by runner name while that VM is offline or absent
+from Instance. For compromise, revoke first, fence the runner through the existing
 VM lifecycle, and rebuild with a new key. Removing the App installation does
 not revoke its deploy keys; revoke those explicitly at GitHub if the controller
 is unavailable. Same-controller replacement preserves the App credential.
@@ -258,38 +321,14 @@ unknown after a loss, so it must not stay valid. Setup and recovery commands are
 Each runner has its own `agent` tmux workspace and its own Codex and Claude Code
 discussions on its retained home. No command moves a discussion or a workspace
 to another runner, and no runner trusts data from another runner. `kk air`
-opens the [preferred runner](#preferred-runner), or the runner that
-`kk air --box BOX` selects; it skips a [closed](#runner-closure) runner. An
-image replacement saves the workspace of its runner and restores it on the
+refuses a [closed](#runner-closure) runner and names the operation that closed
+it. An image replacement saves the workspace of its runner and restores it on the
 same runner. After an [unplanned stop](#unplanned-stop), the first login
 restores it.
 
-### Preferred runner
-
-`kk air` connects to the preferred runner. It uses a backup runner only while
-the preferred runner is unreachable or closed, and it goes back to the
-preferred runner on the next connection. Thus the work stays on one runner.
-The Platform selects the preferred runner from Instance, with these rules:
-
-1. A runner on a box in a country that a provider of an
-   [`airunner-llms`](klokast-instance-specification.md#ai-runner-placement)
-   client does not support is a backup only. For example, Anthropic (`claude`)
-   and OpenAI (`codex`) do not support China (`CN`) or Hong Kong (`HK`).
-2. If all the clients come from providers of one country, a runner on a box in
-   that country comes first. For example, Chinese LLM clients select a runner
-   in China.
-3. A hash of the Tailnet name and the box name orders the other runners. The
-   result is the same on each device and on each run. A new runner takes the
-   first place only when its hash comes first.
-
-The client catalog in `klokast-dev/lib/air.py` names each provider, its
-country and the countries that it does not support, with the date of the
-check. The selection keeps no state. `kk air --status` shows the preferred
-runner, the cause of its selection and the state of each runner.
-
 ### Health report
 
-`airunner health --box BOX` prints the checks of `kk status BOX-air`. It is
+`airunner health --name NAME` prints the checks of `kk status NAME`. It is
 read-only and takes no lock. It reads the workspace status through the runner
 maintenance command (readiness, closure, tmux sessions, agent work) and the
 Tailnet identity from the Tailscale API. As `neo` on the runner, it reads the

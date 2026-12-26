@@ -1,161 +1,119 @@
 #!/usr/bin/env python3
-"""Manage declared native runners from the controller of their box."""
+"""Check, inspect or remove a runner from the controller of its box.
+
+`kk air add` and `kk update` create a runner through the common VM update job
+(doc/platform-updates.md#vm-creation).
+"""
 import argparse
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
+import air_health
+import air_maintenance
+import ops_replacement_inputs as inputs
 import platform_resource_compiler as compiler
-import platform_resource_model as model
 import platform_resource_runtime as runtime
 import platform_source as source
-from platform_updates import no_application_release
-import vm_local_images
-import infrastructure_images
-import air_maintenance
-import air_health
+import vm_lifecycle_roles as vm_roles
 
 REGISTRY = Path('/home/smith/private/klokast/platform-resources.yml')
-
-
-def command(argv, *, capture=True, timeout=7200):
-    result = subprocess.run([str(v) for v in argv], cwd=REPO, text=True,
-                            stdout=subprocess.PIPE if capture else None, timeout=timeout, check=False)
-    if result.returncode:
-        raise RuntimeError('command failed: ' + str(argv[0]) + ' (exit ' + str(result.returncode) + ')')
-    return result.stdout
+BROKER = ['/usr/bin/doas', '/usr/local/sbin/ksa-air-git']
 
 
 def desired():
     source.require_controller()
-    value = json.loads(command(['/usr/local/sbin/platform-registry', 'read', '--registry', REGISTRY, '--json']))
+    value = json.loads(inputs.run(['/usr/local/sbin/platform-registry', 'read', '--registry', REGISTRY, '--json']))
     if value.get('kind') != 'klokast.registry-read.v1' or value.get('source') != 'instance':
         raise RuntimeError('runner operations require current validated Instance desired state')
     return value
 
 
-def plan(action, box, view):
-    registry = view['registry']
-    if box not in registry['boxes']:
-        raise RuntimeError('runner target is not a declared box: ' + box)
-    declared = box + '-air' in registry.get('airunners', [])
-    if action in ('provision', 'verify', 'maintenance') and not declared:
-        raise RuntimeError('declare ' + box + '-air in Instance airunners before this operation')
-    if action == 'retire' and declared:
-        raise RuntimeError('remove ' + box + '-air from Instance airunners before retirement')
-    return {'action': action, 'box': box, 'hostname': box + '-air', 'declared': declared,
-            'profile': 'air-alpine-v1', 'memory_mib': 4096, 'vcpus': 2, 'root_gib': 50,
-            'address': model.load_topology(repo_root=REPO)['air']['ipv4_address'],
-            'mutating': action != 'verify', 'existing_disk': 'preserve',
-            'controller': 'active', 'lock': str(runtime.VM_UPDATE_INSTALL_LOCK)}
-
-
-def ansible(playbook, box, variables, *, hosts=None):
+def ansible(playbook, variables, *, hosts):
     with tempfile.TemporaryDirectory(prefix='klokast-airunner-') as directory:
         path = Path(directory) / 'variables.json'
         path.write_text(json.dumps(variables)); path.chmod(0o600)
         inventory = ['-i', REPO / 'ansible/execution-inventory/hosts']
-        if hosts and 'localhost' in hosts.split(','):
+        if hosts == 'localhost':
             # Explicit --limit does not create Ansible's implicit localhost.
             # Host variables also override the inventory-wide SSH transport.
             local_inventory = Path(directory) / 'localhost.ini'
             local_inventory.write_text('[all]\nlocalhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3\n')
             local_inventory.chmod(0o600)
             inventory += ['-i', local_inventory]
-        command(['ansible-playbook', '-vv', *inventory,
-                 REPO / 'ansible/playbooks' / playbook, '--limit', hosts or box,
-                 '-e', '@' + str(path)], capture=False)
+        argv = ['ansible-playbook', '-vv', *inventory, REPO / 'ansible/playbooks' / playbook, '--limit', hosts, '-e', '@' + str(path)]
+        # The native output is the log of the caller; stdout holds only the JSON result.
+        result = subprocess.run([str(v) for v in argv], cwd=REPO, stdout=sys.stderr, timeout=7200, check=False)
+        if result.returncode:
+            raise RuntimeError(playbook + ' failed on ' + hosts + ' (exit ' + str(result.returncode) + '); its output is above')
 
 
 def network(box, view):
     compiled = compiler.compile_registry(REGISTRY, [], registry_input=view, repo_root=REPO)
-    ansible('69-air-network.yml', box, {'platform_resources_desired_json': json.dumps(compiled),
-                                      'platform_resources_registry_sha512': compiled['registry_sha512'],
-                                      'platform_resources_compiler_version': compiled['compiler_version']},
-            hosts=box + '-router')
+    ansible('69-air-network.yml', {'platform_resources_desired_json': json.dumps(compiled),
+                                   'platform_resources_registry_sha512': compiled['registry_sha512'],
+                                   'platform_resources_compiler_version': compiled['compiler_version']}, hosts=box + '-router')
 
 
-def prepare_image(box, profile):
-    return infrastructure_images.prepare_image(box, profile, repo=REPO)
+def check(box, role):
+    """Refuse a runner that this box cannot create; `kk air add` calls it before any change."""
+    import vm_service_runtime
+    inputs.run([*BROKER, 'check'])
+    return vm_service_runtime.step(box, role, 'creation-check')
 
 
-from vm_control_configuration import guest_config, runner_files
+def remove(box, role, view):
+    """Remove the access of the runner, then its VM and data, then its Tailnet device.
 
-
-def provision(box, view, uid, gid, *, archive_failed=False):
-    command(['/usr/bin/doas', '/usr/local/sbin/ksa-air-git', 'check'])
-    operation = prepare_image(box, 'air-alpine-v1')
-    public = guest_config(box, 'air', uid, gid, view=view)
-    public['runner_files'] = runner_files(box, public, repo=REPO)
-    variables = {'infrastructure_box': box, 'infrastructure_role': 'air', 'infrastructure_image': operation,
-                 'infrastructure_archive_failed': archive_failed, 'infrastructure_config': public}
+    Each step accepts that an earlier run completed it, so a second run
+    continues an interrupted removal (doc/platform-updates.md#runner-removal).
+    """
+    import vm_service_runtime
+    import vm_service_updates
+    name = box + '-' + role
+    vm_service_runtime.authority(box, role, 'remove')
+    result = {'runner': name, 'git': json.loads(inputs.run([*BROKER, 'revoke', '--runner', name]))}
+    result['vm'] = vm_service_updates.remove(box, role)
+    ansible('69-air-remove.yml', {'airunner_name': name}, hosts='localhost')
     network(box, view)
-    ansible('69-air-provision.yml', box, variables)
-    ansible('69-air-user-bootstrap.yml', box, {}, hosts=box + '-air')
-    verify(box, uid, gid)
-
-
-def verify(box, uid, gid):
-    ansible('69-air-verify.yml', box, {'infrastructure_agent_uid': uid, 'infrastructure_agent_gid': gid}, hosts=box + '-air')
-
-
-def retire(args, view):
-    ansible('69-air-retire.yml', args.box, {'airunner_box': args.box}, hosts='localhost,' + args.box + '-dom0')
-    command(['/usr/bin/doas', '/usr/local/sbin/ksa-air-git', 'revoke', '--box', args.box], capture=False)
-    network(args.box, view)
+    return dict(result, state='removed')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('provision', 'verify', 'retire', 'maintenance', 'health'))
-    parser.add_argument('maintenance_action', nargs='?', choices=('status',))
-    parser.add_argument('--box', required=True)
-    parser.add_argument('--dry-run-plan', action='store_true')
-    parser.add_argument('--agent-uid', type=int, default=1004)
-    parser.add_argument('--agent-gid', type=int, default=1004)
-    parser.add_argument('--archive-failed', action='store_true', help='retain a failed runner disk that has not reached normal boot before retrying provisioning')
+    parser.add_argument('action', choices=('check', 'verify', 'remove', 'health', 'maintenance-status'))
+    parser.add_argument('--name', required=True, help='runner name, such as k001-air or k001-air-SLUG')
     args = parser.parse_args(argv)
-    if (args.action == 'maintenance') != bool(args.maintenance_action):
-        parser.error('use maintenance status; it shows the runner closure and activity')
-    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box):
-        parser.error('--box must select one box DNS label')
-    if any(not 1001 <= v <= 60000 for v in (args.agent_uid, args.agent_gid)):
-        parser.error('runner UID and GID must be between 1001 and 60000')
-    if args.archive_failed and args.action != 'provision':
-        parser.error('--archive-failed is valid only with provision')
+    selected = vm_roles.runner(args.name)
+    if not selected:
+        parser.error('--name must be BOX-air or BOX-air-SLUG; see doc/airunner.md#runner-names')
+    box, role = selected
     try:
+        os.umask(0o077)
         os.environ['ANSIBLE_CONFIG'] = str(REPO / 'ansible/ansible.cfg')
         view = desired()
+        if box not in view['registry']['boxes']:
+            raise RuntimeError('the box of the runner is not declared: ' + box)
         if args.action == 'health':
             # Read-only, without the installation lock, for machine-status show.
-            if args.box not in view['registry']['boxes']:
-                raise RuntimeError('runner target is not a declared box: ' + args.box)
-            print(json.dumps(air_health.report(args.box, view['registry'])))
+            print(json.dumps(air_health.report(args.name, view['registry'])))
             return 0
-        selected = plan(args.action, args.box, view)
-        if args.archive_failed:
-            selected['existing_disk'] = 'archive-only-recorded-unfinalized-failure'
-        if args.action == 'retire':
-            selected['disk_action'] = 'retain-offline'
-        if args.dry_run_plan:
-            print(json.dumps(selected, indent=2)); return 0
+        if args.action in ('verify', 'maintenance-status') and args.name not in view['registry'].get('airunners', []):
+            raise RuntimeError('the Instance does not declare the runner ' + args.name)
         if args.action == 'verify':
-            verify(args.box, args.agent_uid, args.agent_gid)
-        else:
-            runtime.require_box_owner(args.box)
-            with runtime.vm_update_installation_lock():
-                if args.action == 'maintenance':
-                    print(json.dumps(air_maintenance.remote(args.box, 'status'), sort_keys=True))
-                elif args.action == 'provision':
-                    provision(args.box, view, args.agent_uid, args.agent_gid, archive_failed=args.archive_failed)
-                else:
-                    retire(args, view)
+            ansible('69-air-verify.yml', {}, hosts=args.name)
+            return 0
+        runtime.require_box_owner(box)
+        if args.action == 'maintenance-status':
+            print(json.dumps(air_maintenance.remote(args.name, 'status'), sort_keys=True))
+            return 0
+        with runtime.vm_update_installation_lock():
+            print(json.dumps(check(box, role) if args.action == 'check' else remove(box, role, view), sort_keys=True))
         return 0
     except (RuntimeError, source.SourceError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print('airunner: ' + str(error), file=sys.stderr)

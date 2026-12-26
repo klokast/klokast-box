@@ -56,6 +56,11 @@ def harness(name):
     return HARNESSES[name]
 
 
+def require(name):
+    harness(name)
+    return name
+
+
 def artifact(name):
     """Return the module that gets and verifies the release of NAME."""
     return importlib.import_module(harness(name)['artifact'])

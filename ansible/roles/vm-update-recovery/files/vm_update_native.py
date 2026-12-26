@@ -18,6 +18,8 @@ SERVICE_KIND = 'klokast.vm-switch.v4'
 RETAINED_KIND = 'klokast.vm-switch.v5'
 SERVICE_KINDS = {SERVICE_KIND, RETAINED_KIND}
 ROLES = {'vpn-egress', 'router', 'ops', 'air'}
+# An additional runner of a box has the role air-SLUG (doc/airunner.md#runner-names).
+RUNNER = re.compile(r'air(?:-[a-z0-9]{1,12})?')
 ROUTER_PROFILE = 'router-alpine-v3'  # Reserved: public preparation remains gated.
 POST_BOOT = {'starting', 'booted', 'tested', 'accepted', 'complete'}
 HEX = re.compile(r'[0-9a-f]{128}')
@@ -33,6 +35,11 @@ HELPER = '/usr/local/sbin/vm-update-transaction'
 
 class Refused(RuntimeError):
     pass
+
+
+def kind(role):
+    """The common role of a VM role: air for each runner. Boot recovery has no other role module."""
+    return 'air' if isinstance(role, str) and RUNNER.fullmatch(role) else role
 
 
 def canonical(value):

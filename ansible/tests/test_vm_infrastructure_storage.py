@@ -49,8 +49,7 @@ class StorageTests(unittest.TestCase):
     def test_a_creation_finalizes_without_a_source_root_and_makes_a_new_identity(self):
         value=dict(self.value,role='ops',accounts={'neo':[1000,1000],'smith':[1002,1002],'minion':[1003,1003]},
                    machine_id=None,migrate=False,initialize=True,creation=True,guardian='boxb')
-        for change in ({'machine_id':'b'*128},{'initialize':False},
-                       {'role':'air','accounts':{'neo':[1000,1000],'agent':[1004,1004]}}):
+        for change in ({'machine_id':'b'*128},{'initialize':False}):
             with self.subTest(change=change),self.assertRaisesRegex(RuntimeError,'a creation has no source root'):
                 storage.finalize(dict(value,**change),None)
         calls=[]

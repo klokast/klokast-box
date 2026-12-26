@@ -1,4 +1,5 @@
 """Check that an ops or air replacement starts from its common assignment."""
+import vm_lifecycle_roles as vm_roles
 
 
 def recovered_service(engine, box, role, assignment):
@@ -6,7 +7,7 @@ def recovered_service(engine, box, role, assignment):
     # The release identity is the image build operation.
     if assignment.get('profile') is None and assignment.get('image') is None:
         return None  # Recovery before first migration has no accepted service.
-    if assignment.get('profile') != role+'-alpine-v1':
+    if assignment.get('profile') != vm_roles.profile(role):
         raise RuntimeError('recovered infrastructure source has another image profile')
     matches=[]
     for path in (engine.t.BASE/'operations').glob('*/service.json'):

@@ -13,6 +13,7 @@ import platform_events as events
 import platform_source
 from update_history import TRIGGERS
 import vm_service_runtime
+import vm_lifecycle_roles as vm_roles
 from vm_lifecycle_roles import PROFILES
 
 REPO = Path(__file__).resolve().parents[2]
@@ -75,8 +76,9 @@ LIMIT = 4 * 1024 * 1024
 # Role-specific health checks for `show`. Each command is the existing tool of the role.
 # It runs read-only on the controller and prints one JSON line:
 # {"checks": [{"name": ..., "state": "ok|warning|failed|skipped", "detail": ...}]}.
-HEALTH = {'vpn-egress': lambda box: [str(REPO / 'ansible/bin/platform-vpn-egress'), 'health', '--box', box],
-          'air': lambda box: [str(REPO / 'ansible/bin/airunner'), 'health', '--box', box]}
+# Each value gives the health command of a machine name.
+HEALTH = {'vpn-egress': lambda target: [str(REPO / 'ansible/bin/platform-vpn-egress'), 'health', '--box', box_of(target)],
+          'air': lambda target: [str(REPO / 'ansible/bin/airunner'), 'health', '--name', target]}
 HEALTH_SECONDS = 400
 # A connector VM has no login, so the package probe cannot read it. `show` reports its declared
 # state, health and image build record. The dom0 keeps the record of the installed image and of
@@ -106,9 +108,11 @@ def machines(instance):
     for box in sorted(instance['boxes']):
         rows.append(('dom0', box))
         for role in sorted(PROFILES):
+            if vm_roles.is_runner(role): continue
             try: vm_service_runtime.require_declared(instance, box, role)
             except RuntimeError: continue
             rows.append((role, box))
+        rows += [(role, box) for role in vm_roles.runner_roles(instance.get('airunners', []), box)]
     return [box + '-' + role for role, box in sorted(rows)]
 
 
@@ -224,7 +228,8 @@ def probe(target):
 
 def role_of(target):
     """Return the role of a machine name, also a role with a hyphen in its name."""
-    return next((role for role in ('dom0', *PROFILES) if target.endswith('-' + role)), None)
+    runner = vm_roles.runner(target)
+    return runner[1] if runner else next((role for role in ('dom0', *PROFILES) if target.endswith('-' + role)), None)
 
 
 def box_of(target):
@@ -254,10 +259,8 @@ def observe(target):
 
 def summary(row):
     row = {key: value for key, value in row.items() if key != 'updates'}
-    for role, profile in {'dom0': 'dom0-alpine-v1', **PROFILES}.items():
-        if row.get('target', '').endswith('-' + role):
-            row.update(role=role, profile=profile)
-            break
+    role = role_of(row.get('target', ''))
+    if role: row.update(role=role, profile='dom0-alpine-v1' if role == 'dom0' else vm_roles.profile(role))
     if 'packages' in row: row['packages'] = len(row['packages'])
     return row
 
@@ -274,7 +277,7 @@ def resource_plan():
 def declared_guests(instance, plan, box):
     """Map each Xen guest that the Platform declares running on the box to its Tailscale name."""
     declared = machines(instance)
-    guests = {role: box + '-' + role for role in PROFILES if box + '-' + role in declared}
+    guests = {role_of(name): name for name in declared if box_of(name) == box and role_of(name) != 'dom0'}
     # The app VMs come from the application declarations of the Instance.
     for spec in plan['app_vm_specs']:
         if spec['node'] == box and spec.get('runtime_state', 'running') == 'running':
@@ -299,8 +302,7 @@ def drift(instance, plan, rows):
 
 def health(target):
     """Run the health command of the role of the machine. Return its checks."""
-    role = role_of(target) or target.rsplit('-', 1)[-1]
-    return command_checks(HEALTH[role](target[:-len(role) - 1]))
+    return command_checks(HEALTH[vm_roles.kind(role_of(target))](target))
 
 
 def command_checks(argv):
@@ -398,7 +400,7 @@ def appliance(target):
 
 def health_targets(instance, plan):
     """The declared running machines whose role has a health check, in a fixed order."""
-    targets = [name for name in machines(instance) if role_of(name) in HEALTH]
+    targets = [name for name in machines(instance) if vm_roles.kind(role_of(name)) in HEALTH]
     targets += [spec['node_hostname'] for spec in plan['app_vm_specs']
                 if is_appliance(spec) and spec.get('runtime_state', 'running') == 'running']
     return sorted(targets)
@@ -446,7 +448,7 @@ def report(target=None):
         if row['state'] == 'reachable' and role != 'dom0':
             try: histories = history(run_probe(target[:-len(role)] + 'dom0', HISTORY_PROBE).splitlines()[1:])
             except (RuntimeError, OSError) as error: row['history_error'] = str(error)[-300:]
-        if row['state'] == 'reachable' and role in HEALTH:
+        if row['state'] == 'reachable' and vm_roles.kind(role) in HEALTH:
             try: row['health'] = health(target)
             except (RuntimeError, OSError) as error: row['health_error'] = str(error)[-300:]
         return dict(add_updates(row, histories), observed_at=int(time.time()))

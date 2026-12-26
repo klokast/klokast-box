@@ -67,17 +67,23 @@ def publish(request, root, approval):
     if shown['approval'] != approval:
         raise ChangeError('the Instance or the runner source changed after the confirmation; run the command again')
     connector_source.ensure_runner(after)
+    return publish_instance(root, shown, lambda instance: instance.update({FIELD: after}),
+                            'Runner source ' + after['commit'][:12])
+
+
+def publish_instance(root, shown, edit, message):
+    """Commit EDIT of the Instance in a private clone, check it, push it, then use it."""
     git = connector_change.git
     if not shown['changed']:
         return dict(shown, commit=git(root, 'rev-parse', 'HEAD'))
-    with tempfile.TemporaryDirectory(prefix='klokast-air-source-') as directory:
+    with tempfile.TemporaryDirectory(prefix='klokast-air-change-') as directory:
         candidate = Path(directory) / 'instance'
         platform_source.command(['git', 'clone', '-q', '--no-hardlinks', root, candidate])
         path = candidate / klokast_instance.INSTANCE_PATH
         instance = json.loads(path.read_bytes(), object_pairs_hook=platform_source.unique)
-        instance[FIELD] = after
+        edit(instance)
         path.write_text(json.dumps(instance, indent=2) + '\n')
-        git(candidate, 'commit', '-q', '-m', 'Runner source ' + after['commit'][:12], '--', klokast_instance.INSTANCE_PATH)
+        git(candidate, 'commit', '-q', '-m', message, '--', klokast_instance.INSTANCE_PATH)
         snapshot, check = klokast_instance.load(candidate)
         if snapshot is None:
             raise ChangeError('the changed Instance is invalid; nothing was published: ' +

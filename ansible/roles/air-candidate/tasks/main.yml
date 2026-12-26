@@ -7,7 +7,7 @@
 - name: Require an exact runner render request
   ansible.builtin.assert:
     that:
-      - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,30}-air$')
+      - inventory_hostname is match('^[a-z0-9][a-z0-9-]{0,30}-air(-[a-z0-9]{1,12})?$')
       - node_hostname == inventory_hostname
       - air_candidate_result is match('^/[^\0]+/runner-files[.]json$')
       - air_candidate_bootstrap_dns is sequence

@@ -54,7 +54,6 @@
           - '{{ vpn_egress_retire_box }}'
           - --role
           - vpn-egress
-          - --retire
           - --erase-lv-uuid
           - '{{ vpn_egress_retire_lv_uuid }}'
       environment:

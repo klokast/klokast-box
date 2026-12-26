@@ -40,11 +40,11 @@ def read_credential():
     return credential(json.loads(CREDENTIAL.read_text(), object_pairs_hook=source.unique))
 
 
-def audit(action, box=None, **fields):
+def audit(action, runner=None, **fields):
     record = {'ts': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'event': 'air-git-' + action, 'repository': REPOSITORY, **fields}
-    if box is not None:
-        record['runner'] = box + '-air'
+    if runner is not None:
+        record['runner'] = runner
     AUDIT.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
     fd = os.open(AUDIT, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'a') as output:
@@ -105,27 +105,27 @@ def public_key(value):
     return ' '.join(value.split()[:2]), fingerprint
 
 
-def title(box):
-    return 'Klokast ' + box + '-air public source'
+def title(runner):
+    return 'Klokast ' + runner + ' public source'
 
 
-def register(repo, box, key):
+def register(repo, runner, key):
     keys = list(repo.get_keys())
     for existing in keys:
         if ' '.join(existing.key.split()[:2]) == key:
-            if existing.read_only or existing.title != title(box):
-                raise source.SourceError('existing deploy key must have write access and title ' + title(box))
+            if existing.read_only or existing.title != title(runner):
+                raise source.SourceError('existing deploy key must have write access and title ' + title(runner))
             return {'result': 'unchanged', 'key_id': existing.id}
-        if existing.title == title(box):
+        if existing.title == title(runner):
             raise source.SourceError('runner has a different registered key; revoke its old key before rebuilding')
-    created = repo.create_key(title(box), key, read_only=False)
+    created = repo.create_key(title(runner), key, read_only=False)
     return {'result': 'registered', 'key_id': created.id}
 
 
-def revoke(repo, box):
+def revoke(repo, runner):
     removed = []
     for existing in repo.get_keys():
-        if existing.title == title(box):
+        if existing.title == title(runner):
             existing.delete()
             removed.append(existing.id)
     return {'result': 'revoked' if removed else 'unchanged', 'key_ids': removed}
@@ -154,13 +154,13 @@ def configure(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('configure', 'check', 'register', 'revoke'))
-    parser.add_argument('--box')
+    parser.add_argument('--runner', help='runner name, such as k001-air')
     args = parser.parse_args(argv)
     if args.action in ('register', 'revoke'):
-        if not args.box or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', args.box):
-            parser.error('register and revoke require --box with one box ID')
-    elif args.box:
-        parser.error('--box is only valid with register or revoke')
+        if not args.runner or not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}-air(-[a-z0-9]{1,12})?', args.runner):
+            parser.error('register and revoke require --runner with one runner name')
+    elif args.runner:
+        parser.error('--runner is only valid with register or revoke')
     try:
         if os.geteuid() != 0:
             raise source.SourceError('invoke the installed broker through doas on a declared controller')
@@ -174,21 +174,21 @@ def main(argv=None):
             fingerprint = None
             if args.action == 'register':
                 view = source.snapshot()
-                if args.box + '-air' not in view['instance'].get('airunners', []):
+                if args.runner not in view['instance'].get('airunners', []):
                     raise source.SourceError('runner must be declared in validated Instance before Git registration')
                 key, fingerprint = public_key(sys.stdin.read(16385))
             # Revoke remains available after removal from Instance, or while a
             # compromised runner is offline. It deletes only the exact managed title.
-            audit(args.action + '-started', args.box, fingerprint=fingerprint)
+            audit(args.action + '-started', args.runner, fingerprint=fingerprint)
             with repository(read_credential()) as repo:
                 if args.action == 'register':
-                    result = register(repo, args.box, key)
+                    result = register(repo, args.runner, key)
                 elif args.action == 'revoke':
-                    result = revoke(repo, args.box)
+                    result = revoke(repo, args.runner)
                 else:
                     list(repo.get_keys())
                     result = {'result': 'ready', 'repository': REPOSITORY}
-        audit(args.action, args.box, **result)
+        audit(args.action, args.runner, **result)
         print(json.dumps(result, sort_keys=True))
         return 0
     except Exception:

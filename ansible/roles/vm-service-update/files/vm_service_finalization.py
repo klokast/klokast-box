@@ -97,9 +97,9 @@ def finalizer_result(work, state, digest):
         t.store(work / 'router-state-ready.json', {
             'operation_id': state['operation_id'],
             'contract': request['router_state'], 'ready': True})
-    if state['role'] in ('ops','air'):
+    if t.kind(state['role']) in ('ops', 'air'):
         expected = {'kind':'klokast.infrastructure-storage.v1','box':state['box'],
-                    'role':state['role'],'filesystem_uuid':state['data_uuid'],
+                    'role':t.kind(state['role']),'filesystem_uuid':state['data_uuid'],
                     'accounts':state['requested_configuration']['accounts']}
         if result.get('infrastructure_storage') != expected:
             raise RuntimeError('infrastructure finalizer did not verify retained storage')
@@ -128,10 +128,12 @@ def finalize(work, state):
     if tx.journal['stage'] != 'stopped' or tx.guest() is not None:
         raise RuntimeError('service state copy requires the exact stopped old generation')
     router = config['role'] == 'router'
-    infrastructure = config['role'] in ('ops', 'air')
+    infrastructure = t.kind(config['role']) in ('ops', 'air')
     vpn = config['role'] == 'vpn-egress'
     value = {k: config[k] for k in ('box', 'role', 'root_partition', 'source_files', 'accounts')}
     value['kind'] = 'klokast.vm-service-finalize.v1'
+    # A runner guest has the common role; only its hostname has the slug (doc/airunner.md#runner-names).
+    value['role'] = t.kind(config['role'])
     for key in ('bootstrap_dns', 'routing_profile', 'vpn_creation', 'vpn_service'):
         if not router and not infrastructure and key in config: value[key] = config[key]
     if 'vpn_creation' in config:
@@ -146,7 +148,7 @@ def finalize(work, state):
     elif infrastructure:
         value['infrastructure_creation'] = config['infrastructure_creation']
         creation = state['old_uuid'] is None
-        value['infrastructure_storage'] = dict(box=state['box'], role=state['role'],
+        value['infrastructure_storage'] = dict(box=state['box'], role=value['role'],
             filesystem_uuid=state['data_uuid'], accounts=config['accounts'],
             operation=state['operation_id'], initialize=state['initialize_data'],
             # No retained state is copied from an old root; images before 2026-12-20 read this field.

@@ -25,6 +25,7 @@ import urllib.parse
 import yaml
 
 import command_failure
+import vm_lifecycle_roles as vm_roles
 
 SOURCE = Path(__file__).resolve().parents[2]
 # The installed copy in /usr/local/lib/klokast reads the public data of the controller checkout.
@@ -695,7 +696,17 @@ class _Checker:
         owner = instance.get('platform-owner', '')
         if owner and owner not in controllers:
             self.add(at + 'platform-owner', 'reference.controller', 'platform-owner must be a box in controllers')
-        for index, runner in enumerate(instance.get('airunners') or []):
+        self.runners(at, instance, boxes, providers)
+        for app_id, app in (instance.get('apps') or {}).items():
+            self.application(at + 'apps.' + app_id, app, catalog.get(app_id), boxes)
+
+    def runners(self, at, instance, boxes, providers):
+        declared = instance['airunners']
+        if isinstance(declared, dict):
+            self.runner_map(at, instance, boxes)
+            return
+        # The older form: a list of names. Remove it when each Instance has the map.
+        for index, runner in enumerate(declared):
             path = at + 'airunners[' + str(index) + ']'
             if runner.endswith('-air') and runner != '-air':
                 if runner[:-4] not in boxes:
@@ -710,8 +721,28 @@ class _Checker:
             else:
                 self.add(path, 'identity.airunner',
                          'airunner ID must be <box>-air or <cloud>-ops')
-        for app_id, app in (instance.get('apps') or {}).items():
-            self.application(at + 'apps.' + app_id, app, catalog.get(app_id), boxes)
+
+    def runner_map(self, at, instance, boxes):
+        users, numbers = instance.get('airunner-git-users') or {}, {}
+        if 'airunner-llms' in instance:
+            self.add(at + 'airunner-llms', 'airunner.obsolete', 'each runner declares its harness; remove airunner-llms')
+        if len(set(users.values())) != len(users):
+            self.add(at + 'airunner-git-users', 'airunner.git-user', 'each harness must have its own Git user name')
+        for name, value in sorted(instance['airunners'].items()):
+            path = at + 'airunners.' + name
+            box, role = vm_roles.runner(name) or (None, None)
+            if box is None or role.removeprefix('air-') in RESERVED_SUFFIXES and role != 'air':
+                self.add(path, 'identity.airunner', 'the name of a runner is <box>-air or <box>-air-<slug>; the slug has '
+                         '1 to 12 lowercase letters and digits and is not the name of a Platform role')
+                continue
+            if box not in boxes:
+                self.add(path, 'reference.box', 'the runner references an unknown box')
+            if value['harness'] not in users:
+                self.add(path + '.harness', 'airunner.git-user', 'airunner-git-users has no name for this harness')
+            if (role == 'air') == ('number' in value):
+                self.add(path + '.number', 'airunner.number', '<box>-air has no number, and each additional runner of a box has one')
+            elif numbers.setdefault((box, value.get('number')), name) != name:
+                self.add(path + '.number', 'airunner.number', 'the number is in use by ' + numbers[(box, value['number'])])
 
     def application(self, path, app, manifest, boxes):
         if manifest is None:
@@ -1129,7 +1160,16 @@ def resolve_registry(snapshot):
         scopes.extend('apps.' + app_id + '.data.' + data for data in sorted(app.get('data') or {}))
     registry = {'schema_version': 1, 'boxes': boxes, 'apps': apps,
                 'airunners': sorted(instance.get('airunners') or [])}
+    numbers = runner_numbers(instance)
+    if numbers:
+        registry['airunner_numbers'] = numbers
     return {'registry': registry, 'registry_sha512': digest(registry), 'scopes': sorted(scopes)}
+
+
+def runner_numbers(instance):
+    """The number of each additional runner; the runner of a box without a slug has none."""
+    declared = instance.get('airunners') or {}
+    return {name: value['number'] for name, value in sorted(declared.items()) if 'number' in value} if isinstance(declared, dict) else {}
 
 
 def resolve_inventory(snapshot):
@@ -1156,14 +1196,15 @@ def resolve_inventory(snapshot):
         mac = hashlib.sha1(box.encode()).hexdigest()[:2]
         children['all'].append(prefix)
         children[prefix] = []
-        air = box + '-air' in runners
-        for group, role in INVENTORY_ROLES:
-            if (group == 'vpn_egress' and declaration.get('vpn-egress') is None) or (group == 'air' and not air):
+        air = vm_roles.runner_roles(runners, box)
+        for group, role in [row for row in INVENTORY_ROLES if row[0] != 'air'] + [('air', role) for role in air]:
+            if group == 'vpn_egress' and declaration.get('vpn-egress') is None:
                 continue
             name, host = prefix + '_' + group, box + '-' + role
             for parent in ('all', prefix, group) + (('vm_dom0',) if group == 'dom0' else ()):
-                children[parent].append(name)
-            hosts[name] = [host]
+                if name not in children[parent]:
+                    children[parent].append(name)
+            hosts.setdefault(name, []).append(host)
             variables = {'node_name': box, 'platform_download_sources': {'country': declaration.get('country', '')},
                          'platform_bootstrap_dns': bootstrap_dns(declaration)}
             if group == 'bootstrap':
@@ -1175,7 +1216,7 @@ def resolve_inventory(snapshot):
                     'ansible_python_interpreter': '/usr/bin/python3', 'target_disk_device': '/dev/nvme0n1'})
             elif group == 'dom0':
                 variables.update({'node_domain_role': 'dom0', 'node_xen_mac_octet': mac,
-                                  'platform_air_declared': air})
+                                  'platform_air_declared': bool(air)})
                 bridges = (declaration.get('substrate') or {}).get('bridge-ports')
                 if bridges:
                     variables['dom0_bridge_physical_ports'] = bridges
@@ -1437,8 +1478,8 @@ def _findings(projection, observation):
     for runner in projection['control_plane']['airunners']:
         # Each runner has tag:airunner; the tag of a runner on a cloud VPS is open (plan AIR-11).
         online(runner, 'tag:airunner')
-        if runner.endswith('-air'):
-            running(runner[:-4], 'air')
+        if vm_roles.runner(runner):
+            running(*vm_roles.runner(runner))
     findings.sort(key=lambda finding: (finding['path'], finding['code']))
     return findings, checks
 

@@ -13,6 +13,7 @@ import vm_service_engine as engine
 import vm_update_engine as t
 import vm_service_retirement
 import vm_service_enrollment
+import vm_service_removal
 
 
 def boot(work, state, journal, key_path=None):
@@ -62,14 +63,17 @@ def window(work, state, journal):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--box', required=True); parser.add_argument('--role', choices=sorted(t.ROLES), required=True)
-    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan'), required=True)
+    parser.add_argument('--box', required=True); parser.add_argument('--role', required=True)
+    parser.add_argument('--action', choices=('status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-check', 'remove'), required=True)
     parser.add_argument('--inputs-sha512'); parser.add_argument('--operation'); parser.add_argument('--config'); parser.add_argument('--receipt')
     parser.add_argument('--trigger', choices=engine.update_history.TRIGGERS, default='manual')
     parser.add_argument('--source', default='', help='controller source archive of a controller replacement')
     parser.add_argument('--enrollment-key', default='', help='tmpfs file with the one-use key of a creation')
     args = parser.parse_args(); os.umask(0o077); t.require_dom0()
     if socket.gethostname().split('.')[0] != args.box + '-dom0': raise RuntimeError('service update belongs to another box')
+    if t.kind(args.role) not in t.ROLES: raise RuntimeError('unsupported service VM role: ' + args.role)
+    if args.action == 'creation-check':
+        print(json.dumps(engine.require_creation(args.box, args.role))); return
     if args.action == 'status':
         value = engine.status(args.box,args.role)
         if args.operation:
@@ -79,12 +83,12 @@ def main():
             if value['operation']:
                 value['operation_retired'] = vm_service_retirement.released(engine, path.parent, value['operation'])
         print(json.dumps(value)); return
-    if args.action in ('retire', 'retire-plan'):
-        if args.role not in t.ROLES or args.operation:raise RuntimeError('retirement requires one supported service role selector')
+    if args.action in ('retire', 'retire-plan', 'remove'):
+        if args.operation:raise RuntimeError('retirement requires one supported service role selector')
         with (engine.IMAGES.parent/'build.lock').open('a+') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with t.budget(300), t.operation_lock(t.BASE):
-                result=vm_service_retirement.retire(engine, args.box, args.action=='retire-plan', role=args.role)
+                result=vm_service_removal.remove(engine, args.box, args.role) if args.action == 'remove' else vm_service_retirement.retire(engine, args.box, args.action=='retire-plan', role=args.role)
         print(json.dumps(result,sort_keys=True));return
     if not t.OP.fullmatch(args.operation or ''): raise RuntimeError('service update requires its recorded operation ID')
     with (engine.IMAGES.parent / 'build.lock').open('a+') as lock:
@@ -107,7 +111,7 @@ def main():
                 print(json.dumps(result,sort_keys=True)); return
             if args.action == 'fence':
                 # Only the runner has the failed state; see doc/architecture.md.
-                if args.role != 'air': raise RuntimeError('only a runner candidate can be fenced')
+                if t.kind(args.role) != 'air': raise RuntimeError('only a runner candidate can be fenced')
                 t.invoke(args.operation, 'fail')
                 # Dom0 now selects the last accepted root, and no boot selects
                 # the failed candidate again: delete its root at once.

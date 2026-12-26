@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'roles/vm-template-builder/files'))
 from vm_controller_state import PROVIDER_FILES
 import vm_control_personalize as finalizer
+import vm_lifecycle_roles as vm_roles
 
 REPO = Path(__file__).resolve().parents[2]
 # The controller paths that the probe reads on an ops root. The finalizer
@@ -32,7 +33,7 @@ def sha(path):
  p=P(path)
  if p.is_symlink() or not p.is_file():raise RuntimeError('required regular infrastructure file is absent: '+path)
  return hashlib.sha512(p.read_bytes()).hexdigest()
-role=os.uname().nodename.rsplit('-',1)[-1]
+role=ROLE
 def native(argv,user=None):
  env={'PATH':'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','LANG':'C.UTF-8'}
  if user:env.update(HOME='/home/smith',GIT_CONFIG_GLOBAL='/dev/null',GIT_CONFIG_NOSYSTEM='1')
@@ -203,17 +204,17 @@ print(json.dumps(result,sort_keys=True))
 
 
 def probe(box, role, *, repair=False):
-    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}',box) or role not in ('ops','air'):
+    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}',box) or vm_roles.kind(role) not in vm_roles.INFRASTRUCTURE:
         raise RuntimeError('invalid infrastructure probe target')
     user='smith' if role=='ops' else 'neo'
     result=subprocess.run(['tailscale','ssh',user+'@'+box+'-'+role,'doas','-n','python3','-'],
-                          input='PROVIDER_FILES = '+repr(PROVIDER_FILES)+'\nCONTROLLER = '+repr(CONTROLLER)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
+                          input='ROLE = '+repr(vm_roles.kind(role))+'\nPROVIDER_FILES = '+repr(PROVIDER_FILES)+'\nCONTROLLER = '+repr(CONTROLLER)+'\n'+PROBE,text=True,capture_output=True,timeout=180)
     if result.returncode or len(result.stdout)>1024*1024:
         raise RuntimeError('infrastructure health probe failed for '+box+'-'+role+': '+result.stderr[-1000:])
     value=json.loads(result.stdout)
     if value['identity']['hostname']!=box+'-'+role or value['identity']['tailscale_hostname']!=box+'-'+role or not value['online']:
         raise RuntimeError('infrastructure machine identity or connectivity differs')
-    expected=['tag:airunner'] if role=='air' else ['tag:ops']
+    expected=['tag:airunner'] if vm_roles.is_runner(role) else ['tag:ops']
     if value['identity']['tailscale_tags']!=expected:raise RuntimeError('infrastructure Tailnet tags differ')
     from vm_service_probe import filesystem_uuid
     value['retained_uuid']=filesystem_uuid(value['retained_uuid'])
@@ -230,10 +231,10 @@ def verify(before, after, state, *, unfinished=True, sources=None):
     if before is None:
         # A creation has no earlier generation: the frozen inputs give the accounts,
         # and the reboot check keeps the new identity (doc/platform-updates.md#vm-creation).
-        if not config.get('creation') or state['role']!='ops':
-            raise RuntimeError('only a controller creation has no evidence of an earlier generation')
+        if not config.get('creation'):
+            raise RuntimeError('only a creation has no evidence of an earlier generation')
         before={'identity':after['identity'],'accounts':config['accounts']}
-    expected={'kind':'klokast.infrastructure-storage.v1','box':state['box'],'role':state['role'],
+    expected={'kind':'klokast.infrastructure-storage.v1','box':state['box'],'role':vm_roles.kind(state['role']),
               'filesystem_uuid':state['data_uuid'],'accounts':before['accounts']}
     if (after['identity']!=before['identity'] or after['accounts']!=before['accounts'] or
             after['persistent_storage']!=expected or after['retained_uuid']!=state['data_uuid'] or

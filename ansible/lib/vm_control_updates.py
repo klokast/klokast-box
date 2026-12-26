@@ -6,6 +6,7 @@ import tempfile
 
 import ops_replacement_inputs as inputs
 import platform_source
+import vm_lifecycle_roles as vm_roles
 from vm_control_configuration import guest_config, ops_files, runner_files
 
 
@@ -13,8 +14,8 @@ def configuration(box, role, before):
     view = platform_source.snapshot()
     public = guest_config(box, role, *before['accounts'].get('agent', [1004,1004]),
                           view=view['rendered']['projection'])
-    if role == 'air':
-        public['runner_files'] = runner_files(box, public)
+    if vm_roles.is_runner(role):
+        public['runner_files'] = runner_files(box + '-' + role, public)
     if role == 'ops':
         public['ops_files'] = ops_files(box)
     if not before.get('persistent_storage'):
@@ -45,9 +46,13 @@ def initialize_mirrors(box, country):
                            (completed.stderr or completed.stdout or 'exit status ' + str(completed.returncode)).strip()[-1000:])
 
 
-def creation_configuration(box, accounts):
-    """The inputs of a new controller of BOX, from the declaration only; see doc/platform-updates.md#vm-creation."""
+def creation_configuration(box, role, accounts):
+    """The inputs of a new controller or runner of BOX, from the declaration only; see doc/platform-updates.md#vm-creation."""
     view = platform_source.snapshot()
+    if vm_roles.is_runner(role):
+        public = guest_config(box, role, *accounts['agent'], view=view['rendered']['projection'])
+        public['runner_files'] = runner_files(box + '-' + role, public)
+        return {'infrastructure_creation': public}
     public = guest_config(box, 'ops', view=view['rendered']['projection'])
     public['ops_files'] = ops_files(box)
     guardian = platform_source.require_guardian(view, box)
@@ -58,13 +63,13 @@ def creation_configuration(box, accounts):
             'toolchains': vm_control_toolchains.resolve()}
 
 
-def playbook(box, name, variables, *, repo, inventory=None):
+def playbook(host, name, variables, *, repo, inventory=None):
     with tempfile.TemporaryDirectory(prefix='infrastructure-update-') as temporary:
         path=Path(temporary)/'variables.json'; inputs.save(path,variables)
         result=subprocess.run(['ansible-playbook','-vv','-i',str(inventory or repo/'ansible/execution-inventory/hosts'),
-            str(repo/'ansible/playbooks'/name),'--limit',box,'-e','@'+str(path)],cwd=repo,
+            str(repo/'ansible/playbooks'/name),'--limit',host,'-e','@'+str(path)],cwd=repo,
             env=dict(os.environ,ANSIBLE_CONFIG=str(repo/'ansible/ansible.cfg')),timeout=7200)
-        if result.returncode:raise RuntimeError('infrastructure configuration or verification failed; inspect the operation log')
+        if result.returncode:raise RuntimeError(name + ' failed on ' + host + '; inspect the operation log')
 
 
 def configure(box, role, work, variables):
@@ -81,8 +86,14 @@ def configure(box, role, work, variables):
             initialize_mirrors(box, variables['service_configuration']['download_country'])
         return
     config=variables['service_configuration']
+    if config.get('creation'):
+        # The home of a new runner is empty: give it its own Git key and the public source (doc/airunner.md#git-credentials).
+        # An earlier creation of this name that failed can have registered another key.
+        name = box + '-' + role
+        inputs.run(['/usr/bin/doas', '/usr/local/sbin/ksa-air-git', 'revoke', '--runner', name], timeout=300)
+        playbook(name,'69-air-user-bootstrap.yml',{},repo=work/'public',inventory=work/'inventory/hosts.json')
     values={'service_configuration':config,'service_role':role,'service_box':box}
-    playbook(box,'74-vm-infrastructure-configure.yml',values,repo=work/'public',inventory=work/'inventory/hosts.json')
+    playbook(box+'-'+role,'74-vm-infrastructure-configure.yml',values,repo=work/'public',inventory=work/'inventory/hosts.json')
 
 
 # The finalizer reads this archive from a read-only disk and clones both
@@ -143,12 +154,13 @@ def require_clean_instance(box, before):
 
 
 
-def network_configuration(box, public):
+def network_configuration(name, public):
+    """The network inputs of a new root of the runner NAME."""
     import vpn_routing_runtime
     current=platform_source.snapshot()['rendered']['projection']
     view=dict(registry=current['registry'],registry_sha512=current['registry_sha512'],
         registry_path=str(platform_source.INSTANCE/'klokast-instance.json'),
         installed_routing_profiles=vpn_routing_runtime.installed_profiles(current['registry']),
         installed_air_bootstrap=vpn_routing_runtime.installed_air_bootstrap(current['registry']))
-    view['installed_air_bootstrap'][box]=public['bootstrap_dns']
+    view['installed_air_bootstrap'][name]=public['bootstrap_dns']
     return view

@@ -90,7 +90,7 @@ updates; it adds no credential or controller authority.
 
 ### Runner check and closure
 
-The command checks the declared runner of the target box, `BOX-air`, through
+The command checks each declared runner of the target box through
 `image-idle`, because the host reboot stops it. A
 [running agent](airunner.md#runner-activity), an unavailable check and a
 [runner closure](airunner.md#runner-closure) of another operation block the

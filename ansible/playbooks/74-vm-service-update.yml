@@ -11,6 +11,7 @@
       - {source: '../roles/vm-service-update/files/vm_service_engine.py', name: vm_service_engine.py}
       - {source: '../roles/vm-service-update/files/vm_service_finalization.py', name: vm_service_finalization.py}
       - {source: '../roles/vm-service-update/files/vm_service_enrollment.py', name: vm_service_enrollment.py}
+      - {source: '../roles/vm-service-update/files/vm_service_removal.py', name: vm_service_removal.py}
       - {source: '../roles/vm-update-recovery/files/vm-update-transaction', name: vm-update-transaction}
       - {source: '../roles/vm-update-recovery/files/vm_update_engine.py', name: vm_update_engine.py}
       - {source: '../roles/vm-update-recovery/files/vm_update_native.py', name: vm_update_native.py}
@@ -28,9 +29,10 @@
         that:
           - ansible_play_hosts_all | length == 1
           - inventory_hostname == service_box ~ '-dom0'
-          - service_role in ['vpn-egress', 'router', 'ops', 'air']
-          - service_action in ['status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan']
-          - service_action != 'fence' or service_role == 'air'
+          # An additional runner of a box has the role air-SLUG (doc/airunner.md#runner-names).
+          - service_role is match('^(vpn-egress|router|ops|air(-[a-z0-9]{1,12})?)$')
+          - service_action in ['status', 'prepare', 'advance', 'window', 'checks', 'reboot-start', 'reboot-complete', 'abandon', 'fence', 'return', 'retire', 'retire-plan', 'creation-check', 'remove']
+          - service_action not in ['fence', 'creation-check', 'remove'] or service_role is match('^air(-|$)')
           - service_action != 'return' or service_role in ['router', 'vpn-egress', 'ops']
           - service_action != 'window' or service_role == 'vpn-egress'
           - service_source_path | default('') | length == 0 or (service_action == 'prepare' and service_role == 'ops')
@@ -75,16 +77,19 @@
                 selected=json.loads(pointer.read_text())
                 journal=json.loads((root/'operations'/selected['operation_id']/'journal.json').read_text())
                 if journal['stage'] in ('complete','recovered','failed'):continue
-                if sys.argv[1:] in (['fence',selected['operation_id']],['return',selected['operation_id']]) and journal['stage'] in ('starting','booted','tested'):continue
+                if sys.argv[1:3] in (['fence',selected['operation_id']],['return',selected['operation_id']]) and journal['stage'] in ('starting','booted','tested'):continue
+                # A removal deletes the unfinished transaction of its runner.
+                if sys.argv[1]=='remove' and pointer.stem==sys.argv[3]:continue
                 raise SystemExit('Resume the existing VM operation before changing recovery code')
           - '{{ service_action }}'
           - '{{ service_operation }}'
+          - '{{ service_role }}'
       changed_when: false
-      when: service_action not in ['status', 'retire-plan'] and service_recovery_changed
+      when: service_action not in ['status', 'retire-plan', 'creation-check'] and service_recovery_changed
     - name: Install the existing recovery boot chain when its implementation changes
       ansible.builtin.include_role:
         name: vm-update-recovery
-      when: service_action not in ['status', 'retire-plan'] and service_recovery_changed
+      when: service_action not in ['status', 'retire-plan', 'creation-check'] and service_recovery_changed
   tasks:
     - name: Create private volatile helper storage
       ansible.builtin.tempfile:
@@ -177,7 +182,7 @@
           # controller to dom0: start it and do not wait. See doc/vpn-egress.md#gateway-replacement.
           poll: "{{ 0 if service_action == 'window' else 5 }}"
           register: service_job
-          changed_when: service_action != 'status'
+          changed_when: service_action not in ['status', 'creation-check']
         - name: Publish the collected result on the controller
           ansible.builtin.copy:
             content: "{{ {'job': service_job.ansible_job_id} | to_json if service_action == 'window' else service_job.stdout }}"

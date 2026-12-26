@@ -1,7 +1,6 @@
 """kk air on the MacBook, and the base rules of the runner image files; klokast-air tests the workspace itself."""
 import io
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -25,84 +24,42 @@ def load(name, path):
 air = load('client_air', ROOT / 'klokast-dev/lib/air.py')
 
 
-class SelectionTest(unittest.TestCase):
+class ClientTest(unittest.TestCase):
     def status(self, **kwargs):
         return dict(dict(available=True, workspace=False, maintenance=False), **kwargs)
 
-    def choose(self, values, explicit=None):
-        return air.choose(['k002', 'k001'], explicit, values.__getitem__)
+    def test_the_only_runner_needs_no_name_and_several_are_listed(self):
+        self.assertEqual(air.select(['k002-air']), 'k002-air')
+        self.assertEqual(air.select(['k002-air', 'k002-air-vibe'], 'k002-air-vibe'), 'k002-air-vibe')
+        with self.assertRaisesRegex(ValueError, 'name the runner: kk air NAME. The Instance declares k001-air, k002-air'):
+            air.select(['k001-air', 'k002-air'])
+        with self.assertRaisesRegex(ValueError, 'declares no runner'):
+            air.select([])
+        with self.assertRaisesRegex(ValueError, 'k003-air is not a declared runner'):
+            air.select(['k001-air'], 'k003-air')
 
-    def instance(self, countries, llms=None, suffix='fixture.ts.net'):
-        value = {'tailscale': {'tailnet-dns-name': suffix}, 'boxes': {b: {'country': c} for b, c in countries.items()}}
-        if llms is not None: value['airunner-llms'] = llms
-        return value
+    def test_an_unusable_runner_names_its_cause(self):
+        closed = self.status(maintenance=True, reservation={'operation': 'a' * 24, 'owner': 'air'})
+        with patch.object(air, 'probe', return_value=closed), self.assertRaisesRegex(
+                ValueError, 'k001-air is not usable: closed for runner replacement operation ' + 'a' * 24 +
+                '; it opens again when that operation ends'):
+            air.usable('k001-air')
+        with patch.object(air, 'probe', return_value=self.status(available=False, error='SSH connection failed')), \
+                self.assertRaisesRegex(ValueError, 'k001-air is not usable: SSH connection failed'):
+            air.usable('k001-air')
 
-    def test_preferred_first_and_backup_only_when_it_is_not_usable(self):
-        values = {'k001': self.status(), 'k002': self.status()}
-        self.assertEqual(self.choose(values), 'k002')
-        values['k002']['available'] = False
-        with patch('sys.stderr', new_callable=io.StringIO) as notice:
-            self.assertEqual(self.choose(values), 'k001')
-        self.assertIn('skipped k002-air', notice.getvalue())
-        values['k002']['available'] = True
-        self.assertEqual(self.choose(values), 'k002')
-        with self.assertRaisesRegex(ValueError, 'unavailable|probe failed'):
-            values['k002']['available'] = False
-            self.choose(values, explicit='k002')
-
-    def test_a_closed_runner_is_skipped(self):
-        values = {'k001': self.status(), 'k002': self.status()}
-        values['k002'].update(maintenance=True, reservation={'operation': 'a' * 24, 'owner': 'dom0'})
-        with patch('sys.stderr', new_callable=io.StringIO) as notice:
-            self.assertEqual(self.choose(values), 'k001')
-        self.assertIn('skipped k002-air: closed for dom0 update operation ' + 'a' * 24, notice.getvalue())
-
-    def test_unsupported_country_goes_last_whatever_the_hash(self):
-        for suffix in ('one.ts.net', 'two.ts.net', 'three.ts.net', 'four.ts.net'):
-            order, reasons = air.preference(self.instance({'k001': 'CN', 'k002': 'FR'}, ['claude', 'codex'], suffix),
-                                            ['k001', 'k002'])
-            self.assertEqual(order, ['k002', 'k001'])
-        self.assertIn('Anthropic and OpenAI do not support CN', reasons['k001'])
-        order, reasons = air.preference(self.instance({'k001': 'AF', 'k002': 'FR'}, ['codex']), ['k001', 'k002'])
-        self.assertEqual(reasons['k001'], 'supported by the LLM providers')
-        order, _ = air.preference(self.instance({'k001': 'AF', 'k002': 'FR'}, ['claude']), ['k001', 'k002'])
-        self.assertEqual(order, ['k002', 'k001'])
-
-    def test_provider_country_comes_first(self):
-        order, reasons = air.preference(self.instance({'k001': 'FR', 'k002': 'US', 'k003': 'DE'}, ['claude', 'codex']),
-                                        ['k001', 'k002', 'k003'])
-        self.assertEqual(order[0], 'k002')
-        self.assertEqual(reasons['k002'], 'in US, the country of the LLM providers')
-
-    def test_stable_hash_selects_among_equal_runners(self):
-        value = self.instance({'k001': 'FR', 'k002': 'DE', 'k003': 'IT'}, ['claude'])
-        first = air.preference(value, ['k001', 'k002', 'k003'])[0]
-        self.assertEqual(air.preference(value, ['k003', 'k001', 'k002'])[0], first)
-        self.assertEqual(sorted(first), ['k001', 'k002', 'k003'])
-        # A new runner takes the first place only when its own hash wins.
-        grown = air.preference(dict(value, boxes=dict(value['boxes'], k004={'country': 'ES'})),
-                               ['k001', 'k002', 'k003', 'k004'])[0]
-        self.assertEqual([b for b in grown if b != 'k004'], first)
-
-    def test_unknown_client_is_refused(self):
-        with self.assertRaisesRegex(ValueError, 'unknown LLM client'):
-            air.preference(self.instance({'k001': 'FR'}, ['gemini']), ['k001'])
-
-    def test_explicit_requires_declaration(self):
-        with self.assertRaisesRegex(ValueError, 'not declared'):
-            self.choose({}, explicit='k003')
-
-    def test_explicit_closed_runner_names_its_closing_operation(self):
-        values = {'k001': self.status(workspace=True), 'k002': self.status()}
-        values['k001'].update(maintenance=True, reservation={'operation': 'a' * 24, 'owner': 'air'})
-        with self.assertRaisesRegex(ValueError, 'k001-air: closed for runner replacement operation ' + 'a' * 24 +
-                                    '; it opens again when that operation ends'):
-            self.choose(values, explicit='k001')
+    def test_both_instance_forms_give_the_runner_names(self):
+        declared = {'harness': 'claude', 'privilege': 'klokast'}
+        for value in (['k002-air', 'k001-air'], {'k002-air': declared, 'k001-air': declared}):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / 'klokast-instance.json').write_text(json.dumps(
+                    {'schema-version': 1, 'boxes': {'k001': {}, 'k002': {}}, 'airunners': value}))
+                self.assertEqual(air.runners(directory), ['k001-air', 'k002-air'])
 
     def test_mosh_preserves_ssh_configuration_and_clients(self):
         with patch.object(air.shutil, 'which', return_value='/usr/bin/mosh'), patch.object(air.subprocess, 'run') as run:
             run.return_value.returncode = 0
-            self.assertEqual(air.attach('k001'), 0)
+            self.assertEqual(air.attach('k001-air'), 0)
             args = run.call_args.args[0]
             self.assertIn('agent@k001-air', args)
             self.assertEqual(args[-2:], [air.HELPER, 'open'])
@@ -122,7 +79,7 @@ class SelectionTest(unittest.TestCase):
             with self.subTest(message=message):
                 kwargs = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
                 with patch.object(air.subprocess, 'run', **kwargs):
-                    value = air.probe('k001')
+                    value = air.probe('k001-air')
                 self.assertFalse(value['available'])
                 self.assertIn(message, value['error'])
 
@@ -131,27 +88,18 @@ class SelectionTest(unittest.TestCase):
         for details in ({}, {'readiness_errors': ['runner repository is missing: /test/repo']}):
             expected = dict(value, **details)
             with patch.object(air.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, json.dumps(expected), '')):
-                self.assertEqual(air.probe('k001'), expected)
+                self.assertEqual(air.probe('k001-air'), expected)
 
-    def test_status_shows_the_closing_operation_and_a_missing_prerequisite(self):
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, XDG_CONFIG_HOME=temporary):
-            instance = Path(temporary) / 'instance'
-            instance.mkdir()
-            (instance / 'klokast-instance.json').write_text(json.dumps({
-                'schema-version': 1, 'tailscale': {'tailnet-dns-name': 'fixture.ts.net'},
-                'boxes': {'k001': {'country': 'CN'}, 'k002': {'country': 'FR'}}, 'airunners': ['k001-air', 'k002-air'],
-                'airunner-llms': ['claude', 'codex']}))
-            values = {
-                'k001': dict(self.status(), attached=1, busy_pids=[]),
-                'k002': dict(self.status(), attached=0, busy_pids=[]),
-            }
-            values['k001'].update(maintenance=True, reservation={'operation': 'replacement-id', 'owner': 'air'})
-            values['k002'].update(available=False, readiness_errors=['required runner command is missing: mosh-server'])
-            with patch.object(air, 'probe', side_effect=values.__getitem__), patch('sys.stdout', new_callable=io.StringIO) as output:
-                self.assertEqual(air.main(['--instance', str(instance), '--status']), 0)
-            self.assertIn('closed=True workspace=False attached=1 work=0 closed_by=replacement-id', output.getvalue())
-            self.assertIn('error=required runner command is missing: mosh-server', output.getvalue())
-            self.assertTrue(output.getvalue().startswith('Preferred runner: k002-air (supported by the LLM providers)'))
+    def test_list_shows_the_closing_operation_and_a_missing_prerequisite(self):
+        values = {'k001-air': self.status(attached=1, busy_pids=[], maintenance=True,
+                                          reservation={'operation': 'replacement-id', 'owner': 'air'}),
+                  'k001-air-x': self.status(attached=0, busy_pids=[], available=False,
+                                            readiness_errors=['required runner command is missing: mosh-server'])}
+        with patch.object(air, 'runners', return_value=sorted(values)), patch.object(air, 'probe', side_effect=values.__getitem__), \
+                patch('sys.stdout', new_callable=io.StringIO) as output:
+            self.assertEqual(air.main(['--instance', 'fixture', 'list']), 0)
+        self.assertIn('k001-air available=True closed=True workspace=False attached=1 work=0 closed_by=replacement-id', output.getvalue())
+        self.assertIn('error=required runner command is missing: mosh-server', output.getvalue())
 
 
 class RunnerFileRules(unittest.TestCase):

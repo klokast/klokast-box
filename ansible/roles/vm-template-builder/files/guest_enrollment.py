@@ -83,7 +83,9 @@ def validate(request, attempt):
         raise RuntimeError('enrollment-input-invalid')
     marker = json.loads(Path('/etc/klokast-infrastructure.json').read_text())
     public = marker['configuration']
-    if (public['role'] not in TAGS or request['hostname'] != public['box'] + '-' + public['role'] or
+    # An additional runner is BOX-air-SLUG (doc/airunner.md#runner-names).
+    name = public['box'] + '-' + public['role'] + ('-' + public['slug'] if 'slug' in public else '')
+    if (public['role'] not in TAGS or request['hostname'] != name or
             request['tags'] != TAGS[public['role']] or request['config_sha512'] != marker['config_sha512'] or
             request['vm_uuid'] != Path('/sys/hypervisor/uuid').read_text().strip()):
         raise RuntimeError('enrollment-assignment-mismatch')

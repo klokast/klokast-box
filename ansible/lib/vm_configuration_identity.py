@@ -76,9 +76,9 @@ FORMER_KERNEL_ARGUMENTS = 'console=hvc0 panic=1 root=/dev/xvda rootfstype=ext4 m
 
 def recipe(role, *, repo=REPO):
     """Hash the public files that configure a root of this role after boot."""
-    if role not in RECIPE_OF:
+    if roles.kind(role) not in RECIPE_OF:
         raise RuntimeError('no configuration recipe is declared for role ' + role)
-    spec = RECIPES[RECIPE_OF[role]]
+    spec = RECIPES[RECIPE_OF[roles.kind(role)]]
     names = ['ansible/playbooks/' + name for name in spec['playbooks']] + list(spec['files'])
     if 'tree' in spec:
         names += tree_sources(spec['tree'], repo=repo)
@@ -126,11 +126,11 @@ def instance_inventory():
 
 def declared(box, role, *, repo=REPO):
     """Return the declared values that the post-boot configuration of this root applies."""
-    if role in ('air', 'ops'):
+    if roles.kind(role) in roles.INFRASTRUCTURE:
         from vm_control_configuration import guest_config
         view = platform_source.snapshot()['rendered']['projection']
         value = {'creation': guest_config(box, role, view=view)}
-        if role == 'air':
+        if roles.is_runner(role):
             # The runner permissions name each declared controller (air-candidate role).
             value['controllers'] = sorted(platform_source.snapshot()['instance'].get('controllers', []))
         if role == 'ops':

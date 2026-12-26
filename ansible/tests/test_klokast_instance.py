@@ -166,6 +166,38 @@ class CheckTests(Case):
                     value['airunners'] = runners
                 self.require(self.prepare('two', change), code)
 
+    def test_the_runner_map(self):
+        claude = {'harness': 'claude', 'privilege': 'klokast'}
+        users = {'claude': 'claude', 'codex': 'codex'}
+        def prepare(runners, **fields):
+            return self.prepare('two', lambda v: (v.pop('airunner-llms', None), v.update(
+                {'airunners': runners, 'airunner-git-users': users}, **fields)))
+        self.valid(prepare({'boxa-air': claude, 'boxa-air-codex': {'harness': 'codex', 'privilege': 'klokast', 'number': 2},
+                            'boxb-air-x': dict(claude, number=2)}))
+        for runners, code in (
+                ({}, 'schema.invalid'),
+                ({'boxa-air': {'harness': 'claude'}}, 'schema.invalid'),
+                ({'boxa-air': dict(claude, harness='vibe')}, 'schema.invalid'),
+                ({'boxa-air': dict(claude, privilege='project')}, 'schema.invalid'),
+                ({'boxa-air-x': dict(claude, number=10)}, 'schema.invalid'),
+                ({'vultr-ops': claude}, 'identity.airunner'),
+                ({'boxa-air-dom0': dict(claude, number=2)}, 'identity.airunner'),
+                ({'boxa-air-thirteenchars': dict(claude, number=2)}, 'identity.airunner'),
+                ({'missing-air': claude}, 'reference.box'),
+                ({'boxa-air': dict(claude, number=2)}, 'airunner.number'),
+                ({'boxa-air-x': claude}, 'airunner.number'),
+                ({'boxa-air-x': dict(claude, number=2), 'boxa-air-y': dict(claude, number=2)}, 'airunner.number')):
+            with self.subTest(runners=runners):
+                self.require(prepare(runners), code)
+        self.require(prepare({'boxa-air': claude}, **{'airunner-llms': ['claude']}), 'airunner.obsolete')
+        self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'codex': 'codex'}}), 'airunner.git-user')
+        self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'claude': 'x', 'codex': 'x'}}), 'airunner.git-user')
+
+    def test_the_schema_names_each_harness_of_the_catalog(self):
+        import harness_catalog
+        schema = json.loads((REPO / 'schemas/klokast-instance-v1.schema.json').read_text())
+        self.assertEqual(sorted(schema['$defs']['harness']['enum']), sorted(harness_catalog.NAMES))
+
     def test_platform_owner_and_runner_clients(self):
         self.valid(self.prepare('two', lambda v: v.update({'platform-owner': 'boxb', 'airunner-llms': ['claude', 'codex']})))
         for change, code in ((lambda v: v.update({'controllers': ['boxa'], 'platform-owner': 'boxb'}), 'reference.controller'),
@@ -557,6 +589,21 @@ class ProjectionTests(Case):
         self.assertTrue(hosts['boxc-dom0']['platform_air_declared'])
         self.assertIn('boxc-vpn-egress', hosts)
         self.assertNotIn('boxa-vpn-egress', hosts)
+
+    def test_several_runners_of_a_box_are_hosts_of_the_runner_group(self):
+        def change(value):
+            value.pop('airunner-llms', None)
+            value['airunner-git-users'] = {'claude': 'claude'}
+            value['airunners'] = {'boxb-air': {'harness': 'claude', 'privilege': 'klokast'},
+                                  'boxb-air-x': {'harness': 'claude', 'privilege': 'klokast', 'number': 3}}
+        root = self.prepare('two', registry_fixture(change))
+        inventory = instance.inventory(root)['projection']['inventory']
+        self.assertEqual({inventory['_meta']['hostvars'][name]['node_name'] for name in ('boxb-air', 'boxb-air-x')}, {'boxb'})
+        hosts = [name for group in inventory.values() if isinstance(group, dict) for name in group.get('hosts', ())]
+        self.assertIn('boxb-air-x', hosts)
+        snapshot, _ = instance.load(root)
+        registry = instance.resolve_registry(snapshot)['registry']
+        self.assertEqual((registry['airunners'], registry['airunner_numbers']), (['boxb-air', 'boxb-air-x'], {'boxb-air-x': 3}))
 
     def test_inventory_refuses_a_box_that_names_an_inventory_group(self):
         snapshot, _ = instance.load(self.prepare('two', registry_fixture()))

@@ -9,6 +9,7 @@ import subprocess
 import time
 
 import air_maintenance
+import vm_lifecycle_roles as vm_roles
 from health_checks import check, tailnet_devices, tailnet_identity
 
 TAG = 'tag:airunner'
@@ -54,14 +55,14 @@ def probe_checks(output, path):
     return result
 
 
-def report(box, registry):
-    hostname = box + '-air'
+def report(hostname, registry):
+    box = vm_roles.runner(hostname)[0]
     if hostname not in registry.get('airunners', []):
         return {'checks': [check('Declaration', 'failed', 'Instance declares no ' + hostname)]}
     gateway = hostname in (registry['boxes'][box].get('vpn_egress') or {}).get('clients', [])
     path = 'through ' + box + '-vpn-egress' if gateway else 'direct'
     found = [check('Declaration', 'ok', 'declared runner; web traffic ' + path)]
-    try: found += workspace_checks(air_maintenance.remote(box, 'status'))
+    try: found += workspace_checks(air_maintenance.remote(hostname, 'status'))
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         found.append(check('Workspace', 'failed', str(error)[-300:]))
     try: found += tailnet_identity(hostname, [TAG], tailnet_devices(), time.time())

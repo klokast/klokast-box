@@ -185,7 +185,7 @@ class ServiceDecisions(unittest.TestCase):
         with patch.object(air_maintenance,'remote',return_value={'idle':True,'maintenance':False}) as remote:
             result=updates.execute('boxa','air',dry_run=True)
         self.assertEqual(result['state'],'planned')
-        remote.assert_called_once_with('boxa','image-idle')
+        remote.assert_called_once_with('boxa-air','image-idle')
         self.assertEqual([call.args[:3] for call in self.step.call_args_list],[('boxa','air','status')])
 
     def test_runner_becoming_busy_never_stops_even_with_maintenance(self):
@@ -215,7 +215,7 @@ class ServiceDecisions(unittest.TestCase):
                 patch.object(air_maintenance,'reopen',return_value=None) as reopen:
             result=updates.execute('boxa','air')
         # The VM journal has no pending replacement, so the closure has ended.
-        reopen.assert_called_once_with('boxa','air',closed['reservation'])
+        reopen.assert_called_once_with('boxa-air','air',closed['reservation'])
         self.assertEqual(result['reason'],updates.RUNNER_BUSY)
 
     def test_closure_of_a_pending_replacement_names_its_resume(self):
@@ -398,7 +398,7 @@ class ServiceDecisions(unittest.TestCase):
                 patch.object(execution,'release_runner',return_value={}) as release:
             execution.finish('boxa','air',Path('/frozen'),{'service_configuration':{'fenced_operation':'f'*24},'service_receipt':{}},
                              {},'a'*24,'b'*24,'c'*128)
-        before_stop.assert_not_called();release.assert_called_once_with('boxa','f'*24)
+        before_stop.assert_not_called();release.assert_called_once_with('boxa-air','f'*24)
 
     def test_a_controller_without_an_accepted_generation_is_created_not_updated(self):
         self.step.return_value={'pending':[],'installed':None}
@@ -636,7 +636,7 @@ class NativePreparation(unittest.TestCase):
         import shutil, tempfile
         temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
         self.root=Path(temporary.name)
-        for name in ('vm_service_engine.py','vm_service_finalization.py','vm_service_enrollment.py'):
+        for name in ('vm_service_engine.py','vm_service_finalization.py','vm_service_enrollment.py','vm_service_removal.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-service-update/files'/name,self.root/name)
         for name in ('vm_update_engine.py','vm_update_native.py'):
             shutil.copyfile(ROOT/'ansible/roles/vm-update-recovery/files'/name,self.root/name)
@@ -746,7 +746,8 @@ class NativePreparation(unittest.TestCase):
         for name in ('root', 'kernel', 'initramfs'): (image/name).write_bytes(b'x')
         receipt = {'files': {'inputs.json': {'profile': 'ops-alpine-v1'},
                              'candidate.json': {'artifacts': {'root': {'bytes': 4096, 'sha512': 'd'*128}}}}}
-        config = {'box': 'boxa', 'role': 'ops', 'image': 'c'*24, 'creation': True, 'engine_commit': 'e'*40}
+        config = {'box': 'boxa', 'role': 'ops', 'image': 'c'*24, 'creation': True, 'engine_commit': 'e'*40,
+                  'infrastructure_creation': {'address': '192.0.2.10/24'}}
         (self.root/'config.json').write_text(json.dumps(config)); (self.root/'receipt.json').write_text('{}')
         commands, allocated = [], {}
         def run(command, **_):
@@ -778,21 +779,21 @@ class NativePreparation(unittest.TestCase):
             self.assertEqual(sorted(allocated.values()), [50 * 1024**3, 100 * 1024**3])
             self.assertTrue(state['initialize_data'])
             new = (work/'new.cfg').read_text()
-            self.assertIn("vif = [" + repr(m.t.creation_link('boxa', 'ops')) + "]", new)
+            self.assertIn("vif = [" + repr(m.t.creation_link('boxa', 'ops', ['192.0.2.10'])) + "]", new)
             self.assertIn("name = 'ops'", new); self.assertIn('memory = 4096', new)
             self.assertEqual((request['kind'], request['autostart']), (m.t.RETAINED_KIND, True))
             self.assertEqual(request['retained_disks'], {state['data_lv']: state['new_disks'][state['data_lv']]})
             (xen/'ops.cfg').write_text('name = "ops"\n')
             with self.assertRaisesRegex(RuntimeError, 'without a ops guest or boot definition'):
                 m.prepare('boxa', 'ops', 'a'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
-        for role in ('air', 'router'):
+        for role in ('vpn-egress', 'router'):
             (self.root/'config.json').write_text(json.dumps(dict(config, role=role)))
             with self.subTest(role=role), patch.object(m, 'image', return_value=dict(receipt, files=dict(
                     receipt['files'], **{'inputs.json': {'profile': m.roles.profile(role)}}))), \
                     patch.object(m, 'domain', return_value=None), patch.object(m, 'pending', return_value=False), \
                     patch.object(m, 'read', side_effect=lambda p: json.loads(p.read_text())), \
                     patch.object(m.t, 'BASE', base), patch.object(m.t, 'XEN', xen):
-                with self.assertRaisesRegex(RuntimeError, 'a creation is supported only for ops'):
+                with self.assertRaisesRegex(RuntimeError, 'a creation is supported only for air, ops'):
                     m.prepare('boxa', role, 'a'*24, self.root/'config.json', self.root/'receipt.json', 'f'*128)
 
     def enrollment(self, result):
@@ -1150,7 +1151,7 @@ class UnbootedAttempts(unittest.TestCase):
                 closed, execute, release = self.close(assignment)
                 self.assertTrue(closed)
                 execute.assert_called_once_with('boxa', 'air', resume='a'*24, lock_held=True, abandon=True)
-                release.assert_called_once_with('boxa', 'a'*24)
+                release.assert_called_once_with('boxa-air', 'a'*24)
 
     def test_only_a_runner_closure_is_released(self):
         closed, execute, release = self.close({'operation_id': 'a'*24, 'stage': 'armed'}, role='router')
@@ -1302,12 +1303,12 @@ class ControllerCreation(unittest.TestCase):
         config = frozen['service_configuration']
         self.assertTrue(config['creation']); self.assertNotIn('before', config)
         self.assertEqual((config['accounts'], config['source_files'], config['root_partition']),
-                         (updates.CREATION_ACCOUNTS, {}, ''))
+                         (updates.CREATION_ACCOUNTS['ops'], {}, ''))
         self.assertEqual(config['controller_source']['public_commit'], 'c'*40)
         finish.assert_called_once()
 
     def test_a_creation_refuses_a_box_with_a_generation_or_another_role(self):
-        with self.assertRaisesRegex(RuntimeError, 'supported only for ops'): updates.create('boxa', 'air', image='a'*24)
+        with self.assertRaisesRegex(RuntimeError, 'supported only for ops, air'): updates.create('boxa', 'router', image='a'*24)
         with self.assertRaisesRegex(RuntimeError, 'requires --image'): updates.create('boxa', 'ops', image=None)
         for observed in ({'pending': [], 'installed': {'image': 'x'}, 'assignment': None},
                          {'pending': [], 'installed': None, 'assignment': {'stage': 'complete'}},
@@ -1334,7 +1335,7 @@ class ControllerCreation(unittest.TestCase):
             execution.enrollment_key('boxa', 'ops')
 
     def test_only_the_advance_of_a_creation_carries_a_key_and_only_in_the_environment(self):
-        with self.assertRaisesRegex(RuntimeError, 'only the advance step of a controller creation'):
+        with self.assertRaisesRegex(RuntimeError, 'only the advance step of a creation'):
             service.step('boxa', 'ops', 'prepare', enrollment_key='k')
         calls = []
         def run(argv, **kwargs):
@@ -1364,7 +1365,7 @@ class ControllerCreation(unittest.TestCase):
 
     def test_a_created_controller_is_checked_against_its_frozen_accounts(self):
         import vm_control_probe
-        accounts = updates.CREATION_ACCOUNTS
+        accounts = updates.CREATION_ACCOUNTS['ops']
         state = {'box': 'boxa', 'role': 'ops', 'data_uuid': 'u', 'new_uuid': 'n',
                  'requested_configuration': {'creation': True, 'accounts': accounts, 'guardian': 'boxb',
                                              'image_evidence': {'kernel_release': '6', 'packages_sha512': 'p'}}}
@@ -1377,5 +1378,5 @@ class ControllerCreation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'identity, accounts or retained data changed'):
             vm_control_probe.verify(None, dict(after, accounts=dict(accounts, smith=[1001, 1001])), state)
         state['requested_configuration'].pop('creation')
-        with self.assertRaisesRegex(RuntimeError, 'only a controller creation has no evidence'):
+        with self.assertRaisesRegex(RuntimeError, 'only a creation has no evidence'):
             vm_control_probe.verify(None, after, state)

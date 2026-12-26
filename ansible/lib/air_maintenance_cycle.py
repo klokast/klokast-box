@@ -28,7 +28,7 @@ def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
                 raise RuntimeError('accepted maintenance generation changed; inspect current VM state')
             if resume and installed.get('operation_id')!=resume:
                 raise RuntimeError('another maintenance generation replaced this operation')
-            vm_service_probe.verify(installed['requested_configuration']['before'],vm_service_probe.probe(box,role),installed,unfinished=False)
+            vm_service_probe.verify(installed['requested_configuration'].get('before'),vm_service_probe.probe(box,role),installed,unfinished=False)
             return record['result']
         assignment=observed.get('assignment') or {};selected=observed.get('operation') or {}
         abandoned=selected.get('operation_id')==resume and selected.get('stage')=='abandoned'
@@ -52,7 +52,7 @@ def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
             # The attempt can have closed the runner before it ended. No VM
             # operation is pending after the abandon, so a runner closure of a replacement has ended.
             if not abandoned:updates.abandon_unbooted(box,role,resume)
-            elif role=='air':air_maintenance.reopen(box,'air',air_maintenance.remote(box,'status').get('reservation'))
+            elif service.is_runner(role) and not updates.needs_creation(role,observed):air_maintenance.reopen(box+'-'+role,'air',air_maintenance.remote(box+'-'+role,'status').get('reservation'))
             for key in ('vm_operation','inputs','previous_generation'):record.pop(key,None)
             record['abandoned']=record.get('abandoned',[])+[resume];write(path,record)
             return {'state':'abandoned','operation_id':resume,
@@ -83,8 +83,11 @@ def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
             record.update(vm_operation=vm_operation,inputs=str(work),
                 previous_generation=(before.get('installed') or {}).get('operation_id'))
             write(path,record)
-        result=updates.execute(box,role,resume=resume,lock_held=True,
-            operation_started=started,before_change=before_change)
+        if not resume and updates.needs_creation(role,observed):
+            result=updates.create(box,role,lock_held=True,operation_started=started,before_change=before_change)
+        else:
+            result=updates.execute(box,role,resume=resume,lock_held=True,
+                operation_started=started,before_change=before_change)
         if result['state']=='complete':
             record['result']=result;record['phase']='complete';write(path,record)
         return result
@@ -95,11 +98,8 @@ def step(action,box,operation,role=None,*,lock_held=False,before_change=None):
     if not re.fullmatch('[a-z][a-z0-9-]{0,30}',box) or not re.fullmatch('[0-9a-f]{24}',operation):
         raise RuntimeError('invalid maintenance box or operation ID')
     view=source.snapshot()['instance']
-    if role not in (None,*service.ROLES):raise RuntimeError('maintenance supports the common VM roles only')
     if action!='update' or role is None:raise RuntimeError('maintenance supports only the update of a VM role')
-    # A runner update needs the runner; other roles use the common target check.
-    if role=='air' and box+'-air' not in view['airunners']:
-        raise RuntimeError('maintenance requires a declared native runner')
+    service.require_declared(view,box,role)
     directory=ROOT/operation;directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     path=directory/(action+('-'+role if role else '')+'.json')
     with (directory/'operation.lock').open('a') as lock:

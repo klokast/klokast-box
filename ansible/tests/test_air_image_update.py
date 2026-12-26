@@ -283,8 +283,8 @@ class MacCommands(unittest.TestCase):
             value=answers[(host,tuple(argv))]
             if isinstance(value,Exception):raise value
             return value
-        probes={'boxa':dict(available=True,workspace=False,maintenance=False,attached=0,busy_pids=[]),
-                'boxb':dict(available=True,workspace=True,maintenance=False,attached=2,busy_pids=[7])}
+        probes={'boxa-air':dict(available=True,workspace=False,maintenance=False,attached=0,busy_pids=[]),
+                'boxb-air':dict(available=True,workspace=True,maintenance=False,attached=2,busy_pids=[7])}
         def run(directory):
             output=io.StringIO()
             with contextlib.redirect_stdout(output),contextlib.redirect_stderr(output):code=self.client.main(['--instance',directory,'status'])
@@ -366,7 +366,7 @@ class MacCommands(unittest.TestCase):
                 'guarded':[{'box':'boxb','state':'failed','error':'incomplete VM operation'}]}
             answers[('boxa-ops',(base+'machine-status','list'))]['machines'][1]={'target':'boxa-dmz',
                 'state':'unreachable','error':'no answer in 30 seconds'}
-            probes['boxa']={'available':False,'workspace':False,'maintenance':True,'attached':0,'busy_pids':[],'error':'SSH connection failed'}
+            probes['boxa-air']={'available':False,'workspace':False,'maintenance':True,'attached':0,'busy_pids':[],'error':'SSH connection failed'}
             code,output=run(directory);self.assertEqual(code,1,output);lines=output.splitlines()
             self.assertTrue(any(re.fullmatch(r'boxb-ops +unreachable +-',l) for l in lines),output)
             self.assertIn('- boxb-ops is unreachable. Cause: boxb-ops: connection timed out',lines)
@@ -774,7 +774,7 @@ class PendingImageJob(unittest.TestCase):
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
             path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',created_at=time.time()-3600)))
-            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job,'fenced',return_value=False), \
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
                     patch.object(signal,'signal'),patch.object(signal,'alarm') as alarm, \
                     patch.object(job.air_maintenance,'remote',return_value={'idle':True}), \
                     patch.object(job.cycle.runtime,'vm_update_installation_lock',return_value=contextlib.nullcontext()), \
@@ -951,7 +951,7 @@ class PendingImageJob(unittest.TestCase):
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
             path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',created_at=time.time())))
-            fenced={'installed':None,'failed':{'operation_id':'f'*24},'assignment':{'operation_id':'f'*24,'stage':'failed'}}
+            fenced={'installed':None,'failed':{'operation_id':'f'*24,'requested_configuration':{}},'assignment':{'operation_id':'f'*24,'stage':'failed'}}
             with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
                     patch.object(signal,'signal'),patch.object(signal,'alarm'), \
                     patch.object(job.air_maintenance,'remote') as remote, \
@@ -1009,7 +1009,7 @@ class PendingImageJob(unittest.TestCase):
             directory=Path(d)/('b'*24);directory.mkdir()
             path=directory/'image-job.json'
             path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',created_at=1)))
-            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job,'fenced',return_value=False), \
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
                     patch.object(signal,'signal'),patch.object(signal,'alarm'), \
                     patch.object(job.time,'sleep',side_effect=lambda _:(directory/job.CANCEL).touch()), \
                     patch.object(job.air_maintenance,'remote',return_value={'idle':False,'attached':0,'busy_pids':[7]}), \
@@ -1032,7 +1032,7 @@ class PendingImageJob(unittest.TestCase):
                 path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',created_at=1,idle_waited=waited)))
                 if abandoned:(directory/'update-air.json').write_text(json.dumps({'abandoned':abandoned}))
                 clock=iter(range(0,10**6,10))
-                with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job,'fenced',return_value=False), \
+                with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'),patch.object(job.cycle.service,'step',return_value={'installed':{'image':'old'}}), \
                         patch.object(signal,'signal'),patch.object(signal,'alarm'), \
                         patch.object(job.time,'sleep'),patch.object(job.time,'monotonic',side_effect=lambda:next(clock)), \
                         patch.object(job.air_maintenance,'remote',return_value=busy), \
@@ -1136,7 +1136,7 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.cycle.source,'require_controller'),patch.object(signal,'signal'),patch.object(signal,'alarm'), \
                     patch.object(job.air_maintenance,'remote',return_value={'idle':True}), \
                     patch.object(job.cycle.runtime,'vm_update_installation_lock',return_value=contextlib.nullcontext()), \
-                    patch.object(job.cycle.service,'step',return_value={'installed':None}),patch.object(job.cycle,'step') as update:
+                    patch.object(job.cycle.service,'step',return_value={'installed':None,'assignment':{'stage':'unknown'}}),patch.object(job.cycle,'step') as update:
                 with self.assertRaisesRegex(RuntimeError,'explicit retained-data migration'):job.worker('boxa','b'*24)
             update.assert_not_called()
 

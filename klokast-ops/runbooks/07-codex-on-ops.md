@@ -1,67 +1,51 @@
 # Native Alpine runner operations
 
-Run Platform commands as `smith` on the active `<box>-ops` controller, from
-`~/src/klokast/klokast-box`. The runners do not depend on which controller is
-active. See [architecture](../../doc/architecture.md#box-air) for the
+Run Platform commands as `smith` on the controller of the box, from
+`~/src/klokast/klokast-box`. See [architecture](../../doc/architecture.md#box-air) for the
 account, network and storage boundaries.
 
-Declare `<box>-air` in the Instance `airunners` list. Validate, commit
-and push the Instance change. Keep the existing runner declared during a
-migration. Then run:
+Add a runner from the MacBook, then connect and log in to its harness:
 
 ```sh
-ansible/bin/airunner provision --box BOX --dry-run-plan
-ansible/bin/airunner provision --box BOX
-ansible/bin/airunner verify --box BOX
+kk air add k001-air --harness claude --repo klokast/klokast-plan
+kk air k001-air
+```
+
+The [runner commands](../../doc/airunner.md#runner-commands) describe the names,
+the access of a new runner and each step. If the creation job fails, correct the
+cause and run `kk update k001-air`, then give each repository with
+`kk connector repo grant`. Check a runner from the controller of its box:
+
+```sh
+ansible/bin/airunner verify --name BOX-air
 ansible/bin/platform-check --box BOX --target air
 ```
 
-Provisioning resolves current stable Alpine, packages, Codex and Claude Code. It qualifies
-the image with the existing isolated builder, then clones and finalizes the
-VM. Repeated provisioning preserves an assigned root disk. It refuses an
-unknown existing disk. It does not upgrade a running runner in place.
-
-If isolated finalization failed before the guest's first normal boot, correct
-and qualify the image first. Use `airunner provision --box BOX --archive-failed`
-to retain the failed disk and retry with the current qualified image. Use
-`--dry-run-plan` to preview this action. The command requires a recorded failed
-finalization, matching disk identity, no running guest and no installed boot
-configuration. It renames the failed LV and retains its records under
-`/mnt/dom0_data/klokast-infrastructure/failed-air-UUID`. It never archives a
-ready guest or deletes the retained disk. Repeat the same command to resume an
-interrupted archive operation.
-
-On the MacBook, use `kk air` to open or reattach the `main` tmux workspace of
+On the MacBook, `kk air NAME` opens or reattaches the `main` tmux workspace of
 a runner through Mosh. Each runner keeps its own workspace and its own Codex and
 Claude Code discussions. No command moves a discussion to another runner.
 Select the Instance with `KLOKAST_INSTANCE` or `kk --instance PATH air`. Use
-`kk air --status` to inspect availability, closure, attached clients and
-running work. `kk air` opens the
-[preferred runner](../../doc/airunner.md#preferred-runner) and uses a backup
-runner only while the preferred one is not usable. `kk air --box BOX`
-requires that declared native runner and never falls back.
+`kk air list` to inspect availability, closure, attached clients and
+running work.
 
-The launcher skips a runner that a replacement or dom0 update has
+`kk air` refuses a runner that a replacement or dom0 update has
 [closed](../../doc/airunner.md#runner-closure), and tells which operation
-closed it. That runner also refuses the connection itself. The launcher keeps
-no device state. Connections do not copy discussions or authentication.
-Use the MacBook's existing OpenSSH configuration and Tailnet access for `agent`.
-Before the first connection to a new runner, run `ssh agent@BOX-air true` on
-the MacBook and complete OpenSSH's first-connection setup. The launcher's
-availability probes are noninteractive and cannot answer that prompt.
+closed it. That runner also refuses the connection itself. Connections do not
+copy discussions or authentication. Use the MacBook's existing OpenSSH
+configuration and Tailnet access for `agent`.
 
-If no runner is usable, the error names each runner and its failed check.
+If a runner is not usable, the error names its failed check.
 Connection failures include the SSH exit status and error output. Probe
 timeouts, remote helper failures and invalid status responses have separate
 messages. Missing runner prerequisites identify the repository or command.
-A closed runner names the operation that closed it. `kk air --status` also
+A closed runner names the operation that closed it. `kk air list` also
 shows these operation IDs and the missing prerequisites.
 
 The [log retention policy](../../ansible/ansible.md#log-retention) deletes Codex
 discussions after 14 days without change.
 
-Bootstrap a new runner's public repository and independent Git key on the
-controller of its box before its first use:
+The creation gives a new runner its public repository and its own Git key. To
+repair them on the controller of its box:
 
 ```sh
 ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i ansible/execution-inventory/hosts \
@@ -69,7 +53,7 @@ ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vv -i ansible/execution-inv
 ```
 
 Configure the controller's dedicated GitHub App once through the
-[runner Git setup](../../klokast-dev/runbooks/26-air-github-app.md). Provisioning
+[runner Git setup](../../klokast-dev/runbooks/26-air-github-app.md). The creation
 and this bootstrap play register each runner's public key automatically and
 verify push access. Keep Instance access on the controllers.
 The role preserves existing repositories, author settings, global SSH
@@ -88,7 +72,7 @@ The image includes `python3`, `py3-yaml`, `py3-pygithub` and the Alpine
 Do not run unreviewed test code on a controller as `smith`.
 Use `Ctrl-b c` for a new window, `Ctrl-b n` for the next window and `Ctrl-b d`
 to detach. Detaching closes the Mosh workspace command and returns to the
-MacBook shell. Run `kk air` again to reattach. Connections preserve existing
+MacBook shell. Run `kk air NAME` again to reattach. Connections preserve existing
 windows, panes and clients.
 The `air-alpine-v1` image contains the helper, the shell and tmux settings, and
 the controller resolver that `air-update` uses: `/etc/bash/klokast-air.sh` and
@@ -101,7 +85,7 @@ An interactive `tailscale ssh agent@BOX-air` or Mosh login also opens the same
 `main` workspace. The shell defaults use the shared helper and the same tmux
 settings on each runner. A closed runner refuses the workspace and names the
 operation that closed it. A failed automatic attach leaves an interactive
-recovery shell. Use `kk air --box BOX` to open one specific runner. The AIR MOTD is "Did you ever take that test yourself, Deckard?"
+recovery shell. The AIR MOTD is "Did you ever take that test yourself, Deckard?"
 
 To open a shell without tmux, for example to read login errors, give the
 command `bash --noprofile --norc`. It does not read `/etc/bash/klokast-air.sh`,
@@ -126,7 +110,7 @@ is removed after enrollment.
 Show the runner closure and activity from the controller of its box:
 
 ```sh
-ansible/bin/airunner maintenance status --box BOX
+ansible/bin/airunner maintenance-status --name BOX-air
 ```
 
 Only a runner replacement or a dom0 update closes a runner, at its final
@@ -135,17 +119,8 @@ names. The next runner replacement or dom0 update removes a closure whose
 operation its journal no longer has pending. See the
 [runner closure](../../doc/airunner.md#runner-closure).
 
-Remove the runner from the Instance and push that change before
-retiring it:
-
-```sh
-ansible/bin/airunner retire --box BOX --dry-run-plan
-ansible/bin/airunner retire --box BOX
-```
-
-Retirement stops the VM, keeps its root LV, revokes its Git key and removes
-its Tailnet identity. An unknown or changed resource is preserved for
-inspection.
+Remove a runner, its data and its access from the MacBook with
+`kk air remove NAME`; see the [removal](../../doc/platform-updates.md#runner-removal).
 
 ## AIR image updates
 

@@ -1137,7 +1137,7 @@ class CreationTransactions(unittest.TestCase):
                             new_disks={'/dev/vg0/new-os': {'uuid': 'new-0-identity', 'bytes': 4096},
                                        '/dev/vg0/new-data': data},
                             retained_disks={'/dev/vg0/new-data': data})
-        self.write_config([t.creation_link('boxa', 'ops')])
+        self.write_config([t.creation_link('boxa', 'ops', ['192.0.2.10'])])
         self.backend.running = None
 
     def write_config(self, vif):
@@ -1222,4 +1222,6 @@ class CreationTransactions(unittest.TestCase):
             t.store(self.work / 'request.json', dict(self.request, **change))
             with self.subTest(change=change), self.assertRaises(t.Refused): self.tx()
         self.write_config(['bridge=br-ops,mac=02:00:00:00:00:10'])
-        with self.assertRaisesRegex(t.Refused, 'NICs differ'): self.tx().arm()
+        with self.assertRaisesRegex(t.Refused, 'invalid address'): self.tx().arm()
+        self.write_config(['bridge=br-ops,mac=02:00:00:00:00:10,ip=192.0.2.10'])
+        with self.assertRaisesRegex(t.Refused, 'NIC'): self.tx().arm()

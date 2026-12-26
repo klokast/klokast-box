@@ -17,7 +17,7 @@ import ops_replacement_inputs as inputs
 import nightly_runs
 import platform_events as events
 from platform_maintenance import write
-from vm_lifecycle_roles import INFRASTRUCTURE
+from vm_lifecycle_roles import INFRASTRUCTURE, is_runner, kind as common_role
 
 
 def running(operation, proc=Path('/proc')):
@@ -186,7 +186,7 @@ def launch_job(box,operation,role='air',reboot=False):
             # must not change the checkout from which it is preparing inputs.
             inputs.update_checkout(cycle.source.REPO)
         (directory/CANCEL).unlink(missing_ok=True)
-        reason='checking that no agent runs on '+box+'-air' if role=='air' else 'checking that no other update work is ongoing'
+        reason='checking that no agent runs on '+box+'-'+role if is_runner(role) else 'checking that no other update work is ongoing'
         record=dict(operation=operation,box=box,role=role,state='waiting',reason=reason,checks=[],created_at=time.time(),
                     **({'reboot':True} if reboot else {}))
         save(path,record)
@@ -299,23 +299,17 @@ def cancel(operation):
     return record
 
 
-def fenced(box):
-    """True when dom0 fenced the runner after a failed update: it is stopped."""
-    return (cycle.service.step(box,'air','status').get('assignment') or {}).get('stage')=='failed'
-
-
-def wait_idle(box,path,record):
+def wait_idle(target,path,record):
     """Wait until no agent runs on the runner, at most IDLE_WAIT seconds in all.
 
     The attempt keeps its waited time when its worker restarts, so repeated
     restarts cannot extend the bound. An attached tmux client does not block:
     the final runner check detaches it.
     """
-    target=box+'-air'
     waited=record.get('idle_waited',0);started=time.monotonic()
     while True:
         cycle.source.require_controller()
-        activity=air_maintenance.remote(box,'image-idle')
+        activity=air_maintenance.remote(target,'image-idle')
         record['idle_waited']=int(waited+time.monotonic()-started)
         if activity['idle']:
             record['checks']=['Discussions on '+target+' are not active: OK']
@@ -457,9 +451,11 @@ def worker(box,operation,role='air'):
             cycle.source.require_controller()
             saved=json.loads(maintenance.read_text()) if maintenance.exists() else {}
             # A recorded VM operation resumes; it must not wait for an idle runner again.
-            if role=='air' and not saved.get('vm_operation'):
-                if fenced(box):record['checks']=[target+' is fenced after a failed update, so no agent runs on it: OK']
-                else:wait_idle(box,path,record)
+            if is_runner(role) and not saved.get('vm_operation'):
+                observed=cycle.service.step(box,role,'status')
+                if cycle.updates.needs_creation(role,observed):record['checks']=[target+' has no accepted generation; this job creates it: OK']
+                elif observed.get('failed'):record['checks']=[target+' is fenced after a failed update, so no agent runs on it: OK']
+                else:wait_idle(target,path,record)
             # The locks stay held until the job ends; a restarted worker takes them again.
             locks.enter_context(guarded(box,role,path,record))
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
@@ -478,10 +474,10 @@ def worker(box,operation,role='air'):
                 record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
                 if role not in GUARDED:record['checks'].append(guardian_idle(box))
                 record.update(reason='checking the installed '+target+' service');save(path,record)
-                if role in INFRASTRUCTURE and not saved.get('vm_operation'):
+                if common_role(role) in INFRASTRUCTURE and not saved.get('vm_operation'):
                     observed=cycle.service.step(box,role,'status')
                     # A fenced generation already uses retained data; its replacement needs no migration.
-                    if not observed.get('installed') and not observed.get('failed'):
+                    if not observed.get('installed') and not observed.get('failed') and not cycle.updates.needs_creation(role,observed):
                         raise RuntimeError(target+' requires explicit retained-data migration before requested updates')
                 # Update code in this process and its frozen worker publishes named stages here.
                 progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
@@ -495,7 +491,7 @@ def worker(box,operation,role='air'):
                 record.pop('idle_waited',None);(path.parent/CHANGING).unlink(missing_ok=True)
                 record.update(state='waiting',reason=result['reason']+'; starting a new attempt');save(path,record)
                 raise Restart()
-            if role=='air' and result['state']=='skipped' and result.get('reason')==RUNNER_BUSY:
+            if is_runner(role) and result['state']=='skipped' and result.get('reason')==RUNNER_BUSY:
                 # Work started after the idle check; wait again within the same bound.
                 record.update(state='waiting',reason=target+' became busy before the image step; waiting again');save(path,record)
                 raise Restart()

@@ -22,12 +22,15 @@ kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]... [-
 kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]... [--new-rpcauth ID=USER]
 kk connector remove NAME
 kk connector public NAME HOSTNAME [--redirect-apex] [--box BOX] [--service URL]
-kk connector repo create OWNER/NAME [--runner BOX-air] [--private] [--description TEXT]
-kk connector repo grant OWNER/NAME --runner BOX-air
-kk connector repo revoke OWNER/NAME --runner BOX-air
+kk connector repo create OWNER/NAME [--runner NAME] [--private] [--description TEXT]
+kk connector repo grant OWNER/NAME --runner NAME
+kk connector repo revoke OWNER/NAME --runner NAME
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
-kk air [--box BOX | --status]
+kk air [NAME]
+kk air list
+kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
+kk air remove NAME [--discard]
 kk air source --commit ID [--repository URL] [--key KEY]
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
@@ -101,17 +104,17 @@ through a Cloudflare Tunnel; see
 develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
 `gh auth login`), with the right to create repositories in `OWNER`.
 
-- `create OWNER/NAME --runner BOX-air` asks for a confirmation, creates the
+- `create OWNER/NAME --runner NAME` asks for a confirmation, creates the
   repository (public, or private with `--private`), then grants. Without
   `--runner`, no runner gets access: use this for the content of a connector,
   for example a website that only you change. `NAME` must start with
   `klokast-`, so that the name shows that the repository belongs to Klokast;
   `kk` refuses another name and creates nothing.
-- `grant OWNER/NAME --runner BOX-air` gives the runner push access with a
-  deploy key titled `klokast runner BOX-air`. The runner makes the key; its
+- `grant OWNER/NAME --runner NAME` gives the runner push access with a
+  deploy key titled `klokast runner NAME`. The runner makes the key; its
   private key stays there. A second grant with the same key changes nothing;
   another key with that title is refused until you revoke it.
-- `revoke OWNER/NAME --runner BOX-air` deletes that deploy key on GitHub, then
+- `revoke OWNER/NAME --runner NAME` deletes that deploy key on GitHub, then
   the key on the runner. Run it after a release.
 
 The rules of these keys are in [runner Git credentials](../doc/airunner.md#git-credentials).
@@ -243,7 +246,7 @@ The same command with the ID of a nightly run, or of one machine update of a
 nightly run, stops that run or that update before it changes its machine.
 `kk update` and `kk log` show these IDs. A cancelled run starts no further
 machine update; a machine update that already changes its machine runs to its
-end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A `BOX-air` job that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For `BOX-air`, the update detaches each tmux client
+end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A runner job that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For a runner, the update detaches each tmux client
 after its final check, then saves, replaces and restores the idle workspace. The public checkout of each
 controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).
@@ -306,8 +309,7 @@ Use `kk status` to list the machines. The controller target check remains
 the authority for each request: it refuses a machine that the Instance does not
 declare and a box that the controller does not own or guard.
 
-Each runner keeps its own workspace, and `kk air` opens the runner that you
-select. An application with a primary box must supply its own client command,
+Each runner keeps its own workspace. An application with a primary box must supply its own client command,
 for example `kk app APPLICATION promote BOX`. See
 [request authority](../doc/controller.md#request-interfaces).
 
@@ -390,7 +392,7 @@ declared state and if it supplies a client. For each stopped operation it prints
 it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
-`BOX-air` and the [connector VM health](../doc/connectors.md#image-recipe) of
+each runner and the [connector VM health](../doc/connectors.md#image-recipe) of
 a connector VM such as `BOX-exit` or `BOX-print`. A connector VM has no login: its
 status shows the declared state, the Health section and the packages of the
 [image build record](../doc/platform-updates.md#connector-vm-image-lifecycle).
@@ -432,8 +434,9 @@ gateway. See the [manual relay selection](../doc/vpn-egress.md#manual-relay-sele
 The exit status is `1` when the selected server fails its test or the gateway
 has no server list.
 
-`kk air` opens the selected native runner through Mosh and tmux. Device
-preferences and selection stay local. Each runner keeps its own discussions.
+`kk air NAME` opens the workspace of a runner through Mosh and tmux. `kk air add`
+and `kk air remove` create and delete a runner with its access; see the
+[runner commands](../doc/airunner.md#runner-commands). Each runner keeps its own discussions.
 See [native runner operations](../klokast-ops/runbooks/07-codex-on-ops.md)
 for commands, prerequisites and recovery limits.
 These maintenance commands use the existing [development controller authority](../doc/platform-syscalls.md).

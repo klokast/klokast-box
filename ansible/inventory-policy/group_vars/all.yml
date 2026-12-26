@@ -73,8 +73,17 @@ platform_zones:
     router_ipv4_prefix: 24
     router_ipv4_netmask: 255.255.255.0
     vm_interface: eth0
+    # Runner number 1 is <box>-air; numbers 2 to 9 are its additional runners.
     reserved_ipv4_addresses:
       - 192.168.175.11
+      - 192.168.175.12
+      - 192.168.175.13
+      - 192.168.175.14
+      - 192.168.175.15
+      - 192.168.175.16
+      - 192.168.175.17
+      - 192.168.175.18
+      - 192.168.175.19
     cidr: 192.168.175.0/24
     # Private (ULA) IPv6 of the runner link, from the prefix of the ops link. The
     # router translates the runner address to its own WAN address; the runner uses
@@ -85,6 +94,8 @@ platform_zones:
 platform_zone_aliases:
   backend: bak
 
+# The addresses and the port of runner number 1. Each next number adds one to each of them;
+# see doc/airunner.md#runner-names.
 platform_air:
   zone: usr
   ipv4_address: 192.168.175.11

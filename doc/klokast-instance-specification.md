@@ -96,29 +96,40 @@ Runners exist only in a development deployment; see
 at least one runner because the current Platform tools support development
 only. A production Instance must declare no runner.
 
-`airunners` is a nonempty list of unique runtime names. It is the only
-runner placement registry. `<box>-air` declares an optional Platform Xen guest
-on a known box, including a box without a controller. Supported `<cloud>-ops`
-runner names remain valid.
-Inventory and resource projections sort membership names. All declared
-runners are required for checks. The list order selects nothing; `kk air`
-selects the [preferred runner](airunner.md#preferred-runner).
+`airunners` is a nonempty map from the [runner name](airunner.md#runner-names)
+to its declaration. It is the only runner placement registry; the box can be
+one without a controller. All declared runners are required for checks.
+[`kk air add` and `kk air remove`](airunner.md#runner-commands) change it:
 
-`airunner-llms` lists the LLM clients that the runners use: `claude`, `codex`
-or both. [`kk air`](airunner.md#preferred-runner) uses it to select the
-preferred runner. It does not yet select the runner packages.
+```json
+"airunner-git-users": {"claude": "claude", "codex": "codex"},
+"airunners": {
+  "k002-air": {"harness": "claude", "privilege": "klokast"},
+  "k002-air-codex": {"harness": "codex", "privilege": "klokast", "number": 2}
+}
+```
+
+- `harness`: one name of the [harness catalog](airunner.md#harness-catalog). It
+  does not yet select the programs in the image: each image has all of them.
+- `privilege`: `klokast`, development access to the Platform.
+- `number`: only for an additional runner of a box, unique in the box.
+
+`airunner-git-users` gives each harness a Git user name of its own. The check
+requires a name for each declared harness.
+
+An older form still loads: a list of runner names, with an optional
+`airunner-llms`. `kk air add` and `kk air remove` refuse it.
 
 `airunner-source` pins the repository of the runner setup: `repository`,
 `commit` and an optional `maintainer-key`, with the patterns of a connector
 source. `kk air source` changes it; see
 [runner source](airunner.md#runner-source).
 
-The Platform owns guest allocation, the reserved `usr` address, enrollment,
+The Platform owns guest allocation, the reserved `usr` addresses, enrollment,
 network policy, image construction and lifecycle; see
 [the runner architecture](architecture.md#box-air). Applications cannot request
-this address or acquire the runner identity. Removing a declaration does not
-delete a disk. Explicit retirement must verify test-only or retained data before
-removing resources. A migration must preserve application and retained-data
+this address or acquire the runner identity. Removing a declaration by hand
+does not delete a disk; the next `kk air remove NAME` does. A migration must preserve application and retained-data
 declarations and must not change the controller list.
 
 ## Application dependencies

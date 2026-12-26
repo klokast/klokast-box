@@ -12,7 +12,13 @@ import uuid
 from types import SimpleNamespace
 
 import ops_retirement
+import vm_lifecycle_roles as vm_roles
 from vm_lifecycle_roles import INFRASTRUCTURE, RETAINED
+
+
+def retained(role):
+    """True for a role whose records name its own retirement kind."""
+    return vm_roles.kind(role) in RETAINED
 
 
 def adapter(m):
@@ -38,11 +44,11 @@ def released(m, work, record):
     request = m.read(work/'request.json') if record.get('kind') == 'klokast.vm-service-update.v1' else None
     # The proof is in the directory of its operation; a reader ignores its
     # record, request and plan digests (doc/cryptography.md#digest-removal).
-    if proof.get('kind') != ('klokast.'+record['role']+'-generation-retired.v1' if record.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1'):
+    if proof.get('kind') != ('klokast.'+record['role']+'-generation-retired.v1' if retained(record.get('role')) else 'klokast.vpn-generation-retired.v1'):
         raise RuntimeError('service retirement proof differs from its audit records')
     root = proof.get('root_lv')
     # A generation with a data LV (a retained role, or a gateway since its data LV) retires its root.
-    expected = [generation_root(record)] if request and (record.get('role') in RETAINED or 'retained_disks' in request) else (list(record.get('new_disks', {})) if request else [record.get('root_lv','/dev/vg0/lv_'+record['role'])])
+    expected = [generation_root(record)] if request and (retained(record.get('role')) or 'retained_disks' in request) else (list(record.get('new_disks', {})) if request else [record.get('root_lv','/dev/vg0/lv_'+record['role'])])
     if request and root not in record.get('new_disks',{}):
         raise RuntimeError('retirement root is not owned by its service record')
     if expected != [root] or not proof.get('lv_uuid'):
@@ -126,7 +132,7 @@ def resource(m, work, record, request=None, *, boot_config=None, unused=False, a
                         journal['stage'] == 'complete' and record['reboot_verification']['status'] == 'complete')
         if (not finished or
                 request['new_disks'] != record['new_disks'] or request['new_uuid'] != record['new_uuid'] or
-                len(record['new_disks']) not in ((1,2) if record.get('role') == 'vpn-egress' else (2,) if record.get('role') in ('router','ops','air') else (1,))):
+                len(record['new_disks']) not in ((1,2) if record.get('role') == 'vpn-egress' else (2,) if retained(record.get('role')) else (1,))):
             raise RuntimeError('service generation has incomplete or conflicting ownership evidence')
         root = generation_root(record)
         if root in request.get('retained_disks', {}):
@@ -136,7 +142,7 @@ def resource(m, work, record, request=None, *, boot_config=None, unused=False, a
         names = ('kernel','initramfs','new.cfg')
         expected = {Path(k).name:v for k,v in request['new_artifacts'].items()}
     else:
-        if record.get('stage') != 'ready' or record.get('role') not in ('vpn-egress','ops','air'):
+        if record.get('stage') != 'ready' or vm_roles.kind(record.get('role')) not in ('vpn-egress', *INFRASTRUCTURE):
             raise RuntimeError('original service assignment is not ready')
         root = record.get('root_lv','/dev/vg0/lv_'+record['role']); identity = {'uuid':record['lv_uuid']}
         tag = record.get('lv_tag'); names = ('kernel','initramfs',record['role']+'.cfg')
@@ -182,14 +188,14 @@ def plan(m, box, role='vpn-egress'):
         # A failed operation selects the last accepted generation, stopped. Keep
         # that root; the failed candidates are deleted below.
         current = next((m.read(path) for path in (m.t.BASE/'operations').glob('*/service.json')
-                        if m.read(path).get('new_uuid') == assignment['vm_uuid']), None)
-    if not current: return {'kind':('klokast.'+role+'-retirement.v1' if role in RETAINED else 'klokast.vpn-retirement.v1'),'box':box,'role':role,'current':None,'items':[],'records':{},'unknown_unchanged':[]}
-    if role in RETAINED and assignment is None:
+                        if m.read(path).get('new_uuid') == assignment.get('vm_uuid')), None)
+    if not current: return {'kind':('klokast.'+role+'-retirement.v1' if retained(role) else 'klokast.vpn-retirement.v1'),'box':box,'role':role,'current':None,'items':[],'records':{},'unknown_unchanged':[]}
+    if retained(role) and assignment is None:
         return {'kind':'klokast.'+role+'-retirement.v1','box':box,'role':role,'current':None,'items':[],
                 'records':{},'unknown_unchanged':[]}
     if assignment['configuration_drift'] or assignment['autostart_drift'] or assignment['runtime'] != ('stopped' if fenced else 'running'):
         raise RuntimeError('service current assignment differs; refuse generation retirement')
-    if role in INFRASTRUCTURE and not fenced and current.get('reboot_verification', {}).get('status') != 'complete':
+    if vm_roles.kind(role) in INFRASTRUCTURE and not fenced and current.get('reboot_verification', {}).get('status') != 'complete':
         raise RuntimeError('current '+role+' reboot verification must finish before root retirement')
     records = {}
     for path in sorted((m.t.BASE/'operations').glob('*/service.json')):
@@ -266,7 +272,7 @@ def plan(m, box, role='vpn-egress'):
             path=row['lv_path'].strip()
             if path.startswith('/dev/vg0/vmupd_') and path not in known:
                 unknown.append({'resource':path,'reason':'outside accepted service history; left unchanged'})
-    return {'kind':('klokast.'+role+'-retirement.v1' if role in RETAINED else 'klokast.vpn-retirement.v1'),'box':box,'role':role,'current':assignment,'items':items,'records':bindings,'unknown_unchanged':unknown}
+    return {'kind':('klokast.'+role+'-retirement.v1' if retained(role) else 'klokast.vpn-retirement.v1'),'box':box,'role':role,'current':assignment,'items':items,'records':bindings,'unknown_unchanged':unknown}
 
 
 def apply(m, proposal):
@@ -300,7 +306,7 @@ def apply(m, proposal):
             (work/name).unlink(missing_ok=True);m.t.syncdir(work)
     ops_retirement.persist(adapter(m))
     for item in proposal['items']:
-        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if proposal.get('role') in RETAINED else 'klokast.vpn-generation-retired.v1')))
+        work=Path(item['work']);m.t.store(work/'retired.json',dict(item,kind=('klokast.'+proposal['role']+'-generation-retired.v1' if retained(proposal.get('role')) else 'klokast.vpn-generation-retired.v1')))
     return {'state':'complete','complete':True,
             'removed_disks':[path for v in proposal['items'] for path in (v['root_lv'],v.get('data_lv')) if path],
             'unknown_unchanged':proposal['unknown_unchanged']}
@@ -330,7 +336,7 @@ def remove_retired_original(m, role):
 
 
 def retire(m, box, dry_run=False, *, role='vpn-egress'):
-    directory=m.t.BASE/('retirement-'+role if role in RETAINED else 'retirement');directory.mkdir(mode=0o700,exist_ok=True);m.t.secure(directory,True)
+    directory=m.t.BASE/('retirement-'+role if retained(role) else 'retirement');directory.mkdir(mode=0o700,exist_ok=True);m.t.secure(directory,True)
     pending=[p for p in directory.glob('*/plan.json') if not (p.parent/'complete.json').exists()]
     if len(pending)>1:raise RuntimeError('multiple interrupted service retirement plans require inspection')
     proposal=m.read(pending[0]) if pending else plan(m,box,role)

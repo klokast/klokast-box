@@ -65,7 +65,7 @@
 
 - name: Register this runner public key through the controller Secret Authority
   ansible.builtin.command:
-    argv: [/usr/bin/doas, /usr/local/sbin/ksa-air-git, register, --box, '{{ node_name }}']
+    argv: [/usr/bin/doas, /usr/local/sbin/ksa-air-git, register, --runner, '{{ node_hostname }}']
     stdin: '{{ air_git_public_key.stdout }}'
   delegate_to: localhost
   become: false

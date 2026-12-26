@@ -29,7 +29,8 @@ PUBLIC_ORIGIN = 'https://github.com/klokast/klokast-box.git'
 PRIVATE = 'home/smith/private/klokast'
 COMMIT = re.compile('[0-9a-f]{40}')
 # The numeric accounts of a new controller; the same as on the controllers of 2026-12-20.
-CREATION_ACCOUNTS = {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]}
+CREATION_ACCOUNTS = {'ops': {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]},
+                     'air': {'neo': [1000, 1000], 'agent': [1004, 1004]}}
 INSTANCE_ORIGIN = re.compile(r'(git@github[.]com:|ssh://git@ssh[.]github[.]com:443/)[A-Za-z0-9][A-Za-z0-9-]{0,38}/klokast-instance[.]git')
 
 
@@ -436,12 +437,14 @@ def validate(value):
             data.get('migrate') is not False or type(data.get('initialize')) is not bool):
         raise RuntimeError('infrastructure finalizer target or storage differs')
     if 'creation' in data:
-        # A new controller: no old root, declared accounts (doc/platform-updates.md#vm-creation).
-        if (data['creation'] is not True or value['role'] != 'ops' or value['source_files'] != {} or
-                value['root_partition'] != '' or value['accounts'] != CREATION_ACCOUNTS or
+        # A new controller or runner: no old root, declared accounts (doc/platform-updates.md#vm-creation).
+        accounts = CREATION_ACCOUNTS[value['role']]
+        if (data['creation'] is not True or value['source_files'] != {} or
+                value['root_partition'] != '' or value['accounts'] != accounts or
                 data['machine_id'] is not None or not data['initialize'] or
-                public.get('replacement', {}).get('accounts') != {n: CREATION_ACCOUNTS[n] for n in ('smith', 'minion')}):
-            raise RuntimeError('a controller creation requires no source root, the declared accounts and a new data volume')
+                (public.get('replacement', {}).get('accounts') != {n: accounts[n] for n in ('smith', 'minion')}
+                 if value['role'] == 'ops' else [public['agent_uid'], public['agent_gid']] != accounts['agent'])):
+            raise RuntimeError('a creation requires no source root, the declared accounts and a new data volume')
     elif not isinstance(value['source_files'], dict) or set(value['source_files']) != {'etc/passwd', 'etc/group'}:
         raise RuntimeError('infrastructure finalizer requires source account evidence')
     if any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{128}',v) for v in value['source_files'].values()):

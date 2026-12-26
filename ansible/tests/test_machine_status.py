@@ -27,6 +27,16 @@ class MachineStatus(unittest.TestCase):
             'boxa-router','boxb-router','boxc-router','boxa-vpn-egress'])
         for role in ('bak','dmz','iot','usr'): self.assertNotIn('boxa-'+role,rows)
 
+    def test_an_additional_runner_is_a_machine_with_the_profile_of_the_runners(self):
+        claude={'harness':'claude','privilege':'klokast'}
+        instance=dict(INSTANCE,airunners={'boxb-air':claude,'boxb-air-x':dict(claude,number=2)})
+        self.assertEqual([name for name in status.machines(instance) if '-air' in name],['boxb-air','boxb-air-x'])
+        self.assertEqual((status.role_of('boxb-air-x'),status.box_of('boxb-air-x')),('air-x','boxb'))
+        self.assertEqual(status.summary({'target':'boxb-air-x','state':'unreachable'})['profile'],'air-alpine-v1')
+        good=subprocess.CompletedProcess([],0,'{"checks":[{"name":"x","state":"ok","detail":""}]}','')
+        with patch.object(status.subprocess,'run',return_value=good) as called:status.health('boxb-air-x')
+        self.assertEqual(called.call_args[0][0][1:],['health','--name','boxb-air-x'])
+
     def test_role_health_runs_the_tool_of_the_role_and_validates_its_checks(self):
         good={'checks':[{'name':'Proxy service','state':'ok','detail':'started'}]}
         def run(stdout,code=0):

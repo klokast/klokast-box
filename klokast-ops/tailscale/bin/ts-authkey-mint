@@ -138,7 +138,8 @@ case "$purpose" in
     require_exact_tags tag:ops
     ;;
   airunner)
-    [[ "$hostname" == *-air ]] || die "airunner hostname must end in -air"
+    # An additional runner of a box is BOX-air-SLUG (doc/airunner.md#runner-names).
+    [[ "$hostname" =~ ^[a-z0-9][a-z0-9-]*-air(-[a-z0-9]{1,12})?$ ]] || die "airunner hostname must be BOX-air or BOX-air-SLUG"
     require_exact_tags tag:airunner
     ;;
   app)
@@ -148,7 +149,7 @@ case "$purpose" in
     [[ "${normalized_tags[0]}" =~ ^tag:app-[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
       || die "app enrollment requires the tag tag:app-NAME"
     [[ "$hostname" =~ ^[a-z0-9]+-[a-z0-9] ]] || die "app hostname must be BOX-NAME"
-    [[ ! "$hostname" =~ -(ops|dom0|router|air|vpn-egress|bootstrap|oob)$ ]] \
+    [[ ! "$hostname" =~ -(ops|dom0|router|air(-[a-z0-9]{1,12})?|vpn-egress|bootstrap|oob)$ ]] \
       || die "app enrollment cannot use the hostname of a Platform machine"
     ;;
   *)

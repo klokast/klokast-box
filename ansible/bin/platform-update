@@ -11,6 +11,13 @@ import command_failure
 import infrastructure_images
 import platform_update_images as images
 
+def vm_role(value):
+    import vm_lifecycle_roles as vm_roles
+    if value != 'dom0' and vm_roles.kind(value) not in vm_roles.PROFILES:
+        raise argparse.ArgumentTypeError('unsupported role: ' + value)
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -39,7 +46,7 @@ def main(argv=None):
     dom0_preflight.add_argument('--operation')
     update_parser = sub.add_parser('update', help='replace or resume one declared service VM from a qualified local image')
     update_parser.add_argument('--box', required=True)
-    update_parser.add_argument('--role', choices=('dom0','vpn-egress','router','ops','air'), required=True)
+    update_parser.add_argument('--role', type=vm_role, required=True, help='dom0, vpn-egress, router, ops, air or air-SLUG')
     update_parser.add_argument('--manual-dom0', action='store_true', help='dom0 only: check both runner workspaces before activation')
     update_parser.add_argument('--status', action='store_true', help='read the recorded dom0 transaction')
     mode = update_parser.add_mutually_exclusive_group()
@@ -52,10 +59,10 @@ def main(argv=None):
     update_parser.add_argument('--abandon-unbooted', action='store_true', help='with --resume, recover the old VM and retain an unbooted failed attempt')
     update_parser.add_argument('--fence', action='store_true', help='air only, with --resume: stop a booted candidate that did not pass its checks; a new update replaces it')
     update_parser.add_argument('--return-previous', action='store_true', help='router, vpn-egress and ops, with --resume: stop a booted candidate that is not accepted and start the previous root again')
-    create_parser = sub.add_parser('create', help='guardian only: create the first ops VM of a box that has none, from a qualified image on its dom0')
+    create_parser = sub.add_parser('create', help='create the first ops VM of a box (guardian) or a declared runner (owner) that has no accepted generation')
     create_parser.add_argument('--box', required=True)
-    create_parser.add_argument('--role', choices=('ops',), required=True)
-    create_parser.add_argument('--image', required=True, help='operation ID of a qualified image whose receipt is in the catalog of this guardian')
+    create_parser.add_argument('--role', type=vm_role, required=True, help='ops, air or air-SLUG')
+    create_parser.add_argument('--image', help='operation ID of a qualified image; an ops VM requires it, from the catalog of this guardian')
     create_parser.add_argument('--dry-run-plan', action='store_true')
     repair_parser = sub.add_parser('repair-router-verification', help='development only: recheck a booted pending router with corrected read-only verification')
     repair_parser.add_argument('--box', required=True)

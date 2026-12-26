@@ -19,6 +19,7 @@ import update_history
 from platform_maintenance import progress
 from platform_update_runtime import REPO, command, load, write
 from platform_updates import UpdateError
+import vm_lifecycle_roles as vm_roles
 from vm_lifecycle_roles import PROFILES
 
 STATE = Path('/var/lib/klokast/updates/discovery/dom0-operations')
@@ -58,20 +59,43 @@ def busy(value):
     return ', '.join(causes) or 'the activity check did not report an idle runner'
 
 
+def declared_runners(view, box):
+    """The names of the runners of BOX, which its host reboot stops."""
+    return [box + '-' + role for role in vm_roles.runner_roles(view['instance'].get('airunners', []), box)]
+
+
+def close_runners(runners, operation):
+    """Save the workspace of each runner and close it to new sessions; leave none closed when one refuses."""
+    closed = []
+    try:
+        for runner in runners:
+            progress('saving the ' + runner + ' workspace and closing it to new sessions')
+            air_maintenance.before_stop(runner, operation, 'dom0')
+            closed.append(runner)
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+        open_runners(closed, operation)
+        raise
+
+
+def open_runners(runners, operation):
+    for runner in runners:
+        progress('opening ' + runner)
+        air_maintenance.release(runner, operation)
+
+
 def preflight(box, *, operation=None, view=None):
-    """Check the runner that the host reboot stops. Other runners keep working."""
+    """Check the runners that the host reboot stops. Runners of other boxes keep working."""
     view = view or platform_source.snapshot()
     if box not in view['instance']['boxes']:
         raise RuntimeError('dom0 update requires a declared box')
-    if box + '-air' not in view['instance'].get('airunners', []):
-        return {'state': 'ready', 'box': box}
-    value = air_maintenance.remote(box, 'image-idle')
-    reservation = value.get('reservation')
-    own = reservation and operation and reservation.get('operation') == operation
-    if (value.get('idle') is not True or value.get('available') is not True or
-            (reservation and not own)):
-        raise RuntimeError('an agent session or other work is open on ' + box + '-air, which the ' + box +
-                           '-dom0 reboot stops: ' + busy(value) + '. Close it, then run the command again.')
+    for runner in declared_runners(view, box):
+        value = air_maintenance.remote(runner, 'image-idle')
+        reservation = value.get('reservation')
+        own = reservation and operation and reservation.get('operation') == operation
+        if (value.get('idle') is not True or value.get('available') is not True or
+                (reservation and not own)):
+            raise RuntimeError('an agent session or other work is open on ' + runner + ', which the ' + box +
+                               '-dom0 reboot stops: ' + busy(value) + '. Close it, then run the command again.')
     return {'state': 'ready', 'box': box}
 
 
@@ -266,7 +290,7 @@ def reconcile_guests(box, operation, directory, view, reboot):
     return warnings, absent
 
 
-def finish_return(box, pending, image, view, reboot, has_air, cause=None):
+def finish_return(box, pending, image, view, reboot, runners, cause=None):
     """Record the return of a trial that the host left for its accepted generation, then fail.
 
     dom0 restores the saved overlay and boot selection, and deletes the candidate
@@ -279,9 +303,7 @@ def finish_return(box, pending, image, view, reboot, has_air, cause=None):
     _warnings, absent = reconcile_guests(box, operation, directory, view, reboot)
     progress('checking the health of ' + host + ' after the rollback')
     health(box, directory, 'after')
-    if has_air and box + '-air' not in absent:
-        progress('restoring the ' + box + '-air workspace')
-        air_maintenance.release(box, operation)
+    open_runners([runner for runner in runners if runner not in absent], operation)
     raise RuntimeError(host + ' did not accept the trial boot of image %s%s and runs its accepted generation '
                        'again. The update is rolled back%s. The same image is not tried again with the same Platform '
                        'commit. Full log on the controller: %s' % (
@@ -290,7 +312,7 @@ def finish_return(box, pending, image, view, reboot, has_air, cause=None):
                            directory / 'verify.log'))
 
 
-def await_return(box, pending, view, reboot, has_air, cause, deadline):
+def await_return(box, pending, view, reboot, runners, cause, deadline):
     """Wait until the trial guard starts the accepted generation, then record the return."""
     operation, host = pending['operation'], box + '-dom0'
     directory = STATE / operation
@@ -317,7 +339,7 @@ def await_return(box, pending, view, reboot, has_air, cause, deadline):
                                '' if error is None else ' (last cause: ' + unreachable(error) + ')',
                                directory / 'status.log'))
     # Outside the loop: the rollback error repeats the cause, which can name a booting state.
-    finish_return(box, pending, pending['image'], view, reboot, has_air, cause)
+    finish_return(box, pending, pending['image'], view, reboot, runners, cause)
 
 
 def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abort=False, status=False, lock_held=False,
@@ -345,20 +367,18 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
         if pending and state.get('fallback'):
             # The trial guard or a power cycle started the accepted generation after the job ended.
             finish_return(box, pending, pending['image'], view, bool(pending.get('reboot_test')),
-                          box + '-air' in view['instance'].get('airunners', []))
+                          declared_runners(view, box))
         if pending and pending['operation'] != operation:
             raise RuntimeError('unfinished dom0 update; resume with: ansible/bin/platform-update update --box ' + box +
                                ' --role dom0 --resume ' + pending['operation'])
-        has_air = box + '-air' in view['instance'].get('airunners', [])
+        runners = declared_runners(view, box)
         accepted = state.get('accepted') or {}
         if not pending and accepted.get('operation') == operation:
             # An earlier run accepted the host after the VMs were online again;
             # only the steps after the accept remain.
             progress(host + ' passed and recorded the ' + ('verified reboot' if accepted.get('reboot_test') else
                      'update to image ' + str(accepted.get('image'))) + ' in an earlier run; its VMs do not stop again')
-            if has_air:
-                progress('restoring the ' + box + '-air workspace')
-                air_maintenance.release(box, operation)
+            open_runners(runners, operation)
             return {'state': 'complete', 'role': 'dom0', 'box': box, 'operation': operation,
                     'image': accepted.get('image'), 'replaced': not accepted.get('reboot_test', False),
                     'reboot_verified': True, 'warnings': []}
@@ -366,19 +386,18 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
             raise RuntimeError('no matching pending dom0 update exists')
         if abort:
             result = step(box, operation, 'abort', directory)
-            if has_air: air_maintenance.release(box, operation)
+            open_runners(runners, operation)
             return result
-        if has_air and not pending:
+        for runner in runners if not pending else ():
             # No host update is pending, so a runner closure of a dom0 update has ended.
-            air_maintenance.reopen(box, 'dom0', air_maintenance.remote(box, 'status').get('reservation'))
+            air_maintenance.reopen(runner, 'dom0', air_maintenance.remote(runner, 'status').get('reservation'))
         # A reboot or a selected image does not wait for a build, so the runner
         # closes to new sessions right after its check.
-        closed = bool(not pending and manual and has_air and (verify_reboot or image))
+        closed = bool(not pending and manual and runners and (verify_reboot or image))
         if closed:
-            progress('checking that no agent session is open on ' + box + '-air')
+            progress('checking that no agent session is open on ' + ' and '.join(runners))
             preflight(box, operation=operation, view=view)
-            progress('saving the ' + box + '-air workspace and closing it to new sessions')
-            air_maintenance.before_stop(box, operation, 'dom0')
+            close_runners(runners, operation)
         try:
             if not pending and verify_reboot:
                 progress('checking the health of ' + host + ' before the reboot')
@@ -390,9 +409,9 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                     return {'state': 'skipped', 'role': 'dom0', 'box': box,
                             'reason': 'first hardware qualification requires an explicit --image'}
                 if manual and not closed:
-                    progress('checking that no agent session is open on ' + box + '-air')
+                    if runners: progress('checking that no agent session is open on ' + ' and '.join(runners))
                     preflight(box, operation=operation, view=view)
-                elif not manual and has_air and not air_maintenance.remote(box, 'image-idle')['idle']:
+                elif not manual and not all(air_maintenance.remote(runner, 'image-idle')['idle'] for runner in runners):
                     return {'state': 'skipped', 'box': box, 'role': 'dom0', 'reason': 'runner busy'}
                 progress('preparing the dom0 image on ' + box + '-ops; a new build can take an hour' if not image else
                          'reading the selected dom0 build ' + image)
@@ -406,26 +425,25 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                 pending = step(box, operation, 'prepare', directory, image, built['bundle']['sha512'],
                                commit=ops_replacement_inputs.run(['git', '-C', REPO, 'rev-parse', 'HEAD']))
                 if pending['state'] == 'unchanged':
-                    if closed: air_maintenance.release(box, operation)
+                    if closed: open_runners(runners, operation)
                     return dict(pending, role='dom0', replaced=False)
                 if pending['state'] == 'returned-before':
-                    if closed: air_maintenance.release(box, operation)
+                    if closed: open_runners(runners, operation)
                     return {'state': 'skipped', 'role': 'dom0', 'box': box, 'replaced': False,
                             'reason': 'image %s has the same content as the candidate of operation %s, which returned '
                                       'with the same Platform commit; a new candidate needs new inputs or new code' % (
                                           image, pending['returned_operation'])}
         except BaseException:
             # The host has no pending change yet, so the runner opens again.
-            if closed and not pending: air_maintenance.release(box, operation)
+            if closed and not pending: open_runners(runners, operation)
             raise
         # Reserve launcher access and checkpoint the runner before any shutdown.
         # Resume after reboot uses the saved reservation rather than requiring idle.
         if manual and not closed and pending['state'] in ('prepared', 'selecting', 'selected'):
-            progress('checking again that no agent session is open on ' + box + '-air')
+            if runners: progress('checking again that no agent session is open on ' + ' and '.join(runners))
             preflight(box, operation=operation, view=view)
-        if has_air and not closed and pending['state'] in ('prepared', 'selecting', 'selected'):
-            progress('saving the ' + box + '-air workspace and closing it to new sessions')
-            air_maintenance.before_stop(box, operation, 'dom0')
+        if not closed and pending['state'] in ('prepared', 'selecting', 'selected'):
+            close_runners(runners, operation)
         if pending['state'] in ('prepared', 'selecting'):
             # A reboot test and a resumed selection keep the current boot entries.
             progress('setting ' + host + ' to start image ' + pending['image'] + ' at the next boot only; '
@@ -459,7 +477,7 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                     # The host answered and refused its new boot. A retry gets
                     # the same refusal, so the wait stops here.
                     if trial:
-                        await_return(box, pending, view, verify_reboot, has_air, unreachable(failure),
+                        await_return(box, pending, view, verify_reboot, runners, unreachable(failure),
                                      time.time() + limit - (time.monotonic() - started))
                     raise RuntimeError(
                         '%s answered after the reboot but refused its new boot: %s. The job does not start the '
@@ -478,7 +496,7 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
                                'The host and its guests can run without Tailscale. %s. Full log on the controller: %s' % (
                                    limit // 60, unreachable(error), recover, directory / 'verify.log'))
         if accepted['state'] == 'fallback':
-            finish_return(box, pending, accepted['image'], view, verify_reboot, has_air)
+            finish_return(box, pending, accepted['image'], view, verify_reboot, runners)
         try:
             warnings, absent = reconcile_guests(box, operation, directory, view, verify_reboot)
             progress('checking the health of ' + host + ' after the reboot')
@@ -493,18 +511,17 @@ def execute(box, *, image=None, resume=None, operation=None, dry_run=False, abor
             deadline = (calendar.timegm(time.strptime(accepted['trial_guard_deadline'], '%Y-%m-%dT%H:%M:%SZ')) + 600
                         if accepted.get('trial_guard_deadline') else
                         time.time() + limit - (time.monotonic() - started))
-            await_return(box, pending, view, verify_reboot, has_air, failure, deadline)
+            await_return(box, pending, view, verify_reboot, runners, failure, deadline)
         # The history is evidence; a failed write does not undo the accepted update.
         if accepted.get('history_warning'): warnings.append(accepted['history_warning'])
         if accepted.get('bundle_warning'): warnings.append(accepted['bundle_warning'])
         if accepted.get('guard_warning'): warnings.append(host + ': ' + accepted['guard_warning'])
-        if has_air and box + '-air' in absent:
-            # The next dom0 run reopens the closure (air_maintenance.reopen).
-            warnings.append(box + '-air is not online, so its workspace stays closed until the next run of '
-                            'kk update ' + host + ' or kk reboot ' + host + '.')
-        elif has_air:
-            progress('restoring the ' + box + '-air workspace')
-            air_maintenance.release(box, operation)
+        for runner in runners:
+            if runner in absent:
+                # The next dom0 run reopens the closure (air_maintenance.reopen).
+                warnings.append(runner + ' is not online, so its workspace stays closed until the next run of '
+                                'kk update ' + host + ' or kk reboot ' + host + '.')
+        open_runners([runner for runner in runners if runner not in absent], operation)
         return {'state': 'complete', 'role': 'dom0', 'box': box, 'operation': operation,
                 'image': accepted['image'], 'replaced': not accepted.get('reboot_test', False),
                 'reboot_verified': True, 'warnings': warnings}

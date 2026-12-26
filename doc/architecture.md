@@ -309,7 +309,8 @@ only, as ops has. Problem (2026-12-25): the runner had only IPv4, and IPv4 UDP
 between the boxes in France and China gave no not-via-DERP path, although both
 NATs keep one mapping for each destination. Thus k002-air reached k001-ops
 only via DERP, and each loss on that relay stopped its remote terminal. The
-runner has `fd09:bc4e:6b1a:175::11/64` on `eth0`, and the router has
+first runner has `fd09:bc4e:6b1a:175::11/64` on `eth0`, and an additional runner
+has the address and router port of its [number](airunner.md#runner-names). The router has
 `fd09:bc4e:6b1a:175::254` on its `br-usr` NIC, from the ULA prefix of ops. The
 router has this address and these rules only on a box that declares a runner.
 It translates the runner address to its own WAN IPv6 address (NAT66), forwards
@@ -355,14 +356,15 @@ reuse requires those inputs to match.
 
 ### `<box>-air`
 
-Optional Platform-owned AI runner VM, in a development deployment only; see
+Optional Platform-owned AI runner VMs, in a development deployment only; see
 [Platform lifecycle](platform-lifecycle.md#development). The Instance
-`airunners` list selects its placement. It is independent of application manifests.
-[AI runner](airunner.md) describes its image, enrollment, Git credentials,
+`airunners` map selects their placement and their harness. They are independent of
+application manifests. A box can have several: `<box>-air` and `<box>-air-<slug>`
+([runner names](airunner.md#runner-names)). [AI runner](airunner.md) describes the image, enrollment, Git credentials,
 workspace and retained home.
 
-- Xen guest `air` on the `usr` bridge, at the reserved address `192.168.175.11`
-  and the private IPv6 address of [runner IPv6](#runner-ipv6).
+- Xen guest `air` or `air-<slug>` on the `usr` bridge, at the reserved address of
+  its number and the private IPv6 address of [runner IPv6](#runner-ipv6).
 - Runs Codex and Claude Code as unprivileged `agent`. `neo` provides
   maintenance and recovery; root password login is locked.
 - Uses exactly `tag:airunner`. The owner of its box enrolls it with a fresh
@@ -583,7 +585,7 @@ Dedicated per-user application VM.
 
 The `usr` zone contains dedicated per-user VMs. Applications must request a
 user-specific hostname.
-Address `192.168.175.11` is reserved for the runner `<box>-air`; it is not an
+Addresses `192.168.175.11` to `.19` are reserved for the runners of the box; it is not an
 application endpoint.
 
 Role:
@@ -682,7 +684,7 @@ On infrastructure machines it may have privilege escalation appropriate to the m
 #### `agent`
 
 Runs the [development agent](threat-model.md#development-agent) on
-`<box>-air` or an approved `<cloud>-ops` runner. A production deployment has no
+`<box>-air`, `<box>-air-<slug>` or an approved `<cloud>-ops` runner. A production deployment has no
 `agent` account.
 
 It owns the AI runtime, its sessions, tools, public source checkout, and credentials needed for those purposes.
@@ -779,7 +781,7 @@ development agent
 A production deployment has no airunner. See
 [No AI agent in production](threat-model.md#no-ai-agent-in-production).
 
-Multiple airunners may exist, although the active set should remain small.
+Several airunners may exist, also in one box, although the active set should remain small.
 
 Runner migration from containers is described in [AI runner](airunner.md#migration-from-runner-containers).
 

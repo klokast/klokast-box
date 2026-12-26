@@ -5,9 +5,13 @@
   hosts: air
   gather_facts: false
   pre_tasks:
-    - name: Select native runner replacements only
-      ansible.builtin.meta: end_host
-      when: service_role != 'air'
+    # A box can have several runners: the caller limits this play to the new root.
+    - name: Require the one runner of this operation
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - inventory_hostname == service_box ~ '-' ~ service_role
+        fail_msg: 'Limit this play to {{ service_box }}-{{ service_role }}.'
     - name: Wait for the retained runner identity
       ansible.builtin.wait_for_connection:
         delay: 2

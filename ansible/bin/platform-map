@@ -48,6 +48,7 @@ REMOTE_SERVER_ALIVE_COUNT_MAX = 2
 
 sys.path.insert(0, str(ANSIBLE_DIR / "lib"))
 import command_failure  # noqa: E402
+import vm_lifecycle_roles as vm_roles  # noqa: E402
 from platform_map_summary import (  # noqa: E402
     EXPECTED_GUEST_BY_SUFFIX,
     ROLE_SUFFIXES,
@@ -1056,12 +1057,12 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 1 if args.strict else 0
 
 
-def hostvars_for_machine(hostname: str, machine: dict[str, Any], suffix: str) -> dict[str, Any]:
+def hostvars_for_machine(box: str, hostname: str, machine: dict[str, Any], suffix: str) -> dict[str, Any]:
     tail = machine.get("tailscale") or {}
     return {
         "ansible_host": tail.get("dns_name") or hostname,
-        "node_name": hostname.rsplit("-", 1)[0],
-        "node_domain_role": suffix,
+        "node_name": box,
+        "node_domain_role": vm_roles.kind(suffix),
         "tailscale_present": bool(tail.get("present")),
         "tailscale_online": bool(tail.get("online")),
         "tailscale_tags": tail.get("tags") or [],
@@ -1090,11 +1091,11 @@ def dynamic_inventory(summary: dict[str, Any], host: str | None = None) -> dict[
             hostname = machine.get("hostname") or f"{box}-{suffix}"
             if hostname == f"{box}-usr":
                 continue
-            group_name = role_group.get(suffix)
+            group_name = role_group.get(vm_roles.kind(suffix))
             if group_name:
                 groups[group_name]["hosts"].append(hostname)
             groups[box]["hosts"].append(hostname)
-            hostvars[hostname] = hostvars_for_machine(hostname, machine, suffix)
+            hostvars[hostname] = hostvars_for_machine(box, hostname, machine, suffix)
         app_group = f"{re.sub(r'[^A-Za-z0-9_]', '_', box)}_app_vms"
         groups.setdefault(app_group, {"hosts": []})
         groups[box].setdefault("children", []).append(app_group)

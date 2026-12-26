@@ -283,6 +283,29 @@ sys.exit(0 if role in machines else 1)
 PY
 }
 
+# Verify each runner that the Instance declares on the box (doc/airunner.md#runner-names).
+run_runner_checks() {
+  local runner runners
+  if ! runners="$(declared_runners)"; then
+    FAILURES+=("air (the declared runners are unknown; the error is above)")
+    return 0
+  fi
+  for runner in $runners; do
+    run_required_step "$runner" "$SCRIPT_DIR/airunner" verify --name "$runner"
+  done
+}
+
+declared_runners() {
+  PYTHONPATH="$SCRIPT_DIR/../lib" python3 - "$BOX" <<'PY'
+import sys
+import platform_source
+import vm_lifecycle_roles as roles
+box = sys.argv[1]
+for role in roles.runner_roles(platform_source.snapshot()["instance"].get("airunners", []), box):
+    print(box + "-" + role)
+PY
+}
+
 run_required_step() {
   local label="$1"
   shift
@@ -400,7 +423,7 @@ case "$TARGET" in
     run_required_step "$TARGET" run_direct_check "$TARGET"
     ;;
   air)
-    run_required_step "air" "$SCRIPT_DIR/airunner" verify --box "$BOX"
+    run_runner_checks
     ;;
   map)
     run_required_step "map" run_map_check
@@ -413,9 +436,7 @@ case "$TARGET" in
     run_required_step "map" run_map_check
     run_required_step "dom0" run_direct_check dom0
     run_required_step "router" run_direct_check router
-    if machine_expected_from_map air; then
-      run_required_step "air" "$SCRIPT_DIR/airunner" verify --box "$BOX"
-    fi
+    run_runner_checks
     run_required_step "resources" run_resources_check
     if machine_expected_from_map ops; then
       run_required_step "ops" run_direct_check ops

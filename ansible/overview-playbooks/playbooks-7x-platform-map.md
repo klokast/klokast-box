@@ -63,7 +63,7 @@ Targets:
   The check accepts one `https://HOST/alpine` mirror on the managed release
   branch; the saved mirror choice does not decide the result.
 - `router`: `72-platform-check-router.yml`, using `router-verification`.
-- `air`: `ansible/bin/airunner verify` for the declared runner of the box.
+- `air`: `ansible/bin/airunner verify` for each declared runner of the box.
 - `ops`: `72-platform-check-ops.yml`, using `ops-controller-verification`.
 - `map`: run `platform-map refresh/show/validate` under the
   `the private platform-check run directory` artifact directory.

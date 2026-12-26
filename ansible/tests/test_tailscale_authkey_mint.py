@@ -92,7 +92,7 @@ class TailscaleAuthkeyMintTest(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "airunner hostname must end in -air",
+            "airunner hostname must be BOX-air or BOX-air-SLUG",
             result.stderr,
         )
 

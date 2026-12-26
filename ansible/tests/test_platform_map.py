@@ -472,7 +472,8 @@ class PlatformMapTest(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_declared_air_vm_is_required_and_exactly_tagged(self):
-        declared = {'node': 'boxa', 'hostname': 'boxa-air', 'guest_name': 'air', 'memory_mb': 4096, 'vcpus': 2}
+        guest = {'node': 'boxa', 'hostname': 'boxa-air', 'guest_name': 'air', 'memory_mb': 4096, 'vcpus': 2}
+        declared = {'air': guest}
         missing = self.summary.summarize_box('boxa', tailnet_index={}, remote_facts={}, overrides={}, expected_air=declared)
         self.assertIn('boxa-air', missing['expected_hosts'])
         inventory = self.mod.dynamic_inventory({'boxes': {'boxa': missing}})
@@ -481,7 +482,7 @@ class PlatformMapTest(unittest.TestCase):
         peer = self.peer('boxa-air', ['tag:airunner', 'tag:ops'])
         wrong = self.summary.summarize_box('boxa', tailnet_index={'boxa-air': peer}, remote_facts={}, overrides={}, expected_air=declared)
         self.assertTrue(any(f['code'] == 'airunner_tags' for f in wrong['findings']))
-        plans = [{'box_configs': {'boxa': {}}, 'platform_map': {'airunners': [declared]}},
+        plans = [{'box_configs': {'boxa': {}}, 'platform_map': {'airunners': [guest]}},
                  {'box_configs': {'boxa': {}}, 'platform_map': {'airunners': []}}]
         self.assertEqual(self.summary.expected_air_by_box_from_plans(plans), {})
 

@@ -23,12 +23,15 @@ Usage:
   kk connector update NAME --commit ID [--key KEY]
   kk connector remove NAME
   kk connector public NAME HOSTNAME [--redirect-apex] [--box BOX] [--service URL]
-  kk connector repo create OWNER/NAME [--runner BOX-air] [--private] [--description TEXT]
-  kk connector repo grant OWNER/NAME --runner BOX-air
-  kk connector repo revoke OWNER/NAME --runner BOX-air
+  kk connector repo create OWNER/NAME [--runner NAME] [--private] [--description TEXT]
+  kk connector repo grant OWNER/NAME --runner NAME
+  kk connector repo revoke OWNER/NAME --runner NAME
   kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
   kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
-  kk air [--box BOX | --status]
+  kk air [NAME]
+  kk air list
+  kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
+  kk air remove NAME [--discard]
   kk air source --commit ID [--repository URL] [--key KEY]
   kk doctor [--install]
   kk setup [--instance REPOSITORY_URL]
@@ -43,7 +46,7 @@ and the unfinished operations. Use status SECTION to show only machines, credent
 controllers or runners. Use status TARGET to read the details of one machine or application.
 Use boots to show when the machines started and how the previous boots ended; name machines to see only those.
 Use powercuts to list the power cuts of each box in the local time of the box; name boxes to see only those.
-ROLE is air, router, vpn-egress or ops (the controller VM of the box).
+ROLE is air, air-SLUG, router, vpn-egress or ops (the controller VM of the box).
 Run update or reboot again to restart an interrupted or failed job; follow a running job with log -f TARGET.
 update refuses a machine that a job or a nightly run updates now or later, and names the IDs to cancel.
 Use update --cancel ID to stop a job, a nightly run, or one update of a nightly run before it changes a machine.

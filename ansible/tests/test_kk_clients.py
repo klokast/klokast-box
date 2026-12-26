@@ -22,6 +22,10 @@ class ClientDispatchTest(unittest.TestCase):
         self.kk.parent.mkdir(parents=True)
         shutil.copy2(ROOT / 'klokast-dev/bin/kk', self.kk)
         shutil.copytree(ROOT / 'klokast-dev/lib', self.repo / 'klokast-dev/lib')
+        # The runner commands read the harness catalog and the runner names of the same checkout.
+        (self.repo / 'ansible/lib').mkdir(parents=True, exist_ok=True)
+        for name in ('harness_catalog.py', 'vm_lifecycle_roles.py'):
+            shutil.copy2(ROOT / 'ansible/lib' / name, self.repo / 'ansible/lib' / name)
         self.environment = os.environ.copy()
         self.environment.update(GIT_AUTHOR_NAME='fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
                                 GIT_COMMITTER_NAME='fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid')

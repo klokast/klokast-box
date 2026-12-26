@@ -64,8 +64,7 @@ def main(argv=None):
         # Never replay historical accepted records: only the role's current
         # pointer can choose its boot assignment.
         for pointer in sorted((engine.BASE / 'active').iterdir()):
-            if pointer.name not in {role + '.json' for role in engine.ROLES}:
-                raise engine.Refused('unexpected active transaction pointer')
+            engine.pointer_role(pointer)
             operation = engine.pointer_operation(engine.read(pointer))
             request = engine.read(engine.BASE / 'operations' / operation / 'request.json')
             if pointer.name != request.get('role', '') + '.json':

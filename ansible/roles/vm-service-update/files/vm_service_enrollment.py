@@ -18,7 +18,7 @@ MIB = 1024**2
 # The key exists only in tmpfs and in the guest; no record holds it.
 ENROLLMENT = Path('/run/klokast-service-enrollment')
 ENROLLMENT_KIND = 'klokast.guest-enrollment.v1'
-ENROLLMENT_TAGS = {'ops': ['tag:ops']}
+ENROLLMENT_TAGS = {'ops': ['tag:ops'], 'air': ['tag:airunner']}
 AUTH_KEY = re.compile(r'tskey-auth-[A-Za-z0-9_-]{10,500}')
 
 
@@ -29,7 +29,7 @@ def enroll(work, state, key, *, timeout=300, clock=time.monotonic, pause=time.sl
     candidate. It ends with a graceful shutdown, so that the Tailscale state on
     the retained disk is complete before the candidate starts.
     """
-    if state['old_uuid'] is not None or state['role'] not in ENROLLMENT_TAGS or state['stage'] != 'finalized':
+    if state['old_uuid'] is not None or t.kind(state['role']) not in ENROLLMENT_TAGS or state['stage'] != 'finalized':
         raise RuntimeError('only a finalized creation has an enrollment boot')
     if state.get('enrollment'):
         return state['enrollment']
@@ -43,7 +43,7 @@ def enroll(work, state, key, *, timeout=300, clock=time.monotonic, pause=time.sl
     if domain(name): raise RuntimeError('an enrollment boot of ' + state['operation_id'] + ' still runs; stop it with xl shutdown ' + name)
     request = {'kind': ENROLLMENT_KIND, 'attempt_id': attempt, 'vm_uuid': identity,
                'config_sha512': hashlib.sha512(json.dumps(public, sort_keys=True).encode()).hexdigest(),
-               'hostname': state['box'] + '-' + state['role'], 'tags': ENROLLMENT_TAGS[state['role']], 'auth_key': key}
+               'hostname': state['box'] + '-' + state['role'], 'tags': ENROLLMENT_TAGS[t.kind(state['role'])], 'auth_key': key}
     directory = ENROLLMENT / state['operation_id']
     ENROLLMENT.mkdir(mode=0o700, exist_ok=True); directory.mkdir(mode=0o700)
     loops = {}

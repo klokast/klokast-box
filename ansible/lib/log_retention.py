@@ -96,7 +96,8 @@ PRUNE = {'.git', 'node_modules', 'vendor', 'src', '.venv', 'venv', '_cacache', '
 
 
 def role_of(machine):
-    match = re.fullmatch(r'[a-z][a-z0-9-]*?-(' + '|'.join(ROLES) + ')', machine)
+    # An additional runner of a box is BOX-air-SLUG (doc/airunner.md#runner-names).
+    match = re.fullmatch(r'[a-z][a-z0-9-]*?-(' + '|'.join(ROLES) + ')(?:(?<=-air)-[a-z0-9]{1,12})?', machine)
     if not match: raise ValueError('not a Platform machine name: ' + machine)
     return match[1]
 

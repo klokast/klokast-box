@@ -31,7 +31,7 @@ class RunnerGitTest(unittest.TestCase):
         self.key = 'ssh-ed25519 AAAATEST'
 
     def existing(self, *, key=None, title=None, read_only=False):
-        return Mock(key=key or self.key, title=title or self.mod.title('boxa'),
+        return Mock(key=key or self.key, title=title or self.mod.title('boxa-air'),
                     read_only=read_only, id=17)
 
     def test_registration_is_idempotent_and_preserves_unrelated_keys(self):
@@ -39,11 +39,11 @@ class RunnerGitTest(unittest.TestCase):
         unrelated = self.existing(key='ssh-ed25519 OTHER', title='unrelated')
         repo.get_keys.return_value = [unrelated]
         repo.create_key.return_value = self.existing()
-        self.assertEqual(self.mod.register(repo, 'boxa', self.key)['result'], 'registered')
-        repo.create_key.assert_called_once_with(self.mod.title('boxa'), self.key, read_only=False)
+        self.assertEqual(self.mod.register(repo, 'boxa-air', self.key)['result'], 'registered')
+        repo.create_key.assert_called_once_with(self.mod.title('boxa-air'), self.key, read_only=False)
         repo.reset_mock()
         repo.get_keys.return_value = [unrelated, self.existing()]
-        self.assertEqual(self.mod.register(repo, 'boxa', self.key)['result'], 'unchanged')
+        self.assertEqual(self.mod.register(repo, 'boxa-air', self.key)['result'], 'unchanged')
         repo.create_key.assert_not_called()
         unrelated.delete.assert_not_called()
 
@@ -53,15 +53,15 @@ class RunnerGitTest(unittest.TestCase):
             repo = Mock()
             repo.get_keys.return_value = [existing]
             with self.assertRaises(self.mod.source.SourceError):
-                self.mod.register(repo, 'boxa', self.key)
+                self.mod.register(repo, 'boxa-air', self.key)
             repo.create_key.assert_not_called()
             existing.delete.assert_not_called()
 
     def test_revoke_deletes_only_exact_runner_title(self):
-        target, other = self.existing(), self.existing(title=self.mod.title('boxab'))
+        target, other = self.existing(), self.existing(title=self.mod.title('boxab-air'))
         repo = Mock()
         repo.get_keys.return_value = [target, other]
-        self.assertEqual(self.mod.revoke(repo, 'boxa')['key_ids'], [17])
+        self.assertEqual(self.mod.revoke(repo, 'boxa-air')['key_ids'], [17])
         target.delete.assert_called_once()
         other.delete.assert_not_called()
 
@@ -71,7 +71,7 @@ class RunnerGitTest(unittest.TestCase):
                 patch.object(self.mod.source, 'snapshot', return_value={'instance': {'airunners': []}}), \
                 patch.object(self.mod, 'repository') as provider, \
                 contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(self.mod.main(['register', '--box', 'boxa']), 1)
+            self.assertEqual(self.mod.main(['register', '--runner', 'boxa-air']), 1)
         provider.assert_not_called()
 
     def test_standby_refusal_precedes_secret_read(self):
@@ -91,7 +91,7 @@ class RunnerGitTest(unittest.TestCase):
                 patch.object(self.mod, 'audit'), patch.object(self.mod, 'read_credential'), \
                 patch.object(self.mod, 'repository', return_value=contextlib.nullcontext(repo)), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.mod.main(['revoke', '--box', 'boxa']), 0)
+            self.assertEqual(self.mod.main(['revoke', '--runner', 'boxa-air']), 0)
         snapshot.assert_not_called()
 
     def test_invalid_key_is_rejected_before_registration(self):
@@ -223,7 +223,7 @@ class RunnerGitTest(unittest.TestCase):
             return response
         with patch.object(requests.Session, 'send', send):
             with self.mod.repository({**self.config, 'private_key': pem}) as repo:
-                result = self.mod.register(repo, 'boxa', self.key)
+                result = self.mod.register(repo, 'boxa-air', self.key)
         self.assertEqual(result, {'result': 'registered', 'key_id': 17})
         mutations = [row for row in calls if row[0] == 'POST' and row[1].endswith('/keys')]
         self.assertEqual(mutations[0][2]['read_only'], False)

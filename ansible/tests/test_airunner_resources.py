@@ -51,6 +51,16 @@ class RunnerResourcesTests(ResourceTestCase):
         self.assertTrue(all(v['owners'] == ['platform'] for v in ledger['effective_files']))
         self.assertTrue(all(v['ports'] != [22] for v in rules))
 
+    def test_several_runners_of_a_box_have_their_own_address_and_rules(self):
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        registry = {'boxes': {'boxa': {}}, 'airunners': ['boxa-air', 'boxa-air-x'], 'airunner_numbers': {'boxa-air-x': 2}}
+        guests, rules = compiler.compile_airunners(registry, topology, installed_bootstrap={'boxa-air-x': ['9.9.9.9']})
+        self.assertEqual([(v['hostname'], v['guest_name'], v['vm_ipv4_address']) for v in guests],
+                         [('boxa-air', 'air', '192.168.175.11'), ('boxa-air-x', 'air-x', '192.168.175.12')])
+        # Each runner keeps the resolvers of its own installed generation.
+        self.assertEqual({v['destination'] for v in rules if v['resource'] == 'dns' and v['source'] == '192.168.175.12'}, {'9.9.9.9'})
+        self.assertEqual(len(compiler.build_app_resource_ledger(rules)['effective_files']) > 0, True)
+
     def test_redirected_runner_keeps_its_web_grant_and_uses_router_dns(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         registry = {'boxes': {'boxa': {}, 'boxb': {}}, 'airunners': ['boxa-air', 'boxb-air']}

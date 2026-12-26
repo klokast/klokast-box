@@ -6,6 +6,11 @@
   runner-connector-key public OWNER/NAME           make the key if it is missing; print its public key
   runner-connector-key delete OWNER/NAME           delete the key; print whether there was one
 
+`kk air remove` runs:
+
+  runner-connector-key inventory                   print the repositories with a key, and each clone
+                                                   with a commit or change that is not pushed
+
 The agent that develops the connector runs:
 
   runner-connector-key configure OWNER/NAME CLONE  push CLONE to OWNER/NAME with that key
@@ -84,10 +89,37 @@ def delete(repository, keys=KEYS):
     return {'deleted': found}
 
 
+def git(clone, *argv):
+    result = subprocess.run(['git', '-C', str(clone), *argv], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise RuntimeError('git %s failed in %s with exit status %d: %s' % (argv[0], clone, result.returncode, result.stderr.strip()[-500:]))
+    return result.stdout
+
+
+def unpushed(clone):
+    """What a removal of the clone would lose, as text; empty when each commit and change is pushed."""
+    found = []
+    changes = git(clone, 'status', '--porcelain').splitlines()
+    commits = git(clone, 'log', '--oneline', '--branches', 'HEAD', '--not', '--remotes').splitlines() if git(
+        clone, 'for-each-ref', '--count=1') else []
+    stashes = git(clone, 'stash', 'list').splitlines()
+    for rows, word in ((commits, 'commit'), (changes, 'changed file'), (stashes, 'stash entry')):
+        if rows:
+            found.append('%d %s%s' % (len(rows), word, '' if len(rows) == 1 else 's' if word[-1] != 'y' else ''))
+    return ', '.join(found)
+
+
+def inventory(keys=KEYS, sources=Path.home() / 'src'):
+    granted = sorted(str(path.relative_to(keys))[:-4] for path in keys.glob('*/*.pub'))
+    clones = sorted({path.parent for depth in ('*/.git', '*/*/.git', '*/*/*/.git') for path in sources.glob(depth)})
+    lost = {str(clone): unpushed(clone) for clone in clones}
+    return {'repositories': granted, 'unpushed': {clone: text for clone, text in lost.items() if text}}
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if not ((len(argv) == 2 and argv[0] in ('public', 'delete')) or (len(argv) == 3 and argv[0] == 'configure')):
-        print('usage: runner-connector-key public|delete OWNER/NAME | configure OWNER/NAME CLONE', file=sys.stderr)
+    if not ((len(argv) == 2 and argv[0] in ('public', 'delete')) or (len(argv) == 3 and argv[0] == 'configure') or argv == ['inventory']):
+        print('usage: runner-connector-key public|delete OWNER/NAME | configure OWNER/NAME CLONE | inventory', file=sys.stderr)
         return 2
     try:
         print(json.dumps(configure(argv[1], Path(argv[2])) if argv[0] == 'configure' else

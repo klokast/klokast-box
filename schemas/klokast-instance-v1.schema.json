@@ -2,6 +2,38 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/klokast/klokast-box/main/schemas/klokast-instance-v1.schema.json",
   "$defs": {
+    "harness": {
+      "description": "A coding harness of ansible/lib/harness_catalog.py.",
+      "enum": [
+        "claude",
+        "codex"
+      ]
+    },
+    "airunner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "harness",
+        "privilege"
+      ],
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/harness"
+        },
+        "privilege": {
+          "description": "klokast: development access to the Platform.",
+          "enum": [
+            "klokast"
+          ]
+        },
+        "number": {
+          "description": "Only for an additional runner of a box: it selects the address and the Tailscale port of the runner. kk air add selects it.",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9
+        }
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
@@ -647,24 +679,43 @@
       "$ref": "#/$defs/box-id"
     },
     "airunners": {
-      "description": "Unique runner names. The order selects nothing; kk air selects the preferred runner. Supported <cloud>-ops names remain valid declarations.",
-      "type": "array",
+      "description": "The AI runners: doc/klokast-instance-specification.md#ai-runner-placement. A list of names is the older form.",
+      "type": [
+        "array",
+        "object"
+      ],
       "minItems": 1,
       "uniqueItems": true,
       "items": {
         "$ref": "#/$defs/id"
+      },
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/airunner"
+      }
+    },
+    "airunner-git-users": {
+      "description": "The Git user name of each coding harness.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/harness"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
       }
     },
     "airunner-llms": {
-      "description": "The LLM clients that the AI runners use. kk air selects the preferred runner from the countries that their providers support.",
+      "description": "Used only with the older list form of airunners.",
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
       "items": {
-        "enum": [
-          "claude",
-          "codex"
-        ]
+        "$ref": "#/$defs/harness"
       }
     },
     "airunner-source": {

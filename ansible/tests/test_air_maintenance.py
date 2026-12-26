@@ -45,7 +45,7 @@ class MaintenanceTest(unittest.TestCase):
 
     def test_runner_operations_are_controller_operation_ids(self):
         with self.assertRaisesRegex(RuntimeError,'invalid runner operation ID'):
-            maintenance.remote('boxa','complete',operation='YOUR-ID')
+            maintenance.remote('boxa-air','complete',operation='YOUR-ID')
 
 
 if __name__=='__main__':unittest.main()

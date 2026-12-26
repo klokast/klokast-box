@@ -283,15 +283,12 @@ def repository_name(value):
 
 
 def runner_name(instance, runner):
-    _, boxes = air.declarations(instance)
-    if not runner.endswith('-air') or runner[:-4] not in boxes:
-        raise ValueError('%s is not a declared runner; the Instance declares %s'
-                         % (runner[:63], ', '.join(box + '-air' for box in boxes)))
-    return runner
+    return air.select(air.runners(instance), runner)
 
 
 def runner_key(runner, action, repository):
     """Run the key helper of the runner as agent; the private key stays there."""
+    air.learn_host(runner)
     result = subprocess.run([*air.SSH, 'agent@' + runner, shlex.join(['python3', '-I', '-B', RUNNER_TOOL, action, repository])],
                             capture_output=True, text=True, timeout=60)
     if result.returncode:
@@ -415,7 +412,7 @@ def main(argv=None):
     revoke = repo_sub.add_parser('revoke', help='delete the deploy key of the runner, then its private key')
     for command in (create, grant, revoke):
         command.add_argument('repository', metavar='OWNER/NAME')
-        command.add_argument('--runner', required=command is not create, metavar='BOX-air')
+        command.add_argument('--runner', required=command is not create, metavar='NAME', help='the runner, for example k001-air')
     public = sub.add_parser('public', help='make the Cloudflare setup that publishes the application at HOSTNAME')
     public.add_argument('name', metavar='NAME')
     public.add_argument('hostname', metavar='HOSTNAME', help='the public name, for example www.example.com')

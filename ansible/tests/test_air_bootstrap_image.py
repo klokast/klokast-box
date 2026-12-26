@@ -64,15 +64,15 @@ class RunnerImageTests(unittest.TestCase):
         self.assertNotIn('platform-bootstrap-ssh',firewall)
         self.assertIn('tailscale-management-input',firewall)
         self.assertIn('udp dport 41641',firewall)
-        self.assertIn('192.168.175.11',firewall)
         self.assertIn('policy drop',firewall)
 
     def test_firewall_lets_ipv6_carry_only_tailscale_udp(self):
         import yaml
         firewall=vm_template_inputs.air_firewall(ROOT)
         policy=yaml.safe_load((ROOT/'ansible/inventory-policy/group_vars/all.yml').read_text())
-        address=policy['platform_air']['ipv6_address']
-        # air_firewall renders group_vars/air.yml alone, so that file repeats the address.
+        # Each runner of the zone has the same firewall, so its rules name the prefix of the zone.
+        zone=policy['platform_zones']['usr']
+        address=policy['platform_air']['ipv6_address'].rsplit('::',1)[0]+'::/'+str(zone['ipv6_prefix_length'])
         self.assertEqual(yaml.safe_load((ROOT/'ansible/inventory-policy/group_vars/air.yml').read_text())
                          ['podman_vm_firewall_tailscale_ipv6'],address)
         self.assertIn('ip6 daddr '+address+' udp dport 41641 accept',

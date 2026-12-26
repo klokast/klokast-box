@@ -197,7 +197,7 @@ def seed(value):
     marker = DATA / 'platform-infrastructure-storage.json'
     creation = value.get('creation') is True
     if marker.exists():
-        if creation: raise RuntimeError('a new controller data volume already holds retained state')
+        if creation: raise RuntimeError('a new data volume already holds retained state')
         if marker.is_symlink() or json.loads(marker.read_text()) != identity:
             raise RuntimeError('retained infrastructure ownership differs')
         return  # Never restore an old root over retained state.
@@ -281,8 +281,8 @@ def finalize(value, source, retained=None):
     identity = contract(value)
     creation = value.get('creation') is True
     if creation:
-        # A new controller has no old root (doc/platform-updates.md#vm-creation).
-        if (source is not None or value['role'] != 'ops' or value['machine_id'] is not None or
+        # A new controller or runner has no old root (doc/platform-updates.md#vm-creation).
+        if (source is not None or value['machine_id'] is not None or
                 not value['initialize']):
             raise RuntimeError('a creation has no source root, no migration and a new data volume')
     else:
@@ -314,8 +314,10 @@ def finalize(value, source, retained=None):
 
 
 def verify():
-    role = os.uname().nodename.rsplit('-', 1)[-1]
-    if role not in ('ops', 'air'): raise RuntimeError('unexpected infrastructure role')
+    # configure() wrote the one record of this guest; the hostname of an additional runner ends with its slug.
+    roles = [role for role in ('ops', 'air') if Path('/etc/klokast-' + role + '-storage.json').exists()]
+    if len(roles) != 1: raise RuntimeError('the guest has no unique infrastructure storage record: ' + ', '.join(roles))
+    role = roles[0]
     record = json.loads(Path('/etc/klokast-' + role + '-storage.json').read_text())
     expected = contract(record)
     if not os.path.ismount(DATA): raise RuntimeError('infrastructure retained volume is not mounted')

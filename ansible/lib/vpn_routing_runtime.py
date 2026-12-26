@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import routing_profile
+import vm_lifecycle_roles as vm_roles
 
 
 def remote(box, action='read', **values):
@@ -64,12 +65,14 @@ def select(box, desired, *, adopt=False, readonly=False, create=False):
 
 
 def installed_air_bootstrap(registry):
+    """The installed bootstrap DNS of each runner, by runner name."""
     result={}
-    for box in registry.get('boxes', {}):
-        if box+'-air' not in registry.get('airunners', []): continue
-        values=remote(box, 'read-air')['bootstrap_dns']
+    for name in registry.get('airunners', []):
+        runner=vm_roles.runner(name)
+        if not runner: continue
+        values=remote(runner[0], 'read-air', role=runner[1])['bootstrap_dns']
         if values is None: continue
         if not isinstance(values, list) or len(values)!=2 or values[0]==values[1] or not all(routing_profile.public_ipv4(v) for v in values):
             raise RuntimeError('installed runner bootstrap DNS is invalid')
-        result[box]=values
+        result[name]=values
     return result

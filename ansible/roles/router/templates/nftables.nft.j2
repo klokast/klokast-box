@@ -64,8 +64,10 @@ table inet filter {
         iifname "{{ router_ops_interface }}" meta nfproto ipv6 reject with icmpx admin-prohibited comment "ops-other-ipv6"
         {% if router_air_ipv6 is defined %}
         {# The runner uses IPv6 only for Tailscale UDP; see doc/architecture.md#runner-ipv6. #}
-        iifname "{{ router_usr_interface }}" ip6 saddr {{ router_air_ipv6.runner6 }} oifname "{{ router_wan_interface }}" udp sport 41641 accept comment "air-tailscale-ipv6-egress"
-        iifname "{{ router_usr_interface }}" ip6 saddr {{ router_air_ipv6.runner6 }} oifname "{{ router_wan_interface }}" udp dport 3478 accept comment "air-tailscale-ipv6-stun-egress"
+        {% for runner in router_air_ipv6.runners %}
+        iifname "{{ router_usr_interface }}" ip6 saddr {{ runner.ipv6 }} oifname "{{ router_wan_interface }}" udp sport 41641 accept comment "air-tailscale-ipv6-egress"
+        iifname "{{ router_usr_interface }}" ip6 saddr {{ runner.ipv6 }} oifname "{{ router_wan_interface }}" udp dport 3478 accept comment "air-tailscale-ipv6-stun-egress"
+        {% endfor %}
         iifname "{{ router_usr_interface }}" meta nfproto ipv6 reject with icmpx admin-prohibited comment "usr-other-ipv6"
         {% endif %}
         {% if router_vpn_egress_redirect is defined %}
@@ -96,9 +98,9 @@ table ip nat {
         type nat hook postrouting priority 100; policy accept;
         {# One fixed router port for all peers keeps the ops mapping the same for each peer; see doc/architecture.md#controller-ipv6. #}
         oifname "{{ router_wan_interface }}" ip saddr {{ router_ops_vm_ipv4_address }} udp sport 41641 masquerade to :{{ router_ops_tailscale_nat_port }} comment "ops-tailscale-fixed-port"
-{% if router_air_ipv6 is defined %}
-        oifname "{{ router_wan_interface }}" ip saddr {{ router_air_ipv6.runner }} udp sport 41641 masquerade to :{{ router_air_ipv6.nat_port }} comment "air-tailscale-fixed-port"
-{% endif %}
+{% for runner in (router_air_ipv6 | default({})).runners | default([]) %}
+        oifname "{{ router_wan_interface }}" ip saddr {{ runner.ipv4 }} udp sport 41641 masquerade to :{{ runner.nat_port }} comment "air-tailscale-fixed-port"
+{% endfor %}
         oifname "{{ router_wan_interface }}" masquerade
 {% if router_vpn_egress_redirect is defined %}
         {# The gateway accepts redirected traffic only from the router, never from a VM that bypasses it. #}
@@ -114,10 +116,10 @@ table ip6 nat {
         type nat hook postrouting priority 100; policy accept;
         oifname "{{ router_wan_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} udp sport 41641 masquerade to :{{ router_ops_tailscale_nat_port }} comment "ops-tailscale-fixed-port"
         oifname "{{ router_wan_interface }}" ip6 saddr {{ router_ops_vm_ipv6_address }} masquerade comment "ops-ipv6-stun"
-{% if router_air_ipv6 is defined %}
-        oifname "{{ router_wan_interface }}" ip6 saddr {{ router_air_ipv6.runner6 }} udp sport 41641 masquerade to :{{ router_air_ipv6.nat_port }} comment "air-tailscale-fixed-port"
-        oifname "{{ router_wan_interface }}" ip6 saddr {{ router_air_ipv6.runner6 }} masquerade comment "air-ipv6-stun"
-{% endif %}
+{% for runner in (router_air_ipv6 | default({})).runners | default([]) %}
+        oifname "{{ router_wan_interface }}" ip6 saddr {{ runner.ipv6 }} udp sport 41641 masquerade to :{{ runner.nat_port }} comment "air-tailscale-fixed-port"
+        oifname "{{ router_wan_interface }}" ip6 saddr {{ runner.ipv6 }} masquerade comment "air-ipv6-stun"
+{% endfor %}
 {% if router_vpn_egress_redirect is defined %}
         oifname "{{ router_wan_interface }}" ip6 saddr {{ router_vpn_egress_redirect.gateway6 }} masquerade comment "vpn-egress-ipv6"
 {% endif %}

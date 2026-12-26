@@ -539,6 +539,21 @@ def load_topology(*, repo_root):
     }
 
 
+def runner_network(topology, number=1):
+    """The addresses and the Tailscale router port of runner NUMBER of a box (doc/airunner.md#runner-names)."""
+    allocation, step = topology["air"], number - 1
+    try:
+        value = {"ipv4": str(ipaddress.IPv4Address(allocation["ipv4_address"]) + step),
+                 "ipv6": str(ipaddress.IPv6Address(allocation["ipv6_address"]) + step),
+                 "nat_port": allocation["tailscale_nat_port"] + step}
+    except (KeyError, TypeError, ValueError) as error:
+        die(f"the runner allocation platform_air is invalid: {error}")
+    # These addresses are owned by Platform topology, never by an app declaration.
+    if value["ipv4"] not in topology["zones"][allocation["zone"]].get("reserved_ipv4_addresses", []):
+        die(f"the Platform runner address {value['ipv4']} must be reserved in its zone")
+    return value
+
+
 def dom0_bridge_keys(topology):
     """Return the bridge keys that dom0 gives physical ports.
 

@@ -20,7 +20,7 @@ class MaintenanceCycle(unittest.TestCase):
         lock.start();self.addCleanup(lock.stop)
 
     def test_lost_replacement_reply_retains_exact_resume_id(self):
-        before={'pending':[],'installed':None}
+        before={'pending':[],'installed':{'operation_id':'old'}}
         def interrupted(box,role,**kwargs):
             kwargs['operation_started']('a'*24,Path('/private/frozen'),before)
             raise RuntimeError('connection ended after allocation')
@@ -38,7 +38,7 @@ class MaintenanceCycle(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text())['phase'],'complete')
 
     def test_service_roles_update_without_a_runner_or_implicit_migration(self):
-        view={'instance':{'airunners':['boxb-air']}}
+        view={'instance':{'boxes':{'boxa':{'vpn-egress':{'clients':[]}},'boxb':{}},'airunners':['boxb-air']}}
         absent={'pending':[],'installed':None}
         with tempfile.TemporaryDirectory() as d,patch.object(cycle,'ROOT',Path(d)), \
                 patch.object(cycle.source,'require_controller'),patch.object(cycle.source,'snapshot',return_value=view), \
@@ -48,10 +48,10 @@ class MaintenanceCycle(unittest.TestCase):
             self.assertEqual(execute.call_args.args,('boxa','vpn-egress'))
             self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
             self.assertNotIn('maintenance',execute.call_args.kwargs)
-            with self.assertRaisesRegex(RuntimeError,'declared native runner'):cycle.step('update','boxa','c'*24,'air')
+            with self.assertRaisesRegex(RuntimeError,'does not declare the runner boxa-air'):cycle.step('update','boxa','c'*24,'air')
             # The workspace move used the activity step; only the image update remains.
             with self.assertRaisesRegex(RuntimeError,'only the update of a VM role'):cycle.step('activity','boxa','c'*24)
-            with self.assertRaisesRegex(RuntimeError,'common VM roles'):cycle.step('update','boxa','d'*24,'print')
+            with self.assertRaisesRegex(RuntimeError,'not declared'):cycle.step('update','boxa','d'*24,'print')
 
     def test_unrelated_pending_operation_is_not_adopted(self):
         with patch.object(cycle.service,'step',return_value={'pending':[{'operation_id':'foreign'}]}), \
@@ -81,13 +81,24 @@ class MaintenanceCycle(unittest.TestCase):
         self.assertNotIn('vm_operation',saved);self.assertEqual(saved['failed'],['a'*24])
 
     def test_replacement_of_a_fenced_runner_does_not_request_a_migration(self):
-        fenced={'pending':[],'installed':None,'failed':{'operation_id':'f'*24},
+        fenced={'pending':[],'installed':None,'failed':{'operation_id':'f'*24,'requested_configuration':{}},
                 'assignment':{'operation_id':'f'*24,'stage':'failed'}}
         with patch.object(cycle.service,'step',return_value=fenced), \
                 patch.object(cycle.updates,'execute',return_value={'state':'complete','image':'image'}) as execute:
             cycle.update('boxa','air','b'*24,self.path,self.record)
         self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
         self.assertIsNone(execute.call_args.kwargs['resume'])
+
+    def test_a_declared_runner_without_a_generation_is_created(self):
+        absent={'pending':[],'installed':None,'assignment':None}
+        failed={'pending':[],'installed':None,'failed':{'operation_id':'f'*24,'requested_configuration':{'creation':True}},
+                'assignment':{'operation_id':'f'*24,'stage':'failed'}}
+        for observed in (absent,failed):
+            with self.subTest(observed=observed),patch.object(cycle.service,'step',return_value=observed), \
+                    patch.object(cycle.updates,'execute') as execute, \
+                    patch.object(cycle.updates,'create',return_value={'state':'complete','image':'image'}) as create:
+                cycle.update('boxa','air-x','b'*24,self.path,{'phase':'started'})
+            execute.assert_not_called();self.assertEqual(create.call_args.args,('boxa','air-x'))
 
     def test_recovered_pre_boot_attempt_is_abandoned_and_needs_a_new_attempt(self):
         # The pre-boot deadline passed; dom0 recovery restored the old generation.
@@ -98,11 +109,12 @@ class MaintenanceCycle(unittest.TestCase):
         with patch.object(cycle.service,'step',return_value=observed), \
                 patch.object(cycle.air_maintenance,'remote',return_value=closed), \
                 patch.object(cycle.air_maintenance,'release',return_value={'cleared':True,'workspace':'restored'}) as release, \
+                patch.object(cycle.updates,'step',return_value={'operation':{'requested_configuration':{}}}), \
                 patch.object(cycle.updates,'execute',return_value={'state':'abandoned'}) as execute:
             result=cycle.update('boxa','air','b'*24,self.path,self.record)
         execute.assert_called_once_with('boxa','air',resume='a'*24,lock_held=True,abandon=True)
         # The attempt closed the runner before it ended; the runner opens again at once.
-        release.assert_called_once_with('boxa','a'*24)
+        release.assert_called_once_with('boxa-air','a'*24)
         self.assertEqual((result['state'],result['operation_id']),('abandoned','a'*24))
         record=json.loads(self.path.read_text())
         self.assertNotIn('vm_operation',record);self.assertEqual(record['abandoned'],['a'*24])

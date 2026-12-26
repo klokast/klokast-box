@@ -12,6 +12,8 @@ import re
 import sys
 from typing import Any
 
+from vm_lifecycle_roles import is_runner
+
 
 ROLE_SUFFIXES = ("bootstrap", "dom0", "router", "ops", "air")
 MANAGED_SUFFIXES = ("dom0", "router")
@@ -262,14 +264,14 @@ def expected_tailnet_hostnames_by_box_from_plans(plans: list[dict[str, Any]]) ->
 
 
 def expected_air_by_box_from_plans(plans):
+    """The declared runners of each box: {box: {guest name: guest}}."""
     by_box = {}
     for plan in plans:
         # The controller-private plan is last and can remove old declarations.
         for box in plan.get('box_configs') or {}:
             by_box.pop(box, None)
         for guest in (plan.get('platform_map') or {}).get('airunners', []):
-            if guest.get('hostname') == guest.get('node', '') + '-air':
-                by_box[guest['node']] = guest
+            by_box.setdefault(guest['node'], {})[guest['guest_name']] = guest
     return by_box
 
 
@@ -374,9 +376,8 @@ def expected_guests_for_box(
             for suffix, guest in EXPECTED_GUEST_BY_SUFFIX.items()
         }
     expected_guests.pop("air", None)
-    if expected_air:
-        expected_guests['air'] = {**expected_air, 'role': 'air', 'autostart': True,
-                                  'runtime_state': 'running'}
+    for name, guest in (expected_air or {}).items():
+        expected_guests[name] = {**guest, 'role': 'air', 'autostart': True, 'runtime_state': 'running'}
     return expected_guests
 
 
@@ -438,7 +439,7 @@ def summarize_machines(
             findings.append(finding("warning", "missing_tailscale_machine", hostname, "expected machine is absent from Tailscale"))
         elif runtime_state == "running" and not peer.get("online"):
             findings.append(finding("warning", "offline_tailscale_machine", hostname, "expected machine is offline in Tailscale"))
-        if suffix == 'air' and peer and peer.get('tags') != ['tag:airunner']:
+        if is_runner(suffix) and peer and peer.get('tags') != ['tag:airunner']:
             findings.append(finding('critical', 'airunner_tags', hostname, 'runner must have exactly tag:airunner'))
     return machines
 
@@ -467,7 +468,7 @@ def check_unexpected_machines(
             continue
         elif short in expected_tailnet_hostnames:
             continue
-        elif suffix == 'air' and expected_air:
+        elif suffix in (expected_air or {}):
             continue
         elif suffix not in ROLE_SUFFIXES:
             findings.append(finding("warning", "unexpected_tailscale_machine", short, "Tailscale machine uses the box prefix but is not an expected role"))
@@ -637,7 +638,7 @@ def summarize_box(
         die(f"boxes.{box}.expect_usr is retired; remove it from Platform map overrides")
     optional_suffixes = select_optional_suffixes(box, tailnet_index, live_guest_names, override, expected_guests)
 
-    machine_suffixes = [*MANAGED_SUFFIXES, *optional_suffixes, *(['air'] if expected_air else [])]
+    machine_suffixes = [*MANAGED_SUFFIXES, *optional_suffixes, *sorted(expected_air or {})]
     expected_hosts = [f"{box}-{suffix}" for suffix in machine_suffixes]
     expected_hosts.extend(sorted(expected_app_hostnames))
     expected_hosts.extend(sorted(expected_tailnet_hostnames - expected_app_hostnames))

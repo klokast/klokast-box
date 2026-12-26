@@ -29,12 +29,12 @@ def reconcile_vpn_network(box, work, view):
             os.environ['ANSIBLE_CONFIG'] = previous
 
 
-def release_runner(box, operation):
+def release_runner(name, operation):
     """Release AIR maintenance and report a tmux workspace that did not return."""
     import air_maintenance
-    result=air_maintenance.release(box,operation)
+    result=air_maintenance.release(name,operation)
     if result.get('workspace','restored')=='restored': return {}
-    print('AIR update: '+box+'-air tmux workspace '+result['workspace']+
+    print('AIR update: '+name+' tmux workspace '+result['workspace']+
           '; native histories are retained: '+harness_catalog.resume_text(),file=sys.stderr)
     return {'workspace':result['workspace']}
 
@@ -47,7 +47,7 @@ def history(state):
 BOOTED = ('starting', 'booted', 'tested')
 
 
-def fence_failed(box, role, operation, options):
+def fence_failed(box, role, operation, options, creation=False):
     """Fence a booted runner candidate after a failure. Return the note for the error."""
     try:
         assignment = service.step(box, role, 'status', operation=operation).get('assignment') or {}
@@ -59,6 +59,9 @@ def fence_failed(box, role, operation, options):
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         return ('; the fence step also failed: '+str(error)+'; fence it with: ansible/bin/platform-update update --box '+
                 box+' --role '+role+' --resume '+operation+' --fence')
+    if creation:
+        return ('; the new runner is stopped, and nothing was accepted. A new request creates it again: kk update '+box+'-'+role+
+                '; delete it with: kk air remove '+box+'-'+role)
     return ('; the candidate is fenced: the runner is stopped on its last accepted root, and the failed candidate root is deleted. '
             'A new update creates a new root from current inputs: '
             'ansible/bin/platform-update update --box '+box+' --role '+role)
@@ -126,9 +129,9 @@ ADVANCING = {'armed': 'stopping {}', 'fenced': 'stopping {}', 'stopped': 'bootin
 
 
 def enrollment_key(box, role):
-    """Mint the one-use Tailscale key of a created controller with the controller broker.
+    """Mint the one-use Tailscale key of a created controller or runner with the controller broker.
 
-    A Tailnet device with the name of the new controller makes the enrollment
+    A Tailnet device with the name of the new VM makes the enrollment
     take another name: refuse it before a key exists.
     """
     name = box + '-' + role
@@ -139,16 +142,18 @@ def enrollment_key(box, role):
     if any(peer.get('HostName') == name for peer in peers):
         raise RuntimeError('the Tailnet already has a device named ' + name + '; delete that device in the Tailscale '
                            'admin console before the creation enrolls ' + name)
-    minted = subprocess.run(['sudo', '-n', '/usr/local/sbin/ts-authkey-ops', '--hostname', name, '--tags', 'tag:ops'],
+    broker, tag = ('ts-authkey-airunner', 'tag:airunner') if service.is_runner(role) else ('ts-authkey-ops', 'tag:ops')
+    minted = subprocess.run(['sudo', '-n', '/usr/local/sbin/' + broker, '--hostname', name, '--tags', tag],
                             capture_output=True, text=True, timeout=120)
     if minted.returncode:
-        raise RuntimeError('ts-authkey-ops failed on this controller: ' +
+        raise RuntimeError(broker + ' failed on this controller: ' +
                            command_failure.redact(minted.stderr.strip() or 'exit status ' + str(minted.returncode))[-500:])
     return minted.stdout.strip()
 
 
 def finish(box, role, work, variables, observed, operation, image, checksum, *, resume=None, abandon=False):
     config=variables['service_configuration'];name=box+'-'+role
+    creation=config.get('creation') is True
     options={'repo':work/'public','inventory':work/'inventory/hosts.json','operation':operation,'checksum':checksum}
     state=None;window=None;converged=False
     try:
@@ -159,7 +164,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
         # The source archive goes to dom0 with the inputs; the finalizer reads it before the first boot.
         source=work/'controller-source.tar' if 'controller_source' in config else None
         state=service.step(box,role,'prepare',payload=config,receipt=variables['service_receipt'],source=source,**options)
-        if role == 'air' and resume and state.get('journal', {}).get('stage') in ('starting', 'booted'):
+        if service.is_runner(role) and resume and state.get('journal', {}).get('stage') in ('starting', 'booted'):
             # A resume never repeats a configuration step after boot.
             raise RuntimeError('the candidate '+name+' booted before this resume')
         for _ in range(8):
@@ -181,7 +186,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                 state=service.step(box,role,'advance',**options)
                 stage=state['journal']['stage']
                 break
-            if role == 'air' and state.get('journal', {}).get('stage', (observed.get('assignment') or {}).get('stage')) in ('stopped', 'starting', 'booted') and ('routing_profile' in config or 'vpn_network' in variables):
+            if service.is_runner(role) and state.get('journal', {}).get('stage', (observed.get('assignment') or {}).get('stage')) in ('stopped', 'starting', 'booted') and ('routing_profile' in config or 'vpn_network' in variables):
                 if 'vpn_network' in variables:
                     service.authority(box, role)
                     view = variables['vpn_network']
@@ -196,15 +201,15 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                 reconcile_vpn_network(box, work, view)
             if role == 'ops' and state.get('journal', {}).get('stage') == 'armed' and not config.get('creation'):
                 vm_service_probe.probe(box, role)  # Recheck the live guarded controller and its credential custody before stopping it.
-            if role == 'air' and state.get('journal', {}).get('stage') == 'armed':
+            if service.is_runner(role) and state.get('journal', {}).get('stage') == 'armed':
                 import air_maintenance
                 if harness_catalog.recorded_versions(config):
                     import air_image_update
                     air_image_update.require_current(name,harness_catalog.recorded_versions(config),
-                                                     installed=config.get('fenced_versions'))
-                # A fenced runner is stopped, and the operation that closed it holds its closure.
-                if not config.get('fenced_operation'):
-                    air_maintenance.before_stop(box, operation, 'air')
+                                                     installed={} if creation else config.get('fenced_versions'))
+                # A new runner has no session. A fenced runner is stopped, and the operation that closed it holds its closure.
+                if not creation and not config.get('fenced_operation'):
+                    air_maintenance.before_stop(name, operation, 'air')
             key=None
             if config.get('creation') and state.get('journal', {}).get('stage') == 'stopped' and not state.get('enrollment'):
                 progress('enrolling the new '+name+' in the Tailnet with a one-use key')
@@ -214,11 +219,11 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             stage=state['journal']['stage']
             if stage in ('booted','complete'): break
         closure=config.get('fenced_operation') or operation
-        released=release_runner(box,closure) if stage=='complete' and role=='air' else {}
+        released=release_runner(name,closure) if stage=='complete' and service.is_runner(role) and not creation else {}
         if stage=='complete': return {'state':'complete','box':box,'role':role,'image':image,'replaced':False,**history(state),**released}
         if stage!='booted': raise RuntimeError('service did not reach the recorded boot stage')
         progress('configuring the replacement '+name)
-        if role in ('ops','air'):
+        if role == 'ops' or service.is_runner(role):
             import vm_control_updates
             vm_control_updates.configure(box,role,work,variables)
         progress('running health checks on the replacement '+name)
@@ -269,17 +274,19 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
             progress('verifying the '+name+' network')
             service.authority(box,role)
             vm_router_updates.verify_network(box,work,variables['router_verification'])
-        if role=='air' and harness_catalog.recorded_versions(config):
+        if service.is_runner(role) and not creation and harness_catalog.recorded_versions(config):
             import air_maintenance
             progress('restoring the tmux workspace on '+name)
-            air_maintenance.remote(box,'image-restore',operation=closure)
+            air_maintenance.remote(name,'image-restore',operation=closure)
         progress('recording the test results and accepting the replacement '+name)
         service.step(box,role,'checks',payload=checks,**options)
         service.step(box,role,'advance',**options)
         state=service.step(box,role,'advance',**options)
         if state['journal']['stage']!='complete': raise RuntimeError('service acceptance is incomplete')
-        if role=='air':progress('releasing '+name+' from maintenance')
-        released=release_runner(box,closure) if role=='air' else {}
+        released={}
+        if service.is_runner(role) and not creation:
+            progress('releasing '+name+' from maintenance')
+            released=release_runner(name,closure)
         return {'state':'complete','box':box,'role':role,'image':image,'operation_id':operation,'replaced':True,**history(state),**released}
     except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as error:
         if window is not None:
@@ -289,7 +296,7 @@ def finish(box, role, work, variables, observed, operation, image, checksum, *, 
                 note = '; closing the gateway operation also failed: '+str(failure)
                 raise RuntimeError(str(error)+note+'; resume with: ansible/bin/platform-update update --box '+box+' --role '+role+' --resume '+operation) from error
             raise RuntimeError(str(error)+note) from error
-        note = fence_failed(box, role, operation, options) if role == 'air' and not abandon and state is not None else None
+        note = fence_failed(box, role, operation, options, creation) if service.is_runner(role) and not abandon and state is not None else None
         if note: raise RuntimeError(str(error)+note) from error
         if state is None and not resume:
             raise RuntimeError(str(error)+service.prepare_failure_hint(box,role,operation,image)) from error

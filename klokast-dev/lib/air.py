@@ -1,6 +1,5 @@
-"""Preferred runner selection and OpenSSH/Mosh transport for native runners."""
+"""The AI runners from the MacBook: names, status and OpenSSH/Mosh transport."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,17 +8,13 @@ import shutil
 import subprocess
 import sys
 
+REPO = Path(__file__).resolve().parents[2]
+sys.path.append(str(REPO / 'ansible/lib'))
+import harness_catalog
+import vm_lifecycle_roles as vm_roles
+
 HELPER = '/usr/local/bin/klokast-air-workspace'
 BOX = re.compile(r'[a-z][a-z0-9-]{0,30}')
-# Countries that are not in the published lists of supported countries, read on 2026-11-29:
-# https://www.anthropic.com/supported-countries and https://developers.openai.com/api/docs/supported-countries
-# Only these countries were checked. Update a client when its provider changes its list.
-LLM_CLIENTS = {
-    'claude': {'provider': 'Anthropic', 'home': 'US',
-               'unsupported': frozenset('AF BY CN CU HK IR KP MO RU SY VE'.split())},
-    'codex': {'provider': 'OpenAI', 'home': 'US',
-              'unsupported': frozenset('BY CN CU HK IR KP MO RU SY VE'.split())},
-}
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
        '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2']
 
@@ -37,70 +32,65 @@ def read_json(path):
     return json.loads(path.read_text(), object_pairs_hook=unique)
 
 
-def declarations(path):
-    if not path:
+def runners(instance):
+    """Return the names of the declared runners, sorted. BOX-air sorts before BOX-air-SLUG."""
+    if not instance:
         raise ValueError('select a private Instance worktree with --instance PATH or KLOKAST_INSTANCE')
-    value = read_json(Path(path).expanduser() / 'klokast-instance.json')
+    value = read_json(Path(instance).expanduser() / 'klokast-instance.json')
     if type(value.get('schema-version')) is not int or value['schema-version'] != 1:
         raise ValueError('Instance schema-version must be 1')
-    suffix = value.get('tailscale', {}).get('tailnet-dns-name', '')
-    if not isinstance(suffix, str) or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]*\.)+ts\.net', suffix):
-        raise ValueError('Instance needs a valid tailscale.tailnet-dns-name')
-    names = value.get('airunners')
-    if (not isinstance(names, list) or not names or
-            any(not isinstance(n, str) for n in names) or len(names) != len(set(names))):
-        raise ValueError('Instance airunners must contain unique runner names')
-    boxes = []
+    # Remove the list form when each Instance has the map (doc/klokast-instance-specification.md#ai-runner-placement).
+    declared = value.get('airunners')
+    if not isinstance(declared, (dict, list)) or any(not isinstance(name, str) for name in declared):
+        raise ValueError('Instance airunners must declare the runners by name')
+    names = sorted(name for name in declared if vm_roles.runner(name))
     for name in names:
-        if name.endswith('-air'):
-            box = name[:-4]
-            if not BOX.fullmatch(box) or box not in value.get('boxes', {}):
-                raise ValueError('runner references an invalid or undeclared box: ' + name)
-            boxes.append(box)
-    if not boxes:
-        raise ValueError('kk air requires a declared native <box>-air runner')
-    return suffix, sorted(boxes)
+        if vm_roles.runner(name)[0] not in value.get('boxes', {}):
+            raise ValueError('runner references an undeclared box: ' + name)
+    return names
 
 
-def preference(instance, boxes):
-    """Return the runner boxes, preferred first, and the reason for each place.
-
-    A runner in a country that an LLM provider does not support goes last. When all
-    clients come from one country, a runner in that country goes first. A stable hash
-    of the Tailnet name and the box orders the rest, so the choice stays the same on
-    each device and each run.
-    """
-    clients = instance.get('airunner-llms', [])
-    if not isinstance(clients, list) or any(c not in LLM_CLIENTS for c in clients):
-        raise ValueError('Instance airunner-llms names an unknown LLM client; supported: ' + ', '.join(sorted(LLM_CLIENTS)))
-    homes = {LLM_CLIENTS[c]['home'] for c in clients}
-    suffix = instance['tailscale']['tailnet-dns-name']
-    def place(box):
-        country = instance['boxes'][box].get('country', '')
-        blocked = sorted(LLM_CLIENTS[c]['provider'] for c in clients if country in LLM_CLIENTS[c]['unsupported'])
-        if blocked:
-            return 2, 'backup only: ' + ' and '.join(blocked) + ' do not support ' + (country or 'its country')
-        if len(homes) == 1 and country in homes:
-            return 0, 'in ' + country + ', the country of the LLM providers'
-        return 1, 'supported by the LLM providers' if clients else 'no LLM client is declared'
-    rank = {box: (place(box)[0], hashlib.sha256((suffix + '\0' + box).encode()).hexdigest()) for box in boxes}  # SHA-256 label
-    ordered_boxes = sorted(boxes, key=rank.__getitem__)
-    return ordered_boxes, {box: place(box)[1] for box in boxes}
+def known_hosts():
+    return Path.home() / '.ssh/known_hosts'
 
 
-def probe(box):
+def forget_host(name):
+    """Delete the SSH host key of NAME: a new runner with this name has another key."""
+    path = known_hosts()
+    if path.exists():
+        result = subprocess.run(['ssh-keygen', '-R', name, '-f', str(path)], text=True, capture_output=True, timeout=20)
+        if result.returncode:
+            raise RuntimeError('cannot delete the host key of ' + name + ' from ' + str(path) + ': ' + result.stderr.strip()[-500:])
+
+
+def learn_host(name):
+    """Record the SSH host key of a new runner from the Tailscale network map (doc/cryptography.md#ssh-host-keys)."""
+    path = known_hosts()
+    if path.exists() and subprocess.run(['ssh-keygen', '-F', name, '-f', str(path)], capture_output=True, timeout=20).returncode == 0:
+        return
+    result = subprocess.run([sys.executable, str(REPO / 'ansible/bin/platform-known-hosts'), name], text=True, capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError('cannot read the SSH host key of ' + name + ': ' + result.stderr.strip()[-500:])
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with path.open('a+') as stream:
+        stream.seek(0)
+        content = stream.read()
+        stream.write(('' if not content or content.endswith('\n') else '\n') + result.stdout)
+
+
+def probe(name):
     try:
-        result = subprocess.run([*SSH, 'agent@' + box + '-air', HELPER, 'status'],
+        result = subprocess.run([*SSH, 'agent@' + name, HELPER, 'status'],
                                 text=True, capture_output=True, timeout=20)
         if result.returncode:
             stage = 'SSH connection failed' if result.returncode == 255 else 'remote workspace status command failed'
-            raise ValueError('{} (exit {}): {}. Check with: ssh agent@{}-air {} status'.format(
-                stage, result.returncode, result.stderr.strip()[-800:] or 'no error output', box, HELPER))
+            raise ValueError('{} (exit {}): {}. Check with: ssh agent@{} {} status'.format(
+                stage, result.returncode, result.stderr.strip()[-800:] or 'no error output', name, HELPER))
         try:
             value = json.loads(result.stdout, object_pairs_hook=unique)
         except ValueError as error:
             raise ValueError('remote workspace status is invalid JSON: ' + str(error)) from None
-        if (not isinstance(value, dict) or value.get('schema_version') != 1 or value.get('hostname') != box + '-air' or
+        if (not isinstance(value, dict) or value.get('schema_version') != 1 or value.get('hostname') != name or
                 any(type(value.get(k)) is not bool for k in ('available', 'workspace', 'maintenance')) or
                 type(value.get('attached')) is not int or not isinstance(value.get('busy_pids'), list) or
                 not isinstance(value.get('readiness_errors', []), list) or
@@ -108,7 +98,7 @@ def probe(box):
             raise ValueError('runner returned an incompatible workspace status')
         return value
     except subprocess.TimeoutExpired:
-        error = 'SSH workspace status probe timed out after 20 seconds; check: ssh agent@' + box + '-air ' + HELPER + ' status'
+        error = 'SSH workspace status probe timed out after 20 seconds; check: ssh agent@' + name + ' ' + HELPER + ' status'
     except OSError as cause:
         error = 'could not run the local SSH probe: ' + str(cause)
     except (ValueError, subprocess.SubprocessError) as cause:
@@ -131,81 +121,95 @@ def closed_reason(status):
             'Check it with `kk status`').format(kind, held.get('operation', 'unknown'))
 
 
-def choose(order, explicit=None, inspect=probe):
-    """Select the explicit runner, else the first usable runner in the preferred order.
-
-    Each runner keeps its own workspace. A backup runner is used only while the preferred one is not usable.
-    """
-    if explicit and explicit not in order:
-        raise ValueError('runner is not declared in Instance: ' + explicit)
-    errors = []
-    for box in [explicit] if explicit else order:
-        value = inspect(box)
-        if value['available'] and not value['maintenance']:
-            for error in errors:
-                print('kk air: skipped ' + error, file=sys.stderr)
-            return box
-        errors.append(box + '-air: ' + (unavailable_reason(value) if not value['available'] else closed_reason(value)))
-    raise ValueError(('runner is not usable; ' if explicit else 'no usable runner; ') + '; '.join(errors))
+def select(names, name=None):
+    """Return the runner NAME, or the only declared runner."""
+    if name:
+        if name not in names:
+            raise ValueError('%s is not a declared runner; the Instance declares %s' % (name[:63], ', '.join(names) or 'none'))
+        return name
+    if len(names) != 1:
+        raise ValueError('name the runner: kk air NAME. The Instance declares ' + (', '.join(names) or 'no runner'))
+    return names[0]
 
 
-def attach(box):
+def usable(name):
+    """Refuse a runner that cannot take a session now, with its cause."""
+    value = probe(name)
+    if not value['available'] or value['maintenance']:
+        raise ValueError(name + ' is not usable: ' + (unavailable_reason(value) if not value['available'] else closed_reason(value)))
+    return name
+
+
+def show(names):
+    for name in names:
+        status = probe(name)
+        if status.get('error'):
+            print('{} available=False closed=unknown workspace=unknown attached=unknown work=unknown error={}'.format(name, status['error']))
+            continue
+        detail = ''
+        if status['maintenance']:
+            detail += ' closed_by=' + str((status.get('reservation') or {}).get('operation', 'unknown'))
+        if not status['available']:
+            detail += ' error=' + unavailable_reason(status)
+        print('{} available={} closed={} workspace={} attached={} work={}{}'.format(
+            name, status['available'], status['maintenance'], status['workspace'], status['attached'],
+            len(status['busy_pids']), detail))
+
+
+def attach(name):
     if not shutil.which('mosh'):
         raise ValueError('Mosh is missing; run `kk doctor --install`')
-    print('Connecting to ' + box + '-air (tmux main)', flush=True)
+    print('Connecting to ' + name + ' (tmux main)', flush=True)
     # Mosh invokes OpenSSH, including the operator device's existing config.
-    return subprocess.run(['mosh', '--ssh=ssh -o ConnectTimeout=8', 'agent@' + box + '-air',
+    return subprocess.run(['mosh', '--ssh=ssh -o ConnectTimeout=8', 'agent@' + name,
                            '--', HELPER, 'open'], check=False).returncode
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='kk air',description='Open the remote main tmux workspace over Mosh.')
-    parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''))
-    parser.add_argument('action', nargs='?', choices=('source',),
-                        help='source: pin a commit of the runner setup (doc/airunner.md#runner-source)')
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument('--box')
-    group.add_argument('--status', action='store_true')
-    parser.add_argument('--commit', metavar='ID', help='source: the full commit ID')
-    parser.add_argument('--repository', metavar='URL', help='source: the HTTPS URL of the repository, for the first pin')
-    parser.add_argument('--key', metavar='KEY', help='source: the public key of the maintainer or its .pub file')
+    parser = argparse.ArgumentParser(prog='kk air', description='Open the tmux workspace of an AI runner over Mosh, or manage the runners '
+                                     '(doc/airunner.md#runner-commands).')
+    parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''), help=argparse.SUPPRESS)
+    argv = sys.argv[1:] if argv is None else list(argv)
+    # NAME is a machine name BOX-air or BOX-air-SLUG, so it cannot be one of the subcommands.
+    options, rest = parser.parse_known_args([v for v in argv if v not in ('-h', '--help')])
+    if rest and rest[0] in ('add', 'remove', 'list', 'source') or '-h' in argv or '--help' in argv:
+        sub = parser.add_subparsers(dest='action', metavar='[NAME] | add | remove | list | source', required=True)
+        add = sub.add_parser('add', help='declare and create a runner, with its access')
+        add.add_argument('name', metavar='NAME', help='BOX-air, or BOX-air-SLUG for an additional runner of the box')
+        add.add_argument('--harness', required=True, help='the coding harness: ' + ', '.join(harness_catalog.NAMES))
+        add.add_argument('--repo', action='append', dest='repos', metavar='OWNER/NAME', default=[],
+                         help='give the runner push access to this GitHub repository; repeat it for more')
+        add.add_argument('--detach', action='store_true', help='do not follow the creation job')
+        remove = sub.add_parser('remove', help='delete a runner, its data and its access')
+        remove.add_argument('name', metavar='NAME')
+        remove.add_argument('--discard', action='store_true', help='also delete work that is not pushed, or that the runner cannot list')
+        sub.add_parser('list', help='show the runners and their workspaces')
+        source = sub.add_parser('source', help='pin a commit of the runner setup (doc/airunner.md#runner-source)')
+        source.add_argument('--commit', metavar='ID', required=True, help='the full commit ID')
+        source.add_argument('--repository', metavar='URL', help='the HTTPS URL of the repository, for the first pin')
+        source.add_argument('--key', metavar='KEY', help='the public key of the maintainer or its .pub file')
+    else:
+        parser.set_defaults(action=None)
+        parser.add_argument('name', nargs='?', metavar='NAME', help='the runner; without it, the only declared runner')
     args = parser.parse_args(argv)
-    if args.action == 'source':
-        if args.box or args.status or not args.commit:
-            parser.error('use kk air source --commit ID [--repository URL] [--key KEY]')
-        import connector_client  # it imports this module
-        try:
-            return connector_client.runner_source(args)
-        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
-            print('kk air source: ' + str(error), file=sys.stderr)
-            return 2
-    if args.commit or args.repository or args.key:
-        parser.error('--commit, --repository and --key belong to kk air source')
     try:
-        boxes = declarations(args.instance)[1]
-        order, reasons = preference(read_json(Path(args.instance).expanduser() / 'klokast-instance.json'), boxes)
-        if args.status:
-            print('Preferred runner: ' + order[0] + '-air (' + reasons[order[0]] + ')')
-            for box in order:
-                status = probe(box)
-                if status.get('error'):
-                    print('{}-air available=False closed=unknown workspace=unknown attached=unknown work=unknown error={}'.format(
-                        box, status['error']))
-                    continue
-                detail = ''
-                if status['maintenance']:
-                    detail += ' closed_by=' + str((status.get('reservation') or {}).get('operation', 'unknown'))
-                if not status['available']:
-                    detail += ' error=' + unavailable_reason(status)
-                print('{}-air available={} closed={} workspace={} attached={} work={}{}'.format(
-                    box, status['available'], status['maintenance'], status['workspace'], status['attached'],
-                    len(status['busy_pids']), detail))
+        if args.action == 'source':
+            import connector_client  # it imports this module
+            return connector_client.runner_source(args)
+        if args.action in ('add', 'remove'):
+            import air_runner  # it imports this module
+            return getattr(air_runner, args.action)(args)
+        names = runners(args.instance)
+        if args.action == 'list':
+            show(names)
             return 0
         if not shutil.which('mosh'):
             raise ValueError('Mosh is missing; run `kk doctor --install`')
-        return attach(choose(order, args.box))
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
-        print('kk air: ' + str(error), file=sys.stderr)
+        name = select(names, args.name)
+        learn_host(name)
+        return attach(usable(name))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print('kk air' + (' ' + args.action if args.action else '') + ': ' + str(error), file=sys.stderr)
         return 2
 
 

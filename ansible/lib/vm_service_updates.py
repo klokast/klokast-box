@@ -26,6 +26,7 @@ import vm_router_updates
 from platform_maintenance import progress
 from platform_updates import digest
 
+from vm_lifecycle_roles import INFRASTRUCTURE, ROOT_GIB, DATA_GIB, is_runner, kind
 from vm_service_runtime import REPO, ROOT, ROLES, authority, profile, resume_command, step, target
 from vm_service_execution import finish
 
@@ -43,7 +44,7 @@ def fence_candidate(box, role, operation):
     The next update creates a new root from current inputs. See
     doc/architecture.md, "accepted or fenced".
     """
-    if role != 'air': raise RuntimeError('only a runner candidate can be fenced; see the lifecycle rules in doc/architecture.md')
+    if not is_runner(role): raise RuntimeError('only a runner candidate can be fenced; see the lifecycle rules in doc/architecture.md')
     observed = step(box, role, 'status', operation=operation)
     assignment = observed.get('assignment') or {}
     record = observed.get('operation')
@@ -71,7 +72,7 @@ def accepted_image(observed):
     return (record or {}).get('image')
 
 
-def delete_unused_images(box, role, kind):
+def delete_unused_images(box, role, group):
     """Delete the images of this profile that no root uses; keep the image of the accepted root.
 
     Dom0 deletes the failed candidate roots when it fences a runner, and the
@@ -83,10 +84,10 @@ def delete_unused_images(box, role, kind):
     keep = accepted_image(step(box, role, 'status'))
     if not keep:
         raise RuntimeError(box+'-'+role+' has no accepted root record that names the image to keep; no image was deleted')
-    progress('deleting the images of the '+kind+' '+box+'-'+role+' roots; keeping '+keep)
+    progress('deleting the images of the '+group+' '+box+'-'+role+' roots; keeping '+keep)
     outcome = images.local_action(box, profile(role), inputs.revision(REPO, True), 'cleanup', keep)
     if 'error' in outcome:
-        raise RuntimeError('the deletion of the '+kind+' '+box+'-'+role+' images failed: '+outcome['error']+'; log: '+str(outcome.get('log')))
+        raise RuntimeError('the deletion of the '+group+' '+box+'-'+role+' images failed: '+outcome['error']+'; log: '+str(outcome.get('log')))
     return {'kept_image': keep, 'removed_images': outcome.get('retired_candidates', []),
             'unknown_unchanged': outcome.get('unknown_unchanged', []), 'log': outcome.get('log')}
 
@@ -137,13 +138,15 @@ def abandon_unbooted(box, role, operation):
     update installation lock.
     """
     progress('abandoning the attempt '+operation+' of '+box+'-'+role+': its new VM did not start')
+    record = step(box, role, 'status', operation=operation).get('operation') or {}
     result = execute(box, role, resume=operation, lock_held=True, abandon=True)
     if result.get('state') != 'abandoned':
         raise RuntimeError('VM operation '+operation+' could not be abandoned: '+str(result.get('state')))
-    if role == 'air':
+    # A creation closed no runner.
+    if is_runner(role) and not record.get('requested_configuration', {}).get('creation'):
         import air_maintenance
         # No VM operation is pending now, so a runner closure of a replacement has ended.
-        air_maintenance.reopen(box, 'air', air_maintenance.remote(box, 'status').get('reservation'))
+        air_maintenance.reopen(box+'-'+role, 'air', air_maintenance.remote(box+'-'+role, 'status').get('reservation'))
 
 
 def close_unbooted(box, role, operation):
@@ -166,7 +169,7 @@ def close_unbooted(box, role, operation):
 
 def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, operation_started=None, before_change=None):
     # before_change runs just before the first change of the VM; it can stop a requested job there.
-    if (rebuild or retire) and role not in ROLES:
+    if (rebuild or retire) and kind(role) not in ROLES:
         raise RuntimeError('rebuild and generation retirement require a supported service role')
     if rebuild and (resume or retire):
         raise RuntimeError('rebuild cannot accompany resume or retirement')
@@ -181,14 +184,14 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
         observed = step(box, role, 'status', operation=resume or '')
         # A fenced runner is stopped: no agent runs on it, and its closure stays until a new root replaces it.
         failed = observed.get('failed') if (observed.get('assignment') or {}).get('stage') == 'failed' else None
-        if role == 'air' and not resume and not retire and not failed:
+        if is_runner(role) and not resume and not retire and not failed:
             import air_maintenance
-            before_idle = air_maintenance.remote(box, 'image-idle')
+            before_idle = air_maintenance.remote(box+'-'+role, 'image-idle')
             held = before_idle.get('reservation')
             # The VM journal decides about a closure of a runner replacement:
             # a pending replacement resumes, and the closure of any other has ended.
             if held and held.get('owner') == 'air' and not dry_run and not observed['pending']:
-                held = air_maintenance.reopen(box, 'air', held)
+                held = air_maintenance.reopen(box+'-'+role, 'air', held)
             if held and held.get('owner') != 'air':
                 return {'state':'skipped','box':box,'role':role,
                         'reason':'runner is closed for '+air_maintenance.closed_by(held)+'; resume that operation first'}
@@ -209,12 +212,13 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             raise RuntimeError('incomplete service update; resume with: '+resume_command(box,record))
         if retire:
             return step(box, role, 'retire-plan' if dry_run else 'retire')
-        if failed and (role != 'air' or resume):
+        if failed and (not is_runner(role) or resume):
             raise RuntimeError(box+'-'+role+' is fenced after operation '+failed['operation_id']+' failed; replace it with a new update without other options')
-        if role in ('ops','air') and not resume and not dry_run and not observed.get('installed') and not failed:
+        if kind(role) in INFRASTRUCTURE and not resume and not dry_run and (
+                not observed.get('installed') and not failed or needs_creation(role, observed)):
             raise RuntimeError(box+'-'+role+' has no accepted generation; no image was prepared'+
                                ('; create it on its guardian with: ansible/bin/platform-update create --box '+box+' --role ops --image OPERATION_ID'
-                                if role == 'ops' else ''))
+                                if role == 'ops' else '; create it with: ansible/bin/platform-update create --box '+box+' --role '+role))
         installed = observed['installed']
         if resume:
             record = pending[0] if pending else observed.get('operation') or installed
@@ -228,9 +232,9 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 raise RuntimeError('VM operation '+resume+' was abandoned and installed nothing; request a new update')
             if not pending and not abandon:
                 vm_service_probe.verify(record['requested_configuration'].get('before'), vm_service_probe.probe(box,role), record, unfinished=False, sources=sources)
-                if role == 'air':
+                if is_runner(role):
                     import air_maintenance
-                    air_maintenance.release(box, resume)
+                    air_maintenance.release(box+'-'+role, resume)
                 return {'state':'complete','box':box,'role':role,'image':record['image'],'replaced':False}
             work, variables = inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=ROOT,source=REPO)
             operation = resume; image = record['image']; checksum = record['inputs_sha512']
@@ -240,7 +244,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             if dry_run: return {'state':'planned','box':box,'role':role,'profile':profile(role),'installed_image':installed['image'] if installed else None,
                                'engine_commit':revision,'instance_commit':instance,
                                'configuration':{'installed_sha512':current,'declared_sha512':wanted,'changed':current!=wanted},
-                               'storage':{'root_gib':100 if role=='ops' else 50,'data_gib':50} if role in ('ops','air') else None}
+                               'storage':{'root_gib':ROOT_GIB[kind(role)],'data_gib':DATA_GIB} if kind(role) in INFRASTRUCTURE else None}
             if image is None:
                 progress('image build: starting on '+box+'-ops')
                 built=images.local_action(box,profile(role),revision,'prepare')
@@ -248,7 +252,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 image=built['operation_id']
             if installed and image==installed['image'] and not rebuild:
                 if current==wanted:
-                    vm_service_probe.verify(installed['requested_configuration']['before'], vm_service_probe.probe(box,role), installed, unfinished=False, sources=sources)
+                    vm_service_probe.verify(installed['requested_configuration'].get('before'), vm_service_probe.probe(box,role), installed, unfinished=False, sources=sources)
                     return {'state':'complete','box':box,'role':role,'image':image,'replaced':False}
                 # One kind of change: a new configuration also gets a new root, from the same image.
                 progress('the image is unchanged and the configuration changed; replacing the root of '+box+'-'+role)
@@ -290,7 +294,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['bootstrap_dns'] = selected['bootstrap-dns']
             if role == 'vpn-egress':
                 config['routing_profile'] = selected
-            if role=='air':
+            if is_runner(role):
                 import air_image_update
                 import harness_catalog
                 versions=harness_catalog.frozen_versions(receipt['files']['inputs.json'])
@@ -303,7 +307,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 air_image_update.require_current(box+'-'+role,versions,installed=config.get('fenced_versions'))
                 config.update({name+'_version':version for name,version in versions.items()})
             release = receipt['files']['release-evidence.json']
-            if role in ('ops','air'):
+            if kind(role) in INFRASTRUCTURE:
                 from platform_updates import no_application_release
                 candidate=receipt['files']['candidate.json'];boot=candidate['boot_test']
                 no_application_release(receipt['files']['inputs.json'],candidate,boot.get('openrc_test',{}))
@@ -311,11 +315,11 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                           configuration_sha512=wanted,configuration_components=components,
                           image_evidence={'kernel_release':release['kernel_release'],'packages_sha512':digest(release['packages'])})
             variables={'service_configuration':config,'service_image':image,'service_receipt':receipt}
-            if role in ('ops','air'):
+            if kind(role) in INFRASTRUCTURE:
                 import vm_control_updates
                 config.update(vm_control_updates.configuration(box,role,before))
-                if role=='air':
-                    variables['vpn_network']=vm_control_updates.network_configuration(box,config['infrastructure_creation'])
+                if is_runner(role):
+                    variables['vpn_network']=vm_control_updates.network_configuration(box+'-'+role,config['infrastructure_creation'])
                 if role=='ops':
                     variables['ops_instance_repo_url']=inputs.run(['git','-C',inputs.INSTANCE,'remote','get-url','origin'])
                     # The finalizer clones both commits before the first boot; see doc/controller.md#controller-source.
@@ -372,22 +376,36 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
 
 
 # The roles that can be created on a box without one (doc/platform-updates.md#vm-creation).
-CREATION_ROLES = ('ops',)
-# The numeric accounts of a new controller; the finalizer refuses others
+CREATION_ROLES = ('ops', 'air')
+# The numeric accounts of a new controller or runner; the finalizer refuses others
 # (CREATION_ACCOUNTS in vm_control_personalize.py).
-CREATION_ACCOUNTS = {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]}
+CREATION_ACCOUNTS = {'ops': {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion': [1003, 1003]},
+                     'air': {'neo': [1000, 1000], 'agent': [1004, 1004]}}
 
 
-def create(box, role, *, image, dry_run=False, lock_held=False, operation_started=None):
-    """Create the first generation of ROLE on BOX from IMAGE, a qualified image on its dom0.
+def needs_creation(role, observed):
+    """True for a runner of which dom0 never accepted a generation; OBSERVED is its dom0 status.
 
-    The guardian of BOX runs it. The receipt of IMAGE comes from its own
-    catalog, which holds the receipts of the images that it installed on BOX.
+    A failed creation selects no generation, so the next request creates the runner again.
+    """
+    failed = observed.get('failed')
+    return is_runner(role) and not observed.get('installed') and not observed.get('pending') and (
+        not observed.get('assignment') or bool(failed) and failed['requested_configuration'].get('creation') is True)
+
+
+def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_started=None, before_change=None):
+    """Create the first generation of ROLE on BOX.
+
+    The guardian of BOX creates its controller from IMAGE, a qualified image on
+    its dom0: the receipt comes from the catalog of the guardian, which holds
+    the receipts of the images that it installed on BOX. The owner of BOX
+    creates its runners and prepares the image like an update.
     A resume or an abandon uses execute(); see doc/platform-updates.md#vm-creation.
     """
-    if role not in CREATION_ROLES:
+    if kind(role) not in CREATION_ROLES:
         raise RuntimeError('a creation is supported only for ' + ', '.join(CREATION_ROLES))
-    if not vm_local_images.OP.fullmatch(image or ''):
+    runner = is_runner(role)
+    if not runner and not vm_local_images.OP.fullmatch(image or ''):
         raise RuntimeError('a creation requires --image OPERATION_ID of a qualified ' + profile(role) + ' image on ' + box + '-dom0')
     with contextlib.nullcontext() if lock_held else runtime.vm_update_installation_lock():
         authority(box, role)
@@ -401,8 +419,20 @@ def create(box, role, *, image, dry_run=False, lock_held=False, operation_starte
                                'ansible/bin/platform-update update --box ' + box + ' --role ' + role)
         revision = inputs.revision(REPO, True)
         instance = inputs.revision(inputs.INSTANCE, True)
+        if dry_run and runner:
+            return {'state': 'planned', 'box': box, 'role': role, 'profile': profile(role), 'creation': True,
+                    'engine_commit': revision, 'instance_commit': instance}
         catalog = Path('/var/lib/klokast/updates/discovery')
-        receipt = vm_local_images.export_receipt(catalog / 'builds', box, image)
+        if runner:
+            if image is None:
+                progress('image build: starting on ' + box + '-ops')
+                built = images.local_action(box, profile(role), revision, 'prepare')
+                if built.get('state') not in ('candidate-built', 'candidate-reused'):
+                    raise RuntimeError('image preparation is incomplete')
+                image = built['operation_id']
+            receipt = images.local_action(box, profile(role), revision, 'image-receipt', image)
+        else:
+            receipt = vm_local_images.export_receipt(catalog / 'builds', box, image)
         vm_local_images.validate(box, image, receipt['files'])
         if receipt['files']['inputs.json']['profile'] != profile(role):
             raise RuntimeError('image ' + image + ' is not a ' + profile(role) + ' image')
@@ -417,20 +447,31 @@ def create(box, role, *, image, dry_run=False, lock_held=False, operation_starte
         import vm_control_updates
         config = {'box': box, 'role': role, 'image': image, 'creation': True, 'engine_commit': revision,
                   'instance_commit': instance, 'configuration_sha512': wanted, 'configuration_components': components,
-                  'root_partition': '', 'source_files': {}, 'accounts': CREATION_ACCOUNTS,
+                  'root_partition': '', 'source_files': {}, 'accounts': CREATION_ACCOUNTS[kind(role)],
                   'image_evidence': {'kernel_release': release['kernel_release'], 'packages_sha512': digest(release['packages'])},
-                  **vm_control_updates.creation_configuration(box, CREATION_ACCOUNTS)}
-        variables = {'service_configuration': config, 'service_image': image, 'service_receipt': receipt,
-                     'ops_instance_repo_url': inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])}
-        config['controller_source'] = {'public_commit': revision, 'instance_commit': instance,
-                                       'instance_origin': variables['ops_instance_repo_url'],
-                                       'collection': config['toolchains']['collection']}
+                  **vm_control_updates.creation_configuration(box, role, CREATION_ACCOUNTS[kind(role)])}
+        variables = {'service_configuration': config, 'service_image': image, 'service_receipt': receipt}
+        if runner:
+            import air_image_update
+            import harness_catalog
+            versions = harness_catalog.frozen_versions(receipt['files']['inputs.json'])
+            # A new runner has no installed harness that the image could downgrade.
+            air_image_update.require_current(box + '-' + role, versions, installed={})
+            config.update({name + '_version': version for name, version in versions.items()})
+            variables['vpn_network'] = vm_control_updates.network_configuration(box + '-' + role, config['infrastructure_creation'])
+        else:
+            variables['ops_instance_repo_url'] = inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])
+            config['controller_source'] = {'public_commit': revision, 'instance_commit': instance,
+                                           'instance_origin': variables['ops_instance_repo_url'],
+                                           'collection': config['toolchains']['collection']}
         if dry_run:
             return {'state': 'planned', 'box': box, 'role': role, 'image': image, 'creation': True,
                     'engine_commit': revision, 'instance_commit': instance, 'configuration_sha512': wanted}
+        if before_change: before_change()
         progress('freezing the creation inputs')
         work, checksum = inputs.freeze(REPO, variables, configuration_key='service_configuration', root=ROOT)
-        vm_control_updates.source_archive(work, revision, instance, config['toolchains'])
+        if 'controller_source' in config:
+            vm_control_updates.source_archive(work, revision, instance, config['toolchains'])
         operation = secrets.token_hex(12)
         inputs.save(work/'operation.json', {'box': box, 'role': role, 'operation_id': operation, 'inputs_sha512': checksum})
         if operation_started:
@@ -442,6 +483,18 @@ def create(box, role, *, image, dry_run=False, lock_held=False, operation_starte
         if result.get('state') == 'complete' and result.get('replaced'):
             after_replacement(box, role, result)
         return result
+
+
+def remove(box, role):
+    """Delete the VM of a runner that the Instance no longer declares; see doc/platform-updates.md#runner-removal.
+
+    The caller holds the VM update installation lock.
+    """
+    progress('deleting the VM ' + box + '-' + role + ' and its disks')
+    result = step(box, role, 'remove')
+    # No later update of this runner deletes its frozen inputs.
+    result['snapshots'] = superseded_snapshots(box, role)
+    return result
 
 
 def after_replacement(box, role, result):
@@ -491,7 +544,7 @@ def superseded_snapshots(box, role, root=ROOT):
 
 def failed_images(box, role, operation):
     """After dom0 fenced this runner operation, delete its image at once. Return a note for the error."""
-    if role != 'air': return ''
+    if not is_runner(role): return ''
     try:
         assignment = step(box, role, 'status').get('assignment') or {}
         if assignment.get('operation_id') != operation or assignment.get('stage') != 'failed': return ''

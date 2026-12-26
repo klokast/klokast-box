@@ -14,7 +14,8 @@ import vm_service_probe
 
 REPO = Path(__file__).resolve().parents[2]
 ROOT = Path('/home/smith/private/klokast/vm-replacement-inputs')
-from vm_lifecycle_roles import PROFILES, profile
+import vm_lifecycle_roles as vm_roles
+from vm_lifecycle_roles import PROFILES, is_runner, profile
 ROLES = tuple(PROFILES)
 
 
@@ -25,12 +26,12 @@ def resume_command(box, record):
 def require_declared(instance, box, role):
     """Refuse BOX-ROLE unless the Instance declares it. A declared service VM runs."""
     declared = instance['boxes'].get(box)
-    if declared is None or role not in ROLES: raise RuntimeError('service target is not declared')
+    if declared is None or vm_roles.kind(role) not in ROLES: raise RuntimeError('service target is not declared')
     if role == 'ops':
         if box not in instance.get('controllers', []): raise RuntimeError('controller VM is not declared')
-    elif role == 'air':
-        if box+'-air' not in instance['airunners']:
-            raise RuntimeError('runner VM is not declared in Instance')
+    elif vm_roles.is_runner(role):
+        if box+'-'+role not in instance['airunners']:
+            raise RuntimeError('the Instance does not declare the runner '+box+'-'+role)
     elif role == 'vpn-egress' and not declared.get('vpn-egress'):
         raise RuntimeError('VPN gateway is not declared')
 
@@ -51,8 +52,22 @@ def target(view, box, role):
         raise RuntimeError(str(error)) from None
 
 
-def authority(box, role):
-    target(platform_source.snapshot(), box, role)
+# Steps for a runner name that the Instance does not declare: before its creation and after its removal.
+UNDECLARED = ('creation-check', 'remove')
+
+
+def undeclared_runner(view, box, role):
+    """Refuse BOX-ROLE unless it is a runner that the Instance does not declare and this controller owns its box."""
+    if not is_runner(role) or box not in view['instance']['boxes']:
+        raise RuntimeError('the step needs the name of a runner of a declared box, not ' + box + '-' + role)
+    if box + '-' + role in view['instance'].get('airunners', []):
+        raise RuntimeError('the Instance still declares the runner ' + box + '-' + role)
+    try: platform_source.require_owner(view, box)
+    except platform_source.SourceError as error: raise RuntimeError(str(error)) from None
+
+
+def authority(box, role, action=None):
+    (undeclared_runner if action in UNDECLARED else target)(platform_source.snapshot(), box, role)
 
 
 def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=None, receipt=None, checksum='', source=None,
@@ -64,9 +79,9 @@ def step(box, role, action, *, repo=REPO, inventory=None, operation='', payload=
     """
     if source is not None and (action != 'prepare' or role != 'ops'):
         raise RuntimeError('only the prepare step of a controller replacement sends a source archive')
-    if enrollment_key is not None and (action != 'advance' or role != 'ops'):
-        raise RuntimeError('only the advance step of a controller creation sends an enrollment key')
-    authority(box, role)
+    if enrollment_key is not None and (action != 'advance' or vm_roles.kind(role) not in vm_roles.INFRASTRUCTURE):
+        raise RuntimeError('only the advance step of a creation sends an enrollment key')
+    authority(box, role, action)
     with tempfile.TemporaryDirectory(prefix='service-step-') as temporary:
         output = Path(temporary) / 'result.json'
         variables = {'service_box':box,'service_role':role,'service_action':action,'service_operation':operation,

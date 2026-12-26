@@ -152,7 +152,7 @@ def probe_functions(controller):
     start = probe.PROBE.index('def native(')
     end = probe.PROBE.index('\ntail=json.loads(')
     scope = {'CONTROLLER': controller}
-    exec(probe.PROBE[:probe.PROBE.index('role=os.uname()')] + probe.PROBE[start:end], scope)
+    exec(probe.PROBE[:probe.PROBE.index('role=ROLE')] + probe.PROBE[start:end], scope)
     return scope
 
 

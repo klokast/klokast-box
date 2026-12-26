@@ -12,12 +12,12 @@ workflow or Ansible path from the controller that owns the box; do not probe Pla
 directly from a runner as `root`, because Tailnet policy is expected to
 reject that access.
 
-Declared `<box>-air` runners are optional infrastructure VMs. Their expected
-placement comes from the Instance `airunners` list. The map checks their Xen
+Declared `<box>-air` and `<box>-air-<slug>` runners are optional infrastructure VMs. Their expected
+placement comes from the Instance `airunners` map. The map checks their Xen
 guest and Tailscale identity, including exactly `tag:airunner`. An undeclared
 live runner VM is reported as unexpected. Use
 `platform-check --box BOX --target air` for native tool, storage, account and
-sandbox checks. The `all` target includes a declared runner.
+sandbox checks. Both this target and `all` check each declared runner of the box.
 
 ## CLI
 

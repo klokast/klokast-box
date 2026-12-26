@@ -34,6 +34,7 @@ import ops_replacement_inputs as inputs
 import platform_events as events
 import platform_resource_runtime as runtime
 import platform_source
+import vm_lifecycle_roles as vm_roles
 
 STATE = nightly_runs.STATE
 # Each run kind keeps one latest record per box; all runs share the run lock of this controller.
@@ -111,14 +112,14 @@ def service_update(box, role, dry_run, builds, cancel):
     observed = services.step(box, role, 'status')
     if observed['pending']:
         raise RuntimeError('incomplete VM operation; resume with: '+services.resume_command(box, observed['pending'][0]))
-    if role in ('ops', 'air') and not observed.get('installed'):
+    if vm_roles.kind(role) in vm_roles.INFRASTRUCTURE and not observed.get('installed'):
         return {'state':'skipped','box':box,'role':role,'reason':'explicit retained data migration required'}
-    if role == 'air':
+    if vm_roles.is_runner(role):
         import air_maintenance
-        activity=air_maintenance.remote(box,'image-idle')
+        activity=air_maintenance.remote(box+'-'+role,'image-idle')
         # No VM operation is pending, so a runner closure of a replacement has ended.
-        if activity.get('reservation') and not air_maintenance.reopen(box,'air',activity['reservation']):
-            activity=air_maintenance.remote(box,'image-idle')
+        if activity.get('reservation') and not air_maintenance.reopen(box+'-'+role,'air',activity['reservation']):
+            activity=air_maintenance.remote(box+'-'+role,'image-idle')
         if activity.get('maintenance') or not activity['idle']:
             return {'state':'skipped','box':box,'role':role,'reason':'runner busy'}
     services.execute(box, role, retire=True, lock_held=True)
@@ -450,8 +451,9 @@ def selected_roles(view, box, roles=None):
     """Return the service roles of BOX that the owner run updates, in order; ROLES limits them."""
     declaration = view['instance']['boxes'][box]
     selected = ['vpn-egress'] if declaration.get('vpn-egress') else []
-    if box+'-air' in view['instance'].get('airunners', []): selected.append('air')
-    return selected if roles is None else [role for role in selected if role in roles]
+    selected += vm_roles.runner_roles(view['instance'].get('airunners', []), box)
+    # The role air of --service-role selects each runner of the box.
+    return selected if roles is None else [role for role in selected if vm_roles.kind(role) in roles]
 
 
 def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):

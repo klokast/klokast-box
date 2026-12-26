@@ -19,6 +19,8 @@ import sys
 PUBLIC = ('dom0', 'router', 'ops')
 # Keep equal to the groups that set platform_same_box_hop in inventory-policy.
 GUESTS = ('air', 'vpn-egress')
+# An additional runner of a box is BOX-air-SLUG (doc/airunner.md#runner-names).
+RUNNER = re.compile(r'air-[a-z0-9]{1,12}')
 PINGS = '20'
 PING_SCRIPT = r'''set -u
 for host do
@@ -84,6 +86,8 @@ def machines(box, status):
     for peer in (status.get('Peer') or {}).values():
         name = (peer.get('DNSName') or '').split('.')[0]
         role = name[len(box) + 1:] if name.startswith(box + '-') else ''
+        if RUNNER.fullmatch(role):
+            role = 'air'
         if role in PUBLIC + GUESTS:
             found[name] = {'role': role, 'online': peer.get('Online') is True}
     return found
