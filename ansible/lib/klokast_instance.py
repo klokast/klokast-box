@@ -221,13 +221,34 @@ def connector_manifest(app_id, text, commit):
     """Parse the manifest of a connector commit; it must satisfy the manifest interface of this release."""
     where = app_id + '@' + commit
     value = read_manifest(text, where)
-    if value['app'] != app_id:
-        raise InstanceError('connector manifest ' + where + ' is for the application ' + repr(value['app']))
+    labelled = re.fullmatch(re.escape(value['app']) + '-([a-z0-9]{1,16})', app_id)
+    if app_id != value['app'] and not labelled:
+        raise InstanceError('connector manifest ' + where + ' is for the application ' + repr(value['app']) +
+                            ', or ' + repr(value['app'] + '-LABEL') + ' with a LABEL of 1-16 letters and digits')
     locations = schema_errors(value, MANIFEST_SCHEMA)
     if locations:
         raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + ', '.join(locations))
+    if labelled:
+        _label_names(app_id, labelled[1], value)
     _derive_tags(app_id, value, where)
     return value
+
+
+def _label_names(app_id, label, value):
+    """Give one more installation of a connector its own machine names (doc/connectors.md#more-than-one-installation).
+
+    The Platform derives each other name (tag, disk, router rule, controller record) from the application name.
+    """
+    value['app'] = app_id
+    resources = value.get('resources') or {}
+    for entry in resources.get('compute') or ():
+        # No dash: BOX-NAME of a VM has one meaning.
+        entry['hostname_suffix'] = entry.get('hostname_suffix', entry['id']) + label
+    for section in ('compute', 'tailnet'):
+        for entry in resources.get(section) or ():
+            for field in ('hostname_default', 'hostname', 'hostname_pattern'):
+                if field in entry:
+                    entry[field] += label
 
 
 TAG_FIELDS = ('tailnet_tag_default', 'management_tag_default', 'tag', 'tag_default', 'tag_pattern')

@@ -447,6 +447,29 @@ class ChangeTests(Case):
             with self.subTest(tag=tag), self.assertRaisesRegex(instance.InstanceError, 'derives tag:app-demo'):
                 instance.connector_manifest('demo', manifest(", tag: '" + tag + "'"), 'a' * 40)
 
+    def test_one_connector_has_several_installations_that_share_no_name(self):
+        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, hostname_suffix: web, zone: dmz, privilege: none, '
+                           'lifecycle: disposable, memory_mb: 512, image: {packages: [darkhttpd], service: demo}}\n'
+                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-web'}\n"
+                           'datasets:\n  - {id: site, type: durable_user_data, vm: demo, size: 1G, rationale: The site.}\n')
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {}}
+        apps = {name: dict(entry, app_vms={'demo': {self.box: {'vm_ipv4_address': address}}})
+                for name, address in (('demo', '192.168.200.60'), ('demo-shop', '192.168.200.61'))}
+        registry = {'registry': {'schema_version': 1, 'apps': apps, 'boxes': {}}, 'registry_path': 'x', 'registry_sha512': '0' * 128}
+        with patch.object(connector, 'copy_text', return_value=text):
+            compiled = platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+        first, second = sorted(compiled['app_vm_specs'], key=lambda spec: spec['app'])
+        self.assertEqual((second['app'], second['node_hostname'], second['tailnet_tag'], second['guest_spec']['guest_name']),
+                         ('demo-shop', self.box + '-webshop', 'tag:app-demo-shop', 'webshop'))
+        self.assertEqual(first['node_hostname'], self.box + '-web')
+        for value in (lambda spec: spec['data']['lv'], lambda spec: spec['guest_spec']['installed']['required_lvs'][0],
+                      lambda spec: spec['guest_spec']['vifs'][0]['mac'], lambda spec: spec['guest_spec']['config_path']):
+            self.assertNotEqual(value(first), value(second))
+        self.assertEqual({item['hostname'] for item in compiled['tailnet_resources']}, {self.box + '-web', self.box + '-webshop'})
+        for name in ('demoshop', 'demo-', 'demo-a-b', 'demo-' + 'x' * 17, 'other-shop', 'shop'):
+            with self.subTest(name=name), self.assertRaisesRegex(instance.InstanceError, "or 'demo-LABEL'"):
+                instance.connector_manifest(name, text, 'a' * 40)
+
     def test_sync_gets_the_copies_before_it_moves_the_checkout(self):
         request = self.request('add', self.release())
         self.run_change(request)
