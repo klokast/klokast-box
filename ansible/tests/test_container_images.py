@@ -105,7 +105,7 @@ class ContainerImagesTest(unittest.TestCase):
         self.assertIn('retry-after: 84us', shown)
 
     def test_the_wait_has_a_deadline_and_no_other_refusal_waits(self):
-        result, _, count = self.ask(*[429] * 100)
+        result, _, count = self.ask(*[429] * (container_images.MAX_WAIT + 1))
         self.assertEqual(count, container_images.MAX_WAIT + 1)
         self.assertIn('retry-after: 84us', result)
         for status in (401, 404, 500, 503):

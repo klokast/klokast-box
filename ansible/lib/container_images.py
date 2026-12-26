@@ -53,11 +53,16 @@ def request(url, token=None):
             return urllib.request.build_opener(HttpsRedirect).open(asked, timeout=60)
         except urllib.error.URLError as error:
             failure = 'download of ' + url + ' failed: ' + command_failure.exception(error)
-            if getattr(error, 'code', None) != 429:
+            code, text = getattr(error, 'code', None), b''
+            if code is not None:
+                # The refusal is an open response: without this, each one keeps its connection.
+                with error:
+                    text = error.read(500)
+            if code != 429:
                 raise RuntimeError(failure) from error
             # ghcr.io has one limit for all its users together, and names the wait in the text of the refusal,
             # less than a second: its limit refuses some requests of each large image.
-            failure += ': ' + repr(error.read(500))[1:]
+            failure += ': ' + repr(text)[1:]
             if time.monotonic() >= deadline:
                 raise RuntimeError(failure + ', still after %d seconds' % MAX_WAIT) from error
             print(failure + '; wait of 1 second', file=sys.stderr, flush=True)
