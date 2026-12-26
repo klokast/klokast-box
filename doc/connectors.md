@@ -25,7 +25,8 @@ application, the Klokast developer, or another person. A connector contains:
   requests; see [app manifests](architecture.md#app-manifests). The manifest
   declares the manifest interface version that it uses. It is the file
   `platform-resources.yml` at the root of the repository, at most 256 KiB, and
-  its `app` is the application name in the Instance. No text in it has a
+  its `app` is the application name in the Instance, or the first part of it
+  for [one more installation](#more-than-one-installation). No text in it has a
   control or format character, because the family admin reads it on a
   terminal: write a long text with `>-`.
 - the **entry point**: one fixed program that the Platform starts in each VM
@@ -40,6 +41,18 @@ application, the Klokast developer, or another person. A connector contains:
 
 A connector contains no code for dom0, the router, a controller or the family
 admin's computer.
+
+### More than one installation
+
+The family admin can install one connector several times, for example one
+website for each domain. The application name of another installation is
+`APP-LABEL`: the `app` of the manifest, a dash, and a label of 1-16 letters
+and digits. `static-site-shop` is thus one more `static-site`.
+
+Each installation is a separate application, with its own declaration,
+parameters, VMs, data disk and Tailnet tag `tag:app-APP-LABEL`. The label also
+goes at the end of each machine name: `BOX-site` becomes `BOX-siteshop`. The
+installations share nothing but the source of the connector.
 
 ## Trust
 
@@ -222,7 +235,9 @@ without a new connector revision.
 - The controller downloads the manifests and the layers by digest
   (`ansible/lib/container_images.py`), before the previous VM stops. It reads
   only the JSON manifests and never decompresses a layer. It keeps the layers
-  of the last build of each VM.
+  of the last build of each VM. `ghcr.io` has one request limit for all its
+  users and refuses some requests of a large image (status 429): the log shows
+  each refusal, and the request waits, for at most 60 seconds.
 - The isolated build VM has no network. It checks the digest of each manifest,
   and Podman checks each layer. It imports the images into a read-only store of
   the sealed root. No image content runs, and there is no `podman build`.

@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
 
 LIB = Path(__file__).resolve().parents[1] / 'lib'
 sys.path.insert(0, str(LIB))
@@ -84,6 +85,33 @@ class ContainerImagesTest(unittest.TestCase):
         names = {path.name for path in (self.base / 'cache').iterdir()}
         self.assertIn(second.layer, names)
         self.assertNotIn(first.layer, names)
+
+    def ask(self, *answers):
+        opener, now = mock.Mock(), [0]
+        opener.open.side_effect = [urllib.error.HTTPError('https://ghcr.io/x', answer, 'Refused', {}, io.BytesIO(b'retry-after: 84us'))
+                                   if isinstance(answer, int) else answer for answer in answers]
+        with mock.patch.object(container_images.urllib.request, 'build_opener', return_value=opener), \
+                mock.patch.object(container_images.time, 'monotonic', lambda: now[0]), \
+                mock.patch.object(container_images.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds)), \
+                mock.patch('sys.stderr', new_callable=io.StringIO) as shown:
+            try:
+                return container_images.request('https://ghcr.io/x'), shown.getvalue(), opener.open.call_count
+            except RuntimeError as error:
+                return str(error), shown.getvalue(), opener.open.call_count
+
+    def test_a_request_waits_for_the_shared_limit_of_the_registry_and_shows_each_refusal(self):
+        result, shown, count = self.ask(429, 429, 'the content')
+        self.assertEqual((result, count, shown.count('429')), ('the content', 3, 2))
+        self.assertIn('retry-after: 84us', shown)
+
+    def test_the_wait_has_a_deadline_and_no_other_refusal_waits(self):
+        result, _, count = self.ask(*[429] * 100)
+        self.assertEqual(count, container_images.MAX_WAIT + 1)
+        self.assertIn('retry-after: 84us', result)
+        for status in (401, 404, 500, 503):
+            result, shown, count = self.ask(status)
+            self.assertEqual((count, shown), (1, ''))
+            self.assertIn(str(status), result)
 
     def test_changed_content_is_refused_and_not_kept(self):
         for change, message in ((b'other bytes', 'has the digest sha256:'), (b'layer bytes and more', 'is larger than 11 bytes')):
