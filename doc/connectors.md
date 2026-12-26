@@ -361,6 +361,21 @@ operations needs no listener.
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
 text parameter is not a secret store.
 
+### Public ingress
+
+`kk connector public NAME HOSTNAME` publishes an application through a
+[Cloudflare Tunnel](cloudflare.md#publish-an-application). It works with each
+connector that follows this convention:
+
+- The VM runs `cloudflared` with a token on its data disk, and the manifest
+  requests the flow to the Cloudflare edge with
+  `requires_capability: edge-ingress`.
+- The recipe declares the operation `tunnel-token` with `input: secret`. The
+  operation keeps the token, and it succeeds only when the tunnel is
+  connected to Cloudflare.
+- The web server of the VM listens on `http://127.0.0.1:8080`. For another
+  port, the family admin gives `--service http://127.0.0.1:PORT`.
+
 ## Declaration and lifecycle
 
 The family admin uses these `kk` commands. They do not use the

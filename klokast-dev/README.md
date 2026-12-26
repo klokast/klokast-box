@@ -21,6 +21,7 @@ kk vpn list [--box BOX]
 kk connector add NAME --repository URL --commit ID [--key KEY] [--box BOX]... [--set ID=VALUE]... [--new-rpcauth ID=USER]
 kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]... [--new-rpcauth ID=USER]
 kk connector remove NAME
+kk connector public NAME HOSTNAME [--redirect-apex] [--box BOX] [--service URL]
 kk connector repo create OWNER/NAME [--runner BOX-air] [--private] [--description TEXT]
 kk connector repo grant OWNER/NAME --runner BOX-air
 kk connector repo revoke OWNER/NAME --runner BOX-air
@@ -91,6 +92,10 @@ applications move to connector repositories.
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
 [declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
+
+`kk connector public NAME HOSTNAME` publishes a connector on the internet
+through a Cloudflare Tunnel; see
+[publish an application](../doc/cloudflare.md#publish-an-application).
 
 `kk connector repo` manages the GitHub repository of a connector that a runner
 develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then

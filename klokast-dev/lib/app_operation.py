@@ -31,6 +31,17 @@ def secret(operation):
     return value
 
 
+def declared(owner, name):
+    """The operations of the connector NAME, from the platform owner."""
+    return client.remote('smith', owner, [PROGRAM, 'operations', '--app', name], data=b'', timeout=300)
+
+
+def run(owner, name, operation, box, data):
+    """Run one operation, with DATA only on the stdin of the platform owner."""
+    argv = [PROGRAM, 'operation', '--app', name, '--operation', operation]
+    return client.remote('smith', owner, argv + (['--box', box] if box else []), data=data, timeout=TIMEOUT)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='kk app', description=__doc__)
     parser.add_argument('--instance', default=os.environ.get('KLOKAST_INSTANCE', ''), help=argparse.SUPPRESS)
@@ -40,7 +51,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         owner = client.authority(args.instance)['platform_owner'] + '-ops'
-        operations = client.remote('smith', owner, [PROGRAM, 'operations', '--app', args.name], data=b'', timeout=300)
+        operations = declared(owner, args.name)
         if not args.operation:
             for entry in operations:
                 print('%s (%s, on %s): %s' % (entry['id'], 'secret input' if entry['input'] == 'secret' else 'no input',
@@ -53,9 +64,7 @@ def main(argv=None):
             raise ValueError('%s has no operation %s. Its operations: %s' % (
                 args.name, args.operation, ', '.join(entry['id'] for entry in operations) or 'none'))
         data = secret(found[0]) if found[0]['input'] == 'secret' else b''
-        argv = [PROGRAM, 'operation', '--app', args.name, '--operation', args.operation]
-        result = client.remote('smith', owner, argv + (['--box', args.box] if args.box else []),
-                               data=data, timeout=TIMEOUT)
+        result = run(owner, args.name, args.operation, args.box, data)
         if result['answer']:
             print(result['answer'])
         print('%s: the operation %s is complete.' % (result['vm'], args.operation))

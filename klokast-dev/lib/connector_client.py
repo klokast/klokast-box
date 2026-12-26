@@ -16,6 +16,8 @@ import sys
 import time
 
 import air
+import connector_public
+import controller_setup
 import platform_client as client
 
 # An apply job builds a VM in about 8 minutes; kk follows it this long, then names the command that follows it.
@@ -414,6 +416,13 @@ def main(argv=None):
     for command in (create, grant, revoke):
         command.add_argument('repository', metavar='OWNER/NAME')
         command.add_argument('--runner', required=command is not create, metavar='BOX-air')
+    public = sub.add_parser('public', help='make the Cloudflare setup that publishes the application at HOSTNAME')
+    public.add_argument('name', metavar='NAME')
+    public.add_argument('hostname', metavar='HOSTNAME', help='the public name, for example www.example.com')
+    public.add_argument('--redirect-apex', action='store_true', help='also redirect the domain, for example example.com, to HOSTNAME')
+    public.add_argument('--box', metavar='BOX', help='the box of the VM, when the application runs on several boxes')
+    public.add_argument('--service', default=connector_public.SERVICE, metavar='URL',
+                        help='the web server in the VM; the default is ' + connector_public.SERVICE)
     update = sub.add_parser('update', help='select another commit or maintainer key')
     remove = sub.add_parser('remove', help='make the application absent and keep its data')
     for command in (add, update, remove):
@@ -435,6 +444,8 @@ def main(argv=None):
             print('kk connector repo ' + args.repo_action + ': ' + str(error), file=sys.stderr)
             return 2
     try:
+        if args.action == 'public':
+            return connector_public.main(args, confirm)
         request = {'action': args.action, 'name': args.name}
         if args.action != 'remove':
             request['commit'] = args.commit
@@ -458,7 +469,7 @@ def main(argv=None):
             title = 'Klokast %s %s' % (args.name, name)
             before_publish = lambda: save_password(password, title, user)
         return change(args.instance, request, before_publish)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
+    except (controller_setup.SetupError, OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
         print('kk connector ' + args.action + ': ' + str(error), file=sys.stderr)
         return 2
 
