@@ -40,8 +40,8 @@ OTHER_HOST = re.compile(r'\(*http\.host eq "([^"]+)"\)*(?: and (?!.*(?:\bx?or\b|
 SETTINGS = (('always_use_https', 'on', 'Always Use HTTPS'), ('min_tls_version', '1.3', 'Minimum TLS Version'))
 
 TUNNEL, ZONE, DNS, REDIRECT, ZONE_SETTINGS = (
-    'Entire Account: Cloudflare Tunnel, Edit', 'Specified Domains: Zone, Read', 'Specified Domains: DNS, Edit',
-    'Specified Domains: Single Redirect, Edit', 'Specified Domains: Zone Settings, Edit')
+    'Entire Account: Cloudflare One Connector: cloudflared, Edit', 'Specified Domains: Zone, Read', 'Specified Domains: DNS, Edit',
+    'Specified Domains: Dynamic URL Redirects, Edit', 'Specified Domains: Zone Settings, Edit')
 # The dashboard pre-selects only the permissions with a documented key.
 PREFILLED = [{'key': 'zone', 'type': 'read'}, {'key': 'dns', 'type': 'edit'}, {'key': 'zone_settings', 'type': 'edit'}]
 TOKENS_PAGE = 'https://dash.cloudflare.com/?to=/:account/api-tokens'
