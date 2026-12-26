@@ -75,6 +75,12 @@ class FakeCloudflare:
             if method == 'PUT':
                 self.configurations[parts[3]] = body['config']
             return {'tunnel_id': parts[3], 'config': self.configurations.get(parts[3])}
+        if (method, path) == ('POST', '/zones/z1/dns_records/batch'):
+            assert set(body) == {'deletes', 'posts'}
+            gone = [item['id'] for item in body['deletes']]
+            assert set(gone) <= {record['id'] for record in self.records}
+            self.records = [record for record in self.records if record['id'] not in gone] + body['posts']
+            return body
         if parts[2] == 'dns_records':
             if method == 'POST':
                 self.records.append(body)
@@ -120,7 +126,7 @@ class FakeCloudflare:
 
 
 def record(kind, name, content, proxied=True):
-    return {'type': kind, 'name': name, 'content': content, 'proxied': proxied}
+    return {'id': 'id-' + content, 'type': kind, 'name': name, 'content': content, 'proxied': proxied}
 
 
 class PublicTest(unittest.TestCase):
@@ -226,8 +232,8 @@ class PublicTest(unittest.TestCase):
         def set_records(*records):
             return lambda api: setattr(api, 'records', list(records))
         cases = (
-            (set_records(record('A', 'www.example.com', '192.0.2.7')), 'A www.example.com to 192.0.2.7 (proxied)'),
-            (set_records(record('CNAME', 'www.example.com', UUID % 9 + '.cfargotunnel.com')), 'a tunnel that this account does not have'),
+            (set_records(record('A', 'www.example.com', '192.0.2.7'), record('MX', 'www.example.com', 'mail.example.net', False)),
+             'in the way: MX www.example.com to mail.example.net (DNS only). A name'),
             (set_records(record('A', 'example.com', '192.0.2.7', False)), 'these records are not proxied: A example.com'),
             (route, 'b.example.com to ssh://127.0.0.1:22'),
             (lambda api: api.add_tunnel('klokast-demo-boxa', ingress=[{'service': 'http://10.0.0.1'}]), 'all other names to http://10.0.0.1'),
@@ -247,6 +253,32 @@ class PublicTest(unittest.TestCase):
                 self.api = FakeCloudflare()
                 prepare(self.api)
                 self.refused(message=message)
+
+    def test_the_old_address_of_the_hostname_is_replaced_in_one_transaction(self):
+        mail = record('MX', 'example.com', 'mail.example.net', False)
+        apex = record('A', 'example.com', '192.0.2.1')
+        for old in ([record('CNAME', 'www.example.com', 'parking.example.net')],
+                    [record('A', 'www.example.com', '192.0.2.7', False), record('AAAA', 'www.example.com', '2001:db8::7')],
+                    [record('CNAME', 'www.example.com', UUID % 9 + '.cfargotunnel.com')]):
+            with self.subTest(old=old):
+                self.api, self.sent = FakeCloudflare(), []
+                self.api.records = [mail, *old, apex]
+                code, text = self.run_kk('demo', 'www.example.com', '--redirect-apex', answer='n')
+                self.assertEqual((code, self.api.changes()), (1, []), text)
+                self.assertIn('This deletes: ' + '; '.join(map(public.record_text, old)), text)
+                code, text = self.run_kk('demo', 'www.example.com', '--redirect-apex')
+                self.assertEqual(code, 0, text)
+                self.assertEqual(self.api.records[:2], [mail, apex])
+                self.assertEqual([(r['type'], r['name'], r['content']) for r in self.api.records[2:]],
+                                 [('CNAME', 'www.example.com', UUID % 1 + '.cfargotunnel.com')])
+                self.assertEqual([path for _, path in self.api.changes() if 'dns_records' in path], ['/zones/z1/dns_records/batch'])
+        # A failed replacement keeps the old record.
+        self.api = FakeCloudflare()
+        self.api.records = [record('A', 'www.example.com', '192.0.2.7')]
+        self.api.refuse['POST', '/zones/z1/dns_records/batch'] = (400, json.dumps({'success': False, 'errors': [{'code': 1, 'message': 'no'}]}))
+        code, text = self.run_kk('demo', 'www.example.com')
+        self.assertEqual(code, 2, text)
+        self.assertEqual([r['content'] for r in self.api.records], ['192.0.2.7'])
 
     def test_a_wrong_request_does_not_ask_for_the_api_token(self):
         two = [dict(OPERATIONS[1], boxes=['boxa', 'boxb'])]

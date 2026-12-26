@@ -4,9 +4,10 @@ The family admin makes a short-lived API token and pastes it without echo. This 
 memory only: it is in no file, argument list or message, and it goes only to api.cloudflare.com. The
 token of the tunnel goes from Cloudflare to the VM through the operation `tunnel-token`; nobody sees it.
 
-The command reads the state first and asks one time. It adds what is missing. It never changes or
-deletes a tunnel, a route, a DNS record or a redirect rule: one that is in the way stops the command
-before the first change. Only the two zone settings in SETTINGS get another value.
+The command reads the state first and asks one time. It adds what is missing. It replaces the old
+address records of the hostname, and gives another value to the two zone settings in SETTINGS. It
+never changes or deletes a tunnel, a route, a redirect rule or another DNS record: one that is in the
+way stops the command before the first change.
 """
 import datetime
 import json
@@ -27,6 +28,8 @@ OPERATION = 'tunnel-token'
 SERVICE = 'http://127.0.0.1:8080'
 LOOPBACK = re.compile(r'http://127\.0\.0\.1:[1-9][0-9]{0,4}')
 HOSTNAME = re.compile(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z][a-z0-9-]*[a-z0-9]')
+# The records that only say where a name goes. Each other type has another use, for example the mail.
+ADDRESS = ('A', 'AAAA', 'CNAME')
 TUNNEL_NAME = re.compile(r'([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.cfargotunnel\.com')
 API_TOKEN = re.compile(r'cfat_[A-Za-z0-9_-]{20,300}')
 MAX_LIFETIME = datetime.timedelta(days=8)
@@ -125,7 +128,7 @@ class Setup:
         self.redirect, self.send = redirect, send
         self.name = 'klokast-%s-%s' % (app, box)
         self.right, self.steps = [], []
-        self.tunnel = None
+        self.tunnel, self.old = None, []
 
     def read(self):
         self.read_zone()
@@ -165,16 +168,17 @@ class Setup:
     def read_tunnel(self):
         records = self.records(self.hostname)
         wanted = [(self.hostname, '', self.service, {}), ('', '', 'http_status:404', {})]
-        if records:
+        other = [record for record in records if record['type'] not in ADDRESS]
+        if other:
+            raise CloudflareError('%s has DNS records that are in the way: %s. A name that goes to a tunnel can have no other '
+                                  'record. Use another hostname, or delete them' % (self.hostname, '; '.join(map(record_text, other))))
+        if len(records) == 1 and records[0]['type'] == 'CNAME' and records[0].get('proxied'):
             match = TUNNEL_NAME.fullmatch((records[0].get('content') or '').lower())
-            if len(records) != 1 or records[0]['type'] != 'CNAME' or not records[0].get('proxied') or not match:
-                raise CloudflareError('%s has DNS records that are in the way: %s. Delete them, or use another hostname' % (
-                    self.hostname, '; '.join(map(record_text, records))))
-            self.tunnel = self.api.call('GET', self.account + '/cfd_tunnel/' + match[1], TUNNEL, absent=True)
-            if not self.tunnel or self.tunnel.get('deleted_at'):
-                raise CloudflareError('the DNS record %s points to a tunnel that this account does not have. Delete the record'
-                                      % record_text(records[0]))
-        else:
+            self.tunnel = self.api.call('GET', self.account + '/cfd_tunnel/' + match[1], TUNNEL, absent=True) if match else None
+            if self.tunnel and self.tunnel.get('deleted_at'):
+                self.tunnel = None
+        if not self.tunnel:
+            self.old, records = records, []
             found = self.api.call('GET', self.account + '/cfd_tunnel' + query(name=self.name, is_deleted='false'), TUNNEL)
             self.tunnel = next((tunnel for tunnel in found if tunnel['name'] == self.name), None)
         current = routes(self.api.call('GET', self.configuration(), TUNNEL)) if self.tunnel else []
@@ -203,6 +207,9 @@ class Setup:
         # The record comes last: the name never points to a tunnel without a connection.
         if records:
             self.right.append('The DNS record of ' + self.hostname)
+        elif self.old:
+            self.steps.append(('Replace the DNS record of %s by one to the tunnel. This deletes: %s' % (
+                self.hostname, '; '.join(map(record_text, self.old))), self.make_record))
         else:
             self.steps.append(('Make the DNS record of %s, to the tunnel' % self.hostname, self.make_record))
 
@@ -220,12 +227,17 @@ class Setup:
     def send_token(self):
         self.send(self.api.call('GET', '%s/cfd_tunnel/%s/token' % (self.account, self.tunnel['id']), TUNNEL).encode())
 
-    def add_record(self, kind, name, content):
-        self.api.call('POST', self.zone + '/dns_records', DNS, {
-            'type': kind, 'name': name, 'content': content, 'proxied': True, 'ttl': 1, 'comment': 'kk connector public ' + self.app})
+    def add_record(self, kind, name, content, old=()):
+        record = {'type': kind, 'name': name, 'content': content, 'proxied': True, 'ttl': 1, 'comment': 'kk connector public ' + self.app}
+        if old:
+            # One transaction: when a part fails, Cloudflare keeps the old records.
+            self.api.call('POST', self.zone + '/dns_records/batch', DNS, {
+                'deletes': [{'id': entry['id']} for entry in old], 'posts': [record]})
+        else:
+            self.api.call('POST', self.zone + '/dns_records', DNS, record)
 
     def make_record(self):
-        self.add_record('CNAME', self.hostname, self.tunnel['id'] + '.cfargotunnel.com')
+        self.add_record('CNAME', self.hostname, self.tunnel['id'] + '.cfargotunnel.com', self.old)
 
     def read_redirect(self):
         ruleset = self.api.call('GET', '%s/rulesets/phases/%s/entrypoint' % (self.zone, PHASE), REDIRECT, absent=True)
@@ -251,7 +263,7 @@ class Setup:
                                           rule.get('description') or rule.get('id'), self.apex, ' or '.join(sorted(names)), condition))
         if not self.redirect:
             return
-        records = [record for record in self.records(self.apex) if record['type'] in ('A', 'AAAA', 'CNAME')]
+        records = [record for record in self.records(self.apex) if record['type'] in ADDRESS]
         open_records = [record for record in records if not record.get('proxied')]
         if open_records:
             raise CloudflareError('Cloudflare cannot redirect %s, because these records are not proxied: %s. Set them to '

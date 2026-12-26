@@ -81,7 +81,9 @@ and asks one time. Then it makes, in this order, only what is missing:
    to the web server in the VM.
 2. The connection: the token of the tunnel goes from Cloudflare through `kk`
    to the VM, with the operation `tunnel-token`. Nobody sees it.
-3. One proxied CNAME of the hostname, to the tunnel.
+3. One proxied CNAME of the hostname, to the tunnel. It replaces the old
+   address records (A, AAAA, CNAME) of the hostname, for example those of a
+   parking page. The question names each record that it deletes.
 4. With `--redirect-apex`: a proxied record of the domain, if it has none, and
    one redirect rule.
 5. Always Use HTTPS and Minimum TLS Version 1.3. These two apply to all the
@@ -90,9 +92,10 @@ and asks one time. Then it makes, in this order, only what is missing:
 A second run changes nothing when all is correct. A setup that a person made
 in the dashboard with the same values is also correct.
 
-The command never changes or deletes a tunnel, a DNS record or a redirect
-rule. When one is in the way, the command names it and stops before the first
-change. So these steps stay manual in the dashboard:
+The command never changes or deletes a tunnel, a redirect rule or another DNS
+record, for example one of the mail. When one is in the way, the command names
+it and stops before the first change. So these steps stay manual in the
+dashboard:
 
 - another hostname for an application: delete the old record and the old
   tunnel first. The VM keeps one tunnel token, thus one tunnel;
