@@ -7,7 +7,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 
@@ -27,6 +29,8 @@ MAX_JSON = 4 * 1024**2
 MAX_LAYERS = 128
 # All images of one VM, compressed. appliance-dom0.py bounds the archive that holds them.
 MAX_BYTES = 2 * 1024**3
+# How long one request waits for a registry that refuses it with the status 429.
+MAX_WAIT = 60
 
 
 class HttpsRedirect(urllib.request.HTTPRedirectHandler):
@@ -43,10 +47,21 @@ def request(url, token=None):
     if token:
         # Not sent to the CDN of a redirect.
         asked.add_unredirected_header('Authorization', 'Bearer ' + token)
-    try:
-        return urllib.request.build_opener(HttpsRedirect).open(asked, timeout=60)
-    except urllib.error.URLError as error:
-        raise RuntimeError('download of ' + url + ' failed: ' + command_failure.exception(error)) from error
+    deadline = time.monotonic() + MAX_WAIT
+    while True:
+        try:
+            return urllib.request.build_opener(HttpsRedirect).open(asked, timeout=60)
+        except urllib.error.URLError as error:
+            failure = 'download of ' + url + ' failed: ' + command_failure.exception(error)
+            if getattr(error, 'code', None) != 429:
+                raise RuntimeError(failure) from error
+            # ghcr.io has one limit for all its users together, and names the wait in the text of the refusal,
+            # less than a second: its limit refuses some requests of each large image.
+            failure += ': ' + repr(error.read(500))[1:]
+            if time.monotonic() >= deadline:
+                raise RuntimeError(failure + ', still after %d seconds' % MAX_WAIT) from error
+            print(failure + '; wait of 1 second', file=sys.stderr, flush=True)
+        time.sleep(1)
 
 
 def document(raw, what):
