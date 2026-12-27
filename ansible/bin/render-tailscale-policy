@@ -130,14 +130,15 @@ def load_instance(path):
     }
 
 
-CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+# platform_resource_model.CONNECTOR_GRANT_SOURCES. `self` is the tag of the application itself, never another tag.
+CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators", "self")
 # platform_resource_model.OPERATION_PORT: the controllers send the operations of a connector there.
 OPERATION_PORT = 7700
 CONNECTOR_GRANT_PORT_RE = re.compile(r"^tcp:([1-9][0-9]{0,4})$")
 
 
-def connector_grant(grant):
-    """Return (sources, ports) of one compiled connector grant, or None if it is invalid."""
+def connector_grant(grant, tag):
+    """Return (sources, ports) of one compiled grant of the connector TAG, or None if it is invalid."""
     if not isinstance(grant, dict) or set(grant) != {"src", "ip"}:
         return None
     sources, ports = grant["src"], grant["ip"]
@@ -147,7 +148,7 @@ def connector_grant(grant):
     numbers = [CONNECTOR_GRANT_PORT_RE.fullmatch(p) if isinstance(p, str) else None for p in ports]
     if any(n is None or int(n.group(1)) > 65535 for n in numbers):
         return None
-    return tuple(sorted(set(sources))), tuple(sorted({int(n.group(1)) for n in numbers}))
+    return tuple(sorted({tag if source == "self" else source for source in sources})), tuple(sorted({int(n.group(1)) for n in numbers}))
 
 
 def load_connectors(path):
@@ -171,7 +172,7 @@ def load_connectors(path):
             or not isinstance(entry["operations"], bool)
         ):
             die("a connector identity needs a tag:app-NAME tag, a Boolean exit_node, a list of grants and a Boolean operations")
-        grants = [connector_grant(grant) for grant in entry["grants"]]
+        grants = [connector_grant(grant, entry["tag"]) for grant in entry["grants"]]
         if None in grants:
             die("a connector grant needs src from " + " or ".join(CONNECTOR_GRANT_SOURCES) + " and ip as tcp:PORT")
         if any(OPERATION_PORT in numbers for _, numbers in grants):
@@ -195,7 +196,7 @@ def connector_replacements(connectors, operator_login):
     # The route of a new exit identity needs no manual approval: only the controller
     # enrolls a connector tag.
     approvers = '\t"autoApprovers": {\n\t\t"exitNode": [' + exits + '],\n\t},\n\n'
-    # A connector grant lets a group reach TCP ports of the connector's own VM, nothing else.
+    # A connector grant lets a group, or the other VMs of the application, reach TCP ports of its VM, nothing else.
     grants = "".join(
         '\t\t{\n\t\t\t"src": [' + ", ".join(f'"{s}"' for s in sources) + f'],\n\t\t\t"dst": ["{tag}"],\n'
         '\t\t\t"ip":  [' + ", ".join(f'"tcp:{port}"' for port in numbers) + '],\n\t\t},\n'
@@ -206,12 +207,24 @@ def connector_replacements(connectors, operator_login):
         '\t\t{\n\t\t\t"src": ["tag:ops"],\n' f'\t\t\t"dst": ["{tag}"],\n' f'\t\t\t"ip":  ["tcp:{OPERATION_PORT}"],\n\t\t}},\n'
         for tag, _, _, operations in connectors if operations)
     # The operator test login is in both groups; the machine tags are in neither.
-    granted = sorted({f"{tag}:{port}" for tag, _, entries, _ in connectors for _, numbers in entries for port in numbers})
+    granted = sorted({f"{tag}:{port}" for tag, _, entries, _ in connectors
+                      for sources, numbers in entries if set(sources) - {tag} for port in numbers})
+    # The ports between the VMs of one application: no group, other machine or other application reaches them.
+    own = {tag: sorted({f"{tag}:{port}" for sources, numbers in entries if tag in sources for port in numbers})
+           for tag, _, entries, _ in connectors}
+    private = sorted({port for values in own.values() for port in values} - set(granted))
     # A list of a Tailnet test is written only when it has an entry; without a connector there is no test.
-    checks = [(name, values) for name, values in (("accept", granted), ("deny", ports + operated)) if values]
+    checks = [(name, values) for name, values in (("accept", granted), ("deny", ports + operated + private)) if values]
     operator_test = ('\t\t{\n\t\t\t"src": ' + json.dumps(operator_login) + ',\n' + "".join(
         f'\n\t\t\t"{name}": [' + "".join(f'\n\t\t\t\t"{port}",' for port in values) + '\n\t\t\t],\n'
         for name, values in checks) + '\t\t},\n') if checks else ""
+    for tag in tags:
+        others = sorted({port for other, values in own.items() if other != tag for port in values})
+        checks = [(name, values) for name, values in (("accept", own[tag]), ("deny", others)) if values]
+        operator_test += (f'\t\t{{\n\t\t\t"src": "{tag}",\n' + "".join(
+            f'\n\t\t\t"{name}": [' + "".join(f'\n\t\t\t\t"{port}",' for port in values) + '\n\t\t\t],\n'
+            for name, values in checks) + '\t\t},\n') if checks else ""
+    closed = sorted({*granted, *private})
     return {
         "{{ connector_tag_owners }}": ("".join(f'\n\t\t"{tag}": ["tag:ops"],' for tag in tags), 1),
         "{{ connector_exit_grant }}": (grant if exits else "", 1),
@@ -219,7 +232,7 @@ def connector_replacements(connectors, operator_login):
         "{{ connector_auto_approvers }}": (approvers if exits else "", 1),
         "{{ connector_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in ports), 2),
         "{{ connector_operator_test }}": (operator_test, 1),
-        "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in granted), 3),
+        "{{ connector_grant_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in closed), 3),
         "{{ connector_ssh_hosts }}": ("".join(f'\n\t\t\t\t"{tag}",' for tag in tags), 1),
         "{{ connector_operation_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 1),
         "{{ connector_operation_denied_ports }}": ("".join(f'\n\t\t\t\t"{port}",' for port in operated), 3),

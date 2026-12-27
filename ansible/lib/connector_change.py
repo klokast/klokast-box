@@ -95,7 +95,9 @@ def capabilities(manifest):
         lines.append('Tailnet machine %s with %s' % (name, entry.get('tag') or entry.get('tag_pattern') or
                                                       entry.get('tag_default') or 'no declared tag'))
         for grant in entry.get('grants', ()):
-            lines.append('Tailnet machine %s: access from %s to %s, %s' % (name, grant['src'], grant.get('dst', name), ports(grant)))
+            lines.append('Tailnet machine %s: access from %s to %s, %s' % (
+                name, 'the VMs of this application on the other boxes' if grant['src'] == 'self' else grant['src'],
+                grant.get('dst', name), ports(grant)))
     for section in ('compute', 'network', 'tailnet'):
         for entry in resources.get(section, ()):
             access = entry.get('access')

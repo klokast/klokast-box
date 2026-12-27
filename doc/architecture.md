@@ -1357,12 +1357,13 @@ The Platform derives the tag `tag:app-<name>` of each
 refuses the key unless the Tailnet policy gives `tag:ops` the tag.
 
 The policy declares the tags of the connectors that the Instance declares. It
-grants no access to them, except the web exit through a connector that is an
+grants only the access that their compiled manifests request: the TCP ports of
+their own VMs, and the web exit through a connector that is an
 [exit node](connectors.md#image-recipe).
 
-In the target design, the policy denies traffic between two application tags
-unless the compiled manifests declare the flow. Not implemented: the policy
-template still names the applications of `apps/`.
+The policy denies traffic between two application tags: no manifest can name
+another application. The VMs of one application on different boxes reach each
+other only on the ports of a [grant with the source `self`](connectors.md#image-recipe).
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 

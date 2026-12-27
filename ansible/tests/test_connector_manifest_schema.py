@@ -83,6 +83,15 @@ class ManifestSchema(unittest.TestCase):
         manifest['resources']['tailnet'][0]['grants'] = [{'src': 'group:family', 'tcp_ports': ['1024-65535']}]
         self.assertTrue(errors(manifest))
 
+    def test_a_grant_can_name_the_vms_of_the_same_application(self):
+        manifest = self.pilot()
+        manifest['resources']['tailnet'][0]['grants'] = [{'src': 'self', 'tcp_ports': [8730]}]
+        self.assertEqual(errors(manifest), [])
+        for value in ('self-other', 'other', 'self '):
+            manifest['resources']['tailnet'][0]['grants'][0]['src'] = value
+            with self.subTest(value=value):
+                self.assertTrue(errors(manifest))
+
     def test_a_data_disk_needs_its_vm_and_its_size(self):
         manifest = self.pilot()
         manifest['datasets'] = [{'id': 'chain', 'type': 'durable_user_data', 'rationale': 'Chain.', 'vm': 'exit', 'size': '40G'}]

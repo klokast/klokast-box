@@ -823,7 +823,8 @@
             "properties": {
               "src": {
                 "type": "string",
-                "pattern": "^(?:tag|group):[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+                "pattern": "^(?:self|(?:tag|group):[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$",
+                "description": "self: the VMs of the same application on the other boxes."
               },
               "dst": {
                 "type": "string",
