@@ -681,6 +681,16 @@ class ClientTests(unittest.TestCase):
         code, text, calls = self.run_client('y', terminal=False)
         self.assertEqual((code, calls), (2, [inspect])); self.assertIn('needs a confirmation', text)
 
+    def test_the_question_of_a_new_application_names_whom_to_trust(self):
+        with patch.object(kk.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='') as asked:
+            self.assertFalse(kk.confirm(*kk.QUESTIONS['add']))
+        asked.assert_called_once_with(
+            'You are installing a new application into your Klokast deployment.\n'
+            'Check above the capabilities requested by this application.\n'
+            'Do you want to continue with the installation? [y/N]\n'
+            'Only select "yes" if you trust the authors of this Klokast connector, '
+            'and of the upstream codebase for the new application.\n')
+
     def test_a_controller_that_updates_stops_the_change_before_the_publication(self):
         # 2026-12-24: kk synced the old root of k001-ops during its replacement, and the new root had the older Instance.
         for host, call in (('boxa-ops', 2), ('boxb-ops', 3)):

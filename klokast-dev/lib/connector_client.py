@@ -118,10 +118,26 @@ def show(report):
             client.bullet(line)
 
 
-def confirm(question):
+# The question of each action, and the advice below it.
+QUESTIONS = {
+    'add': ('You are installing a new application into your Klokast deployment.\n'
+            'Check above the capabilities requested by this application.\n'
+            'Do you want to continue with the installation?',
+            'Only select "yes" if you trust the authors of this Klokast connector, '
+            'and of the upstream codebase for the new application.'),
+    'update': ('You are updating an application in your Klokast deployment.\n'
+               'Check above the changes requested by this application.\n'
+               'Do you want to continue with the update?',
+               'Only select "yes" if you trust the authors of this Klokast connector, '
+               'and of the upstream codebase for the application.'),
+    'remove': ('Remove this application?', ''),
+}
+
+
+def confirm(question, advice=''):
     if not sys.stdin.isatty():
         raise ValueError('this change needs a confirmation; run the command in a terminal')
-    return input(question + ' [y/N] ').strip().lower() in ('y', 'yes')
+    return input(question + ' [y/N]' + ('\n' + advice + '\n' if advice else ' ')).strip().lower() in ('y', 'yes')
 
 
 def change(instance, request, before_publish=None):
@@ -130,8 +146,7 @@ def change(instance, request, before_publish=None):
     program = client.REMOTE_REPO + '/ansible/bin/platform-connector'
     report = client.remote('smith', owner + '-ops', [program, 'inspect'], data=data, timeout=600, show=True)
     show(report)
-    if report['confirm'] and not confirm('Do you trust this maintainer with these capabilities?'
-                                         if request['action'] != 'remove' else 'Remove this application?'):
+    if report['confirm'] and not confirm(*QUESTIONS[request['action']]):
         print('Nothing was changed.')
         return 1
     result = publish(instance, owner, [program, 'publish', '--approval', report['approval']], data, before_publish)
