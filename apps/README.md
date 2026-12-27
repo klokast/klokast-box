@@ -18,6 +18,7 @@ the bootstrap ISO, and [`ops`](ops/README.md) describes the controller VM.
 | `immich` | `github.com/klokast/klokast-immich` | The photo and video server of the family. |
 | `print-server` | `github.com/klokast/klokast-print` | Printing from the home LAN and the Tailnet to an Ethernet printer. |
 | `static-site` | `github.com/klokast/klokast-static` | A public website from a Git repository, through a Cloudflare Tunnel. |
+| `torrent` | `github.com/klokast/klokast-torrent` | A BitTorrent client with a web page on the Tailnet. |
 
 ## Applications without a connector
 
@@ -27,8 +28,7 @@ VMs that do not exist now. Read it in the Git history, for example with
 
 | Application | What it was | What a connector needs first |
 | --- | --- | --- |
-| `torrent` | qBittorrent in its own VM. | Nothing in the base. |
-| `nextcloud-v2` | Files, calendars and contacts of the family. | Nothing in the base: its containers run as those of `immich` do. |
+| `nextcloud-v2` | Files, calendars and contacts of the family. | Nothing in the base: Alpine has packages of Nextcloud. |
 | `music` | A music server, and a Raspberry Pi that plays on the home audio system. | A flow from a device to the VM of its application. The compiler refuses `device_to_zone_tcp`. |
 | `household-vpn` | A VPN gateway for the home Wi-Fi clients. | A decision: the gateway of the box ([VPN egress](../doc/vpn-egress.md)) can do this work. |
 | `local-ingress` | One HTTPS address in the home for several applications. | A decision: each application now has its own VM and Tailnet name. |
