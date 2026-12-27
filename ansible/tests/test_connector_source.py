@@ -414,7 +414,17 @@ class ChangeTests(Case):
                 return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
         spec = compiled(text)['app_vm_specs'][0]
         self.assertEqual([operation['id'] for operation in spec['image']['operations']], ['tunnel-token', 'republish'])
-        refused = {'the same id twice': (text.replace('id: republish', 'id: tunnel-token'), 'each operation needs its own id'),
+        # The health check of the VM has no input to give.
+        health = text.replace('{id: republish, input: none', '{id: health, input: none')
+        self.assertEqual([operation['id'] for operation in compiled(health)['app_vm_specs'][0]['image']['operations']], ['tunnel-token', 'health'])
+        own = text.replace("hostname_pattern: '{box}-demo'}", "hostname_pattern: '{box}-demo', grants: [{src: self, tcp_ports: [8730]}]}")
+        self.assertEqual(compiled(own)['tailnet_resources'][0]['grants'], [{'src': 'self', 'tcp_ports': [8730]}])
+        self.assertIn('Tailnet machine {box}-demo: access from the VMs of this application on the other boxes to {box}-demo, TCP 8730',
+                      change.capabilities(instance.connector_manifest('demo', own, 'a' * 40)))
+        refused = {'a health check with an input': (text.replace('id: tunnel-token', 'id: health'), 'runs the operation health without an input'),
+                   'the operation port between the VMs': (own.replace('[8730]', '[7700]'), 'only the controllers reach it'),
+                   'another application': (own.replace('src: self', 'src: tag:app-other'), 'a connector grant comes only from'),
+                   'the same id twice': (text.replace('id: republish', 'id: tunnel-token'), 'each operation needs its own id'),
                    'a group grant on the port': (text.replace("hostname_pattern: '{box}-demo'}",
                                                               "hostname_pattern: '{box}-demo', grants: [{src: group:family, "
                                                               "tcp_ports: [7700]}]}"), 'only the controllers reach it')}

@@ -18,10 +18,12 @@ import sys
 import time
 
 import appliance_build
+import connector_operation
 import connector_source
 from health_checks import check, tailnet_devices, tailnet_identity, xen_checks
 import klokast_instance
 import machine_status
+from platform_resource_model import HEALTH_OPERATION, OPERATION_PORT
 import platform_resource_runtime
 import platform_source
 
@@ -62,10 +64,20 @@ def context(app, box):
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
               **guest_values(app, box, spec['node_hostname'], compiled),
+              **site(declared.get('placement') or {}, box, compiled['app_vm_specs'], app),
               'packages': spec['image']['packages'], 'containers': spec['image'].get('containers', []),
               'files': [{'name': 'connector-file-%d' % index, 'target': entry['target'], 'mode': entry['mode']}
                         for index, entry in enumerate(spec['image'].get('files', ()))]}
     return spec, declared['source'], vm, config
+
+
+def site(placement, box, specs, app):
+    """The role of the VM on BOX and the machine name of the VM on the other box; empty without an active-passive placement."""
+    if placement.get('mode') != 'active-passive':
+        return {'role': '', 'peer': ''}
+    role = next(role for role in ('active', 'passive') if placement[role] == box)
+    other = placement['passive' if role == 'active' else 'active']
+    return {'role': role, 'peer': next(s['node_hostname'] for s in specs if (s['app'], s['node']) == (app, other))}
 
 
 DEVICE_ID = re.compile('[a-z][a-z0-9-]{0,30}')
@@ -176,8 +188,21 @@ def wait_enrolled(app, box, hostname, tag):
         time.sleep(10)
 
 
+def application_health(spec):
+    """The answer of the VM to its operation `health` (doc/connectors.md#health); an application without it has no check."""
+    if not any(operation['id'] == HEALTH_OPERATION for operation in spec['image'].get('operations') or ()):
+        return []
+    try:
+        address = connector_operation.peer_address(spec['node_hostname'], spec['tailnet_tag'], connector_operation.tailnet_status())
+        good, text = connector_operation.answer_text(
+            connector_operation.exchange(address, OPERATION_PORT, HEALTH_OPERATION.encode() + b'\n'), b'')
+    except (connector_operation.OperationError, ValueError, OSError, subprocess.SubprocessError) as error:
+        return [check('Application', 'failed', 'no answer to the operation health: ' + str(error)[-300:])]
+    return [check('Application', 'ok' if good else 'failed', ' '.join(text.split())[:500] or 'the VM gave no text')]
+
+
 def health(app, box):
-    """Read-only checks without a login: the dom0 guest list and the Tailscale API."""
+    """Checks without a login: the dom0 guest list, the Tailscale API and the operation `health` of the application."""
     spec, source, vm, config = context(app, box)
     found = [check('Declaration', 'ok', '%s in the zone %s at %s, connector commit %s' % (
         config['hostname'], spec['zone'], spec['vm_ipv4_address'], source['commit'][:12]))]
@@ -186,6 +211,7 @@ def health(app, box):
     try: found += tailnet_identity(config['hostname'], [config['tag']], tailnet_devices(), time.time())
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         found.append(check('Tailnet identity', 'failed', 'cannot read the Tailnet devices: ' + str(error)[-200:]))
+    found += application_health(spec)
     return {'checks': found}
 
 

@@ -272,6 +272,35 @@ class RenderTailscalePolicyTest(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(SystemExit):
                     MODULE.load_connectors(path)
 
+    def test_only_the_vms_of_one_application_reach_its_own_port(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            deployment = MODULE.load_deployment(self.deployment(root))
+            path = root / "connectors.json"
+            grants = '[{"src": ["group:family"], "ip": ["tcp:2283"]}, {"src": ["self"], "ip": ["tcp:8730"]}]'
+            path.write_text('[{"tag": "tag:app-photos", "exit_node": false, "grants": %s, "operations": false}, '
+                            '{"tag": "tag:app-photos", "exit_node": false, "grants": %s, "operations": false}, '
+                            '{"tag": "tag:app-demo", "exit_node": false, "grants": [], "operations": false}]' % (grants, grants))
+            deployment["connectors"] = MODULE.load_connectors(path)
+            rendered = MODULE.render(TEMPLATE, deployment)
+            import json, re
+            policy = json.loads(re.sub(r",(\s*[\]}])", r"\1", re.sub(r"(?m)^\s*//.*$", "", rendered)))
+            self.assertNotIn('"self"', rendered)
+            self.assertEqual([grant for grant in policy["grants"] if "tcp:8730" in grant["ip"]],
+                             [{"src": ["tag:app-photos"], "dst": ["tag:app-photos"], "ip": ["tcp:8730"]}])
+            tests = {t["src"]: t for t in policy["tests"]}
+            self.assertEqual(tests["tag:app-photos"], {"src": "tag:app-photos", "accept": ["tag:app-photos:8730"]})
+            self.assertEqual(tests["tag:app-demo"], {"src": "tag:app-demo", "deny": ["tag:app-photos:8730"]})
+            for source in ("tag:ops", "tag:airunner", "tag:vm", deployment["operator_test_login"]):
+                self.assertIn("tag:app-photos:8730", tests[source]["deny"], source)
+            self.assertEqual(tests[deployment["operator_test_login"]]["accept"], ["tag:app-photos:2283"])
+            # `self` never opens the operation port, and a tag cannot stand in its place.
+            for bad in ('{"src": ["self"], "ip": ["tcp:7700"]}', '{"src": ["tag:app-photos"], "ip": ["tcp:8730"]}'):
+                path.write_text('[{"tag": "tag:app-demo", "exit_node": false, "grants": [%s], "operations": false}]' % bad)
+                with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                    MODULE.load_connectors(path)
+            self.assertEqual(MODULE.CONNECTOR_GRANT_SOURCES, platform_resource_model.CONNECTOR_GRANT_SOURCES)
+
     def test_only_the_controllers_reach_the_operation_port(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -154,6 +154,8 @@ once makes the start, and thus the image qualification, fail.
   `rg_lan_ipp` or [`rg_lan_tcp`](#home-lan-port) resource; empty without one.
 - `KLOKAST_DATA_DIR`: the mount point of the [data disk](#data-disk); empty
   without one.
+- `KLOKAST_ROLE`: `active` or `passive` in an active-passive application, else
+  empty. `KLOKAST_PEER` is then the machine name of the VM on the other box.
 - `KLOKAST_FEATURE_ID`: the value of each [parameter](#parameters), in
   single quotes. `ID` is the feature id in capitals, with `_` for `-`.
 
@@ -170,6 +172,13 @@ grant of a manifest lets `group:family` or `group:operators` reach TCP ports
 of the VM, and nothing else: the compiler refuses another source, a `dst`, UDP
 ports and TCP 7700, the [operation port](#operations). The renderer adds the policy tests: the operator test login
 reaches the port, and the machine tags do not.
+
+The source `self` lets the VMs of the same application on the other boxes
+reach the port, for example to copy its data. No manifest can name another
+application, and the policy tests refuse the port to every person, machine tag
+and other application. The Tailnet does not satisfy
+[rule 7 of the cryptography policy](cryptography.md#rules): the connector
+encrypts this flow with the values for Platform hosts.
 
 The resource type `wan_egress` lets the VMs of one zone connect to public
 addresses on its `tcp_ports` and `udp_ports`. A list has ports and ranges, for
@@ -381,6 +390,14 @@ operations needs no listener.
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
 text parameter is not a secret store.
 
+<a id="health"></a>
+The operation ID `health` is reserved for the health check of the application,
+with `input: none`. `platform-connector-vm health`, and thus `kk status
+BOX-NAME`, sends it to the VM and shows the answer as the check `Application`:
+`ok` when the last line is `ok`, else `failed`. Use it for a fault that nobody
+sees from outside, for example a copy that stopped. It must only read state.
+The event log does not record it.
+
 ### Public ingress
 
 `kk connector public NAME HOSTNAME` publishes an application through a
@@ -447,6 +464,11 @@ failed.
 Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or
 that is absent, can keep its declared placement or data.
+
+`update` does not change the placement. To move an application, or to exchange
+its active and its passive box, use `kk connector remove NAME`, then
+`kk connector add` with the new boxes. The removal stops each VM first, so two
+active VMs never run at the same time, and the data disks stay.
 
 `kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]...` does
 the same checks. It shows only what changes. A new capability, a new key or a

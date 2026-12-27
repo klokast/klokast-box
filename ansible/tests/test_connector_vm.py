@@ -40,6 +40,34 @@ class ConnectorVmRecordTest(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, 'tailscale: not running'):
             connector_vm.guest_values('demo', 'boxa', 'boxa-demo', compiled)
 
+    def test_the_guest_learns_its_role_and_the_vm_on_the_other_box(self):
+        specs = [{'app': 'demo', 'node': 'boxa', 'node_hostname': 'boxa-demo'}, {'app': 'demo', 'node': 'boxb', 'node_hostname': 'boxb-demo'}]
+        placement = {'mode': 'active-passive', 'active': 'boxb', 'passive': 'boxa'}
+        self.assertEqual(connector_vm.site(placement, 'boxa', specs, 'demo'), {'role': 'passive', 'peer': 'boxb-demo'})
+        self.assertEqual(connector_vm.site(placement, 'boxb', specs, 'demo'), {'role': 'active', 'peer': 'boxa-demo'})
+        for other in ({'mode': 'single-box', 'box': 'boxa'}, {'mode': 'multi-box', 'boxes': ['boxa', 'boxb']}):
+            self.assertEqual(connector_vm.site(other, 'boxa', specs, 'demo'), {'role': '', 'peer': ''})
+
+    def test_the_health_check_shows_the_answer_of_the_operation_health(self):
+        spec = {'node_hostname': 'boxa-demo', 'tailnet_tag': 'tag:app-demo', 'image': {'operations': [{'id': 'health', 'input': 'none'}]}}
+        peer = {'HostName': 'boxa-demo', 'Tags': ['tag:app-demo'], 'Online': True, 'TailscaleIPs': ['100.64.0.7']}
+        def shown(answer, status={'Peer': {'x': peer}}, spec=spec):
+            sent = []
+            def exchange(address, port, request):
+                sent.append((address, port, request))
+                return answer
+            with mock.patch.object(connector_vm.connector_operation, 'tailnet_status', lambda: status), \
+                    mock.patch.object(connector_vm.connector_operation, 'exchange', exchange):
+                return [(c['name'], c['state'], c['detail']) for c in connector_vm.application_health(spec)], sent
+        self.assertEqual(shown(b'Copy of 03:04 UTC,\n12 files\nok\n'),
+                         ([('Application', 'ok', 'Copy of 03:04 UTC, 12 files')], [('100.64.0.7', 7700, b'health\n')]))
+        self.assertEqual(shown(b'The last copy is 4 days old\n')[0], [('Application', 'failed', 'The last copy is 4 days old')])
+        found, sent = shown(b'ok\n', status={'Peer': {}})
+        self.assertEqual((found[0][1], sent), ('failed', []))
+        self.assertIn('no answer to the operation health: the controller sees 0 Tailnet machines named boxa-demo', found[0][2])
+        # An application without this operation has no such check.
+        self.assertEqual(shown(b'ok\n', spec=dict(spec, image={'operations': [{'id': 'publish', 'input': 'none'}]})), ([], []))
+
     def test_the_driver_gets_the_data_disk_and_the_guest_its_directory(self):
         guest = {'guest_name': 'node', 'memory_mb': 4096, 'vcpus': 2, 'installed': {'required_lvs': [
                  '/dev/vg0/lv_demo_node', '/dev/vg0/lv_data.demo.chain']},

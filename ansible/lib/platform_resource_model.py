@@ -230,15 +230,18 @@ def validate_lan_print_announcement(field, resource):
         die(f"{field}.formats must list formats from {', '.join(LAN_PRINT_FORMATS)}")
 
 
-# The groups of the Instance that a connector can grant access to its own VM.
-CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators")
+# Who can get access to the VM of a connector: the groups of the Instance, and `self`, the VMs of the same
+# application. A connector cannot name another application.
+CONNECTOR_GRANT_SOURCES = ("group:family", "group:operators", "self")
 # The TCP port on which the entry point of a connector VM takes its operations from the
-# controllers (doc/connectors.md#operations). No connector grant opens it to a group.
+# controllers (doc/connectors.md#operations). No connector grant opens it.
 OPERATION_PORT = 7700
+# The operation that the health check of the VM runs (connector_vm.health).
+HEALTH_OPERATION = "health"
 
 
 def validate_connector_grant(app_name, resource_id, grant):
-    """A connector grant lets a group of the Instance reach TCP ports of the connector's own VM."""
+    """A connector grant lets a group of the Instance, or its other VMs, reach TCP ports of the connector's own VM."""
     field = f"apps.{app_name}.{resource_id}.grants"
     sources = [grant.get("src")] if isinstance(grant.get("src"), str) else grant.get("src")
     if not isinstance(sources, list) or not sources or any(source not in CONNECTOR_GRANT_SOURCES for source in sources):
@@ -1483,6 +1486,8 @@ def app_vm_image(app_name, entry, resource):
     operations = [operation["id"] for operation in image.get("operations") or ()]
     if len(set(operations)) != len(operations):
         die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
+    if any(operation["id"] == HEALTH_OPERATION and operation["input"] != "none" for operation in image.get("operations") or ()):
+        die(f"{app_name}.{resource['id']}.image.operations: the health check runs the operation {HEALTH_OPERATION} without an input")
     return image
 
 
