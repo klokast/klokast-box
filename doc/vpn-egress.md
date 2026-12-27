@@ -117,7 +117,8 @@ the controller and native provider send `User-Agent: clash.meta` to request the
 same Clash YAML subscription format. An exact
 DNS policy for the subscription hostname uses the installed bootstrap resolvers,
 so the initial download does not require a working relay. Platform policy permits
-subscription HTTPS on TCP 443 and 5000; the provider cannot add other ports.
+subscription HTTPS on TCP 443 and 5000; the provider cannot add other ports. The grants of an application add ports:
+see [router redirection](#router-redirection).
 Controllers also receive TCP 5000 for seed downloads while a gateway is declared.
 Deployment and configuration establish this network policy before fetching a seed. Provider redirects
 must remain reachable under the existing guest and router firewall rules.
@@ -425,6 +426,11 @@ controller link. VM programs need no proxy setting, and no VM has one.
   destinations, never on the direct WAN path. Thus a missing route fails
   closed. UDP grants (NTP, Tailscale) and ICMP keep the direct path. A grant to
   a private address, for example a LAN device, keeps the direct path.
+  The gateway needs its own grant to continue a connection. The router always
+  permits its TCP 80, its relay ports and its subscription ports. For each
+  other public TCP port that an application requests, the compiler adds the
+  same port to the grants of the gateway, only to public destinations. The
+  application owns that grant, so it ends with the application.
 - DNS. The router answers all VM DNS on port 53, also queries to other
   addresses, and forwards them to the gateway only: its dnsmasq has
   `no-resolv`, because `/etc/resolv.conf` names the Tailscale resolver, which

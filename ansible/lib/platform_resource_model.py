@@ -411,6 +411,33 @@ def validate_ports(values, field):
     return sorted(set(ports))
 
 
+PORT_RANGE = re.compile(r"([0-9]{1,5})-([0-9]{1,5})")
+
+
+def port_bounds(value):
+    """Return the first and the last port of a port or of a FIRST-LAST range."""
+    match = PORT_RANGE.fullmatch(value) if isinstance(value, str) else None
+    return (int(match[1]), int(match[2])) if match else (value, value)
+
+
+def validate_port_ranges(values, field):
+    """Return the sorted ports and FIRST-LAST ranges of a list in which no two entries overlap."""
+    if not isinstance(values, list) or not values:
+        die(f"{field} must be a non-empty list of ports or FIRST-LAST ranges")
+    bounds = []
+    for value in values:
+        first, last = port_bounds(value)
+        validate_ports([first, last], field)
+        if isinstance(value, str) and first >= last:
+            die(f"{field} contains an invalid port range: {value}")
+        bounds.append((first, last))
+    bounds = sorted(set(bounds))
+    for before, after in zip(bounds, bounds[1:]):
+        if after[0] <= before[1]:
+            die(f"{field} contains port {after[0]} twice")
+    return [first if first == last else f"{first}-{last}" for first, last in bounds]
+
+
 def validate_tailnet_port_selectors(values, field):
     if not isinstance(values, list) or not values:
         die(f"{field} must be a non-empty list of ports or port ranges")
@@ -1143,7 +1170,7 @@ def validate_network_resource_shape(app_name, resource, topology):
         has_ports = False
         for key in ("tcp_ports", "udp_ports"):
             if resource.get(key):
-                validate_ports(resource.get(key), f"{app_name}.{resource_id}.{key}")
+                validate_port_ranges(resource.get(key), f"{app_name}.{resource_id}.{key}")
                 has_ports = True
         if not has_ports:
             die(f"{app_name}.{resource_id} wan_egress requires tcp_ports or udp_ports")

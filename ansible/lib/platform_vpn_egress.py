@@ -12,6 +12,8 @@ import routing_profile
 RELAY_PORTS = [443, 16616, 16617, 16618, 16622, 16626, 16632, 16641, 16644, 16645, 16648]
 RELAY_UDP_PORTS = [1443]
 SUBSCRIPTION_PORTS = [443, 5000]
+# The public TCP ports that the router always permits to the gateway.
+GATEWAY_PORTS = {80, *RELAY_PORTS, *SUBSCRIPTION_PORTS}
 # The Mihomo redirect listener for the public TCP that the router sends.
 REDIRECT_PORT = 7892
 RELAY_TEST_URL = 'https://www.gstatic.com/generate_204'
@@ -103,15 +105,23 @@ def through_gateway(rule, topology):
 
     The router routes this traffic to the gateway. A direct WAN grant would be
     unused, and it would open a direct path if the route were missing.
+    Return the grant that the gateway itself needs to continue the connection
+    on a port that it has no grant for, or None. The application owns it, so it
+    ends with the application.
     """
     allocation = topology['vpn_egress']
     if (rule['out_interface'] != topology['realms']['wan']['router_interface'] or
             (rule.get('protocol') or 'tcp') != 'tcp' or rule['source'] == allocation['ipv4_address'] or
             (rule.get('destination') and private(rule['destination']))):
-        return
+        return None
     rule['out_interface'] = topology['zones'][allocation['zone']]['router_interface']
     if not rule.get('destination'):
         rule['destination_exclusions'] = list(PRIVATE4)
+    ports = [port for port in rule['ports'] if port not in GATEWAY_PORTS]
+    if not ports:
+        return None
+    return dict(rule, in_interface=rule['out_interface'], out_interface=topology['realms']['wan']['router_interface'],
+                source=allocation['ipv4_address'], ports=ports, comment=rule['comment'] + '-gateway')
 
 
 def compile_network(registry, configs, topology, *, installed_profiles=None):

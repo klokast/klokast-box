@@ -78,7 +78,7 @@ def _compile_wan_egress(app_name, box, resource, router_rules, topology, sources
             router_rules.append(_public_only(_router_rule(
                 box, app_name, resource, from_zone["router_interface"], wan_interface,
                 user["vm_ipv4_address"], "", protocol,
-                model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), suffix)))
+                model.validate_port_ranges(ports, f"{app_name}.{resource['id']}.{key}"), suffix)))
 
 
 def _compile_zone_to_device_tcp(app_name, box, resource, router_rules, topology, sources, devices):
@@ -153,7 +153,7 @@ def compile_resource_for_box(
 
 
 def nft_port_expr(ports):
-    values = model.validate_ports(ports, "nft ports")
+    values = model.validate_port_ranges(ports, "nft ports")
     if len(values) == 1:
         return str(values[0])
     return "{ " + ", ".join(str(port) for port in values) + " }"
@@ -168,7 +168,7 @@ def normalized_router_rule(rule):
         "source": rule["source"],
         "destination": rule.get("destination") or "",
         "protocol": rule.get("protocol") or "tcp",
-        "ports": model.validate_ports(rule["ports"], f"{rule.get('comment', 'router')}.ports"),
+        "ports": model.validate_port_ranges(rule["ports"], f"{rule.get('comment', 'router')}.ports"),
     }
     if rule.get("destination_exclusions"):
         normalized["destination_exclusions"] = rule["destination_exclusions"]
@@ -627,9 +627,11 @@ def compile_registry(registry_path, app_filter, *, registry_input=None, repo_roo
         model.die(f"two applications declare the VM {name} on {box}")
     managed_devices = plan["managed_devices"]
     lan_print_services, lan_tcp_services = _lan_services(apps, requested, plan, repo_root, box_configs, topology)
-    for rule in router_rules:
+    for rule in list(router_rules):
         if rule["node"] in redirected:
-            platform_vpn_egress.through_gateway(rule, topology)
+            gateway_rule = platform_vpn_egress.through_gateway(rule, topology)
+            if gateway_rule:
+                router_rules.append(gateway_rule)
 
     app_resource_ledger = build_app_resource_ledger(router_rules)
     effective_box_configs = {

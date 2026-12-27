@@ -263,7 +263,7 @@ class VPNEgressTests(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         def rule(**values):
             return dict({'node': 'boxa', 'in_interface': 'eth3', 'out_interface': 'eth0', 'source': '192.168.100.10',
-                         'destination': '', 'protocol': 'tcp', 'ports': [443]}, **values)
+                         'destination': '', 'protocol': 'tcp', 'ports': [443], 'comment': 'app-demo-web-tcp'}, **values)
         cases = [(rule(), 'eth2', vpn.PRIVATE4),
                  (rule(destination='203.0.113.7'), 'eth2', None),
                  (rule(destination_exclusions=['10.0.0.0/8']), 'eth2', vpn.PRIVATE4),
@@ -273,9 +273,22 @@ class VPNEgressTests(ResourceTestCase):
                  (rule(out_interface='eth2', destination='192.168.200.41'), 'eth2', None)]
         for value, interface, exclusions in cases:
             with self.subTest(rule=value):
-                vpn.through_gateway(value, topology)
+                self.assertIsNone(vpn.through_gateway(value, topology))
                 self.assertEqual(value['out_interface'], interface)
                 self.assertEqual(value.get('destination_exclusions'), exclusions)
+
+    def test_the_gateway_gets_a_grant_for_each_other_port_of_an_application(self):
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        rule = {'node': 'boxa', 'app': 'demo', 'resource': 'peers', 'in_interface': 'eth2', 'out_interface': 'eth0',
+                'source': '192.168.200.10', 'destination': '', 'protocol': 'tcp', 'ports': [80, 443, '1024-65535'],
+                'exclusive': False, 'comment': 'app-demo-peers-tcp'}
+        added = vpn.through_gateway(rule, topology)
+        self.assertEqual((rule['out_interface'], rule['source']), ('eth2', '192.168.200.10'))
+        self.assertEqual(added, dict(rule, in_interface='eth2', out_interface='eth0', source='192.168.200.41',
+                                     ports=['1024-65535'], comment='app-demo-peers-tcp-gateway'))
+        line = compiler.build_resource_claim('router-forward', added)['content']
+        self.assertIn('iifname "eth2" oifname "eth0" ip saddr 192.168.200.41 ip daddr != { 0.0.0.0/8,', line)
+        self.assertIn(' tcp dport 1024-65535 accept ', line)
 
     def test_only_a_declared_and_installed_gateway_redirects(self):
         config = self.config()

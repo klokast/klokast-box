@@ -171,6 +171,11 @@ of the VM, and nothing else: the compiler refuses another source, a `dst`, UDP
 ports and TCP 7700, the [operation port](#operations). The renderer adds the policy tests: the operator test login
 reaches the port, and the machine tags do not.
 
+The resource type `wan_egress` lets the VMs of one zone connect to public
+addresses on its `tcp_ports` and `udp_ports`. A list has ports and ranges, for
+example `[443, "1024-65535"]`. No other resource type takes a range. Request a
+wide range only when the protocol gives no fixed port, as BitTorrent does.
+
 <a id="home-lan-port"></a>
 The resource type `rg_lan_tcp` with one `port` makes the box router forward
 that TCP port of its own home LAN address to the VM, only for clients in the

@@ -71,6 +71,18 @@ class ManifestSchema(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertIn('$.resources.compute.0.image.files.0.source', errors(manifest))
 
+    def test_only_an_internet_grant_takes_port_ranges(self):
+        manifest = self.pilot()
+        manifest['resources']['network'][0].update(tcp_ports=[80, '1024-65535'], udp_ports=['1024-65535'])
+        self.assertEqual(errors(manifest), [])
+        for value in ('1024-', '0-90', '01-90', '1024:65535', '80', '100000-100001'):
+            manifest['resources']['network'][0]['tcp_ports'] = [value]
+            with self.subTest(value=value):
+                self.assertTrue(errors(manifest))
+        manifest = self.pilot()
+        manifest['resources']['tailnet'][0]['grants'] = [{'src': 'group:family', 'tcp_ports': ['1024-65535']}]
+        self.assertTrue(errors(manifest))
+
     def test_a_data_disk_needs_its_vm_and_its_size(self):
         manifest = self.pilot()
         manifest['datasets'] = [{'id': 'chain', 'type': 'durable_user_data', 'rationale': 'Chain.', 'vm': 'exit', 'size': '40G'}]

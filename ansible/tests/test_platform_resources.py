@@ -79,6 +79,26 @@ class ResourceCompilerTest(ResourceTestCase):
                                          sources=[{'slug': 'alice', 'vm_ipv4_address': '192.168.175.20'}])
         self.assertEqual(rules[0]['source'], '192.168.175.20')
 
+    def test_an_internet_grant_can_have_port_ranges(self):
+        topology = model.load_topology(repo_root=REPO_ROOT)
+        def compiled(ports):
+            rules = []
+            resource = {'id': 'peers', 'type': 'wan_egress', 'from_zone': 'dmz', 'tcp_ports': ports}
+            model.validate_network_resource_shape('demo', resource, topology)
+            compiler.compile_resource_for_box('demo', 'boxa', resource, rules, topology,
+                                             sources=[{'slug': '', 'vm_ipv4_address': '192.168.200.20'}])
+            return compiler.build_resource_claim('router-forward', rules[0])
+        claim = compiled(['1024-65535', 443, 80])
+        self.assertEqual(claim['normalized']['ports'], [80, 443, '1024-65535'])
+        self.assertIn(' tcp dport { 80, 443, 1024-65535 } accept ', claim['content'])
+        for ports, message in ((['1024-65535', 6881], 'port 6881 twice'), (['80-90', '90-99'], 'port 90 twice'),
+                               (['90-80'], 'invalid port range: 90-80'), (['80-80'], 'invalid port range'),
+                               (['1-70000'], 'invalid TCP/UDP port: 70000'), (['0-9'], 'invalid TCP/UDP port: 0'), (['80'], 'integer ports only')):
+            stderr = io.StringIO()
+            with self.subTest(ports=ports), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                compiled(ports)
+            self.assertIn(message, stderr.getvalue())
+
     def test_usr_shared_destination_is_rejected(self):
         resource = {'id': 'ingress', 'type': 'realm_to_zone_tcp', 'from_realm': 'household', 'to_zone': 'usr', 'ports': [443]}
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
