@@ -1,4 +1,8 @@
-"""Bounded controller jobs for requested VM image replacement and dom0 host updates."""
+"""Bounded controller jobs that update one VM or one dom0 host.
+
+kk update starts a job in its own worker process. A nightly run does the same job for
+each service VM in its own process; see doc/controller.md#nightly-coordinator.
+"""
 import contextlib
 import fcntl
 import json
@@ -28,6 +32,14 @@ def running(operation, proc=Path('/proc')):
             if operation.encode() in (entry / 'cmdline').read_bytes(): return True
         except OSError: continue
     return False
+
+
+def live(record):
+    """Tell if the job runs: in its worker process, or in the nightly run that its record names."""
+    if record.get('run'):
+        nightly=nightly_runs.pending(record['box']+'-'+record.get('role','air'))
+        return bool(nightly) and nightly[1].get('job')==record['operation']
+    return running(record['operation'])
 
 
 def selected(record,box,role):
@@ -60,7 +72,7 @@ def tasks(target=None):
         # The job publishes the progress file after its first stage, and removes it before a new attempt.
         try:stage=json.loads((path.parent/'progress.json').read_text())
         except FileNotFoundError:continue
-        if not stage.get('task') or not running(record['operation']):continue
+        if not stage.get('task') or not live(record):continue
         rows.append({'subject':subject,'stage':events.clean(stage['progress']),'task':events.clean(stage['task']),
                      'stage_seconds':max(0,int(now-stage['updated_at'])),'task_seconds':max(0,int(now-stage['task_at']))})
     return sorted(rows,key=lambda row:row['subject'])
@@ -90,10 +102,14 @@ ENDED=('complete','cancelled','failed')
 
 
 def jobs():
-    """Return each job of this controller, with its start and, when it ended, its end."""
+    """Return each requested job of this controller, with its start and, when it ended, its end.
+
+    The records of the nightly runs list the jobs of those runs.
+    """
     rows=[]
     for path in cycle.ROOT.glob('*/image-job.json'):
         record=json.loads(path.read_text())
+        if record.get('run'):continue
         # A waiting or updating record without its worker process was interrupted.
         state=record['state'] if record['state'] in ENDED or running(record['operation']) else 'interrupted'
         # save() writes changed_at at each state change, so an ended job keeps the time at which it ended.
@@ -123,6 +139,43 @@ def kind(reboot):
     return 'reboot' if reboot else 'update'
 
 
+@contextlib.contextmanager
+def launching():
+    """Serialize the selection and the start of jobs, so two requests or a request and a nightly run never start two jobs of one target."""
+    cycle.ROOT.mkdir(parents=True,mode=0o700,exist_ok=True)
+    with (cycle.ROOT/'launch.lock').open('a') as launch:
+        fcntl.flock(launch,fcntl.LOCK_EX)
+        yield
+
+
+def previous_job(box,role,reboot=False):
+    """Return the job that the next update of the target continues, or None: an unfinished job, or its failed latest job.
+
+    Only the operation of that job holds its recorded VM or host transaction; a new operation
+    cannot continue it. A dom0 transaction that was rolled back or aborted has ended; a new
+    operation starts.
+    """
+    records=[r for r in (json.loads(p.read_text()) for p in cycle.ROOT.glob('*/image-job.json')) if selected(r,box,role)]
+    active=[r for r in records if r['state'] in ('waiting','updating')]
+    if active:return min(active,key=lambda r:r['created_at'])
+    latest=max(records,key=lambda r:r['created_at']) if records else None
+    if not latest or latest['state']!='failed' or latest.get('reboot',False)!=reboot:return None
+    if role=='dom0':
+        import dom0_updates
+        if dom0_updates.ended(latest['operation']):return None
+    return latest
+
+
+def nightly_job(box,role):
+    """Select the job ID for the target of a nightly run. The caller holds launching().
+
+    Return the ID and None, or None and the reason for which the run leaves the target to its running job.
+    """
+    previous=previous_job(box,role)
+    if previous and live(previous):return None,'the update job '+previous['operation']+' of '+box+'-'+role+' runs now'
+    return previous['operation'] if previous else secrets.token_hex(12),None
+
+
 def start(box,role='air',reboot=False):
     """Start a new job for the target, or restart its interrupted or failed job.
 
@@ -137,24 +190,12 @@ def start(box,role='air',reboot=False):
         dom0_updates.authority(box)
     else:
         cycle.service.target(cycle.source.snapshot(),box,role)
-    cycle.ROOT.mkdir(parents=True,mode=0o700,exist_ok=True)
-    # Serialize selection and launch, so two requests never start two jobs of one target.
     target=box+'-'+role
-    with (cycle.ROOT/'launch.lock').open('a') as launch:
-        fcntl.flock(launch,fcntl.LOCK_EX)
+    with launching():
         # The nightly runs of this controller update the machines whose requests this controller runs.
         nightly=nightly_runs.pending(target)
         if nightly:raise RuntimeError('not started: '+nightly_runs.describe(*nightly))
-        records=[r for r in (json.loads(p.read_text()) for p in cycle.ROOT.glob('*/image-job.json')) if selected(r,box,role)]
-        active=[r for r in records if r['state'] in ('waiting','updating')]
-        latest=max(records,key=lambda r:r['created_at']) if records else None
-        # Only the operation of a failed job holds its recorded VM or host
-        # transaction; a new operation cannot continue it. A dom0 transaction
-        # that was rolled back or aborted has ended; a new operation starts.
-        if active:previous=min(active,key=lambda r:r['created_at'])
-        elif (latest and latest['state']=='failed' and latest.get('reboot',False)==reboot and
-              not (role=='dom0' and dom0_updates.ended(latest['operation']))):previous=latest
-        else:previous=None
+        previous=previous_job(box,role,reboot)
         operation=previous['operation'] if previous else secrets.token_hex(12)
         record,launched=launch_job(box,operation,role,reboot)
     # The client prints the request with the controller time, like each stage.
@@ -185,8 +226,8 @@ def launch_job(box,operation,role='air',reboot=False):
             # A new interpreter loads the updated modules. Joining a live worker
             # must not change the checkout from which it is preparing inputs.
             inputs.update_checkout(cycle.source.REPO)
-        (directory/CANCEL).unlink(missing_ok=True)
-        reason='checking that no agent runs on '+box+'-'+role if is_runner(role) else 'checking that no other update work is ongoing'
+        clear_requests(directory,role)
+        reason=first_check(box,role)
         record=dict(operation=operation,box=box,role=role,state='waiting',reason=reason,checks=[],created_at=time.time(),
                     **({'reboot':True} if reboot else {}))
         save(path,record)
@@ -202,16 +243,32 @@ CANCEL='cancel-requested'
 CHANGING='target-changing.json'
 
 
-class Cancelled(Exception):
-    pass
+Cancelled=nightly_runs.Cancelled
+
+
+def resumes(directory,role):
+    """Tell if the job recorded a VM operation, which it then resumes."""
+    saved=directory/('update-'+role+'.json')
+    return saved.exists() and bool(json.loads(saved.read_text()).get('vm_operation'))
+
+
+def clear_requests(directory,role):
+    """Delete the cancel request of the last start of the job and, for a VM without a recorded operation, its change marker."""
+    (directory/CANCEL).unlink(missing_ok=True)
+    # A failed attempt that was closed changed nothing that runs, so a cancel can stop the next one.
+    if role!='dom0' and not resumes(directory,role):(directory/CHANGING).unlink(missing_ok=True)
+
+
+def first_check(box,role):
+    return 'checking that no agent runs on '+box+'-'+role if is_runner(role) else 'checking that no other update work is ongoing'
 
 
 # A runner that stays busy this long needs a person; the job stops before it changes the VM.
 IDLE_WAIT=900
 
 
-class IdleTimeout(Exception):
-    """The runner stayed busy for the whole idle wait of the attempt."""
+class Stopped(Exception):
+    """The job stops before it changes the VM, for a reason that is not a failure."""
 
 
 class Restart(Exception):
@@ -243,6 +300,26 @@ def before_change(directory):
     return check
 
 
+class Request:
+    """The control of a job that kk update started: what differs from the same job in a nightly run.
+
+    A nightly run gives its own control with these names (MachineUpdates in ops-controller-nightly).
+    """
+    frozen=False  # A requested job starts again when the controller source moved.
+    idle_wait=IDLE_WAIT
+
+    def __init__(self,directory):
+        self.directory=directory
+        self.before_change=before_change(directory)
+
+    def check(self):
+        check_cancel(self.directory/'image-job.json')
+
+    def unchanged(self):
+        """The change that before_change recorded did not happen; a cancel can stop the new attempt."""
+        (self.directory/CHANGING).unlink(missing_ok=True)
+
+
 def changes_target(directory,record):
     """Tell if the job changed, or can have changed, its target."""
     if (directory/CHANGING).exists():return True
@@ -265,14 +342,15 @@ def cancel(operation):
     """
     cycle.source.require_controller()
     path=cycle.ROOT/operation/'image-job.json'
-    if not path.exists():
+    # The run stops its own jobs. A job of a run that stopped is an interrupted job, as one that kk update started.
+    if not path.exists() or json.loads(path.read_text()).get('run'):
         found=nightly_runs.cancel(operation)
-        if found is None:return {'state':'absent','operation':operation}
-        run,entry=found
-        return {'state':'cancel requested','nightly':True,'operation':operation,'run':run.get('id'),'kind':run.get('kind'),
-                'box':run.get('box'),**({'target':entry['target']} if entry else {})}
-    with (cycle.ROOT/'launch.lock').open('a') as launch:
-        fcntl.flock(launch,fcntl.LOCK_EX)
+        if found:
+            run,entry=found
+            return {'state':'cancel requested','nightly':True,'operation':operation,'run':run.get('id'),'kind':run.get('kind'),
+                    'box':run.get('box'),**({'target':entry['target']} if entry else {})}
+        if not path.exists():return {'state':'absent','operation':operation}
+    with launching():
         saved_job=json.loads(path.read_text());box,role=saved_job['box'],saved_job.get('role','air')
         record=status(box,operation,role);target=box+'-'+role
         if record['state'] not in ('waiting','updating'):
@@ -280,12 +358,11 @@ def cancel(operation):
         directory=cycle.ROOT/record['operation'];path=directory/'image-job.json'
         thing='host' if role=='dom0' else 'VM'
         with cancel_lock(directory):
-            saved=directory/('update-'+role+'.json')
-            if saved.exists() and json.loads(saved.read_text()).get('vm_operation'):
+            if resumes(directory,role):
                 raise RuntimeError('the '+target+' job resumes a recorded VM operation and cannot stop safely; let it finish')
             if changes_target(directory,record):
                 raise RuntimeError('the '+target+' job already changes the '+thing+' and cannot stop safely; follow it with `kk status '+target+'`')
-            if not running(record['operation']):
+            if not live(record):
                 record.update(state='cancelled',reason='cancelled on request; the job was not running');save(path,record)
                 return record
             (directory/CANCEL).touch()
@@ -299,8 +376,8 @@ def cancel(operation):
     return record
 
 
-def wait_idle(target,path,record):
-    """Wait until no agent runs on the runner, at most IDLE_WAIT seconds in all.
+def wait_idle(target,path,record,control):
+    """Wait until no agent runs on the runner, at most the idle_wait seconds of CONTROL in all.
 
     The attempt keeps its waited time when its worker restarts, so repeated
     restarts cannot extend the bound. An attached tmux client does not block:
@@ -326,8 +403,10 @@ def wait_idle(target,path,record):
         else:reason=target+' is not idle: waiting'
         record.update(state='waiting',reason=reason,checks=[],attached=attached,busy_processes=busy)
         save(path,record)
-        if record['idle_waited']>=IDLE_WAIT:raise IdleTimeout(reason.removesuffix(': waiting'))
-        for _ in range(30):check_cancel(path);time.sleep(1)
+        if record['idle_waited']>=control.idle_wait:
+            raise Stopped('stopped after %d minutes: %s. The update did not change the VM. When the runner is idle, start a new '
+                          'job with `kk update %s`'%(control.idle_wait//60,reason.removesuffix(': waiting'),target))
+        for _ in range(30):control.check();time.sleep(1)
     record.pop('attached',None);record.pop('busy_processes',None)
 
 
@@ -337,7 +416,7 @@ GUARDED=cycle.source.GUARDED_ROLES
 
 
 @contextlib.contextmanager
-def guarded(box,role,path,record):
+def guarded(box,role,path,record,control):
     """Hold the nightly and operation locks of BOX-ops while a guardian job works on BOX.
 
     A box without a controller has no such locks. The job holds nothing of its own while it
@@ -352,22 +431,26 @@ def guarded(box,role,path,record):
     record.update(state='waiting',reason=reason);save(path,record)
     # The reason names the process that holds a lock now, so the operator sees what the job waits for.
     waiting=lambda holder:(record.update(reason=reason+'; '+holder),save(path,record))
-    with guardian_locks.hold(box,view['controllers']['local'],check=lambda:check_cancel(path),waiting=waiting):
+    with guardian_locks.hold(box,view['controllers']['local'],check=control.check,waiting=waiting):
         record['checks']=record.get('checks',[])+[box+'-ops has no nightly run and no update operation: OK'];save(path,record)
         yield
 
 
-def lock_waiting(path,record):
+def lock_waiting(path,record,control):
     """Return the check that runs each second while the job waits for the shared update lock.
 
     The check stops the wait on a cancel request. The job reason names the
     process that holds the lock, so the operator sees what the job waits for.
+    A nightly run has other machines and checks after this job, so it waits at
+    most its idle_wait; the twelve-hour alarm of its worker bounds a requested job.
     """
     import guardian_locks
-    told=[None]
+    told=[None];started=time.monotonic()
     def waiting():
-        check_cancel(path)
+        control.check()
         holder=guardian_locks.holder(str(cycle.runtime.VM_UPDATE_INSTALL_LOCK))
+        if control.frozen and time.monotonic()-started>=control.idle_wait:
+            raise RuntimeError('the shared update lock was busy for %d minutes: %s'%(control.idle_wait//60,holder or 'its holder just ended'))
         # The holder can end between the attempt and the read: then the next attempt takes the lock.
         if not holder or holder==told[0]:return
         told[0]=holder
@@ -395,21 +478,21 @@ def guardian_idle(box):
 def dom0_worker(box,operation,path,record):
     """Run the recorded dom0 host update. Its runner check refuses instead of waiting."""
     import dom0_updates
-    target=box+'-dom0';reboot=record.get('reboot',False)
+    target=box+'-dom0';reboot=record.get('reboot',False);control=Request(path.parent)
     with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         try:
             cycle.source.require_controller()
-            locks.enter_context(guarded(box,'dom0',path,record))
+            locks.enter_context(guarded(box,'dom0',path,record,control))
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
-            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record)):
-                check_cancel(path)
+            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record,control)):
+                control.check()
                 record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
                 progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
                 os.environ['KLOKAST_PROGRESS']=str(progress)
                 record.update(state='updating',reason=('rebooting ' if reboot else 'updating ')+target);save(path,record)
                 result=dom0_updates.execute(box,operation=operation,manual=True,lock_held=True,
-                                            before_change=before_change(path.parent),
+                                            before_change=control.before_change,
                                             **({'verify_reboot':True} if reboot else {}))
             if result['state']=='unchanged':reason='image unchanged; '+target+' did not reboot'
             # The client adds the image from the result.
@@ -433,62 +516,47 @@ def job_error(error,maintenance,box,role):
     return text
 
 
-def worker(box,operation,role='air'):
-    import signal
-    signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(RuntimeError('update job reached its twelve-hour bound; request the update again to restart this job')))
-    path=cycle.ROOT/operation/'image-job.json';record=status(box,operation,role)
-    # A worker that restarts on fresher source keeps the bound of its job.
-    signal.alarm(max(60,int(43200-(time.time()-record.get('created_at',time.time())))))
-    target=box+'-'+role;record['checks']=[]
-    for key in ('progress','progress_at','task','task_at','check_times'):record.pop(key,None)
-    # Each stage that the update code publishes is also an event of the target (kk log).
-    os.environ['KLOKAST_EVENT_SUBJECT']=target
-    if role=='dom0':return dom0_worker(box,operation,path,record)
-    maintenance=path.parent/('update-'+role+'.json')
-    with (path.parent/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
+def perform(box,role,operation,path,record,control):
+    """Do one attempt of the job of a VM, record its end and return its result.
+
+    CONTROL is the Request of kk update or the machine updates of a nightly run. Restart asks for a new attempt.
+    """
+    target=box+'-'+role;directory=path.parent;resuming=resumes(directory,role)
+    with (directory/'worker.lock').open('a') as lock,contextlib.ExitStack() as locks:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         try:
             cycle.source.require_controller()
-            saved=json.loads(maintenance.read_text()) if maintenance.exists() else {}
             # A recorded VM operation resumes; it must not wait for an idle runner again.
-            if is_runner(role) and not saved.get('vm_operation'):
+            if is_runner(role) and not resuming:
                 observed=cycle.service.step(box,role,'status')
                 if cycle.updates.needs_creation(role,observed):record['checks']=[target+' has no accepted generation; this job creates it: OK']
                 elif observed.get('failed'):record['checks']=[target+' is fenced after a failed update, so no agent runs on it: OK']
-                else:wait_idle(target,path,record)
+                else:wait_idle(target,path,record,control)
             # The locks stay held until the job ends; a restarted worker takes them again.
-            locks.enter_context(guarded(box,role,path,record))
+            locks.enter_context(guarded(box,role,path,record,control))
             record.update(state='waiting',reason='checking that no other update work is ongoing');save(path,record)
             # The job holds the shared lock from this check to its end, so the check stays true.
-            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record)):
-                check_cancel(path)
-                # The update requires the checkout at upstream main. A long wait can
-                # outlast later pushes; no other update work runs while this lock is held.
-                if not saved.get('vm_operation'):
-                    before=inputs.revision(cycle.source.REPO)
-                    latest=inputs.update_checkout(cycle.source.REPO)
-                    if latest!=before:
-                        record.update(reason='controller source moved to '+latest[:12]+' while the job waited; '
-                                      'restarting the worker on it');save(path,record)
-                        raise Restart()
+            with cycle.runtime.vm_update_installation_lock(wait=True,waiting=lock_waiting(path,record,control)):
+                control.check()
+                if not resuming:current_source(target,path,record,control)
                 record['checks']=record.get('checks',[])+['No other update work is ongoing: OK']
                 if role not in GUARDED:record['checks'].append(guardian_idle(box))
                 record.update(reason='checking the installed '+target+' service');save(path,record)
-                if common_role(role) in INFRASTRUCTURE and not saved.get('vm_operation'):
+                if common_role(role) in INFRASTRUCTURE and not resuming:
                     observed=cycle.service.step(box,role,'status')
                     # A fenced generation already uses retained data; its replacement needs no migration.
                     if not observed.get('installed') and not observed.get('failed') and not cycle.updates.needs_creation(role,observed):
                         raise RuntimeError(target+' requires explicit retained-data migration before requested updates')
                 # Update code in this process and its frozen worker publishes named stages here.
-                progress=path.parent/'progress.json';progress.unlink(missing_ok=True)
+                progress=directory/'progress.json';progress.unlink(missing_ok=True)
                 os.environ['KLOKAST_PROGRESS']=str(progress)
-                check_cancel(path)
+                control.check()
                 record.update(state='updating',reason='preparing and verifying the replacement image');save(path,record)
-                result=cycle.step('update',box,operation,role,lock_held=True,before_change=before_change(path.parent))
+                result=cycle.step('update',box,operation,role,lock_held=True,before_change=control.before_change)
             if result['state']=='abandoned':
                 # The new attempt waits again for an idle runner and fresh source.
                 # Dom0 kept the old generation, so a cancel can stop the new attempt.
-                record.pop('idle_waited',None);(path.parent/CHANGING).unlink(missing_ok=True)
+                record.pop('idle_waited',None);control.unchanged()
                 record.update(state='waiting',reason=result['reason']+'; starting a new attempt');save(path,record)
                 raise Restart()
             if is_runner(role) and result['state']=='skipped' and result.get('reason')==RUNNER_BUSY:
@@ -500,20 +568,90 @@ def worker(box,operation,role='air'):
             reason='update of '+target+' is complete' if result.get('replaced',True) else 'image and configuration unchanged; health checks passed'
             if 'workspace' in result:reason+='; tmux workspace '+result['workspace']
             record.update(state='complete',reason=reason,result=result);save(path,record)
-        except Cancelled:
-            record.update(state='cancelled',reason='cancelled on request before the update changed the VM');save(path,record)
-            (path.parent/CANCEL).unlink(missing_ok=True)
-            return
-        except IdleTimeout as busy:
-            record.update(state='cancelled',reason='stopped after %d minutes: %s. The update did not change the VM. '
-                          'When the runner is idle, start a new job with `kk update %s`'%(IDLE_WAIT//60,busy,target));save(path,record)
-            return
+            return result
+        except Cancelled as request:
+            reason=(str(request) or 'cancelled on request')+' before the update changed the VM'
+            record.update(state='cancelled',reason=reason);save(path,record)
+            (directory/CANCEL).unlink(missing_ok=True)
+            return {'state':'cancelled','box':box,'role':role,'reason':reason}
+        except Stopped as stop:
+            record.update(state='cancelled',reason=str(stop));save(path,record)
+            return {'state':'skipped','box':box,'role':role,'reason':str(stop)}
         except Restart:
-            pass
+            raise
         except BaseException as error:
-            record.update(state='failed',error=job_error(error,maintenance,box,role));save(path,record);raise
-        else:
-            return
+            text=job_error(error,directory/('update-'+role+'.json'),box,role)
+            record.update(state='failed',error=text);save(path,record)
+            # The next update of the machine resumes the recorded VM operation, so no command is necessary.
+            if text!=str(error):raise RuntimeError(text) from error
+            raise
+
+
+def current_source(target,path,record,control):
+    """Check the source of a new VM operation. The caller holds the shared update lock, so no other update work moves it now."""
+    if control.frozen:
+        # The code of the run comes from the commit of its start; it must not drive the playbooks of another one.
+        moved=inputs.moved()
+        if moved:
+            raise Stopped('the controller source moved during the nightly run: '+moved+'. The update did not change the VM. '
+                          'The next nightly run or `kk update '+target+'` uses the new source')
+        return
+    # The update requires the checkout at upstream main. A long wait can outlast later pushes.
+    before=inputs.revision(cycle.source.REPO)
+    latest=inputs.update_checkout(cycle.source.REPO)
+    if latest!=before:
+        record.update(reason='controller source moved to '+latest[:12]+' while the job waited; '
+                      'restarting the worker on it');save(path,record)
+        raise Restart()
+
+
+def run_job(box,role,operation,control):
+    """Do the job OPERATION of a VM in the process of a nightly run, and return its result.
+
+    CONTROL is the machine updates of the run. nightly_job() selected OPERATION, so an interrupted or
+    a failed job continues, and the next kk update or nightly run continues this one.
+    """
+    directory=cycle.ROOT/operation;directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    path=directory/'image-job.json'
+    try:
+        # A recorded VM operation already changed the VM: from here, a cancel of this update refuses.
+        # Before the record changes, so that a cancelled job keeps its record.
+        (control.before_change if resumes(directory,role) else control.check)()
+    except Cancelled as request:
+        return {'state':'cancelled','box':box,'role':role,'reason':str(request)+' before the update started'}
+    clear_requests(directory,role)
+    record=dict(operation=operation,box=box,role=role,state='waiting',reason=first_check(box,role),checks=[],
+                created_at=time.time(),run=control.run)
+    save(path,record)
+    previous=os.environ.get('KLOKAST_PROGRESS')
+    try:
+        while True:
+            try:return perform(box,role,operation,path,record,control)
+            except Restart:
+                print('Restarting the update: '+record['reason'],file=sys.stderr,flush=True)
+                record['checks']=[];record.pop('check_times',None)
+    finally:
+        # The later steps of the run are not stages of this job.
+        if previous is None:os.environ.pop('KLOKAST_PROGRESS',None)
+        else:os.environ['KLOKAST_PROGRESS']=previous
+
+
+def worker(box,operation,role='air'):
+    import signal
+    signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(RuntimeError('update job reached its twelve-hour bound; request the update again to restart this job')))
+    path=cycle.ROOT/operation/'image-job.json';record=status(box,operation,role)
+    # A worker that restarts on fresher source keeps the bound of its job.
+    signal.alarm(max(60,int(43200-(time.time()-record.get('created_at',time.time())))))
+    record['checks']=[]
+    for key in ('progress','progress_at','task','task_at','check_times'):record.pop(key,None)
+    # Each stage that the update code publishes is also an event of the target (kk log).
+    os.environ['KLOKAST_EVENT_SUBJECT']=box+'-'+role
+    if role=='dom0':return dom0_worker(box,operation,path,record)
+    try:
+        perform(box,role,operation,path,record,Request(path.parent))
+        return
+    except Restart:
+        pass
     # The locks are released. A new interpreter loads the fast-forwarded modules
     # instead of driving new playbooks with old code.
     print('Restarting the update worker: '+record['reason'],file=sys.stderr,flush=True)

@@ -1010,20 +1010,9 @@ class ScheduledServices(unittest.TestCase):
         instance=authority_fixture.instance(('boxa',),boxes=('boxa',),airunners=[])
         instance['boxes']['boxa']={'vpn-egress':{'clients':[]}}
         self.view=authority_fixture.view('boxa',instance)
-
-    def test_one_image_per_profile(self):
-        with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value=None), \
-             patch.object(updates,'step',return_value={'pending':[]}), \
-             patch.object(updates,'execute',return_value={'state':'complete'}) as execute, \
-             patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
-             patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
-             patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as prepare:
-            result=self.nightly.service_runs(self.view,['boxa'])
-        self.assertEqual([c.args[3] for c in prepare.call_args_list],['prepare','cleanup'])
-        # The guardian replaces the router; see test_ops_nightly.
-        self.assertEqual([c.args[1] for c in execute.call_args_list],['vpn-egress']*3)
-        self.assertEqual([r['state'] for r in result],['complete'])
+        # The guardian run still has its own update path for the router and the ops VM (JOBS-2).
+        # The service VMs use the job of kk update: see NightlyJobs in test_air_image_update.
+        target=patch.object(updates,'target',return_value=None);target.start();self.addCleanup(target.stop)
 
     def failed_run(self, close, *, started=True):
         """Run a router update that fails after its operation started; return the error, close_unbooted and execute."""
@@ -1046,7 +1035,7 @@ class ScheduledServices(unittest.TestCase):
         # The resume command no longer applies; the next update starts a new attempt.
         self.assertNotIn('resume with', str(error))
         self.assertIn('inspect /frozen/execution.log', str(error))
-        self.assertIn('the run abandoned the attempt ' + 'a'*24 + ' and the old generation runs', str(error))
+        self.assertIn('the update abandoned the attempt ' + 'a'*24 + '; any previous generation runs', str(error))
         self.assertEqual(executed.call_count, 2)  # retirement before the update, none after the failure
 
     def test_a_booted_attempt_or_a_failed_closure_keeps_the_resume_command(self):
@@ -1072,7 +1061,7 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'c'*24}) as image:
-            self.nightly.service_runs(self.view,['boxa'])
+            self.nightly.replace_router(self.view,'boxa',False)
         self.assertEqual([c.args[3] for c in image.call_args_list],
                          ['cleanup-before','prepare','cleanup'])
         self.assertTrue(all(c.args[4]=='c'*24 for c in image.call_args_list if c.args[3]!='prepare'))
@@ -1094,10 +1083,10 @@ class ScheduledServices(unittest.TestCase):
              patch.object(updates,'step',return_value={'pending':[{'role':'air','operation_id':'b'*24}]}), \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.infrastructure_images,'local_action') as prepare:
-            with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.service_runs(self.view,['boxa'])
+            with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.replace_router(self.view,'boxa',False)
             prepare.assert_not_called()
 
-    def test_selected_vpn_retires_after_acceptance_before_image_cleanup(self):
+    def test_the_router_retires_after_acceptance_before_image_cleanup(self):
         events=[]
         def execute(*args,**kwargs):
             events.append('retire' if kwargs.get('retire') else 'accepted')
@@ -1112,20 +1101,20 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',side_effect=image):
-            self.nightly.service_runs(self.view,['boxa'],roles=['vpn-egress'])
+            self.nightly.replace_router(self.view,'boxa',False)
         self.assertEqual(events,['retire','prepare','accepted','retire','cleanup'])
-        self.assertTrue(all(c.args[1]=='vpn-egress' for c in update.call_args_list))
+        self.assertTrue(all(c.args[1]=='router' for c in update.call_args_list))
 
-    def test_failed_vpn_verification_stops_before_final_retirement_and_cleanup(self):
+    def test_failed_router_verification_stops_before_final_retirement_and_cleanup(self):
         with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
              patch.object(updates,'authority',return_value=None), \
              patch.object(updates,'step',return_value={'pending':[]}), \
-             patch.object(updates,'execute',side_effect=[{'state':'complete'},RuntimeError('VPN verification incomplete')]) as update, \
+             patch.object(updates,'execute',side_effect=[{'state':'complete'},RuntimeError('router verification incomplete')]) as update, \
              patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
              patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
              patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as image:
-            with self.assertRaisesRegex(RuntimeError,'VPN verification incomplete'):
-                self.nightly.service_runs(self.view,['boxa'],roles=['vpn-egress'])
+            with self.assertRaisesRegex(RuntimeError,'router verification incomplete'):
+                self.nightly.replace_router(self.view,'boxa',False)
         self.assertEqual(update.call_count,2)
         self.assertEqual([c.args[3] for c in image.call_args_list],['prepare'])
 

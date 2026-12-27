@@ -229,7 +229,7 @@ class OwnerTests(NightlyFixture):
     def test_the_owner_run_updates_the_services_of_its_owned_box_only(self):
         self.view = view('boxa', ('boxa', 'boxb', 'boxc'))
         code, state = self.scheduled('--service-role', 'air')
-        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['air'], updates=ANY)
+        self.mock_service_runs.assert_called_once_with(self.view, ['boxa'], False, roles=['air'], updates=ANY, until=ANY)
         self.mock_service_run.assert_not_called(); self.mock_peer_locks.assert_not_called()
         saved = json.loads((state / 'owner-boxa.json').read_text())
         self.assertEqual((code, saved['kind'], saved['box'], saved['state'], saved['boxes']), (0, 'owner', 'boxa', 'complete', ['boxa']))
@@ -861,6 +861,15 @@ class NightlyCancelTests(NightlyFixture):
         self.state = Path(directory.name)
         mock = patch.object(self.m, 'STATE', self.state); mock.start(); self.addCleanup(mock.stop)
 
+    def jobs(self, run, selected=lambda box, role: ('e' * 24 if role == 'air' else 'd' * 24, None)):
+        """Use the real loop of the service jobs with the job RUN. Return its mock."""
+        import vm_image_update
+        self.mock_service_runs.side_effect = self.service_runs
+        for name, kwargs in (('launching', {'side_effect': contextlib.nullcontext}), ('nightly_job', {'side_effect': selected}),
+                             ('run_job', {'side_effect': run})):
+            mock = patch.object(vm_image_update, name, **kwargs); value = mock.start(); self.addCleanup(mock.stop)
+        return value
+
     def record(self, pid, machines, run='c' * 24):
         value = {'state': 'running', 'kind': 'owner', 'box': 'boxa', 'id': run, 'pid': pid,
                  'started': '2026-12-06T01:00:00Z', 'machines': machines}
@@ -976,19 +985,75 @@ class NightlyCancelTests(NightlyFixture):
         # boxa declares a VPN gateway and a runner; the owner run updates the gateway first.
         self.view['instance']['boxes']['boxa'] = {'vpn-egress': {'clients': []}}
         self.view['instance']['airunners'] = ['boxa-air']
-        def run(box, role, dry_run, builds, cancel):
+        def run(box, role, operation, updates):
             if role == 'vpn-egress':
-                (self.m.STATE / ('cancel-' + json.loads((self.m.STATE / 'owner-boxa.json').read_text())['id'])).touch()
+                (self.m.STATE / ('cancel-' + updates.run)).touch()
             return {'state': 'complete', 'replaced': False}
-        self.mock_service_run.side_effect = run
-        self.mock_service_runs.side_effect = self.service_runs
+        run_job = self.jobs(run)
         code, state = self.scheduled('--services')
         saved = json.loads((state / 'owner-boxa.json').read_text())
         self.assertEqual((code, saved['state']), (0, 'cancelled'))
-        self.assertEqual([c.args[1] for c in self.mock_service_run.call_args_list], ['vpn-egress'])
+        self.assertEqual([c.args[1] for c in run_job.call_args_list], ['vpn-egress'])
+        self.mock_service_run.assert_not_called()
         self.assertEqual(saved['machines'][0]['state'], 'complete')
         self.assertEqual({m['state'] for m in saved['machines'][1:]}, {'cancelled'})
         self.assertIn('logs', saved)
+
+    def test_the_run_leaves_a_machine_to_its_job_that_runs_now(self):
+        self.view['instance']['boxes']['boxa'] = {'vpn-egress': {'clients': []}}
+        self.view['instance']['airunners'] = ['boxa-air']
+        busy = 'the update job ' + 'a' * 24 + ' of boxa-air runs now'
+        run_job = self.jobs(lambda *args: {'state': 'complete'},
+                            lambda box, role: (None, busy) if role == 'air' else ('d' * 24, None))
+        code, state = self.scheduled('--services')
+        saved = json.loads((state / 'owner-boxa.json').read_text())
+        self.assertEqual((code, saved['state']), (0, 'complete'))
+        self.assertEqual([(m['target'], m.get('job'), m['state'], m.get('reason')) for m in saved['machines']],
+                         [('boxa-vpn-egress', 'd' * 24, 'complete', None), ('boxa-air', None, 'skipped', busy)])
+        run_job.assert_called_once_with('boxa', 'vpn-egress', 'd' * 24, ANY)
+        self.assertEqual([s['state'] for s in saved['services']], ['complete', 'skipped'])
+
+    def test_a_failed_service_job_stops_the_later_jobs_but_not_the_checks(self):
+        self.view['instance']['boxes']['boxa'] = {'vpn-egress': {'clients': []}}
+        self.view['instance']['airunners'] = ['boxa-air']
+        def run(box, role, operation, updates): raise RuntimeError('router unreachable')
+        run_job = self.jobs(run)
+        code, state = self.scheduled('--services')
+        saved = json.loads((state / 'owner-boxa.json').read_text())
+        self.assertEqual((code, saved['state'], saved['error']), (1, 'failed', 'RuntimeError: router unreachable'))
+        run_job.assert_called_once()
+        self.assertEqual([m['state'] for m in saved['machines']], ['failed', 'skipped'])
+        self.assertEqual(saved['machines'][1]['reason'], 'the run ended before this update started')
+        self.mock_health_check.assert_called_once()
+
+    def test_a_job_waits_for_a_busy_runner_until_the_guardian_run_starts(self):
+        # The guardian run needs the run lock of this controller, so the wait ends at the middle of the window.
+        import time
+        import vm_image_update
+        self.view['instance']['airunners'] = ['boxa-air']
+        waits = []
+        self.jobs(lambda box, role, operation, updates: waits.append(updates.idle_wait) or {'state': 'complete'})
+        updates = self.m.MachineUpdates({'id': 'c' * 24}, lambda: None)
+        for until in (time.time() + 7200, time.time() - 60, None):
+            updates.queue_jobs('boxa', ['air'])
+            self.service_runs(self.view, ['boxa'], roles=['air'], updates=updates, until=until)
+        self.assertAlmostEqual(waits[0], 7200, delta=5)
+        # A manual run after the start of the guardian run, and a plan run, wait as long as a requested job.
+        self.assertEqual(waits[1:], [vm_image_update.IDLE_WAIT] * 2)
+        start = {'start': '2026-11-30T01:00:00Z'}
+        self.assertEqual(self.m.guardian_start(self.view, 'boxb', start), self.m.nightly_runs.seconds('2026-11-30T04:00:00Z'))
+        # A box without a guardian has no guardian run: the wait ends with the window.
+        self.assertEqual(self.m.guardian_start(view('boxa', ('boxa',)), 'boxa', start), self.m.nightly_runs.seconds('2026-11-30T07:00:00Z'))
+
+    def test_a_change_of_the_machine_ends_the_cancel_checks_until_a_new_attempt(self):
+        updates = self.m.MachineUpdates({'id': 'c' * 24}, lambda: None)
+        with self.assertRaisesRegex(self.m.Cancelled, 'was cancelled on request'), updates.machine('boxa-air') as entry:
+            updates.check(); updates.before_change()
+            (self.state / ('cancel-' + 'c' * 24)).touch()
+            updates.check()
+            updates.unchanged()
+            self.assertNotIn('changing', entry)
+            updates.check()
 
     def test_the_running_runs_are_printed_for_kk_update(self):
         import io

@@ -16,6 +16,7 @@ REAL_RUN=subprocess.run
 import authority_fixture
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'lib'))
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+import nightly_runs
 
 class MacCommands(unittest.TestCase):
     def setUp(self):
@@ -747,6 +748,166 @@ class ControllerJobs(unittest.TestCase):
         script=remote.call_args.kwargs['input']
         self.assertEqual(json.loads(REAL_RUN(['sh','-s'],input=script.replace('/usr/local/bin/','/nonexistent/').replace('/usr/bin/claude','/nonexistent/claude').replace('/home/agent/','/nonexistent/'),
             capture_output=True,text=True,check=True).stdout),{'codex':[],'claude':[]})
+
+class NightlyJobs(unittest.TestCase):
+    """A nightly run does the job of kk update for each service VM, in its own process (JOBS-1)."""
+    class Run:
+        """The control that a nightly run gives to its jobs."""
+        run='c'*24;frozen=True;idle_wait=7200
+        def __init__(self):self.requested=False;self.changing=False;self.calls=[]
+        def check(self):
+            if self.requested and not self.changing:raise nightly_runs.Cancelled('job '+'b'*24+' was cancelled on request')
+        def before_change(self):self.check();self.changing=True;self.calls.append('changing')
+        def unchanged(self):self.changing=False;self.calls.append('unchanged')
+
+    def setUp(self):
+        import vm_image_update as job,guardian_locks
+        self.job=job;self.run_control=self.Run()
+        context=patch.dict(os.environ);context.start();self.addCleanup(context.stop)
+        os.environ.pop('KLOKAST_PROGRESS',None)
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup);self.root=Path(temporary.name)/'jobs';self.root.mkdir()
+        self.nightly=Path(temporary.name)/'nightly';self.nightly.mkdir()
+        self.path=self.root/('b'*24)/'image-job.json'
+        for target,name,kwargs in ((job.cycle,'ROOT',{'new':self.root}),(nightly_runs,'STATE',{'new':self.nightly}),
+                (job.cycle.source,'require_controller',{}),(job.cycle.source,'snapshot',{'return_value':{}}),
+                (guardian_locks,'guardian_work',{'return_value':None}),
+                (job.inputs,'moved',{'return_value':''}),(job.inputs,'update_checkout',{}),(job.os,'execv',{}),
+                (job.cycle.runtime,'vm_update_installation_lock',{'side_effect':lambda **_:contextlib.nullcontext()}),
+                (job.cycle.service,'step',{'return_value':{'installed':{'image':'old'}}}),
+                (job.air_maintenance,'remote',{'return_value':{'idle':True}}),
+                (job.cycle,'step',{'return_value':{'state':'complete','replaced':False,'image':'old'}})):
+            context=patch.object(target,name,**kwargs);setattr(self,'mock_'+name,context.start());self.addCleanup(context.stop)
+        # Two objects have a step function; the last one is the update.
+        self.update=job.cycle.step
+
+    def do(self,role='air'):
+        with contextlib.redirect_stderr(io.StringIO()):return self.job.run_job('boxa',role,'b'*24,self.run_control)
+
+    def record(self,**fields):
+        self.path.parent.mkdir(exist_ok=True)
+        self.path.write_text(json.dumps(dict(dict(operation='b'*24,box='boxa',role='air',created_at=1),**fields)))
+
+    def live_run(self,state='running'):
+        """Record a nightly run that does the job now, in a process that lives."""
+        process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)','ops-controller-nightly'])
+        self.addCleanup(process.wait);self.addCleanup(process.kill)
+        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':process.pid,
+            'machines':[{'target':'boxa-air','job':'b'*24,'state':state}]}))
+        return process
+
+    def test_the_job_keeps_the_source_of_the_run_and_returns_the_result(self):
+        def update(*_args,**_kwargs):
+            self.assertEqual(os.environ['KLOKAST_PROGRESS'],str(self.path.parent/'progress.json'))
+            return {'state':'complete','replaced':False,'image':'old'}
+        self.update.side_effect=update
+        self.assertEqual(self.do(),{'state':'complete','replaced':False,'image':'old'})
+        self.update.assert_called_once_with('update','boxa','b'*24,'air',lock_held=True,before_change=self.run_control.before_change)
+        self.mock_update_checkout.assert_not_called();self.mock_execv.assert_not_called()
+        saved=json.loads(self.path.read_text())
+        self.assertEqual((saved['state'],saved['run'],saved['checks']),('complete','c'*24,['Discussions on boxa-air are not active: OK',
+            'No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK']))
+        # The later steps of the run are not stages of this job.
+        self.assertNotIn('KLOKAST_PROGRESS',os.environ)
+
+    def test_a_moved_checkout_stops_the_job_before_the_vm_changes(self):
+        self.mock_moved.return_value='/src from aaaaaaaaaaaa to dddddddddddd'
+        result=self.do()
+        self.assertEqual(result['state'],'skipped')
+        self.assertIn('the controller source moved during the nightly run: /src from aaaaaaaaaaaa to dddddddddddd',result['reason'])
+        self.update.assert_not_called();self.assertEqual(json.loads(self.path.read_text())['state'],'cancelled')
+
+    def test_a_busy_runner_is_skipped_after_the_bound_of_the_run(self):
+        self.mock_remote.return_value={'idle':False,'attached':0,'busy_pids':[7]}
+        clock=iter(range(0,10**6,600))
+        with patch.object(self.job.time,'sleep'),patch.object(self.job.time,'monotonic',side_effect=lambda:next(clock)):
+            result=self.do()
+        self.assertEqual((result['state'],result['reason']),('skipped','stopped after 120 minutes: Discussions or other work on boxa-air are '
+            'active. The update did not change the VM. When the runner is idle, start a new job with `kk update boxa-air`'))
+        self.update.assert_not_called()
+
+    def test_a_new_attempt_starts_in_the_process_of_the_run(self):
+        ended={'state':'abandoned','operation_id':'a'*24,'reason':'VM operation '+'a'*24+' ended before the new boxa-air started'}
+        self.update.side_effect=[ended,{'state':'skipped','reason':self.job.RUNNER_BUSY},{'state':'complete','replaced':True}]
+        self.assertEqual(self.do()['state'],'complete')
+        self.assertEqual(self.update.call_count,3);self.mock_execv.assert_not_called()
+        self.assertEqual(self.run_control.calls,['unchanged'])
+        self.assertEqual(len(json.loads(self.path.read_text())['checks']),3)
+
+    def test_an_interrupted_job_resumes_and_can_no_longer_be_cancelled(self):
+        self.record(state='updating',run='9'*24)
+        (self.path.parent/'update-air.json').write_text(json.dumps({'vm_operation':'a'*24}))
+        self.assertEqual(self.job.nightly_job('boxa','air'),('b'*24,None))
+        def update(*_args,**_kwargs):
+            self.run_control.requested=True;self.run_control.check()
+            return {'state':'complete'}
+        self.update.side_effect=update
+        self.assertEqual(self.do()['state'],'complete')
+        # The recorded VM operation needs no idle runner and no new source.
+        self.mock_remote.assert_not_called();self.mock_moved.assert_not_called()
+        self.assertEqual(self.run_control.calls,['changing'])
+
+    def test_a_cancel_before_the_start_keeps_the_job_that_can_resume(self):
+        self.record(state='failed',error='boxa-dom0 did not answer')
+        (self.path.parent/'update-air.json').write_text(json.dumps({'vm_operation':'a'*24}))
+        self.run_control.requested=True
+        self.assertEqual(self.do()['state'],'cancelled')
+        self.assertEqual(json.loads(self.path.read_text())['state'],'failed')
+        self.assertEqual(self.job.nightly_job('boxa','air'),('b'*24,None))
+
+    def test_a_cancel_during_the_image_build_stops_the_job_before_the_change(self):
+        def update(*_args,before_change,**_kwargs):
+            self.run_control.requested=True;before_change();raise AssertionError('the VM change must not start')
+        self.update.side_effect=update
+        result=self.do('vpn-egress')
+        self.assertEqual((result['state'],result['reason']),
+                         ('cancelled','job '+'b'*24+' was cancelled on request before the update changed the VM'))
+        self.assertEqual(json.loads(self.path.read_text())['state'],'cancelled')
+
+    def test_a_failed_job_fails_the_run_and_the_next_update_continues_it(self):
+        (self.path.parent).mkdir()
+        (self.path.parent/'update-air.json').write_text(json.dumps({'vm_operation':'a'*24}))
+        self.update.side_effect=RuntimeError('the candidate did not pass; resume with: ansible/bin/platform-update update --box boxa --role air '
+                                             '--resume '+'a'*24)
+        with self.assertRaisesRegex(RuntimeError,'^the candidate did not pass$'):self.do()
+        self.assertEqual(json.loads(self.path.read_text())['error'],'the candidate did not pass')
+        self.assertEqual(self.job.nightly_job('boxa','air'),('b'*24,None))
+        # kk update continues it too; its record is then the record of a requested job.
+        view=authority_fixture.view('boxa',authority_fixture.instance(airunners=['boxa-air'],boxes=('boxa','boxb')))
+        with patch.object(self.job.cycle.source,'snapshot',return_value=view),patch.object(self.job.subprocess,'Popen'):
+            record=self.job.start('boxa','air')
+        self.assertEqual((record['operation'],record['request']),('b'*24,'restarted'));self.assertNotIn('run',record)
+
+    def test_the_run_leaves_a_target_to_its_requested_job(self):
+        self.assertRegex(self.job.nightly_job('boxa','air')[0],'^[0-9a-f]{24}$')
+        self.record(state='updating')
+        with patch.object(self.job,'running',return_value=True):
+            self.assertEqual(self.job.nightly_job('boxa','air'),(None,'the update job '+'b'*24+' of boxa-air runs now'))
+        self.assertEqual(self.job.nightly_job('boxa','air'),('b'*24,None))
+
+    def test_the_run_records_list_its_jobs_and_a_cancel_goes_to_the_run(self):
+        self.record(state='updating',run='c'*24)
+        process=self.live_run()
+        self.assertEqual(self.job.jobs(),[])
+        self.assertTrue(self.job.live(json.loads(self.path.read_text())))
+        self.assertEqual(self.job.cancel('b'*24),{'state':'cancel requested','nightly':True,'operation':'b'*24,'run':'c'*24,'kind':'owner',
+                                                  'box':'boxa','target':'boxa-air'})
+        self.assertTrue((self.nightly/('cancel-'+'b'*24)).exists());self.assertFalse((self.path.parent/self.job.CANCEL).exists())
+        # Without its run, the job is interrupted: a cancel ends it, except when it recorded a VM operation.
+        process.kill();process.wait()
+        self.assertFalse(self.job.live(json.loads(self.path.read_text())))
+        (self.path.parent/'update-air.json').write_text(json.dumps({'vm_operation':'a'*24}))
+        with self.assertRaisesRegex(RuntimeError,'resumes a recorded VM operation'):self.job.cancel('b'*24)
+        (self.path.parent/'update-air.json').unlink()
+        self.assertEqual(self.job.cancel('b'*24)['state'],'cancelled')
+
+    def test_a_run_waits_for_the_shared_lock_for_a_bounded_time(self):
+        clock=iter((0,60,7200))
+        with patch.object(self.job.time,'monotonic',side_effect=lambda:next(clock)),patch('guardian_locks.holder',return_value='process 7'):
+            waiting=self.job.lock_waiting(self.path,dict(operation='b'*24,box='boxa',role='air',state='waiting'),self.run_control)
+            self.path.parent.mkdir();waiting()
+            self.assertIn('process 7 runs on this controller',json.loads(self.path.read_text())['reason'])
+            with self.assertRaisesRegex(RuntimeError,'the shared update lock was busy for 120 minutes: process 7'):waiting()
+
 
 class PendingImageJob(unittest.TestCase):
     def tearDown(self):

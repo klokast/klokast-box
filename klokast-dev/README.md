@@ -209,7 +209,7 @@ The same command with the ID of a nightly run, or of one machine update of a
 nightly run, stops that run or that update before it changes its machine.
 `kk update` and `kk log` show these IDs. A cancelled run starts no further
 machine update; a machine update that already changes its machine runs to its
-end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A runner job that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For a runner, the update detaches each tmux client
+end. See the [nightly coordinator](../doc/controller.md#nightly-coordinator). A `kk update` job of a runner that waits 15 minutes for a busy runner is cancelled the same way; see [runner checks](../klokast-ops/runbooks/07-codex-on-ops.md). For a runner, the update detaches each tmux client
 after its final check, then saves, replaces and restores the idle workspace. The public checkout of each
 controller must contain the `vm-image-update` command before the first request.
 See [request authority](../doc/controller.md#vm-image-update-requests).

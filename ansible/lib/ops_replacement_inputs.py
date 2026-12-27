@@ -65,6 +65,13 @@ def revision(repo, approved=False):
     return commit
 
 
+def moved():
+    """Name the checkouts that moved since record_run; the run keeps the code and the Instance of its start."""
+    current = {repo: revision(repo) for repo in RUN}
+    return ', '.join(repo + ' from ' + RUN[repo][:12] + ' to ' + commit[:12]
+                     for repo, commit in current.items() if commit != RUN[repo])
+
+
 def published(repo, commit):
     """A recorded commit stays approved while upstream main still contains it.
 

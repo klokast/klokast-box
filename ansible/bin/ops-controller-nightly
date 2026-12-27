@@ -91,12 +91,11 @@ def authority():
     return platform_source.snapshot()
 
 
-class Cancelled(Exception):
-    """A cancel request stops a machine update before it changes its machine."""
+Cancelled = nightly_runs.Cancelled
 
 
 def service_run(box, role, dry_run, builds, cancel=None):
-    """Update BOX-ROLE. CANCEL, the machine updates of the run, stops it on a cancel request before the VM changes."""
+    """Update the router or the ops VM of BOX. CANCEL, the machine updates of the run, stops it on a cancel request before the VM changes."""
     try:
         return service_update(box, role, dry_run, builds, cancel)
     except Cancelled as error:
@@ -114,14 +113,6 @@ def service_update(box, role, dry_run, builds, cancel):
         raise RuntimeError('incomplete VM operation; resume with: '+services.resume_command(box, observed['pending'][0]))
     if vm_roles.kind(role) in vm_roles.INFRASTRUCTURE and not observed.get('installed'):
         return {'state':'skipped','box':box,'role':role,'reason':'explicit retained data migration required'}
-    if vm_roles.is_runner(role):
-        import air_maintenance
-        activity=air_maintenance.remote(box+'-'+role,'image-idle')
-        # No VM operation is pending, so a runner closure of a replacement has ended.
-        if activity.get('reservation') and not air_maintenance.reopen(box+'-'+role,'air',activity['reservation']):
-            activity=air_maintenance.remote(box+'-'+role,'image-idle')
-        if activity.get('maintenance') or not activity['idle']:
-            return {'state':'skipped','box':box,'role':role,'reason':'runner busy'}
     services.execute(box, role, retire=True, lock_held=True)
     profile = services.profile(role)
     if profile not in builds:
@@ -141,29 +132,9 @@ def service_update(box, role, dry_run, builds, cancel):
                                   before_change=cancel.before_change if cancel else None)
     except Exception as error:
         if not started: raise
-        raise RuntimeError(close_failed(box, role, started[0], error)) from error
+        raise RuntimeError(services.close_failed(box, role, started[0], error)[0]) from error
     services.execute(box, role, retire=True, lock_held=True)
     return result
-
-
-def close_failed(box, role, operation, error):
-    """Close the failed attempt OPERATION of this run if its new VM never started. Return the error text.
-
-    No person watches a nightly or plan run, and an open attempt blocks every other
-    update of the box. The next update starts a new attempt from current source and
-    inputs; see doc/controller.md#nightly-coordinator.
-    """
-    import vm_service_updates as services
-    text = str(error)
-    try:
-        if not services.close_unbooted(box, role, operation):
-            return text
-    except Exception as failure:
-        traceback.print_exc()
-        return text + '; closing the unbooted attempt also failed: ' + describe(failure)
-    resume = '; resume with: ' + services.resume_command(box, {'role': role, 'operation_id': operation})
-    return (text.replace(resume, '') + '; the new ' + box + '-' + role + ' did not start, so the run abandoned the attempt ' +
-            operation + ' and the old generation runs; the next update starts a new attempt')
 
 
 class MachineUpdates:
@@ -172,7 +143,11 @@ class MachineUpdates:
     kk status shows the latest entry of each machine. The record is saved at each change, so a
     running or a stopped run shows how far it came; see doc/controller.md#nightly-coordinator.
     The start, each stage and the result of each update are also events of the machine (kk log).
+    It is also the control of each job that the run does; see vm_image_update.Request.
     """
+    frozen = True  # The run keeps the commits of its start; see record_run in ops_replacement_inputs.
+    idle_wait = 0  # service_runs sets it before each job.
+
     def __init__(self, result, save):
         self.entries = result.setdefault('machines', [])
         self.save = save
@@ -187,8 +162,23 @@ class MachineUpdates:
         self.entries += [{'target': target, 'job': secrets.token_hex(12), 'state': 'queued'} for target in targets]
         self.save()
 
+    def queue_jobs(self, box, roles):
+        """Queue the jobs of the service VMs of BOX. The run leaves a machine to its job that runs now."""
+        import vm_image_update as jobs
+        with jobs.launching():
+            for role in roles:
+                job, reason = jobs.nightly_job(box, role)
+                self.entries.append({'target': box + '-' + role, 'job': job, 'state': 'queued'} if job else
+                                    {'target': box + '-' + role, 'state': 'skipped', 'reason': reason})
+            self.save()
+
+    def left(self, target):
+        """Return why the run leaves TARGET to another job, or None."""
+        return next((e['reason'] for e in self.entries if e['target'] == target and e['state'] == 'skipped'), None)
+
     def check(self):
-        """Stop the machine update that runs now when it or the run has a cancel request."""
+        """Stop the machine update that runs now when it or the run has a cancel request, until it changes its machine."""
+        if (self.current or {}).get('changing'): return
         reason = nightly_runs.cancelled(self.run, (self.current or {}).get('job'), STATE)
         if reason: raise Cancelled(reason)
 
@@ -198,6 +188,11 @@ class MachineUpdates:
             self.check()
             self.current['changing'] = now()
             self.save()
+
+    def unchanged(self):
+        """The machine did not change and the job starts a new attempt, which a cancel can stop."""
+        self.current.pop('changing', None)
+        self.save()
 
     @contextlib.contextmanager
     def machine(self, target):
@@ -456,26 +451,45 @@ def selected_roles(view, box, roles=None):
     return selected if roles is None else [role for role in selected if vm_roles.kind(role) in roles]
 
 
-def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None):
+def service_runs(view, boxes, dry_run=False, *, roles=None, updates=None, until=None):
+    """Do the update job of each selected service VM, as kk update does it.
+
+    A job waits for a busy runner until the time UNTIL, or as long as a requested job when that is longer.
+    """
+    import vm_image_update as jobs
     import vm_service_updates as services
     results = []
     for box in boxes:
-        selected = selected_roles(view, box, roles)
-        builds = {}
         try:
-            for role in selected:
+            for role in selected_roles(view, box, roles):
                 services.target(view, box, role)
-                with runtime.vm_update_installation_lock(), updating(updates, box + '-' + role) as entry:
-                    results.append(outcome(entry, service_run(box, role, dry_run, builds, updates)))
+                if dry_run:
+                    with runtime.vm_update_installation_lock():
+                        results.append(services.execute(box, role, dry_run=True, lock_held=True))
+                    continue
+                reason = updates.left(box + '-' + role)
+                if reason:
+                    events.record(box + '-' + role, 'update skipped: ' + reason)
+                    results.append({'state': 'skipped', 'box': box, 'role': role, 'reason': reason})
+                    continue
+                with updating(updates, box + '-' + role) as entry:
+                    updates.idle_wait = max(jobs.IDLE_WAIT, int((until or 0) - time.time()))
+                    results.append(outcome(entry, jobs.run_job(box, role, entry['job'], updates)))
         except Cancelled as error:
-            # The images that the run built before the cancel are still removed when unused.
             print('owner: ' + str(error), flush=True)
-        if builds: events.record(box, 'removal of the unused images started')
-        for profile, image in builds.items():
-            with runtime.vm_update_installation_lock():
-                services.authority(box, next(role for role in selected if services.profile(role) == profile))
-                infrastructure_images.local_action(box, profile, inputs.revision(REPO, True), 'cleanup', image)
     return results
+
+
+def guardian_start(view, box, window):
+    """Return when the guardian run of BOX starts in WINDOW, or when a window without a guardian run ends, in epoch seconds.
+
+    The guardian run needs the run lock of this controller, so no job of the owner run waits longer
+    for a busy runner; see doc/architecture.md#schedule-and-locks.
+    """
+    offsets = view['controllers']['maintenance_hours'][box]
+    hours = (view['controllers']['maintenance_window_hours'] if offsets['guardian'] is None else
+             offsets['guardian'] - offsets['owner'])
+    return nightly_runs.seconds(window['start']) + hours * 3600
 
 
 def owner_run(args, dry_run, updates=None):
@@ -487,12 +501,14 @@ def owner_run(args, dry_run, updates=None):
         raise RuntimeError('owner run refused: ' + str(error)) from None
     boxes = [args.box]
     value = {'state': 'planned' if dry_run else 'complete', 'boxes': boxes}
-    if updates and (args.services or args.service_role):
-        updates.queue([args.box + '-' + role for role in selected_roles(view, args.box, args.service_role)])
+    selected = selected_roles(view, args.box, args.service_role) if args.services or args.service_role else []
+    if updates and selected:
+        updates.queue_jobs(args.box, selected)
     if not dry_run and not args.plan:
         value['window'] = window(view, args.box, 'owner', utcnow())
     if args.services or args.service_role:
-        value['services'] = service_runs(view, boxes, dry_run, roles=args.service_role, updates=updates)
+        until = guardian_start(view, args.box, value['window']) if 'window' in value else None
+        value['services'] = service_runs(view, boxes, dry_run, roles=args.service_role, updates=updates, until=until)
     return value
 
 

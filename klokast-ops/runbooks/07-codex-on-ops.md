@@ -188,10 +188,11 @@ From a runner, use `air-update`, `air-update status`, or
 `air-update resume OPERATION_ID`. This updates the full image, including current
 stable Codex and Claude Code. It does not update packages in the running VM.
 Active turns, approval waits and agent work outside a turn prevent shutdown; the
-update detaches the tmux clients itself. Recent use adds no delay. Manual jobs wait for
-up to twelve hours; failures keep the operation and its private log for resume.
+update detaches the tmux clients itself. Recent use adds no delay. A requested job waits
+15 minutes for a busy runner; failures keep the operation and its private log for resume.
 
-The existing 03:00 UTC coordinator skips busy runners until the next night.
+The nightly owner run waits longer for a busy runner, then skips it until the next night;
+see [the jobs of the owner run](../../doc/controller.md#jobs-of-the-owner-run).
 An idle runner can be updated without a healthy spare. That runner is briefly
 unavailable during replacement; other boxes and their routers are not update
 prerequisites. The target must still pass its own health and recovery checks.

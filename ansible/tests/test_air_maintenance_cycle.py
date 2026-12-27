@@ -1,5 +1,6 @@
 import contextlib
 import copy
+import io
 import json
 from pathlib import Path
 import sys
@@ -22,10 +23,14 @@ class MaintenanceCycle(unittest.TestCase):
     def test_lost_replacement_reply_retains_exact_resume_id(self):
         before={'pending':[],'installed':{'operation_id':'old'}}
         def interrupted(box,role,**kwargs):
+            if kwargs.get('retire'):return {'state':'complete'}
             kwargs['operation_started']('a'*24,Path('/private/frozen'),before)
             raise RuntimeError('connection ended after allocation')
-        with patch.object(cycle.service,'step',return_value=before),patch.object(cycle.updates,'execute',side_effect=interrupted):
-            with self.assertRaisesRegex(RuntimeError,'connection ended'):
+        with patch.object(cycle.service,'step',return_value=before),patch.object(cycle.updates,'execute',side_effect=interrupted), \
+                patch.object(cycle.updates,'close_unbooted',side_effect=RuntimeError('boxa-dom0 did not answer')), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError,'connection ended after allocation; closing the unbooted attempt also failed: '
+                                        'RuntimeError: boxa-dom0 did not answer'):
                 cycle.update('boxa','air','b'*24,self.path,self.record)
         record=json.loads(self.path.read_text())
         self.assertEqual(record['vm_operation'],'a'*24)
@@ -36,6 +41,38 @@ class MaintenanceCycle(unittest.TestCase):
             self.assertEqual(execute.call_args.kwargs['resume'],'a'*24)
             self.assertNotIn('migrate_root_data',execute.call_args.kwargs)
         self.assertEqual(json.loads(self.path.read_text())['phase'],'complete')
+
+    def test_a_failed_attempt_whose_new_vm_never_started_is_closed(self):
+        # An open attempt blocks the other updates of the box; a resume runs the same frozen code again.
+        before={'pending':[],'installed':{'operation_id':'old'}}
+        resume='; resume with: ansible/bin/platform-update update --box boxa --role air --resume '+'a'*24
+        order=[]
+        def failing(box,role,**kwargs):
+            order.append('retire' if kwargs.get('retire') else 'attempt')
+            if kwargs.get('retire'):return {'state':'complete'}
+            kwargs['operation_started']('a'*24,Path('/private/frozen'),before)
+            raise RuntimeError('frozen service execution failed; inspect /private/frozen/execution.log'+resume)
+        for closed in (True,False):
+            with self.subTest(closed=closed),patch.object(cycle.service,'step',return_value=before), \
+                    patch.object(cycle.updates,'execute',side_effect=failing), \
+                    patch.object(cycle.updates,'close_unbooted',return_value=closed) as close:
+                with self.assertRaisesRegex(RuntimeError,'inspect /private/frozen/execution.log') as failed:
+                    cycle.update('boxa','air','b'*24,self.path,{'phase':'started'})
+                close.assert_called_once_with('boxa','air','a'*24)
+            saved=json.loads(self.path.read_text())
+            self.assertEqual((saved.get('vm_operation'),saved.get('abandoned')),(None,['a'*24]) if closed else ('a'*24,None))
+            self.assertEqual(resume in str(failed.exception),not closed)
+            self.assertEqual('the update abandoned the attempt '+'a'*24 in str(failed.exception),closed)
+        # The disks that an earlier abandoned attempt left go before a new attempt allocates its own.
+        self.assertEqual(order,['retire','attempt']*2)
+
+    def test_an_error_before_the_attempt_started_closes_nothing(self):
+        import nightly_runs
+        for error in (RuntimeError('image preparation is incomplete'),nightly_runs.Cancelled('job was cancelled')):
+            with patch.object(cycle.service,'step',return_value={'pending':[],'installed':None,'assignment':{'stage':'failed'}}), \
+                    patch.object(cycle.updates,'execute',side_effect=error),patch.object(cycle.updates,'close_unbooted') as close:
+                with self.assertRaises(type(error)) as raised:cycle.update('boxa','vpn-egress','b'*24,self.path,{'phase':'started'})
+            self.assertIs(raised.exception,error);close.assert_not_called()
 
     def test_service_roles_update_without_a_runner_or_implicit_migration(self):
         view={'instance':{'boxes':{'boxa':{'vpn-egress':{'clients':[]}},'boxb':{}},'airunners':['boxb-air']}}
@@ -54,9 +91,10 @@ class MaintenanceCycle(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'not declared'):cycle.step('update','boxa','d'*24,'print')
 
     def test_unrelated_pending_operation_is_not_adopted(self):
-        with patch.object(cycle.service,'step',return_value={'pending':[{'operation_id':'foreign'}]}), \
+        with patch.object(cycle.service,'step',return_value={'pending':[{'operation_id':'foreign','role':'air'}]}), \
                 patch.object(cycle.updates,'execute') as execute:
-            with self.assertRaisesRegex(RuntimeError,'another VM transaction'):
+            with self.assertRaisesRegex(RuntimeError,'another VM transaction is pending; resume with: ansible/bin/platform-update '
+                                        'update --box boxa --role air --resume foreign'):
                 cycle.update('boxa','air','b'*24,self.path,self.record)
             execute.assert_not_called()
 

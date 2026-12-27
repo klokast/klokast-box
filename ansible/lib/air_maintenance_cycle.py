@@ -78,16 +78,29 @@ def update(box,role,operation,path,record,*,lock_held=False,before_change=None):
                 # No disk transaction exists. A new checked attempt is safe.
                 resume=None
         elif pending:
-            raise RuntimeError('another VM transaction is pending; resume it before this maintenance cycle')
+            raise RuntimeError('another VM transaction is pending; resume with: '+service.resume_command(box,pending[0]))
+        attempts=[resume] if resume else []
         def started(vm_operation,work,before):
+            attempts.append(vm_operation)
             record.update(vm_operation=vm_operation,inputs=str(work),
                 previous_generation=(before.get('installed') or {}).get('operation_id'))
             write(path,record)
-        if not resume and updates.needs_creation(role,observed):
-            result=updates.create(box,role,lock_held=True,operation_started=started,before_change=before_change)
-        else:
-            result=updates.execute(box,role,resume=resume,lock_held=True,
-                operation_started=started,before_change=before_change)
+        try:
+            if not resume and updates.needs_creation(role,observed):
+                result=updates.create(box,role,lock_held=True,operation_started=started,before_change=before_change)
+            else:
+                # An abandoned attempt keeps its candidate disks. Delete them before a new attempt allocates its own.
+                if not resume and observed.get('installed'):updates.execute(box,role,retire=True,lock_held=True)
+                result=updates.execute(box,role,resume=resume,lock_held=True,
+                    operation_started=started,before_change=before_change)
+        except Exception as error:
+            if not attempts:raise
+            text,closed=updates.close_failed(box,role,attempts[-1],error)
+            if closed:
+                for key in ('vm_operation','inputs','previous_generation'):record.pop(key,None)
+                record['abandoned']=record.get('abandoned',[])+[attempts[-1]];write(path,record)
+            if text==str(error):raise
+            raise RuntimeError(text) from error
         if result['state']=='complete':
             record['result']=result;record['phase']='complete';write(path,record)
         return result

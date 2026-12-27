@@ -19,6 +19,10 @@ KINDS = ('owner', 'guardian')
 PENDING = ('queued', 'running')
 
 
+class Cancelled(Exception):
+    """A cancel request stops a machine update before it changes its machine."""
+
+
 def record_name(kind, box):
     """Each run kind and box keeps one latest record."""
     return kind + '-' + box + '.json'

@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import traceback
 
 import infrastructure_images as images
 import vm_configuration_identity as configuration_identity
@@ -165,6 +166,25 @@ def close_unbooted(box, role, operation):
         return False
     abandon_unbooted(box, role, operation)
     return True
+
+
+def close_failed(box, role, operation, error):
+    """Close the failed attempt OPERATION if its new VM never started. Return the error text, and if it is closed.
+
+    An open attempt blocks every other update of the box, and a resume runs the same frozen
+    code and inputs again. The next update starts a new attempt from current source and
+    inputs; see doc/controller.md#nightly-coordinator.
+    """
+    text = str(error)
+    try:
+        if not close_unbooted(box, role, operation):
+            return text, False
+    except Exception as failure:
+        traceback.print_exc()
+        return text+'; closing the unbooted attempt also failed: '+type(failure).__name__+': '+str(failure), False
+    resume = '; resume with: '+resume_command(box, {'role': role, 'operation_id': operation})
+    return (text.replace(resume, '')+'; the new '+box+'-'+role+' did not start, so the update abandoned the attempt '+
+            operation+'; any previous generation runs; the next update starts a new attempt'), True
 
 
 def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=False, abandon=False, fence=False, return_previous=False, rebuild=False, retire=False, operation_started=None, before_change=None):

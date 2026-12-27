@@ -204,7 +204,9 @@ class InputsTests(unittest.TestCase):
         # Without the record, the same checkout is not at upstream main.
         with patch.dict(inputs.RUN, clear=True), self.assertRaisesRegex(RuntimeError, 'not at approved upstream main'):
             inputs.revision(public, True)
+        self.assertEqual(inputs.moved(), '')
         inputs.run(['git', '-C', public, 'pull', '-q', '--ff-only', 'origin', 'main'])
+        self.assertEqual(inputs.moved(), str(public) + ' from ' + commit[:12] + ' to ' + inputs.revision(public)[:12])
         with self.assertRaisesRegex(RuntimeError, 'source changed during this run: .* is at [0-9a-f]{12}, '
                                     'and the run started at ' + commit[:12]):
             inputs.revision(public, True)

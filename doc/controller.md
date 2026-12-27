@@ -291,8 +291,9 @@ completion, and keeps a private record. The
 [maintenance window](architecture.md#schedule-and-locks) of the box gives the
 times.
 
-- The owner run records the boots, updates the selected service VMs of the box,
-  checks its VPN egress relay and its machine health, and applies the
+- The owner run records the boots, updates the selected service VMs of the box
+  with the [jobs of the run](#jobs-of-the-owner-run), checks its VPN egress
+  relay and its machine health, and applies the
   [log retention policy](../ansible/ansible.md#log-retention). Its record is
   `/var/lib/klokast/ops-nightly/owner-BOX.json`. It refuses a box that this
   controller does not own.
@@ -324,7 +325,8 @@ update. The run saves its record when it queues its updates and when each
 machine update starts and ends, so the record of a running or a stopped run
 shows the machine that it updates and the machines that it will update. At the
 end of the run, a machine update that did not start becomes `skipped`, or
-`cancelled` after a cancel of the run. `--running` prints the records of the
+`cancelled` after a cancel of the run. A machine whose `kk update` job runs when
+the owner run queues its updates is `skipped`, with the ID of that job. `--running` prints the records of the
 runs of this controller that run now. A run waits up to 2 hours for another run of
 this controller.
 
@@ -347,18 +349,19 @@ run. A checkout that moves during the run stops its next machine update,
 because the run executes from that checkout. Each run kind and box keeps the last 10 run logs. No run performs in-place convergence, credential
 installation, or automatic rollback after boot. An incomplete replacement, an
 incomplete reboot verification or an unfinished dom0 update blocks new work on
-that box and reports its resume command.
+that box and reports its resume command. An incomplete replacement that a job
+started needs no command: the next job of that machine resumes it.
 
-A run does not leave open a service VM replacement that it started and that
-failed before the new VM started. The run abandons that attempt at once, as
+A run or a job does not leave open a VM replacement that it started and that
+failed before the new VM started. It abandons that attempt at once, as
 `platform-update update --resume ID --abandon-unbooted` does: dom0 keeps or
-starts the old generation, and the disks and records of the attempt stay. A
-runner that the attempt closed opens again. The run still fails. Its error
-names the execution log of the attempt and no resume command, because a resume
-runs the same frozen code and inputs again. The next update starts a new
-attempt from current source and inputs. The run keeps an attempt whose new VM
-started, and each operation that it did not start; these report their resume
-command.
+starts the old generation, and the disks and records of the attempt stay until
+the next update of that VM retires them. A runner that the attempt closed opens
+again. The run or the job still fails. Its error names the execution log of the
+attempt and no resume command, because a resume runs the same frozen code and
+inputs again. The next update starts a new attempt from current source and
+inputs. An attempt whose new VM started stays open, and so does each operation
+that the run or the job did not start.
 
 `--start-plan` on the platform owner starts an
 [update plan](architecture.md#update-plans), or returns the plan whose driver
@@ -367,6 +370,37 @@ runs. The driver, `--run-plan PLAN`, records its steps in
 `--plan PLAN` record the plan and no window, and a guardian run with `--chain`
 starts the next guardian run of the plan. `--plan-status [PLAN]` prints the
 driver record and the run records of a plan on one controller.
+
+<a id="jobs-of-the-owner-run"></a>
+
+### Jobs of the owner run
+
+The owner run updates each service VM with the [job](#air-image-update-requests)
+of `kk update`, one after the other, in its own process. Thus one code path
+updates a service VM. The job makes the same checks, keeps the same record in
+`~/private/klokast/air-maintenance/ID/`, and creates a declared VM that has no
+generation. Only these points differ:
+
+- The job uses the public and Instance commits that the run recorded. It does
+  not fast-forward the checkout. When a checkout moved during the run, the job
+  ends `skipped` and does not change the VM.
+- The job waits for a busy runner until the guardian run of the box starts, or
+  until the window ends for a box without a guardian. It waits 15 minutes when
+  that time is nearer or past, and in an update plan. Then it ends `skipped`
+  with the work that it waited for. The guardian run needs the run lock of this
+  controller, so a longer wait would stop the updates of the router, the ops VM
+  and the dom0. The job waits for the shared update lock for the same time, then
+  it fails and names the holder.
+- The job record contains the ID of the run. The run record lists the job, so
+  `vm-image-update list` and `history` read it there. A cancel of the job goes
+  to the run.
+
+The run selects the ID of each job as a `kk update` request does. An
+interrupted job, or a failed latest job, of the VM continues with its ID,
+whichever path started it, and resumes its recorded VM operation. A resumed
+operation already changed the VM, so a cancel refuses. A `kk update` request
+continues an interrupted or failed job of a run in the same way. The router and
+the ops VM do not use these jobs.
 
 ## Request interfaces
 

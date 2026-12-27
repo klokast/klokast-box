@@ -406,10 +406,13 @@ Unknown resources remain reported and untouched. Controller disk retention is
 owned by [the controller model](architecture.md#controller); retire disks before
 cleaning their images.
 
-The nightly coordinator uses `--preserve-qualified` before image preparation.
+The guardian run of the nightly coordinator uses `--preserve-qualified` before
+it prepares the image of the router or the ops VM.
 This keeps unused qualified local candidates available for reuse. It still
 removes eligible input artifacts. After image selection and health checks,
-the coordinator runs normal cleanup with the selected build ID.
+the coordinator runs normal cleanup with the selected build ID. An update job
+of a service VM needs no such steps: the image build and the retirement after
+the replacement remove the unused images.
 
 ## Image packages and enrollment transport
 
@@ -761,7 +764,8 @@ ansible/bin/platform-update update --box BOX --role vpn-egress --resume OPERATIO
 Requests from the MacBook use `kk update BOX-ROLE`; see
 [MacBook commands](../klokast-dev/README.md#runner-and-maintenance-commands).
 That command starts `ansible/bin/vm-image-update start --box BOX --role ROLE`
-on the executing controller. The job waits for the shared update lock, then runs
+on the executing controller. The nightly owner run does the same job in its own
+process; see [the differences](controller.md#jobs-of-the-owner-run). The job waits for the shared update lock, then runs
 this same update. It holds the lock from its check that no other update work is
 ongoing to its end. While it waits, its reason names the process or update job
 that holds the lock. With the lock held, a new job fast-forwards the controller
@@ -1060,7 +1064,9 @@ pending and the [runner closed](airunner.md#runner-closure). Resume that exact
 VM operation. If the closure has no checkpoint, the runner cannot recreate it. Completion then
 releases the runner and records `workspace: not restored: checkpoint missing`
 in the job result, the job reason and the log. Native histories stay on the
-retained disk; reopen them with `codex resume` or `claude --resume`. Scheduled AIR
-work skips a closed runner and cannot retire its recovery generation.
+retained disk; reopen them with `codex resume` or `claude --resume`. The next
+update job of the runner, manual or nightly, resumes the VM operation that an
+earlier job started. When another operation closed the runner, the job fails,
+names that operation and cannot retire its recovery generation.
 The MacBook and runner update clients use the same controller transaction; see
 [runner commands](../klokast-ops/runbooks/07-codex-on-ops.md#air-image-updates).
