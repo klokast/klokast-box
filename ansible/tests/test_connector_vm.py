@@ -72,7 +72,7 @@ class ConnectorVmRecordTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.calls = []
         for patch in (
-                mock.patch.object(connector_vm.appliance_build, 'root', lambda kind, vm: self.root / vm['name']),
+                mock.patch.object(connector_vm, 'RECORDS', self.root),
                 mock.patch.object(connector_vm.appliance_build, 'build', self.fake_build),
                 mock.patch.object(connector_vm.appliance_build, 'retire',
                                   lambda kind, box, hostname, tag, vm: self.calls.append(('retire', box, hostname, tag, vm['name']))),
@@ -83,10 +83,9 @@ class ConnectorVmRecordTest(unittest.TestCase):
 
     def fake_wait(self, app, box, hostname, tag):
         # The record exists before the wait, so a VM that does not enroll can be retired.
-        self.calls.append(('wait', hostname, tag, (self.root / hostname.removeprefix('boxa-') / 'installed.json').exists()))
+        self.calls.append(('wait', hostname, tag, (self.root / (hostname.removeprefix('boxa-') + '.json')).exists()))
 
     def fake_build(self, kind, box, config, spec, tag, files, vm, packages):
-        (self.root / vm['name']).mkdir(exist_ok=True)
         self.calls.append(('build', box, vm['name']))
 
     def build(self, name):
@@ -100,17 +99,17 @@ class ConnectorVmRecordTest(unittest.TestCase):
 
     def test_a_build_records_the_installed_vm(self):
         self.build('demo')
-        record = json.loads((self.root / 'demo/installed.json').read_text())
+        record = json.loads((self.root / 'demo.json').read_text())
         self.assertEqual(record, {'app': 'demo', 'box': 'boxa', 'hostname': 'boxa-demo', 'tag': 'tag:app-demo',
                                   'vm': {'name': 'demo', 'lv': 'lv_demo_demo', 'memory': 512, 'vcpus': 1}})
-        self.assertEqual((self.root / 'demo/installed.json').stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.root / 'demo.json').stat().st_mode & 0o777, 0o600)
 
     def test_a_retirement_needs_no_declaration_in_the_instance(self):
         self.build('demo')
         self.calls.clear()
         self.retire()
         self.assertEqual(self.calls, [('retire', 'boxa', 'boxa-demo', 'tag:app-demo', 'demo')])
-        self.assertFalse((self.root / 'demo/installed.json').exists())
+        self.assertFalse((self.root / 'demo.json').exists())
         with self.assertRaisesRegex(SystemExit, 'no VM of demo on boxa is recorded'):
             self.retire()
 
@@ -120,23 +119,22 @@ class ConnectorVmRecordTest(unittest.TestCase):
         self.build('web')
         self.assertEqual(self.calls, [('retire', 'boxa', 'boxa-demo', 'tag:app-demo', 'demo'), ('build', 'boxa', 'web'),
                                       ('wait', 'boxa-web', 'tag:app-demo', True)])
-        self.assertEqual(sorted(p.parent.name for p in self.root.glob('*/installed.json')), ['web'])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['web.json'])
 
     def test_a_failed_build_keeps_the_previous_record(self):
         self.build('demo')
         with mock.patch.object(connector_vm.appliance_build, 'build', side_effect=RuntimeError('build failed')):
             with self.assertRaisesRegex(RuntimeError, 'build failed'):
                 self.build('demo')
-        self.assertTrue((self.root / 'demo/installed.json').exists())
+        self.assertTrue((self.root / 'demo.json').exists())
 
     def test_a_record_of_another_app_or_an_invalid_record_is_not_used(self):
         self.build('demo')
         with self.assertRaisesRegex(SystemExit, 'no VM of other on boxa'):
             self.retire('other')
-        (self.root / 'web').mkdir()
-        (self.root / 'web/installed.json').write_text(json.dumps({'app': 'demo', 'box': 'boxa', 'vm': {'name': 'demo'},
-                                                                  'hostname': 'x', 'tag': 'tag:app-demo'}))
-        with self.assertRaisesRegex(RuntimeError, 'invalid connector VM record: .*web/installed.json'):
+        (self.root / 'web.json').write_text(json.dumps({'app': 'demo', 'box': 'boxa', 'vm': {'name': 'demo'},
+                                                        'hostname': 'x', 'tag': 'tag:app-demo'}))
+        with self.assertRaisesRegex(RuntimeError, 'invalid connector VM record: .*web.json'):
             self.retire()
 
 
@@ -321,6 +319,28 @@ class ApplyJobTest(unittest.TestCase):
                 self.assertEqual(ran, [['--app', 'demo', '--approved-commit', self.COMMIT, *command]])
                 record = connector_vm.status(operation)
                 self.assertEqual((record['action'], record['state'], record['step']), ('remove', 'complete', 'router rules'))
+
+    def test_a_removal_without_a_record_fails_while_the_tailnet_has_a_vm_of_the_application(self):
+        ran = []
+        def remove(devices):
+            with mock.patch.object(connector_vm.platform_source, 'snapshot', lambda: {'instance': {'apps': {}}}), \
+                    mock.patch.object(connector_vm, 'records', lambda app, box: []), \
+                    mock.patch.object(connector_vm, 'tailnet_devices', lambda: devices), \
+                    mock.patch.object(connector_vm.subprocess, 'run',
+                                      lambda argv, **options: ran.append(argv) or subprocess.CompletedProcess(argv, 0)), \
+                    mock.patch('sys.stdout'):
+                operation = connector_vm.start('demo', 'boxa', self.COMMIT, 'remove')['operation']
+                try:
+                    connector_vm.worker(operation)
+                except RuntimeError:
+                    pass
+                return connector_vm.status(operation)
+        others = [{'hostname': 'boxb-demo', 'tags': ['tag:app-demo']}, {'hostname': 'boxa-other', 'tags': ['tag:app-other']}]
+        record = remove(others + [{'hostname': 'boxa-web', 'tags': ['tag:app-demo']}])
+        self.assertEqual((record['state'], record['step'], ran), ('failed', 'VM retirement', []))
+        self.assertRegex(record['error'], 'no VM of demo on boxa is recorded in .*, but the Tailnet has boxa-web')
+        # An application whose build never ran has no VM: its removal goes on.
+        self.assertEqual((remove(others)['state'], len(ran)), ('complete', 1))
 
     def test_a_removal_never_starts_for_a_present_application(self):
         with mock.patch.object(connector_vm.platform_source, 'snapshot',

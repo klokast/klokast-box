@@ -23,6 +23,7 @@ PRESERVE = (
     *('home/smith/private/klokast/logs/' + tool for tool in
       ('bootstrap-live-iso', 'decommission-box', 'platform-logs', 'provision-box')),
     'home/smith/private/klokast/nanokvm',
+    'home/smith/private/klokast/connector-vms',
     'var/lib/klokast/operations-journal', 'var/lib/klokast/updates',
     'var/log/klokast',
 )

@@ -89,17 +89,19 @@ def guest_values(app, box, hostname, compiled):
     return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else ''}
 
 
+# Retained across controller restarts and replacements: vm_controller_state.PRESERVE.
+RECORDS = Path('/home/smith/private/klokast/connector-vms')
 RECORD_FIELDS = {'app', 'box', 'vm', 'hostname', 'tag'}
 
 
 def record_path(name):
-    return appliance_build.root('app', {'name': name}) / 'installed.json'
+    return RECORDS / (name + '.json')
 
 
 def records(app, box):
     """Return the VMs of APP on BOX that builds on this controller installed."""
     found = []
-    for path in sorted(record_path('*').parent.parent.glob('*/installed.json')):
+    for path in sorted(RECORDS.glob('*.json')):
         value = json.loads(path.read_text())
         if (not isinstance(value, dict) or set(value) != RECORD_FIELDS or not isinstance(value['vm'], dict) or
                 record_path(str(value['vm'].get('name'))) != path):
@@ -107,6 +109,18 @@ def records(app, box):
         if (value['app'], value['box']) == (app, box):
             found.append(value)
     return found
+
+
+def require_no_vm(app, box):
+    """Refuse to call an application without a record removed while a VM of it has a Tailnet identity."""
+    try:
+        devices = tailnet_devices()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise RuntimeError('cannot read the Tailnet devices to check that no VM of ' + app + ' is left: ' + str(error)) from error
+    left = sorted(name for name in (str(d.get('hostname', '')).split('.')[0] for d in devices if 'tag:app-' + app in (d.get('tags') or []))
+                  if name.startswith(box + '-'))
+    if left:
+        raise RuntimeError('no VM of %s on %s is recorded in %s, but the Tailnet has %s; nothing was retired' % (app, box, RECORDS, ', '.join(left)))
 
 
 def retire(record):
@@ -128,7 +142,8 @@ def build(app, box):
             retire(old)
     appliance_build.build('app', box, config, spec, config['tag'], files, vm, config['packages'])
     path = record_path(vm['name'])
-    temporary = path.with_name('.installed.json.tmp')
+    RECORDS.mkdir(mode=0o700, exist_ok=True)
+    temporary = path.with_name('.' + path.name + '.tmp')
     temporary.write_text(json.dumps(dict(app=app, box=box, vm=vm, hostname=config['hostname'], tag=config['tag']),
                                     sort_keys=True) + '\n')
     temporary.chmod(0o600)
@@ -265,6 +280,8 @@ def worker(operation):
                     build(app, box)
                 else:
                     found = records(app, box)
+                    if not found:
+                        require_no_vm(app, box)
                     for old in found:
                         retire(old)
                     print('%d recorded VM of %s on %s retired' % (len(found), app, box), flush=True)
@@ -318,6 +335,6 @@ def main():
         found = records(args.app, args.box)
         if not found:
             raise SystemExit('platform-connector-vm: no VM of ' + args.app + ' on ' + args.box + ' is recorded in ' +
-                             str(record_path('*').parent.parent) + '; nothing was retired')
+                             str(RECORDS) + '; nothing was retired')
         for record in found:
             retire(record)

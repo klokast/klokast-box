@@ -202,9 +202,13 @@ old name. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
 and its identity; its data disk stays.
 
 Each build records the VM that it installed in
-`/var/lib/klokast/connector-vms/VM/installed.json` on that controller. `retire`
-reads only these records, not the Instance, so it also removes a VM that the
-Instance no longer declares.
+`/home/smith/private/klokast/connector-vms/VM.json` on that controller, which
+keeps it across [restarts and replacements](platform-updates.md#retained-controller-and-runner-state).
+`retire` reads only these records, not the Instance, so it also removes a VM
+that the Instance no longer declares. The build logs in
+`/var/lib/klokast/connector-vms` last until the controller restarts. A removal
+job that finds no record fails if the Tailnet still has a machine of the
+application on the box.
 
 ## Container images
 

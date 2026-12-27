@@ -78,6 +78,8 @@ class StorageTests(unittest.TestCase):
         self.assertIn('home/smith/private/klokast/dom0-console.yml',mappings)
         self.assertIn('home/smith/private/klokast/vm-replacement-inputs',mappings)
         self.assertEqual(mappings['home/smith/private/klokast/nanokvm'],'directory')
+        # The records of the installed connector VMs (connector_vm.RECORDS); kk connector remove needs them.
+        self.assertEqual(mappings['home/smith/private/klokast/connector-vms'],'directory')
         self.assertNotIn('home/smith/private/klokast/instance',mappings)
         self.assertNotIn('home/smith/src',mappings)
         self.assertNotIn('etc/klokast/controller-ha.json',mappings)
