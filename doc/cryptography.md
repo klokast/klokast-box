@@ -140,7 +140,7 @@ These are forbidden outside the [exceptions](#exceptions):
   chooses.
 - MD5 crypt (`$1$`), yescrypt (`$y$`) and bcrypt (`$2`) password hashes.
 - restic. Its repository format uses AES-256-CTR with Poly1305-AES, and it
-  cannot be changed. Immich and Nextcloud have no backup until a replacement
+  cannot be changed. The applications have no backup until a replacement
   exists.
 
 ## Exceptions
@@ -155,11 +155,11 @@ row. Review the table when a listed event occurs.
 | SSH host key | `rsa-sha2-512` with 3072 bits or more (CNSA 1.0) | Medium: no post-quantum signature. A forgery needs a quantum computer at the time of the connection. | Tailscale, OpenSSH | A Tailscale stable release contains commit `737e33224f` (`ssh-mldsa44-ed25519` host keys, expected in 1.108). Then the Platform uses `ssh-mldsa44-ed25519` (phase 1), and `ssh-mldsa87-p384` when OpenSSH releases it. |
 | SSH user key | `ssh-ed25519` | High: a weakness of Ed25519 permits a login as the controller, for example a push to the Instance repository. | Platform | Phase 2 rotates the keys. |
 | GitHub SSH host | Host key `rsa-sha2-512` (3072 bits). GitHub offers no ML-DSA host or user key. | Medium | GitHub | GitHub offers an ML-DSA key type. |
-| TLS key exchange with browsers (`local-ingress`) | `X25519MLKEM768` | Medium: below the CNSA 2.0 size. | Browser vendors | The household browsers and apps support `SecP384r1MLKEM1024`. |
+| TLS key exchange with browsers (no server uses it now) | `X25519MLKEM768` | Medium: below the CNSA 2.0 size. | Browser vendors | The household browsers and apps support `SecP384r1MLKEM1024`. |
 | WebPKI certificates for browsers | ECDSA P-384 (CNSA 1.0) | Medium: no post-quantum signature. | Certificate authorities | Public authorities issue ML-DSA certificates. |
 | Tailscale: WireGuard data plane, control plane, network map | X25519, ChaCha20-Poly1305, BLAKE2s | High for recorded traffic. Rule 7 gives each flow its own layer. | Tailscale | Tailscale releases a post-quantum key exchange (planned for 2027). |
 | Tailscale SSH host key files in `/etc/ssh` and `/var/lib/tailscale/ssh` | RSA, ECDSA P-256 and Ed25519 files | Low: `tailscaled` publishes each type. No Platform client accepts ECDSA or Ed25519. | Tailscale | Phase 1. |
-| Cloudflare edge: the public TLS of Nextcloud and of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Medium | Cloudflare | Cloudflare permits one key exchange and one cipher suite for each zone. The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. |
+| Cloudflare edge: the public TLS of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Medium | Cloudflare | Cloudflare permits one key exchange and one cipher suite for each zone. The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. |
 | Upstream release signatures | Alpine APK: RSA. Claude Code APK: RSA-4096. Debian, Tailscale and Docker apt repositories: OpenPGP. Tailscale archives ([`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py)): Ed25519 over a BLAKE2s-256 digest and the length. | Medium: a forged release signature installs code. | Each upstream | The upstream signs with ML-DSA. Verification stays mandatory: without it, security decreases. |
 | Connector repository Git keys ([runner Git credentials](airunner.md#git-credentials)) | `ecdsa-sha2-nistp384` SSH user key (CNSA 1.0) | Medium: no post-quantum signature. A forged signature pushes to the connector repository; a deploy still needs the trust confirmation. | GitHub, OpenSSH | GitHub accepts an ML-DSA user key. |
 | Connector commit signatures ([connectors](connectors.md#trust)) | `ecdsa-sha2-nistp384` SSH signature (CNSA 1.0) | Medium: no post-quantum signature. A forged signature installs connector code in the VMs of its application. | OpenSSH, connector maintainers | OpenSSH releases an ML-DSA key type that `ssh-keygen -Y sign` uses; then the connector maintainers change their keys. |
@@ -180,23 +180,20 @@ Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
 | OpenSSH | 10.0 | Bootstrap ISO (Debian 13) | Bootstrap server. No ML-DSA keys. |
 | OpenSSL | 3.5.10 (`k001-dom0`: 3.5.9) | Controllers and dom0 | TLS, key generation. Has ML-KEM-1024 and ML-DSA-87. |
 | `tailscaled` | 1.106.4 | Each Platform host and the NanoKVM | WireGuard, Tailscale SSH host keys (RSA, ECDSA P-256, Ed25519) |
-| nginx | Alpine package | `local-ingress` (not deployed: no controller has its certificate) | Browser TLS |
-| `cloudflared` | Pinned in the `nextcloud-v2` images; each other public connector installs its own | DMZ | Post-quantum key exchange to the Cloudflare edge |
+| `cloudflared` | Each public connector installs its own | DMZ | Post-quantum key exchange to the Cloudflare edge |
 | NanoKVM firmware | `kvm-4729` | Each box | Tailscale SSH (RSA 3072), vendor password transport |
 | MacBook OpenSSH | Not measured | Operator | SSH client of `kk` |
 | Browsers and mobile apps | Not measured | Household | Browser TLS |
 
-Data that must stay secret for a long time: the Nextcloud and Immich user
-data. Cloudflare exposes it to the internet, and its flows between VMs have no
-encryption yet (rule 7). These are the first flows to fix.
+Data that must stay secret for a long time: the user data of the
+applications, for example the photos in Immich.
 
 ## Enforcement
 
 - The repository test
   [`ansible/tests/test_cryptography_policy.py`](../ansible/tests/test_cryptography_policy.py)
   reads the [Algorithms](#algorithms) table. It fails when the SSH policy
-  file, `crypto_policy.py` or the `local-ingress` configuration has another
-  value, and when a Platform SSH server configuration does not include the
+  file or `crypto_policy.py` has another value, and when a Platform SSH server configuration does not include the
   policy file.
 - The same test reads the tracked files. It fails when a file names a
   forbidden algorithm outside the exceptions. During the migration, the test
@@ -211,9 +208,6 @@ encryption yet (rule 7). These are the first flows to fix.
     before the controller loses its path to that peer.
   - The dom0 health check warns when the dom0 Tailscale SSH RSA key has fewer
     than 3072 bits.
-  - The `local-ingress` verification sends the policy offer, which the server
-    must accept. It also sends TLS 1.2, X25519 alone, ChaCha20-Poly1305 and
-    AES-128-GCM, which the server must refuse.
 - An SSH client offers only one key exchange. Thus a peer without a
   post-quantum key exchange cannot connect, and the native error names it.
   The OpenSSH `WarnWeakCrypto` warning has no case to report.
@@ -264,16 +258,14 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 - The router first contact makes its RSA key with 3072 bits. The dom0 first
   SSD boot and the `dom0-tailscale` role give dom0 a 3072-bit Tailscale SSH
   RSA key.
-- `local-ingress` serves only the TLS values, with live probes, and requires
-  a P-384 certificate. `cloudflared` runs with `--post-quantum`.
+- `cloudflared` runs with `--post-quantum`.
 - Console hash checks accept only `$6$`. The dom0 health check warns on
   another hash. The unused lbu cipher setting and the Hetzner SSH file are
   removed.
 - No Platform code runs `sha256sum`. The Codex archives, the bootstrap ISO
   release, the Alpine ISO check and the built OCI archives use SHA-512.
-- restic is removed from Immich and Nextcloud. The installs remove the restic
-  files, the backup hooks, the SFTP listener and key, and the Podman secret.
-  The restic repositories stay until the human decides about them.
+- restic is removed. The restic repositories stay until the human decides
+  about them.
 
 ### Rollout
 
@@ -335,11 +327,7 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    test each external destination with the policy values. Install one system
    configuration where the tools obey it. Add each destination that refuses
    to the exceptions, or remove it.
-5. **Local ingress clients.** Test the browsers and the Nextcloud and Immich
-   mobile apps of the household with `X25519MLKEM768`, AES-256-GCM and a
-   P-384 certificate. A client that does not support them cannot connect
-   (rule 2). Issue the certificate with a P-384 key on a P-384 chain.
-6. **Backup replacement.** Choose a backup tool for Immich and Nextcloud that
+5. **Backup replacement.** Choose a backup tool for the applications that
    uses the policy algorithms.
 
 ### Digest removal
@@ -394,13 +382,8 @@ image artifact that it plans to remove, to find a change before the removal.
 
 ### Encryption between kernels
 
-Known flows without encryption (an inventory is part of this item). These
-applications ran on the removed shared zone VMs and are not deployable now.
-Each flow comes back only when its application moves to its own app VM:
-
-- Immich private ingress to the Immich backend: HTTP, port 2283.
-- The `nextcloud-v2` DMZ proxy to `192.168.100.10:8080`: HTTP.
-- `local-ingress` to its upstreams: HTTP, ports 18082, 8080 and 2283.
+An inventory of the flows without encryption is part of this item. No flow
+between two application VMs exists now.
 
 Recommended mechanism: TLS 1.3 on each backend with the values for Platform
 hosts: `SecP384r1MLKEM1024`, `TLS_AES_256_GCM_SHA384` and a self-signed

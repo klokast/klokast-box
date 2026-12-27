@@ -179,12 +179,12 @@ class MacCommands(unittest.TestCase):
     def declared(self,directory):
         value=self.instance(directory);value.update(tailscale={'tailnet-dns-name':'example.ts.net'},airunners=['boxa-air','boxb-air'])
         value['schema-version']=1;(Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
-    def test_applications_show_vm_names_box_placement_and_only_usable_clients(self):
+    def test_applications_show_vm_names_box_placement_and_the_command_of_a_connector(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'klokast-instance.json'
             value={'boxes':{'k002':{},'k001':{}},'apps':{
                 'print-server':{'desired-state':'present','placement':{'mode':'multi-box','boxes':['k001']}},
-                'music':{'desired-state':'absent'},
+                'music':{'desired-state':'absent','source':{}},
                 'exit-node':{'desired-state':'present','placement':{'mode':'multi-box','boxes':['k001']}}}}
             path.write_text(json.dumps(value))
             def show():
@@ -193,7 +193,7 @@ class MacCommands(unittest.TestCase):
                 return [line.split() for line in output.getvalue().splitlines() if not line.startswith('- ')]
             self.assertEqual(show()[:5],[['NAME','k001','k002','COMMAND'],[],
                 ['exit-node','present','absent','-'],['music','absent','absent','-'],['print-server','present','absent','-']])
-            # An absent app cannot offer its on-disk client or a help command.
+            # An absent app offers no command.
             output=io.StringIO()
             with contextlib.redirect_stdout(output):self.client.target_status(directory,'music')
             self.assertIn('MacBook command: none',output.getvalue());self.assertNotIn('kk app music',output.getvalue())
@@ -205,7 +205,7 @@ class MacCommands(unittest.TestCase):
             for placement,states in (({'mode':'single-box','box':'k002'},['absent','present']),
                                      ({'mode':'multi-box','boxes':['k001','k002']},['present','present']),
                                      ({'mode':'active-passive','active':'k002','passive':'k001'},['passive','present'])):
-                value['apps']['music']={'desired-state':'present','placement':placement}
+                value['apps']['music']={'desired-state':'present','source':{},'placement':placement}
                 path.write_text(json.dumps(value))
                 self.assertEqual(show()[3],['music',*states,'kk','app','music'])
 

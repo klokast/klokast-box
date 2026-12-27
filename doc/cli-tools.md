@@ -69,14 +69,12 @@ Source: `ansible/bin/`.
 | `platform-tailnet-perf` | controller | `--to BOX-ROLE [--pings N] [--mib N] [--json]` measures latency, loss, path changes and Tailscale SSH throughput to one dom0, router or ops, and fails a path that misses a [performance limit](architecture.md#path-performance). Read-only. |
 | `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the RSA SSH host key that one Tailnet peer publishes in the Tailscale network map. It prints no key of another type, and it refuses an RSA key with fewer than 3072 bits ([SSH host keys](cryptography.md#ssh-host-keys)). It refuses this machine and a name that does not select exactly one peer. `--check` names each peer that publishes SSH host keys but no usable RSA key; the controller converge runs it before it installs the client policy. Installed as `/usr/local/bin/platform-known-hosts`. |
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
-| `platform-image-build` | owner of the box | Builds, loads, verifies, and cleans app OCI image archives from the controller. |
 | `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connectors.md#reconstruction). |
 | `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connectors.md#declaration-and-lifecycle) command, and `runner-inspect` and `runner-publish` a [runner source](airunner.md#runner-source) for `kk air source`; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
 | `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles the development Instance network and installs the nightly schedules; accepts dry-run previews. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
-| `platform-tailscale-ssh` | controller as `smith` | Adapts Ansible SSH arguments to Tailscale SSH; see the [shared helper interface](../ansible/lib/app_support/README.md#tailscale-ssh-transport). |
 | `provision-box` | guardian of the box | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
 | `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
@@ -123,29 +121,6 @@ Source: `klokast-dev/bin/`.
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 
-## App Lifecycle Wrappers
-
-Source: `apps/*/bin/`.
-
-| Tool | Locus | What it does |
-| --- | --- | --- |
-| `household-vpnctl` | controller | Deploys, installs, verifies, and checks status for the household VPN gateway app VM. |
-| `local-ingressctl` | controller | Deploys, installs, verifies, and checks status for local HTTPS ingress. |
-| `torrentctl` | controller | Deploys, installs, verifies, and checks status for the torrent app VM. |
-| `musicctl` | controller | Runs Music preflight, backend install, Pi endpoint install, full install, verification, and guarded removal. |
-| `nextcloud-v2ctl` | controller | Grant-based Nextcloud v2 image build, infra-prepare, install/start/stop/verify/backup/promote/remove wrapper. |
-| `immichctl` | controller | Immich active/passive preflight, image checks, private ingress identity, install, verify, backup, promote/failback, and remove wrapper. |
-
-## Application Client Tools
-
-Source: the owning application's `bin/` directory. Run these from an authorized
-MacBook or client machine.
-
-| Tool | Locus | What it does |
-| --- | --- | --- |
-| `music-client` | client | Uploads a library through the Music ingress and refreshes MPD, or powers off the Raspberry Pi streamer through its restricted account. |
-| `torrent-client` | client | Prints or opens the Torrent UI URL. Its `status` command does not check runtime health. |
-
 ## Bootstrap ISO Direct Builders
 
 Source: `apps/bootstrap-iso-debian/`.
@@ -162,19 +137,9 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `klokast-node` | target Podman VM | Nextcloud v2 application runner. Applies, verifies, or removes `nextcloud-v2` only. Source and installer are under `apps/nextcloud-v2/`. |
 | `reconcile-app-resources.py` | target router/VM, staged for each run | Applies or verifies keyed nftables snippets produced by `platform-resources`. Each apply or verification copies it to a root-owned directory under `/run` and removes it after the run. It is not installed, so a replaced VM root does not need it. Earlier releases installed it as `/usr/local/libexec/klokast-app-resources-reconcile`; no step runs that copy. |
 | `bootstrap-live-builder-build` | builder target | Builds the bootstrap live ISO and optional Alpine seed inside the builder workload. |
 | `bootstrap-live-builder-deploy` | builder target | Deploys or refreshes the bootstrap-live-builder runtime service/container. |
-| `household-vpn-render` | household-vpn target | Renders Mihomo config from private VPN config and subscription data. |
-| `household-vpn-refresh` | household-vpn target | Refreshes VPN subscription/config and restarts Mihomo when needed. |
-| `torrent-vpn-render` | torrent target | Renders Mihomo config for the torrent VPN isolation path. |
-| `torrent-vpn-refresh` | torrent target | Refreshes torrent VPN subscription/config and restarts Mihomo when needed. |
-| `torrent-local` | torrent target | Local qBittorrent helper for status, pause-all, resume-all, and data paths. |
-| `immich-backend-deploy` | Immich target | Starts or refreshes Immich backend containers. |
-| `immich-private-ingress-converge` | Immich target | Converges Immich private Tailnet ingress. |
-| `immich-image-source-preflight` | Immich target | Checks Immich image source/pin expectations before install. |
-| `music-backend-deploy` | music target | Starts or refreshes the music backend container service. |
 
 See [Development controller operations](platform-syscalls.md) for the current Apply, source, maintenance, and credential broker interfaces.
 

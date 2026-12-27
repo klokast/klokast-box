@@ -571,14 +571,6 @@ to the operation that closed it, and the next accepted root releases that
 closure.
 
 
-### Dedicated VPN
-
-`<box>-household-vpn>` is the household/admin client VPN gateway.
-
-See:
-
-- [Household VPN](../apps/household-vpn/README.md)
-
 ### `<box>-usr-<slug>`
 
 Dedicated per-user application VM.
@@ -1116,8 +1108,8 @@ Build isolation, reproducibility, and network restrictions are implementation an
 Builds OCI images and related deployment artifacts.
 
 Connector image recipes are untrusted input: they run only in an isolated
-build VM, never on a controller. Not implemented: `platform-image-build` builds
-the application images on the controller today.
+build VM, never on a controller. See
+[what runs where](connectors.md#what-runs-where).
 
 Inputs should be pinned or authenticated where appropriate and outputs should have stable artifact identities.
 
@@ -1171,8 +1163,7 @@ The private Instance selects:
 
 The Platform supplies authorized resources and app-scoped inputs. Application
 code owns configuration, installation, verification, backup, and removal.
-Keep that code in the connector; the in-tree `apps/<app>/` directories are the
-transition state. Foundation automation must not dispatch
+Keep that code in the connector. Foundation automation must not dispatch
 application-specific lifecycle commands or require an adapter for each app. It
 starts each connector through the same fixed entry point; see
 [what runs where](connectors.md#what-runs-where).
@@ -1192,24 +1183,6 @@ Examples include:
 - Git hosting;
 - media applications;
 - public connectors.
-
-### Shared application helpers
-
-The Platform may provide small helpers for application-independent deployment
-mechanisms. Applications keep ownership of their configuration, policy, and
-lifecycle. Shared helpers must not dispatch application-specific lifecycle
-commands or depend on an application's implementation. Each application must
-remain installable without another application merely to obtain helper code.
-
-These helpers run on the controller, so a connector cannot use them; they
-serve the in-tree applications of the transition. A helper operates within the caller's existing authority. Importing or invoking
-it grants no additional authority. Privileged operations, resource grants, and
-infrastructure credential access remain with the existing Platform mechanisms
-and brokers. Code admission follows [Platform lifecycle](platform-lifecycle.md).
-
-The [helper catalog](../ansible/lib/app_support/README.md) owns the supported
-interfaces, source locations, extraction rules, and delivery instructions.
-Application runners remain application-owned as described below.
 
 ### Target-local application runner
 
@@ -1232,8 +1205,7 @@ It cannot create infrastructure authority or grant itself new Platform resources
 
 Artifact transfer and delivery of app-scoped desired state use existing
 Platform resource mechanisms and application-owned tooling. This delivery
-does not require a separate shared application component. For the current
-Nextcloud runner, see [Nextcloud v2](../apps/nextcloud-v2/docs/architecture.md).
+does not require a separate shared application component.
 
 ### Application presence and retained data
 
@@ -1549,8 +1521,7 @@ Persistent state is divided by purpose and authority.
 - automation;
 - templates.
 
-It contains no application. During the [transition](connectors.md#transition),
-it still contains the in-tree applications under `apps/`.
+It contains no application; see [application connectors](connectors.md).
 
 In development, a deployment may execute directly from mutable Platform source.
 

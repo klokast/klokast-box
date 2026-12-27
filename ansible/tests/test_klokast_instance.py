@@ -31,6 +31,16 @@ GIT_ENVIRONMENT = {**{k: v for k, v in os.environ.items() if not k.startswith('G
                    'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
 
 
+APPLICATIONS = (
+    {'app': 'music', 'placement_mode': 'multi_box', 'datasets': [{'id': 'library'}],
+     'resources': {'compute': [{'id': 'local-audio-endpoint', 'type': 'managed_iot_device'}]}},
+    {'app': 'nextcloud-v2',
+     'features': [{'id': 'public-ingress', 'type': 'enum', 'values': ['cloudflare-tunnel'],
+                   'resource_bindings': {'cloudflare-tunnel': ['cloudflare-tunnel-egress']}}],
+     'resources': {'network': [{'id': 'cloudflare-tunnel-egress', 'type': 'wan_egress', 'required': False,
+                                'requires_capability': 'edge-ingress'}]}})
+
+
 def git(root, *arguments):
     subprocess.run(['git', '-C', str(root), *arguments], env=GIT_ENVIRONMENT, check=True, capture_output=True)
 
@@ -47,6 +57,11 @@ def codes(report):
 
 @unittest.skipIf(jsonschema is None, 'py3-jsonschema is not installed on this host')
 class Case(unittest.TestCase):
+    def setUp(self):
+        # The applications without a source; apps/ of the checkout has only a manifest of the Platform.
+        found = {value['app']: instance._summary(value) for value in APPLICATIONS}
+        self.enterContext(patch.object(instance, 'manifests', return_value=found))
+
     def directory(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

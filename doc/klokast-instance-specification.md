@@ -141,14 +141,12 @@ grant access to another application.
 
 Validation must reject a missing or absent required application, an unsupported
 dependency, and a dependency cycle before installation. It must not add or
-install dependencies implicitly. For example, if an application requires
-Nextcloud, the operator declares both applications and their required
-connections in the Instance.
+install dependencies implicitly. The operator declares both applications and
+their required connections in the Instance.
 
 These requirements apply in development and production. Dependency fields and
 dependency validation are not implemented in the current manifest and Instance
-schemas. Do not add undeclared fields to an Instance file. Use the supported
-application instructions for installation. See
+schemas. Do not add undeclared fields to an Instance file. See
 [application installation](platform-lifecycle.md#application-installation).
 
 ## Application source

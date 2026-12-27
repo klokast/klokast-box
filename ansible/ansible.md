@@ -23,7 +23,6 @@ ansible
 │   └── platform-tailnet-paths        # Report Tailnet paths that go via-DERP but must be not-via-DERP
 │   └── platform-tailnet-perf         # Measure latency, loss, stability and throughput of one Tailnet path
 │   └── platform-known-hosts          # OpenSSH KnownHostsCommand from the authenticated Tailscale network map
-│   └── platform-image-build          # Build app OCI images on the active ops controller and load them onto target VMs
 │   └── archive-codex-sessions        # Pull retiring Codex host conversation records into controller-private state
 │   └── bootstrap-dom0                # Compatibility entrypoint for dom0 phases of provision-box
 │   └── decommission-box              # Decommission one box and wipe its SSD
@@ -41,24 +40,19 @@ ansible
 ├── execution-inventory               # Dynamic inventory: hosts from the Instance, variables from inventory-policy
 ├── inventory-policy                  # Platform constants for each host group; no box names and no deployment settings
 ├── lib
-│   └── app_support                   # Shared application helper catalog and future Python helpers
 ├── overview-playbooks                # For each playbook: purpose, roles it calls, tasks in these roles
 │   ├── playbooks-1x-bootstrap.md     # Bootstrap the Platform, taking as input the host running Debian Live, and turn it into an Alpine Linux host that runs diskless (from RAM), uses the SSD for persistence across reboots, and is reachable via Tailscale
 │   ├── playbooks-2x-dom0.md          # Install the Xen hypervisor and setup the `dom0` domain and the bridges
 │   ├── playbooks-3x-router.md        # Verify the accepted router VM.
 │   ├── playbooks-6x-ops.md           # Add the optional in-Platform `<box>-ops` controller VM.
 │   ├── playbooks-7x-platform-map.md  # Collect Platform map facts and run read-only Platform checks.
-│   ├── playbooks-8x-apps.md          # Install applications onto the platform. Most apps use Podman containers; selected apps can request per-user Debian PVH app VMs with Docker inside the VM.
+│   ├── playbooks-8x-apps.md          # Apply and verify the router rules of the applications.
 │   └── playbooks-9x-decommission.md  # Decommission a box
 ├── playbooks
 └── roles
 
 See [provisioning entrypoints](../doc/platform-deploy.md#dom0-provisioning-entrypoints)
 for the shared runner and controller prerequisites.
-
-See the [shared helper catalog](lib/app_support/README.md) before adding or
-reusing application deployment helpers. It owns their interface and delivery
-instructions, including installation through the owning Ansible tasks.
 
 # Remote task execution and cleanup
 
@@ -215,14 +209,12 @@ remote-terminal path to the controller; they do not perform Platform operations 
 6. Router phases install and verify the protected router assignment.
 7. The guardian creates the controller VM with `ansible/bin/platform-update create`
    ([VM creation](../doc/platform-updates.md#vm-creation)).
-8. Application installation follows the owning application's instructions and
-   the desired declarations in Instance.
+8. `kk connector add` declares and installs each application; see
+   [application connectors](../doc/connectors.md#declaration-and-lifecycle).
 
 See [Platform deployment](../doc/platform-deploy.md),
-[bootstrap artifacts](../apps/bootstrap-iso-debian/release-artifacts.md), and
-[application catalog](../apps/README.md) for the supported workflows.
-MacBook application commands use the
-[`kk` interface](../klokast-dev/README.md#application-commands-with-kk).
+[bootstrap artifacts](../apps/bootstrap-iso-debian/release-artifacts.md) for the
+supported workflows.
 
 # Resource compiler implementation
 
@@ -258,11 +250,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
   -s ansible/tests -p 'test_instance_input_absence.py'
 ```
 
-It runs the current Instance readers, compiler, and application wrappers in
+It runs the current Instance readers, compiler, and health check wrappers in
 disposable checkouts. Test processes supply controller identity and validated
-`klokast` projections. Actual Ansible inventory parsing runs; remote execution and
-build commands use a closed test environment. The `controller-wrapper-commands-v3`
-report includes refusals for retired commands and registry overrides. It is
+`klokast` projections. Actual Ansible inventory parsing runs; remote execution
+uses a closed test environment. The `controller-wrapper-commands-v4`
+report includes refusals for registry overrides. It is
 local dependency evidence, not a Platform health check.
 
 # Platform map implementation

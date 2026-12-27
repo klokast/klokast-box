@@ -7,7 +7,7 @@ usage() {
   cat <<'EOF'
 Usage:
   kk [--instance PATH] COMMAND [ARGUMENTS...]
-  kk app APPLICATION COMMAND [ARGUMENTS...]
+  kk app APPLICATION [OPERATION] [--box BOX]
   kk status [SECTION | TARGET]
   kk status --update-time
   kk boots [MACHINE...]
@@ -40,7 +40,7 @@ Usage:
 
 PATH is a private Instance worktree. Set KLOKAST_INSTANCE to use it by default.
 Application names come from Instance. kk app NAME lists the operations of a connector, and
-kk app NAME OPERATION runs one in its VM; an application of apps/ owns its client commands.
+kk app NAME OPERATION runs one in its VM.
 Use status to list the machines and the applications, with the last update time of each machine,
 and the unfinished operations. Use status SECTION to show only machines, credentials, applications,
 controllers or runners. Use status TARGET to read the details of one machine or application.
@@ -121,7 +121,6 @@ Direct MacBook software dependencies (declared acquisition classes):
 - Bash | Apple-provided | Run MacBook Bash scripts.
 - Git | Apple Command Line Tools | Synchronize checkouts and publish private-instance repositories.
 - Apple OpenSSH and CryptoTokenKit | Apple-provided | Provide SSH transport and Touch ID approval signatures.
-- rsync | Apple-provided | Upload music libraries.
 - Tailscale | Standalone vendor .pkg | Provide Tailnet access and dispatch commands to the controller.
 - Homebrew | Official Homebrew installer | Install Python when needed during MacBook setup.
 - Python 3 | Homebrew package | Process JSON and configuration data in MacBook helpers.
@@ -178,13 +177,6 @@ doctor() {
     printf 'ok: ssh found\n'
   else
     printf 'missing: ssh\n' >&2
-    missing=true
-  fi
-
-  if command -v rsync >/dev/null 2>&1; then
-    printf 'ok: rsync found\n'
-  else
-    printf 'missing: rsync\n' >&2
     missing=true
   fi
 
@@ -304,7 +296,7 @@ dispatch_client() {
   local repo_root=""
   repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
   need_command python3
-  # -c keeps standard input available to the application client.
+  # -c keeps standard input available to the operation client.
   exec python3 -c '
 import json
 import os
@@ -356,31 +348,14 @@ if app not in apps:
     fail("application is not declared in Instance: " + app + ". List the declared applications with: kk status")
 if apps[app]["desired-state"] != "present":
     fail("application is declared absent in Instance: " + app)
-if "source" in apps[app]:
-    # A connector has no client on this computer: its VM runs the operation (doc/connectors.md#operations).
-    operation = Path(repo) / "klokast-dev" / "lib" / "app_operation.py"
-    try:
-        os.execv(sys.executable, [sys.executable, str(operation), "--instance", str(root), app, *arguments])
-    except OSError as error:
-        fail("cannot execute the operation client: " + str(error))
-tailnet = instance.get("tailscale")
-suffix = tailnet.get("tailnet-dns-name") if isinstance(tailnet, dict) else None
-if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*\.)+ts\.net", suffix):
-    fail("Instance tailscale.tailnet-dns-name must be a Tailnet DNS name")
-app_root = Path(repo) / "apps" / app
-client = app_root / "bin" / (app + "-client")
-if not client.is_file():
-    fail("client interface unavailable for application: " + app)
-if not client.resolve().is_relative_to(app_root.resolve()):
-    fail("application client must be inside its application directory: " + app)
-if not os.access(client, os.X_OK):
-    fail("application client is not executable: " + app)
-os.environ["KLOKAST_INSTANCE"] = str(root)
-os.environ["KLOKAST_TAILNET_SUFFIX"] = suffix
+if "source" not in apps[app]:
+    fail("application has no connector in Instance: " + app)
+# The VM of the connector runs the operation (doc/connectors.md#operations).
+operation = Path(repo) / "klokast-dev" / "lib" / "app_operation.py"
 try:
-    os.execv(str(client), [str(client), *arguments])
+    os.execv(sys.executable, [sys.executable, str(operation), "--instance", str(root), app, *arguments])
 except OSError as error:
-    fail("cannot execute application client: " + str(error))
+    fail("cannot execute the operation client: " + str(error))
 ' "$repo_root" "$instance" "$@"
 }
 

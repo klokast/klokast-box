@@ -454,7 +454,7 @@ def guardian_issues(run,box):
 
 
 def applications(instance):
-    """List the Instance applications as (name, declared state, client is available)."""
+    """List the Instance applications as (name, declared state, kk app accepts it)."""
     apps=air.read_json(Path(instance).expanduser()/'klokast-instance.json').get('apps',{})
     if not isinstance(apps,dict):raise ValueError('Instance apps must be an object')
     rows=[]
@@ -462,8 +462,7 @@ def applications(instance):
         state=apps[name].get('desired-state') if isinstance(apps[name],dict) else None
         if not re.fullmatch('[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',name) or state not in ('present','absent'):
             raise ValueError('Instance contains an invalid application binding')
-        rows.append((name,state,state=='present' and
-                     (Path(__file__).resolve().parents[2]/'apps'/name/'bin'/(name+'-client')).is_file()))
+        rows.append((name,state,state=='present' and 'source' in apps[name]))
     return rows
 
 
@@ -557,7 +556,7 @@ def target_status(instance,target):
         bullet('Application: '+name);bullet('Declared state: '+state)
         bullet('MacBook command: '+('kk app '+name if client else 'none'))
         if client:
-            section('Help');bullet('`kk app '+name+' --help` for commands')
+            section('Help');bullet('`kk app '+name+'` for its operations')
         summary([])
         report_footer()
         return 0

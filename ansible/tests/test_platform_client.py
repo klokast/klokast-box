@@ -123,7 +123,7 @@ class ImageUpdate(unittest.TestCase):
         with patch.object(client,'applications',return_value=[('music','present',True)]),patch.object(client,'remote') as remote, \
                 contextlib.redirect_stdout(out):
             self.assertEqual(client.main(['--instance','instance','status','music']),0)
-        remote.assert_not_called();self.assertIn('Application: music',out.getvalue());self.assertIn('kk app music --help',out.getvalue())
+        remote.assert_not_called();self.assertIn('Application: music',out.getvalue());self.assertIn('`kk app music` for its operations',out.getvalue())
 
     def test_update_follows_each_stage_until_completion(self):
         waiting=dict(operation='c'*24,box='k001',state='waiting',reason='Discussions or other work on k001-air are active: waiting',attached=1,busy_processes=2,checks=[])

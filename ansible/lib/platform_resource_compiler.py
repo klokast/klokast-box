@@ -145,7 +145,7 @@ def compile_resource_for_box(
     devices = devices or {}
     if resource_type in SHARED_VM_FLOW_TYPES:
         model.die(f"{app_name}.{resource_id}: {resource_type} ends at the removed shared VM of its zone; "
-                  f"see apps/{app_name}/README.md")
+                  "see doc/connectors.md#transition")
     compiler = NETWORK_RESOURCE_COMPILERS.get(resource_type)
     if compiler is None:
         model.die(f"unsupported network resource type for {app_name}.{resource_id}: {resource_type}")

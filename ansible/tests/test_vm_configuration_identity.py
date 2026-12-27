@@ -148,7 +148,6 @@ class RecipeCompleteness(unittest.TestCase):
     def test_each_module_that_a_controller_installs_is_part_of_its_identity(self):
         # A changed module once left the installed one in place: the image and the listed files were the same.
         names = {'ansible/lib/' + p.name for p in (ROOT / 'ansible/lib').glob('*.py')}
-        names |= {'ansible/lib/app_support/' + p.name for p in (ROOT / 'ansible/lib/app_support').glob('*.py')}
         self.assertLessEqual(names, set(identity.recipe('ops')))
         self.assertIn('ansible/lib/platform_maintenance.py', names)
         original = Path.read_bytes

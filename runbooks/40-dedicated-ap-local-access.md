@@ -41,15 +41,12 @@ approved LAN bridge.
 ## Application support
 
 The current Instance schema accepts `local-ap-uplink` for a physical AP uplink.
-That declaration does not supply the `local-lan` capability required by Local
-Ingress or the `vpn-egress` capability required by Household VPN. The current
-resource projection keeps those application capabilities unavailable.
+That declaration does not supply the capabilities `local-lan` and `vpn-egress`,
+so an application that needs one of them stays unavailable.
 
 Do not use this physical setup as an application installation procedure.
 Installation must stop until Instance and its resource projection support the
 required application capabilities and inputs. Do not add unsupported
 connectivity values or application fields to Instance.
 
-See [Local Ingress](../apps/local-ingress/README.md),
-[Household VPN](../apps/household-vpn/README.md), and
-[Instance desired state](../doc/klokast-instance-specification.md).
+See [Instance desired state](../doc/klokast-instance-specification.md).

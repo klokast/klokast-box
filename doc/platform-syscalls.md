@@ -23,9 +23,8 @@ not redefine that state.
 
 `platform-source` supplies validated inventory, registry, controller, and
 retention views from Instance. Registry path selectors refer to this validated
-view. Application maintenance belongs to the tools under `apps/<app>/`; see
-the [application catalog](../apps/README.md). Change desired state in Instance,
-then reconcile it.
+view. Change desired state in Instance, then reconcile it. Application
+maintenance uses [`kk connector`](connectors.md#declaration-and-lifecycle).
 
 Automatic application installation from Instance and production application
 delivery are not implemented by these development tools. See

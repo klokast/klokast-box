@@ -123,11 +123,6 @@
    "mode": "0755"
   },
   {
-   "source": "ansible/bin/platform-tailscale-ssh",
-   "destination": "/usr/local/bin/platform-tailscale-ssh",
-   "mode": "0755"
-  },
-  {
    "source": "ansible/bin/platform-known-hosts",
    "destination": "/usr/local/bin/platform-known-hosts",
    "mode": "0755"
@@ -157,10 +152,6 @@
   {
    "source": "ansible/lib",
    "destination": "/usr/local/lib/klokast"
-  },
-  {
-   "source": "ansible/lib/app_support",
-   "destination": "/usr/local/lib/klokast/app_support"
   }
  ],
  "directories": [
@@ -232,12 +223,6 @@
   },
   {
    "path": "/usr/local/lib/klokast",
-   "owner": "root",
-   "group": "root",
-   "mode": "0755"
-  },
-  {
-   "path": "/usr/local/lib/klokast/app_support",
    "owner": "root",
    "group": "root",
    "mode": "0755"

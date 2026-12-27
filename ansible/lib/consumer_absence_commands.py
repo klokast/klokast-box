@@ -16,9 +16,7 @@ import subprocess
 import sys
 
 
-APPS = ('household-vpn', 'local-ingress', 'music', 'torrent',
-        'nextcloud-v2', 'immich')
-CONTRACT = 'controller-wrapper-commands-v3'
+CONTRACT = 'controller-wrapper-commands-v4'
 
 
 def stable(value, view):
@@ -55,7 +53,6 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
         '/home/smith/src/klokast/klokast-box': str(view),
         '/usr/local/sbin/platform-registry': str(view / 'ansible/bin/platform-registry'),
         '/usr/local/sbin/platform-inventory': str(view / 'ansible/bin/platform-inventory'),
-        '/usr/local/bin/platform-tailscale-ssh': str(view / 'ansible/bin/platform-tailscale-ssh'),
         '/usr/local/sbin/klokast-controller-guard': str(bindir / 'klokast-controller-guard'),
         '/usr/bin/doas': str(bindir / 'doas'),
         '/var/lib/klokast/approved-state': str(view / 'approved-state'),
@@ -104,11 +101,9 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
         return ('#!' + sys.executable + '\nimport sys\nsys.path.insert(0, ' + repr(str(view / 'ansible/lib')) + ')\n'
                 'from consumer_absence_dispatch import main\nmain(' + repr(name) + ')\n')
     for name in ('doas', 'sudo', 'git', 'hostname', 'tailscale', 'ansible-playbook',
-                 'klokast-controller-guard', 'platform-image-build'):
+                 'klokast-controller-guard'):
         write_program(bindir / name, leaf(name))
     (bindir / 'platform-registry').symlink_to(view / 'ansible/bin/platform-registry')
-    # Image production is an explicit leaf fixture, never a nested live build.
-    write_program(view / 'ansible/bin/platform-image-build', leaf('platform-image-build'))
     (view / '.klokast-approved-commit').write_text(registry['engine']['commit'] + '\n')
     members = {}
     for group in tailnet['groups']:
@@ -124,10 +119,6 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
         'tailnet-dns-name': tailnet['magicdns_suffix'], 'members': members}}
     (view / 'private/instance').mkdir(exist_ok=True)
     (view / 'private/instance/klokast-instance.json').write_text(json.dumps(instance))
-    # Harmless auxiliary inputs exercise wrapper file handling, not credentials.
-    (view / 'private/test-vpn.yml').write_text('{}\n')
-    (view / 'private/test-cert.pem').write_text('TEST ONLY\n')
-    (view / 'private/test-key.pem').write_text('TEST ONLY\n')
     environment = {
         # Hundreds of processes import the same modules, so they keep bytecode in the disposable view.
         'PATH': str(bindir), 'LANG': 'C.UTF-8',
@@ -140,13 +131,7 @@ def prepare(view, registry, inventory, control_plane, tailnet, cache=None):
         'ANSIBLE_LOCAL_TEMP': str(view / 'runtime/ansible-local'),
         'ANSIBLE_INVENTORY_UNPARSED_IS_FAILED': 'true',
         'ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED': 'true',
-        'NEXTCLOUD_V2CTL_DRY_RUN': 'true',
     }
-    # Install tests get fixture values only; no inherited controller secrets.
-    for name in ('NEXTCLOUD_ADMIN_PASSWORD', 'NEXTCLOUD_POSTGRES_PASSWORD',
-                 'NEXTCLOUD_CLOUDFLARED_TOKEN_ACTIVE', 'NEXTCLOUD_CLOUDFLARED_TOKEN_PASSIVE',
-                 'IMMICH_POSTGRES_PASSWORD'):
-        environment[name] = 'isolated-test-only'
     return environment
 
 
@@ -161,7 +146,6 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
     records = {}
     traces = view / 'command-traces'
     traces.mkdir()
-    apps = registry['projection']['registry'].get('apps', {})
     boxes = inventory['boxes']
     from consumer_absence_dispatch import guard
     owners = guard(view).authority(json.loads((view / 'private/instance/klokast-instance.json').read_text()))['owners']
@@ -178,20 +162,12 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
         log = result.stdout + result.stderr
         if expected == 'success' and result.returncode:
             raise ValueError(f'{label}: wrapper failed ({result.returncode}): {log[-4000:]}')
-        if expected == 'write-refusal':
-            if not result.returncode or not any(message in log for message in (
-                    'invalid choice:', 'registry writes are retired')):
-                raise ValueError(f'{label}: legacy write did not refuse before file access: {log[-2000:]}')
         if expected == 'option-refusal':
             if result.returncode != 2 or 'unrecognized arguments: --compatibility-registry' not in log:
                 raise ValueError(f'{label}: removed compatibility option was not refused: {log[-2000:]}')
-        if expected == 'undeclared':
-            if not result.returncode or not any(message in log for message in (
-                    'registry has no app entry', 'must be enabled', 'grant is missing')):
-                raise ValueError(f'{label}: missing app did not produce a source-aware refusal: {log[-2000:]}')
         events = [json.loads(line) for line in trace.read_text().splitlines()]
-        if expected in {'write-refusal', 'option-refusal'} and events:
-            raise ValueError(f'{label}: legacy write reached a runtime boundary')
+        if expected == 'option-refusal' and events:
+            raise ValueError(f'{label}: a refused option reached a runtime boundary')
         # Resource verification can dispatch independent hosts in parallel.
         # Their complete request set is authoritative; completion order is not.
         events.sort(key=lambda value: json.dumps(value, sort_keys=True, separators=(',', ':')))
@@ -200,54 +176,12 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
         return result
 
     compiler = view / 'ansible/bin/platform-resources'
-    def app_commands(app):
-        entry = apps.get(app) or {}
-        placement = entry.get('placement') or {}
-        app_boxes = placement.get('boxes') or [placement.get('active_master') or boxes[0]]
-        box = app_boxes[0]
-        active = placement.get('active_master') or box
-        passive = placement.get('passive_backup') or next(b for b in boxes if b != active)
-        pair = ['--active-master', active, '--passive-backup', passive]
-        ctl = view / f'apps/{app}/bin/{app}ctl'
-        common = ['--box', box]
-        if app in ('immich', 'nextcloud-v2'):
-            # The owner of the active-master box applies a multi-box app.
-            common, box = pair, active
-        if app in ('local-ingress',):
-            common += ['--local-domain', 'home.example.test']
-        enabled = bool(entry.get('enabled'))
-        expectation = 'success' if enabled else 'undeclared'
-        if app == 'nextcloud-v2':
-            # The normal registry-side wrapper must run, even for absent apps.
-            invoke(app + '/infra-prepare', [ctl, 'infra-prepare', *pair], expectation, box)
-            if not enabled:
-                return
-            common += ['--resource-grant', view / 'approved-state/apps/nextcloud-v2/grant.json']
-        for operation in ('verify', 'install'):
-            args = list(common)
-            if operation == 'install' and app in ('torrent', 'household-vpn'):
-                args += ['--vpn-config', view / 'private/test-vpn.yml']
-            if app == 'household-vpn' and operation == 'install':
-                args += ['--local-domain', 'home.example.test']
-            if app == 'local-ingress' and operation == 'install':
-                args += ['--tls-cert', view / 'private/test-cert.pem', '--tls-key', view / 'private/test-key.pem']
-            invoke(app + '/' + operation, [ctl, operation, *args], expectation, box)
-        if app in ('household-vpn', 'local-ingress', 'torrent'):
-            invoke(app + '/status', [ctl, 'status', *common], expectation, box)
-        if app == 'music':
-            invoke(app + '/preflight', [ctl, 'preflight', *common], expectation, box)
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(app_commands, APPS))
     def box_commands(box):
         for target in ('dom0', 'router', 'ops', 'resources'):
             invoke('platform-check/' + box + '/' + target,
                    [view / 'ansible/bin/platform-check', '--box', box, '--target', target], box=box)
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(box_commands, boxes))
-    # The legacy Immich destroy path must refuse before reading or changing files.
-    invoke('immich/destroy', [view / 'apps/immich/bin/immichctl', 'destroy',
-           '--active-master', boxes[0], '--passive-backup', boxes[1], '--yes', '--wipe-data'], 'write-refusal')
     alternate = view / 'private/alternate.yml'
     alternate.write_text('schema_version: 1\napps: {}\n')
     alternate_env = dict(env, KLOKAST_ABSENCE_TRACE=str(traces / 'alternate.jsonl'))
@@ -264,5 +198,5 @@ def run_commands(view, registry, inventory, control_plane, tailnet, *, env=None)
     if private_snapshot() != private_before:
         raise ValueError('controller command changed private input bytes, modes, or file set')
     return dict(contract=CONTRACT, commands=records,
-                simulated_boundaries=['source-reader', 'approval', 'builder', 'runtime-dispatch'],
+                simulated_boundaries=['source-reader', 'approval', 'runtime-dispatch'],
                 live_execution_authority=False)

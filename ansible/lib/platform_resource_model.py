@@ -969,7 +969,7 @@ def refuse_shared_vm_compute(app_name, manifest):
         if isinstance(resource, dict) and resource.get("type") in SHARED_VM_COMPUTE_TYPES:
             die(
                 f"apps.{app_name}: its {resource['type']} {resource.get('id')} needs the removed "
-                f"shared {resource.get('zone')} VM; it is not deployable. See apps/{app_name}/README.md"
+                f"shared {resource.get('zone')} VM; it is not deployable. See doc/connectors.md#transition"
             )
 
 

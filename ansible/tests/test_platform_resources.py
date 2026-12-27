@@ -342,26 +342,14 @@ class ResourceCompilerTest(ResourceTestCase):
             compiler.undeclared_app_removal(dict(compiled, apps={"print-server": {}}), "print-server", box)
         self.assertIn("apps.print-server is declared", stderr.getvalue())
 
-    def test_apps_that_need_a_shared_zone_vm_are_refused(self):
-        # These apps ran in the removed bak, dmz and iot VMs; see apps/README.md.
-        capabilities = ["overlay", "edge-ingress", "local-lan"]
-        boxes = {box: {"access": {"available_capabilities": capabilities, "enabled_capabilities": capabilities}}
-                 for box in ("boxa", "boxb")}
-        entries = {
-            "immich": {"placement": {"active_master": "boxa", "passive_backup": "boxb"}, "resources": {}},
-            "local-ingress": {"placement": {"active_master": "boxb"}},
-            "music": {"placement": {"boxes": ["boxa"]}, "devices": {"local-audio-endpoint": {"boxa": {
-                "mac": "b8:27:eb:00:00:01", "ipv4_address": "192.168.150.60"}}}},
-            "bootstrap-iso-debian": {"placement": {"builder_box": "boxa"}, "ephemeral": {
-                "privileged_approval": True, "expires_at": "2099-01-01T00:00:00Z", "cleanup_required": True}},
-            "nextcloud-v2": {"placement": {"active_master": "boxa", "passive_backup": "boxb"}, "resources": {}},
-        }
-        for app, entry in entries.items():
-            path = self.write_registry({"schema_version": 1, "boxes": boxes, "apps": {app: dict(entry, enabled=True)}})
-            stderr = io.StringIO()
-            with self.subTest(app=app), redirect_stderr(stderr), self.assertRaises(SystemExit):
-                compiler.compile_registry(path, [app], repo_root=REPO_ROOT)
-            self.assertIn("it is not deployable", stderr.getvalue(), app)
+    def test_an_app_that_needs_a_shared_zone_vm_is_refused(self):
+        path = self.write_registry({"schema_version": 1, "boxes": {}, "apps": {"bootstrap-iso-debian": {
+            "enabled": True, "placement": {"builder_box": "boxa"},
+            "ephemeral": {"privileged_approval": True, "expires_at": "2099-01-01T00:00:00Z", "cleanup_required": True}}}})
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit):
+            compiler.compile_registry(path, ["bootstrap-iso-debian"], repo_root=REPO_ROOT)
+        self.assertIn("it is not deployable", stderr.getvalue())
 
     def test_retired_per_user_app_vm_type_is_refused(self):
         stderr = io.StringIO()
@@ -446,14 +434,6 @@ class DeclaredContainersTest(unittest.TestCase):
         without_zone = {k: v for k, v in base.items() if k != "zone"}
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             model.validate_compute_resource_shape("demo", dict(without_zone, containers=["demo-web"]), topology)
-
-    def test_the_catalog_lists_the_containers_of_each_fixed_container_application(self):
-        for app in ("immich", "music"):
-            manifest = model.app_manifest(app, repo_root=REPO_ROOT)
-            names = [n for r in manifest["resources"]["compute"] for n in r.get("containers", [])]
-            with self.subTest(app=app):
-                self.assertTrue(names)
-                self.assertTrue(all(n.startswith(app + "-") for n in names))
 
 
 if __name__ == "__main__":

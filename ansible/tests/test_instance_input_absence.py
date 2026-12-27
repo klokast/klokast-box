@@ -55,7 +55,6 @@ class StableConsumerTest(unittest.TestCase):
             view = Path(directory)
             (view / 'ansible/bin').mkdir(parents=True)
             shutil.copytree(ROOT / 'ansible/lib', view / 'ansible/lib')
-            shutil.copy2(ROOT / 'ansible/bin/platform-tailscale-ssh', view / 'ansible/bin/platform-tailscale-ssh')
             shutil.copytree(ROOT / 'ansible/roles/ops-controller/files', view / 'ansible/roles/ops-controller/files')
             (view / 'private').mkdir()
             entrypoint = view / 'ansible/bin/platform-resources'
@@ -83,14 +82,6 @@ class StableConsumerTest(unittest.TestCase):
             # has that path only when this test runs from that checkout.
             relocated = original.replace('/home/smith/src/klokast/klokast-box', str(view))
             self.assertEqual(entrypoint.with_name('platform-resources-fixture-source').read_text(), relocated)
-            # New installed helpers must also resolve only inside the fixture.
-            transport = subprocess.run([sys.executable, '-B', '-I', '-c',
-                'import sys; sys.path.insert(0, sys.argv[1]); '
-                'from app_support.tailscale_ssh import ansible_environment; '
-                'print(ansible_environment({})["ANSIBLE_SSH_EXECUTABLE"])',
-                str(view / 'ansible/lib')], env=env, capture_output=True, text=True, timeout=10)
-            self.assertEqual(transport.returncode, 0, transport.stderr)
-            self.assertEqual(transport.stdout.strip(), str(view / 'ansible/bin/platform-tailscale-ssh'))
 
     def test_command_paths_keep_operation_and_unrelated_data_paths(self):
         import sys
@@ -126,15 +117,12 @@ class InputAbsenceTest(unittest.TestCase):
     def test_effective_settings_are_equal_without_legacy_tree_or_yaml(self):
         self.check_fixture({'schema_version': 1, 'apps': {}, 'boxes': {'boxa': {}, 'boxb': {}}})
 
-    def test_all_supported_wrappers_with_box_capabilities(self):
+    def test_the_wrappers_with_box_capabilities(self):
         # Only a connector is deployable, and its manifest is in the controller copy, which a test does not have.
-        # The compiler refuses the in-tree applications, so their wrappers run undeclared.
-        apps = {}
         capabilities = ['overlay', 'local-lan', 'vpn-egress', 'edge-ingress']
-        value = {'schema_version': 1, 'apps': apps, 'boxes': {
+        self.check_fixture({'schema_version': 1, 'apps': {}, 'boxes': {
             box: {'access': {'available_capabilities': capabilities, 'enabled_capabilities': capabilities}}
-            for box in ('boxa', 'boxb')}}
-        self.check_fixture(value)
+            for box in ('boxa', 'boxb')}})
 
     def check_fixture(self, value):
         path=ROOT/'ansible/bin/compare-instance-input-absence'
@@ -158,14 +146,13 @@ class InputAbsenceTest(unittest.TestCase):
             self.assertTrue(result['equal'])
             self.assertTrue(result['temporary_views_removed'])
             self.assertFalse(result['live_execution_authority'])
-            self.assertEqual(result['command_matrix_contract'], 'controller-wrapper-commands-v3')
+            self.assertEqual(result['command_matrix_contract'], 'controller-wrapper-commands-v4')
             data=json.loads((Path(tmp)/'absent.json').read_text())
             self.assertEqual(data['controller'],'boxb-ops')
             self.assertEqual(data['inventory']['hostvars']['boxa-ops']['ansible_memtotal_mb'],123)
             commands = data['controller-commands']['commands']
-            for app in ('household-vpn', 'local-ingress', 'music', 'torrent', 'immich'):
-                self.assertIn(app + '/verify', commands)
-                self.assertIn(app + '/install', commands)
-            self.assertIn('nextcloud-v2/infra-prepare', commands)
+            for box in ('boxa', 'boxb'):
+                for target in ('dom0', 'router', 'ops', 'resources'):
+                    self.assertIn('platform-check/' + box + '/' + target, commands)
 
 if __name__=='__main__':unittest.main()

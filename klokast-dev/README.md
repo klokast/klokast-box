@@ -56,21 +56,19 @@ to update the public checkout, install supported prerequisites, clone the privat
 Instance, and configure the shell. For setup only, `--instance` takes a GitHub
 repository URL. For other commands, the global option takes a local worktree path.
 
-For example, with Music and Torrent declared present in Instance:
+For example, with the connector `static-site` declared present in Instance:
 
 ```sh
 export KLOKAST_INSTANCE="$HOME/src/private-klokast/klokast-instance"
-kk app torrent open --to boxb
-kk app music upload --from "$HOME/Documents/music" --to boxb
-kk --instance "$KLOKAST_INSTANCE" app torrent status --to boxb
+kk app static-site
+kk --instance "$KLOKAST_INSTANCE" app static-site tunnel-token
 kk status
 ```
 
 The application name is the exact key under `apps` in `klokast-instance.json`.
 Its `desired-state` must be `present`. `kk status` shows each declared
-application, its declared state, and if it supplies a client. Instance is desired state; it does not
-prove that a service is running. The application tool handles connectivity
-and execution. See [Instance desired state](../doc/klokast-instance-specification.md).
+application, its declared state, and its command. Instance is desired state; it does not
+prove that a service is running. See [Instance desired state](../doc/klokast-instance-specification.md).
 
 Keep the private worktree synchronized with ordinary Git:
 
@@ -83,15 +81,19 @@ changes or contact the controller to select an application. It checks the
 fields needed for dispatch. Use `klokast check --instance PATH` to validate
 the full Instance before committing desired-state changes.
 
-## Application client contract
+## Application operations
 
-This contract is the transition state. In the
-[connector design](../doc/connectors.md#connector), a connector supplies no
-MacBook client: for an application with a connector, `kk app NAME OPERATION`
-sends a named [operation](../doc/connectors.md#operations), which the image
-recipe declares, to the entry point in the VM of the application, and
-`kk app NAME` lists the operations. The in-tree clients stay until their
-applications move to connector repositories.
+An application supplies no MacBook client. `kk app NAME` lists the
+[operations](../doc/connectors.md#operations) that its image recipe declares,
+and `kk app NAME OPERATION` sends one to the entry point in its VM.
+
+`kk` has no application list and no application-specific command. Only `kk app`
+takes an application name, so no name is reserved: a new `kk` command cannot
+collide with an application. An application that the Instance does not declare,
+or declares absent or without a connector, gives an error with exit status `2`.
+
+## Connector commands
+
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
 [declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
@@ -118,45 +120,6 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
   the key on the runner. Run it after a release.
 
 The rules of these keys are in [runner Git credentials](../doc/airunner.md#git-credentials).
-
-An application exposes its MacBook commands through this executable:
-
-```text
-apps/<application-name>/bin/<application-name>-client
-```
-
-`kk` has no application list or application-specific command table. It uses
-the Instance name to select this fixed path inside the application's directory.
-Instance cannot supply an executable path or shell code. Only `kk app`
-dispatches to an application client. An application name is thus never in the
-`kk` command position, and no name is reserved: a new `kk` command cannot
-collide with an application.
-
-The client receives the command and all remaining arguments unchanged. Options
-after the application name belong to the client. For example,
-`kk app torrent --help` requests Torrent client help. The client owns command
-validation, target selection, credentials, remote access, and errors.
-
-`kk` preserves standard input, standard output, standard error, and the client
-exit status. It preserves the environment and sets these client variables:
-
-| Variable | Value |
-| --- | --- |
-| `KLOKAST_INSTANCE` | Absolute path of the selected private Instance worktree. |
-| `KLOKAST_TAILNET_SUFFIX` | `tailscale.tailnet-dns-name` from that Instance. |
-
-The Instance DNS name takes precedence over a caller's `KLOKAST_TAILNET_SUFFIX`.
-When a client runs directly, its own environment rules apply.
-
-Missing declarations, absent applications, invalid dispatch inputs, and missing
-or non-executable client tools cause an expressive error with exit status `2`.
-An application can be present without exposing a client interface. `kk` then
-reports that the interface is unavailable.
-
-Keep client code, tests, and command descriptions in the owning application.
-See [Music](../apps/music/README.md) and [Torrent](../apps/torrent/README.md).
-The [application catalog](../apps/README.md) links to controller maintenance
-instructions. Foundation automation follows [User Services](../doc/architecture.md#user-services).
 
 ## Runner and maintenance commands
 

@@ -25,11 +25,4 @@ as `mapfile` and `readarray`. See
 Keep remote-script here-documents outside `$(...)` in Mac wrappers. Capture
 the command's output in a file under an owner-only temporary directory, check
 its exit status, then read the result. Test the enclosing Mac shell block as well as the remote
-payload. Application client tests can use a specific Bash executable:
-
-```sh
-KLOKAST_TEST_BASH=/bin/bash \
-  python3 -m unittest discover -s apps/music/tests
-KLOKAST_TEST_BASH=/bin/bash \
-  python3 -m unittest discover -s apps/torrent/tests
-```
+payload.

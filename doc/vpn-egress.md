@@ -196,7 +196,7 @@ It applies when loading a cache and on each subscription update. An update with
 no eligible servers fails and retains the loaded list. Startup without an eligible
 list retains the unusable placeholder. VPN traffic has no direct fallback.
 Run `configure` to install this policy on an existing gateway. The service restart
-clears any previous Hong Kong selection. Household VPN gateways are separate.
+clears any previous Hong Kong selection.
 
 The VPN group uses native `fallback` selection through a Platform-owned HTTP
 relay provider. The provider has `health-check.enable: false`; both health-check intervals

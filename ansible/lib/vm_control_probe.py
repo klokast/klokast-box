@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 CONTROLLER = {'public': str(finalizer.PUBLIC), 'instance': '/home/smith/private/klokast/instance',
               'tree': finalizer.TREE_FILES, 'rendered': sorted('/' + v for v in finalizer.OPS_FILES),
               'commands': ['ansible-inventory', 'ansible-playbook', 'doas', 'git', 'jq', 'openssl', 'platform-known-hosts',
-                           'platform-tailscale-ssh', 'podman', 'python3', 'skopeo', 'tailscale'],
+                           'podman', 'python3', 'skopeo', 'tailscale'],
               # Codex belongs on the runner; the controller had a GitHub deploy key before the Instance key.
               'absent': ['/usr/bin/codex', '/usr/local/bin/codex', '/opt/codex', '/usr/local/lib/node_modules/@openai/codex',
                          '/home/smith/.local/bin/codex', '/home/smith/.npm-global/bin/codex',
@@ -97,8 +97,7 @@ def controller_state(smith):
   found=[v for v in CONTROLLER['absent'] if os.path.lexists(v)]
   if found:raise RuntimeError('files that belong to no controller are present: '+', '.join(found))
  check('system',system)
- check('modules',lambda:native(['python3','-B','-c',"import sys; sys.path.insert(0,'/usr/local/lib/klokast'); import bcrypt, tailscale_distsign; "
-                                "from app_support.tailscale_ssh import ansible_environment; ansible_environment({})"]))
+ check('modules',lambda:native(['python3','-B','-c',"import sys; sys.path.insert(0,'/usr/local/lib/klokast'); import bcrypt, tailscale_distsign"]))
  def ssh_policy():
   effective=native(['ssh','-G','controller-policy-check.invalid'],smith).splitlines()
   wanted=[v for v in P(CONTROLLER['public'],'ansible/lib/ssh-crypto-policy.conf').read_text().splitlines() if v and not v.startswith('#')]

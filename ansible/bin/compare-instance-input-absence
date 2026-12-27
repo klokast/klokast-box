@@ -151,13 +151,7 @@ print(status['controllers']['platform_owner']+'-ops')
             if consumers['controller'] != control_plane['platform_owner'] + '-ops':
                 raise ValueError('the platform-owner resolution differs from the checked control plane')
             consumers['routers']={box:invoke([compiler,'--box',box,'show-box-access-vars'],'router-'+box) for box in inventory['boxes']}
-            app_views={}
-            for app in ('household-vpn','local-ingress','music','torrent','nextcloud-v2','immich'):
-                if app not in registry.get('projection', {}).get('registry', {}).get('apps', {}):
-                    app_views[app]={'source':'instance','status':'absent'}
-                else:
-                    app_views[app]=invoke([compiler,'--app',app,'show'],'app-'+app)
-            settings={**consumers, **app_views,
+            settings={**consumers,
                       'platform-check':consumers['box_configs'],
                       'tailnet-rendering':{
                           'airunners':inventory.get('airunners',[]),
@@ -167,9 +161,8 @@ print(status['controllers']['platform_owner']+'-ops')
             settings_results.append(settings)
             commands = run_commands(view, registry, inventory, control_plane, tailnet, env=env)
             consumers['controller-commands'] = commands
-            for app in ('household-vpn','local-ingress','music','torrent','nextcloud-v2','immich','platform-check'):
-                consumers[app] = {name: record for name, record in commands['commands'].items()
-                                  if name.startswith(app + '/')}
+            consumers['platform-check'] = {name: record for name, record in commands['commands'].items()
+                                           if name.startswith('platform-check/')}
             consumers['tailnet-rendering'] = commands['commands']['tailnet/render']
             results.append(consumers)
             # Ansible role variables can contain repository-relative paths. Both

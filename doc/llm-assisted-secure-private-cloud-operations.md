@@ -62,7 +62,7 @@ home server, but it provides a cleaner blast-radius model: router, DMZ, backend,
 IoT, agent, and controller concerns do not all fail inside one host OS.
 
 The platform also favors manual promotion over automatic failover for stateful
-apps. Immich and Nextcloud style workloads are modeled active/passive. Promotion
+apps, for example a photo or file server. Promotion
 requires the operator to confirm that the old active site is down or fenced and
 that the latest backup has been restored. This is slower than automatic
 failover, but it avoids split-brain, which is a more serious failure mode in a
@@ -124,5 +124,5 @@ Repository evidence includes [Architecture](architecture.md),
 [Development controller operations](platform-syscalls.md),
 `ansible/bin/platform-resources`, `ansible/roles/ops-controller`,
 `klokast-ops/tailscale/bin/ts-authkey-mint`,
-`ansible/roles/app-resources/files/reconcile-app-resources.py`, and
-[`apps/nextcloud-v2/node/klokast-node`](../apps/nextcloud-v2/node/klokast-node).
+and
+`ansible/roles/app-resources/files/reconcile-app-resources.py`.

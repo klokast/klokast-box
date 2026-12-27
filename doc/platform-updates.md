@@ -287,9 +287,8 @@ Neither command replaces a running legacy controller.
 All infrastructure profiles and the appliances use the same isolated image
 builder; templates contain no deployment identity, secrets, or application
 data. The Podman template clone (`lv_podman_template`, playbook 40) is
-retired, and its Alpine app VMs (`torrent`, `household-vpn`) are not
-deployable; the resource compiler refuses them. The owner of a box removes the
-template and such a VM with
+retired, and the resource compiler refuses an Alpine app VM without the image
+of a connector. The owner of a box removes the template and an old VM with
 [legacy VM deletion](../ansible/overview-playbooks/playbooks-7x-platform-map.md#legacy-vm-deletion).
 
 The first router installer and the standalone router state-copy,

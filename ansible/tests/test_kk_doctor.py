@@ -16,7 +16,7 @@ class KlokastDoctorTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             fake_bin = Path(temporary)
             marker = fake_bin / 'remote-called'
-            for name in ('tailscale', 'ssh', 'rsync', 'open', 'sleep'):
+            for name in ('tailscale', 'ssh', 'open', 'sleep'):
                 tool = fake_bin / name
                 tool.write_text('#!/bin/sh\nprintf called > "${KLOKAST_TEST_MARKER}"\nexit 99\n')
                 tool.chmod(0o755)
@@ -24,9 +24,7 @@ class KlokastDoctorTest(unittest.TestCase):
             environment['PATH'] = f"{fake_bin}:{environment['PATH']}"
             environment['KLOKAST_TEST_MARKER'] = str(marker)
             environment.pop('KLOKAST_INSTANCE', None)
-            for args in (['app', 'music', 'upload', '--from', temporary, '--to', 'boxb'],
-                         ['app', 'torrent', 'open', '--to', 'boxb'],
-                         ['app', 'torrent', 'status', '--to', 'boxb']):
+            for args in (['app', 'torrent'], ['app', 'static-site', 'tunnel-token']):
                 with self.subTest(args=args):
                     result = subprocess.run([str(KK), *args], env=environment,
                                             capture_output=True, text=True, check=False)
@@ -37,7 +35,7 @@ class KlokastDoctorTest(unittest.TestCase):
     def test_missing_pyyaml_is_reported(self):
         with tempfile.TemporaryDirectory() as temporary:
             fake_bin = Path(temporary)
-            for name in ("tailscale", "ssh", "rsync", "ssh-keygen", "mosh"):
+            for name in ("tailscale", "ssh", "ssh-keygen", "mosh"):
                 path = fake_bin / name
                 path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 path.chmod(0o755)
@@ -66,7 +64,6 @@ class KlokastDoctorTest(unittest.TestCase):
             fake_bin = Path(temporary)
             for name in (
                 "python3",
-                "rsync",
                 "ssh",
                 "ssh-keygen",
                 "tailscale",
@@ -93,7 +90,6 @@ class KlokastDoctorTest(unittest.TestCase):
             "- Bash | Apple-provided | Run MacBook Bash scripts.",
             "- Git | Apple Command Line Tools | Synchronize checkouts and publish private-instance repositories.",
             "- Apple OpenSSH and CryptoTokenKit | Apple-provided | Provide SSH transport and Touch ID approval signatures.",
-            "- rsync | Apple-provided | Upload music libraries.",
             "- Tailscale | Standalone vendor .pkg | Provide Tailnet access and dispatch commands to the controller.",
             "- Homebrew | Official Homebrew installer | Install Python when needed during MacBook setup.",
             "- Python 3 | Homebrew package | Process JSON and configuration data in MacBook helpers.",
@@ -116,7 +112,7 @@ class MacBookBashTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             tools = Path(temporary)
             marker = tools / 'brew-called'
-            for name in ('python3', 'tailscale', 'ssh', 'rsync', 'ssh-keygen', 'mosh'):
+            for name in ('python3', 'tailscale', 'ssh', 'ssh-keygen', 'mosh'):
                 path = tools / name
                 path.write_text('#!/bin/sh\nexit 0\n')
                 path.chmod(0o755)

@@ -8,12 +8,8 @@ Instance. The Klokast project does not vet connectors. The base contains each
 connector to the capabilities that the family admin approved; see
 [application connectors](threat-model.md#application-connectors).
 
-The declaration, the signature check and the controller copy are implemented.
-The rest of this document is the target design: no generic path builds and
-deploys the VMs of a connector yet, so `kk connector add` refuses a connector
-that has a VM. The current applications are in the
-[`apps/`](../apps/README.md) directory of this repository; see
-[transition](#transition).
+The Klokast developer maintains some connectors as a maintainer like any
+other, with no privilege in the base; see [applications](../apps/README.md).
 
 ## Connector
 
@@ -514,22 +510,14 @@ revision decompresses no content. Each use of a copy checks the limits again.
 
 ## Transition
 
-The applications in `apps/` are the current implementation. Each moves to its
-own connector repository with its own maintainer key. The Klokast developer
-maintains these connectors as a maintainer like any other, with no privilege
-in the base.
+The base contains no application. Its compiler still reads the manifest of
+`apps/bootstrap-iso-debian`, a build tool of the Platform, and refuses to
+deploy it.
 
-Before a move, classify each entry. An entry that the base itself uses, or that
-needs a resource that only the base can grant, is a base function and stays in
-this repository: for example `bootstrap-iso-debian` and `ops`.
+An entry that the base itself uses, or that needs a resource that only the
+base can grant, is a base function and stays in this repository: for example
+`bootstrap-iso-debian` and `ops`.
 
-These changes come before the first connector from another repository:
-
-- Image builds in an isolated build VM. Today `platform-image-build` builds the
-  application images on the controller.
-- No application name in the base. Today the Tailnet policy template, `ts-authkey-mint` and the
-  resource compiler still name the applications of `apps/`.
-- [Operations](#operations) instead of the MacBook clients of the
-  [current client contract](../klokast-dev/README.md#application-client-contract):
-  the applications of `apps/` still use these clients.
-- The apply request of `kk connector` for the generic VM path.
+A manifest of a connector cannot use the resource types that end at a removed
+shared zone VM: `podman_workload`, `interzone_tcp`, `realm_to_zone_tcp` and
+`device_to_zone_tcp`. The compiler refuses them.

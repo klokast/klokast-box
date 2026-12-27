@@ -153,9 +153,6 @@ def main(program):
             raise SystemExit('absence fixture refuses unrecognized Git command: ' + repr(argv))
         record('approval', {'args': argv})
         return
-    if program == 'platform-image-build':
-        record('builder', {'args': argv})
-        return
     if program == 'tailscale':
         if argv[:1] != ['ssh'] or len(argv) < 3:
             raise SystemExit('absence fixture refuses unrecognized Tailscale operation')

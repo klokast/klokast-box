@@ -373,7 +373,7 @@ class TreeFileTests(unittest.TestCase):
         count = guest.install_tree(public=ROOT, root=self.root)
         for name in ('crond', 'ntpd'):
             self.assertEqual(os.readlink(self.root / 'etc/runlevels/default' / name), '/etc/init.d/' + name)
-        modules = len(list((ROOT / 'ansible/lib').glob('*.py'))) + len(list((ROOT / 'ansible/lib/app_support').glob('*.py')))
+        modules = len(list((ROOT / 'ansible/lib').glob('*.py')))
         self.assertEqual(count, len(self.value['files']) + modules)
         for entry in self.value['files']:
             target = self.root / entry['destination'][1:]
@@ -381,7 +381,6 @@ class TreeFileTests(unittest.TestCase):
             self.assertEqual(oct(target.stat().st_mode & 0o777), oct(int(entry['mode'], 8)), entry['destination'])
         self.assertEqual(os.readlink(self.root / 'etc/runlevels/boot/klokast-controller-runtime'),
                          '/etc/init.d/klokast-controller-runtime')
-        self.assertTrue((self.root / 'usr/local/lib/klokast/app_support').is_dir())
         # A second run on the same root gives the same result.
         self.assertEqual(guest.install_tree(public=ROOT, root=self.root), count)
 

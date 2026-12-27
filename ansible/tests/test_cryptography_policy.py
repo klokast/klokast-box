@@ -54,9 +54,6 @@ EXCEPTIONS = {
                       'schemas/klokast-instance-v1.schema.json', 'klokast-dev/lib/connector_client.py',
                       # Connector repository Git keys: the same CNSA 1.0 value.
                       'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md'},
-    # doc/cryptography.md#enforcement: the live probes send these offers, which
-    # the server must refuse.
-    'ChaCha20 or AES-128 cipher': {'apps/local-ingress/ansible/roles/local-ingress-verification/tasks/main.yml'},
 }
 
 # doc/cryptography.md#remaining. Each phase removes its entries; the list can
@@ -125,20 +122,6 @@ class AlgorithmValues(unittest.TestCase):
         self.assertEqual([crypto_policy.TLS_VERSION], self.table['TLS version'])
         self.assertEqual([crypto_policy.TLS_GROUP], self.table['TLS key exchange with browsers'])
         self.assertEqual([crypto_policy.TLS_CIPHERSUITE], self.table['TLS cipher suite'])
-
-    def test_local_ingress_serves_only_the_table_values(self):
-        role = ROOT / 'apps/local-ingress/ansible/roles/local-ingress'
-        defaults = yaml.safe_load((role / 'defaults/main.yml').read_text())
-        self.assertEqual(defaults['local_ingress_tls_version'], crypto_policy.TLS_VERSION)
-        self.assertEqual(defaults['local_ingress_tls_group'], crypto_policy.TLS_GROUP)
-        self.assertEqual(defaults['local_ingress_tls_ciphersuite'], crypto_policy.TLS_CIPHERSUITE)
-        self.assertEqual([defaults['local_ingress_tls_certificate_curve']], self.table['TLS certificate key for browsers'])
-        nginx = (role / 'templates/nginx.conf.j2').read_text()
-        for line in ('ssl_protocols {{ local_ingress_tls_version }};',
-                     'ssl_ecdh_curve {{ local_ingress_tls_group }};',
-                     'ssl_conf_command Ciphersuites {{ local_ingress_tls_ciphersuite }};'):
-            self.assertEqual(nginx.count(line), 1, line)
-        self.assertNotRegex(nginx, r'\bssl_ciphers\b')
 
 
 class PolicyInstallation(unittest.TestCase):

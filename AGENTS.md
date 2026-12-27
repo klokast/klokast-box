@@ -60,14 +60,11 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you answer questions about current Platform state, box inventory, Tailscale enrollment, NanoKVM status, storage, RAM pressure, Xen guests, or Podman workloads: read `doc/platform-map.md`.
 
-- Before installing or updating an application, read `apps/README.md`: it
-  lists the in-tree applications of the transition and links to the
-  application-specific deployment instructions. Applications are outside the
-  Klokast project; see [application connectors](doc/connectors.md).
-
-- Before changing application automation or shared helpers, read the
-  [application catalog](apps/README.md) and
-  [shared helper catalog](ansible/lib/app_support/README.md).
+- Before you install, update or write an application, read
+  [application connectors](doc/connectors.md) and the `README.md` of the
+  connector repository. Applications are outside the Klokast project: this
+  repository contains none. `apps/README.md` lists the connectors that the
+  Klokast developer maintains.
 
 - Before you write Ansible or Terraform playbooks & roles: read `ansible/ansible.md`.
 
@@ -76,7 +73,7 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Before you write code, read `doc/git.md`.
 
-- Before you edit shell wrappers, shell templates, OpenRC helpers, or scripts under `ansible/bin` or `apps/*/bin`: read `doc/shell.md`.
+- Before you edit shell wrappers, shell templates, OpenRC helpers, or scripts under `ansible/bin`: read `doc/shell.md`.
 
 - Before you place an application in a box, or judge a slow path between boxes in a
   health report: read the [normal Europe-China capacity](doc/architecture.md#cross-box-capacity).
@@ -84,10 +81,6 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 - Before you judge a failure on a path to or from a box in China: read
   [network censorship](doc/threat-model.md#network-censorship) and the journal
   case `gfw` on the platform owner. Record each suspected case there.
-
-- Before you install or update an application onto the Platform:
-  1. Read `apps/README.md`.
-  2. Search for that application in `klokast-box/apps/` directory, and read the specific `README.md` in the directory of that application.
 
 - Before you update how users interact with Github, Tailscale, `brew`, Ansible, Terraform and secrets: read `README.md`.
 

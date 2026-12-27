@@ -8,9 +8,6 @@ from connector_fixture import EXIT_MANIFEST, MANIFESTS
 from platform_resource_test_support import REPO_ROOT
 import platform_resource_model as model
 
-# The manifests whose compute needs a removed shared zone VM; the compiler refuses them when enabled.
-NOT_DEPLOYABLE = {'bootstrap-iso-debian', 'immich', 'local-ingress', 'music', 'nextcloud-v2'}
-
 
 def errors(manifest):
     import klokast_instance
@@ -19,19 +16,13 @@ def errors(manifest):
 
 
 class ManifestSchema(unittest.TestCase):
-    def test_the_schema_accepts_exactly_the_deployable_manifests(self):
-        apps = sorted(p.parent.name for p in (REPO_ROOT / 'apps').glob('*/platform-resources.yml'))
-        self.assertIn('torrent', apps)
+    def test_the_schema_accepts_each_connector_and_no_manifest_of_the_platform(self):
         for app, text in MANIFESTS.items():
             with self.subTest(connector=app):
                 self.assertEqual(errors(yaml.safe_load(text)), [])
-        for app in apps:
-            manifest = model.app_manifest(app, repo_root=REPO_ROOT)
-            with self.subTest(app=app):
-                if app in NOT_DEPLOYABLE:
-                    self.assertTrue(errors(manifest))
-                else:
-                    self.assertEqual(errors(manifest), [])
+        # Its compute needs a removed shared zone VM; the compiler refuses it when it is enabled.
+        self.assertEqual([p.parent.name for p in (REPO_ROOT / 'apps').glob('*/platform-resources.yml')], ['bootstrap-iso-debian'])
+        self.assertTrue(errors(model.app_manifest('bootstrap-iso-debian', repo_root=REPO_ROOT)))
 
     def test_unknown_fields_raw_network_and_ops_placement_are_refused(self):
         base = self.pilot()
@@ -152,14 +143,14 @@ class ManifestSchema(unittest.TestCase):
             self.assertIn(message, stderr.getvalue())
 
     def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
-        manifest = model.app_manifest('torrent', repo_root=REPO_ROOT)
-        model.validate_manifest_schema('torrent', manifest)
+        manifest = dict(yaml.safe_load(EXIT_MANIFEST), _manifest_path='copy/platform-resources.yml')
+        model.validate_manifest_schema('exit-node', manifest)
         manifest['resources']['compute'][0]['shell'] = '/bin/sh'
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            model.validate_manifest_schema('torrent', manifest)
+            model.validate_manifest_schema('exit-node', manifest)
         self.assertIn('refuses $.resources.compute.0', stderr.getvalue())
-        self.assertIn('apps/torrent/platform-resources.yml', stderr.getvalue())
+        self.assertIn('copy/platform-resources.yml', stderr.getvalue())
 
 
 if __name__ == '__main__':

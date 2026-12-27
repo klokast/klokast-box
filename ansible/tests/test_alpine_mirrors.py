@@ -318,15 +318,3 @@ class MirrorTests(unittest.TestCase):
             content=base64.b64encode(('\n'.join(m.repositories(mirror,'v3.24'))+'\n').encode()).decode()
             value=env.from_string(task['ansible.builtin.set_fact']['alpine_mirror']).render(alpine_frozen_repositories={'content':content})
             self.assertEqual(value,mirror)
-
-    def test_container_recipes_require_an_explicit_mirror_and_keep_proxy_out_of_apk(self):
-        root = Path(__file__).resolve().parents[2]
-        found = 0
-        for path in (root/'apps').glob('*/images/*/Containerfile'):
-            text = path.read_text()
-            if 'apk add ' not in text: continue
-            found += 1
-            self.assertIn('ARG ALPINE_MIRROR', text, str(path))
-            self.assertIn('test -n "$ALPINE_MIRROR"', text, str(path))
-            self.assertIn('-u all_proxy apk add', text, str(path))
-        self.assertGreaterEqual(found, 3)
