@@ -1293,7 +1293,7 @@ class ControllerCreation(unittest.TestCase):
              patch.object(updates.vm_local_images, 'validate'), patch.object(updates, 'digest', return_value='p'), \
              patch.object(updates.images, 'qualify_profile'), patch('platform_updates.no_application_release'), \
              patch.object(updates.configuration_identity, 'describe', return_value=('d'*128, {})), \
-             patch('vm_control_updates.creation_configuration', return_value={'guardian': 'boxb', 'toolchains': {'collection': {}}}), \
+             patch('vm_control_updates.creation_configuration', return_value={'guardian': 'boxb'}), \
              patch.object(updates.inputs, 'run', return_value='git@github.com:o/klokast-instance.git'), \
              patch.object(updates.inputs, 'freeze', side_effect=freeze), patch.object(updates.inputs, 'save'), \
              patch('vm_control_updates.source_archive'), \

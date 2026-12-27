@@ -168,8 +168,7 @@ over the maintained list. Redirected connections to `tailscale.com` names
 use the direct path; the gateway rejects them on any other inbound. With a list, the public download
 hosts of Platform tools use the VPN even when the list omits them, because
 China blocks or poisons them on the direct path: `pkgs.tailscale.com` (signed
-Tailscale archives for image builds) and `ansible-galaxy-ng.s3.dualstack.us-east-1.amazonaws.com`, the storage to
-which `galaxy.ansible.com` redirects `community.general` archive downloads.
+Tailscale archives for image builds).
 The official Alpine hosts `alpinelinux.org` (branch support dates),
 `secdb.alpinelinux.org` (security fixes), `mirrors.alpinelinux.org` (mirror
 catalog) and `dl-cdn.alpinelinux.org` (mirror freshness reference) also use

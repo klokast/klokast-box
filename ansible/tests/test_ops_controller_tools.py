@@ -13,17 +13,18 @@ import platform_source as source
 
 
 class InstallationBoundaryTests(unittest.TestCase):
-    def test_collection_tools_read_only_the_private_collection_path(self):
-        # Alpine's ansible package can bundle the same community.general
-        # version in site-packages; galaxy then skips the private install.
+    def test_the_finalizer_requires_the_pipelining_option_of_the_ansible_package(self):
         sys.path.insert(0, str(ROOT / 'ansible/roles/vm-template-builder/files'))
         import vm_control_personalize as guest
-        private = Path('/usr/local/share/klokast/ansible/1.2.3')
-        with patch.object(guest.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, stdout='ok', stderr='')) as run:
-            self.assertEqual(guest.ansible_tool(['ansible-galaxy', 'collection', 'list'], private), 'ok')
-        environment = run.call_args.kwargs['env']
-        self.assertEqual((environment['ANSIBLE_COLLECTIONS_PATH'], environment['ANSIBLE_COLLECTIONS_SCAN_SYS_PATH']),
-                         (str(private), 'false'))
+        for result, message in ((subprocess.CompletedProcess([], 0, '{"allow_pipelining": {}}', ''), None),
+                                (subprocess.CompletedProcess([], 0, '{}', ''), 'no doas pipelining option'),
+                                (subprocess.CompletedProcess([], 1, '', 'plugin was not found'), 'exit status 1: plugin was not found')):
+            with self.subTest(message=message), patch.object(guest.subprocess, 'run', return_value=result):
+                if message:
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        guest.require_pipelining()
+                else:
+                    guest.require_pipelining()
 
     def test_undeclared_controller_source_reader_refuses_before_reading_instance(self):
         import subprocess as processes

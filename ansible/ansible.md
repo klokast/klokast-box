@@ -61,9 +61,8 @@ for the shared runner and controller prerequisites.
   connection. High latency alone is not a reason to use async for every task.
   Choose a poll interval that limits round trips without delaying recovery.
 - Check the installed become plugin before relying on pipelining. The controller
-  selects the latest stable `community.general` from Galaxy metadata and checks
-  the published archive checksum. It verifies the installed files and requires
-  the doas `allow_pipelining` option before selecting the collection. Managed
+  uses the `community.general` of the Alpine package `ansible`. The controller
+  finalizer requires the doas `allow_pipelining` option of that copy. Managed
   Alpine inventory enables this option only for `nopass` groups.
   Pipelining does not remove staging required by file transfers or async tasks.
 - Every async task must specify a time limit, poll interval, registered result,
@@ -103,9 +102,7 @@ python3 -m unittest discover -s ansible/tests -p 'test_async_cleanup.py' -v
 See the Ansible documentation for [async cleanup](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_async.html)
 and [doas pipelining](https://docs.ansible.com/projects/ansible/latest/collections/community/general/doas_become.html).
 
-The controller finalizer installs the frozen collection in a root-owned
-versioned directory of each new controller root. It preserves Alpine's
-packaged collection. To verify privileged pipelining, run this check on a
+To verify privileged pipelining, run this check on a
 controller from the clean source checkout:
 
 ```sh
@@ -114,11 +111,9 @@ ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook -vvv \
   ansible/playbooks/66-ops-ansible-pipelining-verify.yml --limit HOSTS
 ```
 
-Check that `ansible-doc -t become community.general.doas` resolves to
-`/usr/local/share/klokast/ansible/current/`. Keep the verbose qualification log on
+Keep the verbose qualification log on
 the controller: each remote module must show `Pipelining is enabled`, root UID
-`0`, and no module upload. Run the native async tests with the resolved collection
-selected.
+`0`, and no module upload. Run the native async tests too.
 
 # Log retention
 

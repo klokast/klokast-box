@@ -31,8 +31,6 @@ def configuration(box, role, before):
         values['guardian'] = guardian
         # The probe compares the measured Alpine mirrors with this country after boot.
         values['download_country'] = view['instance']['boxes'][box].get('country', '')
-        import vm_control_toolchains
-        values['toolchains'] = vm_control_toolchains.resolve()
     return values
 
 
@@ -58,9 +56,7 @@ def creation_configuration(box, role, accounts):
     guardian = platform_source.require_guardian(view, box)
     public['replacement'] = {'guardian': guardian, 'old_root_partition': '',
                              'accounts': {n: accounts[n] for n in ('smith', 'minion')}}
-    import vm_control_toolchains
-    return {'infrastructure_creation': public, 'guardian': guardian, 'download_country': view['instance']['boxes'][box].get('country', ''),
-            'toolchains': vm_control_toolchains.resolve()}
+    return {'infrastructure_creation': public, 'guardian': guardian, 'download_country': view['instance']['boxes'][box].get('country', '')}
 
 
 def playbook(host, name, variables, *, repo, inventory=None):
@@ -99,12 +95,11 @@ def configure(box, role, work, variables):
 # The finalizer reads this archive from a read-only disk and clones both
 # repositories before the first boot; see doc/controller.md#controller-source.
 SOURCE_ARCHIVE = 'controller-source.tar'
-SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2, 'collection.tar.gz': 16 * 1024**2}
+SOURCE_MEMBERS = {'public.bundle': 256 * 1024**2, 'instance.bundle': 64 * 1024**2}
 
 
-def source_archive(work, public_commit, instance_commit, toolchain):
-    """Write the Git bundles of the frozen public and Instance commits and the frozen collection
-    archive of TOOLCHAIN into WORK. Return the archive path.
+def source_archive(work, public_commit, instance_commit):
+    """Write the Git bundles of the frozen public and Instance commits into WORK. Return the archive path.
 
     The bundles come from the clones that the freeze made in WORK, detached at
     the frozen commits. Each holds the history up to that commit.
@@ -120,8 +115,6 @@ def source_archive(work, public_commit, instance_commit, toolchain):
                 raise RuntimeError(name + ' of ' + str(checkout) + ' names ' + heads + ', not the frozen commit ' + commit)
             if path.stat().st_size > SOURCE_MEMBERS[name]:
                 raise RuntimeError(name + ' is larger than its limit of ' + str(SOURCE_MEMBERS[name]) + ' bytes')
-        import vm_control_toolchains
-        os.replace(vm_control_toolchains.download(toolchain, temporary), Path(temporary) / 'collection.tar.gz')
         archive = work / SOURCE_ARCHIVE
         with tarfile.open(Path(temporary) / SOURCE_ARCHIVE, 'w', format=tarfile.PAX_FORMAT) as stream:
             for name in SOURCE_MEMBERS:

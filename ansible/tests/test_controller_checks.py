@@ -22,9 +22,7 @@ def config():
              '/home/smith/.gitconfig': {'content': 'git\n', 'mode': '0644', 'owner': 'smith', 'group': 'smith'}}
     return {'box': 'boxa', 'download_country': 'CN', 'infrastructure_creation': {'ops_files': files},
             'controller_source': {'public_commit': 'a' * 40, 'instance_commit': 'b' * 40,
-                                  'instance_origin': 'git@github.com:owner/klokast-instance.git',
-                                  'collection': {'version': '14.1.0', 'artifact': {
-                                      'filename': 'community-general-14.1.0.tar.gz', 'sha256': 'c' * 64}}}}
+                                  'instance_origin': 'git@github.com:owner/klokast-instance.git'}}
 
 
 def report():
@@ -34,7 +32,7 @@ def report():
             'tree': {'count': 128, 'differs': [], 'differ_count': 0},
             'rendered': {'/etc/conf.d/ntpd': {'sha512': sha('ntp\n'), 'mode': '0644', 'uid': 0, 'gid': 0},
                          '/home/smith/.gitconfig': {'sha512': sha('git\n'), 'mode': '0644', 'uid': 1002, 'gid': 1002}},
-            'collection': '/usr/local/share/klokast/ansible/14.1.0', 'alpine_country': 'CN'}
+            'alpine_country': 'CN'}
 
 
 class Comparison(unittest.TestCase):
@@ -53,7 +51,6 @@ class Comparison(unittest.TestCase):
             (lambda r: r['rendered']['/etc/conf.d/ntpd'].update(sha512=sha('other\n')), 'controller file /etc/conf.d/ntpd differs'),
             (lambda r: r['rendered']['/home/smith/.gitconfig'].update(uid=0), 'controller file /home/smith/.gitconfig differs'),
             (lambda r: r['rendered'].update({'/etc/conf.d/ntpd': None}), 'controller file /etc/conf.d/ntpd differs'),
-            (lambda r: r.update(collection=None), "current controller collection None is not the frozen 14.1.0"),
             (lambda r: r['checks'].update(known_hosts='RuntimeError: platform-known-hosts --check failed: k002-dom0 has no RSA key'),
              'known_hosts: .*k002-dom0 has no RSA key'),
             (lambda r: r.update(alpine_country='FR'), "measured for country 'FR', but the Instance declares 'CN'"))
@@ -109,9 +106,9 @@ class Comparison(unittest.TestCase):
 
     def test_an_operation_frozen_before_the_rendered_files_checks_the_rest(self):
         value, frozen = report(), config()
-        del frozen['infrastructure_creation']['ops_files'], frozen['download_country'], frozen['controller_source']['collection']
+        del frozen['infrastructure_creation']['ops_files'], frozen['download_country']
         value['rendered'] = {}
-        value['alpine_country'] = value['collection'] = None
+        value['alpine_country'] = None
         probe.verify_controller(value, frozen, {'smith': [1002, 1002], 'minion': [1003, 1003]})
 
     def test_verify_checks_the_controller_only_for_an_operation_with_a_source(self):

@@ -347,8 +347,8 @@ control connections used IPv4 through the gateway. Limit: a box whose ISP
 gives no IPv6 keeps the IPv4 path.
 
 New controller and runner images select the latest stable Alpine release and
-current packages at build time. Controller tool setup selects the current
-stable Ansible collection release. Runner builds select current stable Codex
+current packages at build time. The Ansible collections of a controller come
+from the Alpine package `ansible`. Runner builds select current stable Codex
 and Claude Code.
 Do not put fixed OS or package versions in their desired configuration. Record
 resolved versions and verified artifact checksums as build evidence; image

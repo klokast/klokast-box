@@ -324,8 +324,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                     variables['ops_instance_repo_url']=inputs.run(['git','-C',inputs.INSTANCE,'remote','get-url','origin'])
                     # The finalizer clones both commits before the first boot; see doc/controller.md#controller-source.
                     config['controller_source']={'public_commit':revision,'instance_commit':instance,
-                                                 'instance_origin':variables['ops_instance_repo_url'],
-                                                 'collection':config['toolchains']['collection']}
+                                                 'instance_origin':variables['ops_instance_repo_url']}
             if role == 'router':
                 router, values = vm_router_updates.configuration(box,before,observed,receipt['files']['inputs.json'])
                 config.update(router)
@@ -358,7 +357,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             progress('freezing the replacement inputs')
             work,checksum=inputs.freeze(REPO,variables,configuration_key='service_configuration',root=ROOT)
             if 'controller_source' in config:
-                vm_control_updates.source_archive(work,revision,instance,config['toolchains'])
+                vm_control_updates.source_archive(work,revision,instance)
             operation=secrets.token_hex(12)
             # A lost prepare response must leave the exact resume command locally.
             inputs.save(work/'operation.json', {'box':box,'role':role,'operation_id':operation,'inputs_sha512':checksum})
@@ -462,8 +461,7 @@ def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_s
         else:
             variables['ops_instance_repo_url'] = inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])
             config['controller_source'] = {'public_commit': revision, 'instance_commit': instance,
-                                           'instance_origin': variables['ops_instance_repo_url'],
-                                           'collection': config['toolchains']['collection']}
+                                           'instance_origin': variables['ops_instance_repo_url']}
         if dry_run:
             return {'state': 'planned', 'box': box, 'role': role, 'image': image, 'creation': True,
                     'engine_commit': revision, 'instance_commit': instance, 'configuration_sha512': wanted}
@@ -471,7 +469,7 @@ def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_s
         progress('freezing the creation inputs')
         work, checksum = inputs.freeze(REPO, variables, configuration_key='service_configuration', root=ROOT)
         if 'controller_source' in config:
-            vm_control_updates.source_archive(work, revision, instance, config['toolchains'])
+            vm_control_updates.source_archive(work, revision, instance)
         operation = secrets.token_hex(12)
         inputs.save(work/'operation.json', {'box': box, 'role': role, 'operation_id': operation, 'inputs_sha512': checksum})
         if operation_started:

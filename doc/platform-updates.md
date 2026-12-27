@@ -949,7 +949,7 @@ that case. Resume an interrupted creation with
 close an unbooted one with `--abandon-unbooted`.
 
 The command reads no old VM. It freezes the declared inputs: the guest
-configuration, the controller files, the guardian, the toolchains, the
+configuration, the controller files, the guardian, the
 controller source and the accounts. Before the enrollment boot, it refuses
 a Tailnet device that already has the name `BOX-ops`, and it mints the key
 with the broker `ts-authkey-ops`. After the boot, it measures the Alpine mirrors of the
