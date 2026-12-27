@@ -27,7 +27,7 @@ VMs that do not exist now. Read it in the Git history, for example with
 
 | Application | What it was | What a connector needs first |
 | --- | --- | --- |
-| `torrent` | qBittorrent in its own VM. | Port ranges in the network requests of a manifest. |
+| `torrent` | qBittorrent in its own VM. | Nothing in the base. |
 | `nextcloud-v2` | Files, calendars and contacts of the family. | Nothing in the base: its containers run as those of `immich` do. |
 | `music` | A music server, and a Raspberry Pi that plays on the home audio system. | A flow from a device to the VM of its application. The compiler refuses `device_to_zone_tcp`. |
 | `household-vpn` | A VPN gateway for the home Wi-Fi clients. | A decision: the gateway of the box ([VPN egress](../doc/vpn-egress.md)) can do this work. |
