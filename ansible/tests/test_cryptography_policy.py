@@ -46,7 +46,7 @@ FORBIDDEN = {
 # doc/cryptography.md#exceptions
 EXCEPTIONS = {
     # Vendor protocols: the NanoKVM password transport.
-    'CBC mode': {'ansible/bin/nanokvm-virtual-media', 'klokast-ops/runbooks/60-nanokvm-recovery-skill.md'},
+    'CBC mode': {'ansible/bin/nanokvm-virtual-media'},
     'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
     # Connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
     'ECDSA SSH key': {'doc/connectors.md', 'doc/klokast-instance-specification.md', 'ansible/lib/connector_source.py',

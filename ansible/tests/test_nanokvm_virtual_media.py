@@ -89,10 +89,10 @@ class VirtualMedia(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def run_tool(self, *args, code=0, **environment):
+    def run_tool(self, *args, code=0, stdin='', **environment):
         result = subprocess.run(
             ['bash', self.tool, *map(str, args), '--host', 'kvm.invalid', '--data-dir', self.root / 'data'],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            input=stdin, capture_output=True, text=True,
             env={**os.environ, 'PATH': f"{self.root / 'path'}:{os.environ['PATH']}",
                  'KVM_TEST': str(self.root), 'KVM_TOKEN': TOKEN, **environment})
         self.assertEqual(result.returncode, code, result.stderr)
@@ -133,12 +133,23 @@ class VirtualMedia(unittest.TestCase):
         self.assert_no_secret_argument(PASSWORD, TEXT, TEXT.strip())
 
     def test_a_long_text_is_typed_in_order_with_a_token_file(self):
-        text = ''.join(f'line {number}\n' for number in range(300))
+        text = ''.join(f'line {number} \u20ac\n' for number in range(300))
         value = self.run_tool('--hid-paste-file', self.write('text', text), '--token-file',
                               self.write('token', TOKEN + '\n'))
         self.assertEqual(''.join(call['body'] for call in self.calls()), text)
         self.assertEqual(value['hid_chunks'], str(len(self.calls())))
+        # The server refuses a request above 25 s at 30 ms for each character.
+        self.assertLessEqual(max(len(call['body']) for call in self.calls()), 833)
         self.assert_no_secret_argument()
+
+    def test_the_text_comes_from_stdin_or_from_an_argument(self):
+        token = self.write('token', TOKEN + '\n')
+        self.run_tool('--hid-paste-file', '-', '--token-file', token, stdin=TEXT)
+        self.run_tool('--hid-paste', TEXT.strip(), '--hid-enter', '--token-file', token)
+        self.assertEqual([call['body'] for call in self.calls()], [TEXT, TEXT])
+        self.assertIn('empty HID payload', self.run_tool('--hid-paste-file', '-', '--token-file', token, code=1))
+        self.assertIn('absent', self.run_tool('--hid-paste-file', self.root / 'absent', '--token-file', token,
+                                              code=1))
 
     def test_a_refused_paste_names_the_device_error_and_leaves_no_text(self):
         error = self.run_tool('--hid-paste-file', self.write('text', TEXT), '--api-password-file',

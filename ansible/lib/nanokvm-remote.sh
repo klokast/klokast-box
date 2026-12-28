@@ -710,13 +710,15 @@ hid_paste() {
 import pathlib
 import sys
 
-payload = pathlib.Path(sys.argv[1]).read_bytes()
+# The server types one character in 30 ms and refuses a request above 25 s.
+SIZE = 800
+payload = pathlib.Path(sys.argv[1]).read_bytes().decode()
 chunk_dir = pathlib.Path(sys.argv[2])
 if not payload:
     raise SystemExit("empty HID payload")
-for index in range(0, len(payload), 900):
-    path = chunk_dir / f"chunk-{index // 900:04d}"
-    path.write_bytes(payload[index:index + 900])
+for index in range(0, len(payload), SIZE):
+    path = chunk_dir / f"chunk-{index // SIZE:04d}"
+    path.write_bytes(payload[index:index + SIZE].encode())
     print(path)
 PY
 

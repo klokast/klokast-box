@@ -23,7 +23,13 @@ When to use this:
 - Paste form fields:
   - `content`: text to type through HID
   - `langue`: optional keyboard layout, e.g. `fr` or `de`
-- Paste limit: keep each request below `1024` characters.
+- Paste limit for each request: `1024` characters in version 2.3.6; `833`
+  characters (25 s) in later source. The helper sends pieces of 800.
+- Login route: `POST /api/auth/login`. It expects the password encrypted with
+  the published vendor passphrase, as the web UI does it. The account is in
+  `/etc/kvm/pwd`, with a bcrypt hash.
+- An empty `jwt.secretKey` in `/etc/kvm/server.yaml` does not mean an empty
+  secret: the server then makes a random secret in memory.
 - NanoKVM helper from the deployment server:
   - `ansible/bin/nanokvm-virtual-media --status`
   - `ansible/bin/nanokvm-virtual-media --check-deps --for upload-url`
@@ -254,315 +260,64 @@ cat /kvmapp/kvm/type     # h264 or mjpeg
 
 `/kvmapp/kvm/width` and `/kvmapp/kvm/height` are read-only HDMI input resolution. To really lower capture load, lower the target UEFI/OS display mode itself, for example to `800x600` or `640x480`.
 
-### 3. Test HID paste into the target host
+### 3. Type into the target host
 
-The target machine must be focused on a shell, login prompt, rescue console, installer shell, or initramfs prompt.
+The target machine must be at the prompt that must receive the text: a shell,
+login prompt, rescue console, installer shell, GRUB or initramfs prompt.
 
-From the deployment server, prefer the checked-in helper. It logs in through
-the NanoKVM local API and never prints the token:
+Use the helper on the controller, as `smith`. It logs in through the local API
+of NanoKVM. Do not write the login or paste requests by hand: the helper needs
+the same SSH access and the same API, and it keeps the password, the token and
+the text of `--hid-paste-file` out of the argument lists.
 
 ```sh
+cd ~/src/klokast/klokast-box
 ansible/bin/nanokvm-virtual-media --hid-paste 'echo NANOKVM_HID_OK' \
   --api-password-file /home/smith/private/klokast/nanokvm/oob.password
 ```
 
-For a French keyboard layout and a final Enter:
+`--hid-enter` adds a final Enter. `--hid-layout fr` types for a French
+keyboard layout.
 
-```sh
-ansible/bin/nanokvm-virtual-media --hid-paste 'echo NANOKVM_HID_OK' \
-  --hid-layout fr \
-  --hid-enter \
-  --api-password-file /home/smith/private/klokast/nanokvm/oob.password
-```
+To make or change the password file, see
+[NanoKVM credentials](61-nanokvm-credentials-into-ops.md).
 
-Create or rotate the password file outside git from `ops`:
+### 3.1. When the API password does not work
 
-```sh
-ansible/bin/nanokvm-virtual-media --reset-api-password --api-user neo
-```
-
-This saves `/home/smith/private/klokast/nanokvm/oob.password` with mode `0600`. The reset
-action calls `POST /api/auth/password` on NanoKVM, which updates both
-`/etc/kvm/pwd` and the NanoKVM Linux `root` password. If the old web password
-is unavailable, the helper temporarily rewrites `/etc/kvm/pwd` only to obtain
-a token, restores it, and then performs the durable API password change.
-
-If normal API login is unavailable but root SSH to NanoKVM still works, mint a
-temporary token by explicitly opting into the emergency password-file rewrite:
+If root SSH to NanoKVM still works, make a token. This replaces
+`/etc/kvm/pwd` for one login, then restores it. Authentication stays on.
 
 ```sh
 ansible/bin/nanokvm-virtual-media --mint-token \
   --token-out /run/klokast/nanokvm-oob.token
 ansible/bin/nanokvm-virtual-media --hid-paste 'echo NANOKVM_HID_OK' \
   --token-file /run/klokast/nanokvm-oob.token
+rm /run/klokast/nanokvm-oob.token
 ```
 
-Without auth:
+In the examples below, `--token-file` can replace `--api-password-file`.
+
+### 4. Type more than one line
+
+`--hid-paste-file -` types its stdin. Each end of line is an Enter, also the
+last one. For example, at a GRUB prompt:
 
 ```sh
-curl -kfsS -X POST http://127.0.0.1/api/hid/paste \
-  --data-urlencode 'content=echo NANOKVM_HID_OK'
-```
-
-With auth:
-
-```sh
-TOKEN='<nano-kvm-token-cookie-value>'
-
-curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
-  -b "nano-kvm-token=$TOKEN" \
-  --data-urlencode 'content=echo NANOKVM_HID_OK'
-```
-
-### 3.1. Normal automated HID access
-
-For automation, do not ask the user to extract the browser cookie. Log in through the normal API, get a short-lived `nano-kvm-token`, then call `/api/hid/paste`.
-
-Normal setup:
-- The user sets the NanoKVM password in the NanoKVM web UI.
-- The target machine is at the prompt that should receive typed HID input.
-- `ops` can SSH to NanoKVM as `root`.
-- Set `NANOKVM_USER` first if the NanoKVM web username is not `neo`.
-- The NanoKVM password is typed at runtime or read by a future root-owned wrapper outside git.
-
-Acquire a token with the real NanoKVM password:
-
-```sh
-set -euo pipefail
-
-OOB='root@oob.<tailnet>.ts.net'
-NANOKVM_USER="${NANOKVM_USER:-neo}"
-read -rsp 'NanoKVM password: ' NANOKVM_PASSWORD
-printf '\n'
-
-CIPH="$(
-  printf '%s' "$NANOKVM_PASSWORD" |
-    openssl enc -aes-256-cbc -a -salt \
-      -pass pass:nanokvm-sipeed-2024 -md md5 2>/dev/null |
-    tr -d '\n'
-)"
-
-LOGIN_B64="$(
-  python3 - "$NANOKVM_USER" "$CIPH" <<'PY'
-import base64
-import json
-import sys
-import urllib.parse
-payload = {"username": sys.argv[1], "password": urllib.parse.quote(sys.argv[2], safe="")}
-print(base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode())
-PY
-)"
-
-RESP="$(
-  ssh "$OOB" "
-    set -e
-    printf '%s' '$LOGIN_B64' | base64 -d > /tmp/klokast-login.json
-    curl -kfsS -X POST https://127.0.0.1/api/auth/login \
-      -H 'Content-Type: application/json' \
-      --data @/tmp/klokast-login.json
-    rm -f /tmp/klokast-login.json
-  "
-)"
-unset NANOKVM_PASSWORD
-
-TOKEN="$(
-  python3 - "$RESP" <<'PY'
-import json
-import sys
-rsp = json.loads(sys.argv[1])
-if rsp.get("code") != 0:
-    raise SystemExit(f"NanoKVM login failed: {rsp}")
-print(rsp["data"]["token"])
-PY
-)"
-unset CIPH LOGIN_B64 RESP
-```
-
-Then use `$TOKEN` with the HID paste examples below. Do not print or store the token.
-
-The checked-in helper replaces this interactive password flow for normal
-automation. Keep the raw examples below for diagnosis and for understanding
-the API request shape.
-
-### 3.2. Emergency HID access when only NanoKVM SSH works
-
-Use this only when the normal API-login path above is unavailable, but `ops` can still SSH to NanoKVM as `root`. This keeps NanoKVM authentication enabled. It temporarily replaces only `/etc/kvm/pwd`, logs in through the normal API to obtain a real `nano-kvm-token`, restores the original password file immediately, then uses that token for HID paste.
-
-Why this is needed:
-- `POST /api/hid/paste` is normally protected by the `nano-kvm-token` cookie.
-- A blank `jwt.secretKey` in `/etc/kvm/server.yaml` does not mean the JWT secret is blank at runtime; recent NanoKVM builds generate an in-memory random secret when the configured value is empty.
-- The login API expects the password encrypted like the web UI does, using the `nanokvm-sipeed-2024` passphrase and URL encoding.
-
-Prerequisites on `ops`:
-- `python3` with the `bcrypt` module
-- `openssl`
-- SSH access to NanoKVM as `root`
-
-Acquire a token without keeping the temporary password:
-
-```sh
-set -euo pipefail
-
-OOB='root@oob.<tailnet>.ts.net'
-TMPPW="klokast-hid-$(openssl rand -hex 12)"
-
-HASH="$(
-  python3 - "$TMPPW" <<'PY'
-import bcrypt
-import sys
-print(bcrypt.hashpw(sys.argv[1].encode(), bcrypt.gensalt()).decode())
-PY
-)"
-
-ACCOUNT_B64="$(
-  python3 - "$HASH" <<'PY'
-import base64
-import json
-import sys
-account = {"username": "neo", "password": sys.argv[1]}
-print(base64.b64encode(json.dumps(account, separators=(",", ":")).encode()).decode())
-PY
-)"
-
-BACKUP="/tmp/klokast-pwd-backup-$(date -u +%Y%m%dT%H%M%SZ)"
-RESTORED=0
-
-restore_nanokvm_pwd() {
-  if [ "$RESTORED" -eq 0 ]; then
-    ssh "$OOB" "
-      if [ -f '$BACKUP' ]; then
-        cp '$BACKUP' /etc/kvm/pwd
-        chmod 0644 /etc/kvm/pwd
-      fi
-    " >/dev/null 2>&1 || true
-    RESTORED=1
-  fi
-}
-
-trap restore_nanokvm_pwd EXIT
-
-ssh "$OOB" "
-  cp /etc/kvm/pwd '$BACKUP'
-  printf '%s' '$ACCOUNT_B64' | base64 -d > /etc/kvm/pwd
-  chmod 0644 /etc/kvm/pwd
-"
-
-CIPH="$(
-  printf '%s' "$TMPPW" |
-    openssl enc -aes-256-cbc -a -salt \
-      -pass pass:nanokvm-sipeed-2024 -md md5 2>/dev/null |
-    tr -d '\n'
-)"
-
-ENC="$(
-  python3 - "$CIPH" <<'PY'
-import sys
-import urllib.parse
-print(urllib.parse.quote(sys.argv[1], safe=""))
-PY
-)"
-
-LOGIN_B64="$(
-  python3 - "$ENC" <<'PY'
-import base64
-import json
-import sys
-payload = {"username": "neo", "password": sys.argv[1]}
-print(base64.b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode())
-PY
-)"
-
-RESP="$(
-  ssh "$OOB" "
-    printf '%s' '$LOGIN_B64' | base64 -d > /tmp/klokast-login.json
-    curl -kfsS -X POST https://127.0.0.1/api/auth/login \
-      -H 'Content-Type: application/json' \
-      --data @/tmp/klokast-login.json
-  "
-)"
-
-restore_nanokvm_pwd
-
-TOKEN="$(
-  python3 - "$RESP" <<'PY'
-import json
-import sys
-rsp = json.loads(sys.argv[1])
-if rsp.get("code") != 0:
-    raise SystemExit(f"NanoKVM login failed: {rsp}")
-print(rsp["data"]["token"])
-PY
-)"
-
-trap - EXIT
-```
-
-Then paste to the target console:
-
-```sh
-cat >/tmp/kvm-target-commands.txt <<'EOF'
+ansible/bin/nanokvm-virtual-media --hid-paste-file - \
+  --api-password-file /home/smith/private/klokast/nanokvm/oob.password <<'EOF'
 search --no-floppy --label ALPINE_EFI --set=root
 linux ($root)/boot/vmlinuz-lts modules=loop,squashfs,sd-mod,usb-storage,nvme quiet modloop=/boot/modloop-lts alpine_dev=LABEL=ALPINE_EFI
 initrd ($root)/boot/initramfs-lts
 boot
 EOF
-
-TARGET_B64="$(base64 -w0 /tmp/kvm-target-commands.txt)"
-
-ssh "$OOB" "
-  printf '%s' '$TARGET_B64' | base64 -d > /tmp/kvm-target-commands.txt
-  curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
-    -b 'nano-kvm-token=$TOKEN' \
-    --data-urlencode content@/tmp/kvm-target-commands.txt
-"
 ```
 
-The API endpoint is reached locally from NanoKVM. Do not run that `curl` on `ops` unless `127.0.0.1` is intentionally forwarded to NanoKVM.
-
-For GRUB recovery, ensure the final command is followed by Enter. Shell command substitution strips trailing newlines, so constructing a payload in a variable can leave `grub> boot` waiting at the prompt. If that happens, send a single newline:
-
-```sh
-printf '\n' >/tmp/kvm-enter.txt
-ENTER_B64="$(base64 -w0 /tmp/kvm-enter.txt)"
-
-ssh "$OOB" "
-  printf '%s' '$ENTER_B64' | base64 -d > /tmp/kvm-enter.txt
-  curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
-    -b 'nano-kvm-token=$TOKEN' \
-    --data-urlencode content@/tmp/kvm-enter.txt
-"
-```
-
-### 4. Paste a recovery script into the target
-
-Create or copy the payload onto NanoKVM:
+To write and run a recovery script on the target, type a here-document at its
+shell prompt:
 
 ```sh
-cat >/root/recovery.payload.sh <<'EOF'
-#!/bin/sh
-set -eu
-
-echo "Recovery started on $(date)"
-ip addr
-ip route
-EOF
-```
-
-Or use scp to copy the payload from deployment server onto NanoKVM:
-```sh
-scp tmp/recovery.payload.sh root@oob.tail123456.ts.net:/data/
-```
-
-Note that Tailscale ACLs:
-  - allow `tag:ops` to ssh into `tag:oob` (`ops --ssh--> oob`)
-  - disallow `tag:oob` to ssh into `tag:ops`
-  - allow `tag:bak` to ssh into `tag:oob` (`bak --ssh--> oob`)
-  - disallow `tag:oob` to ssh `tag:bak`
-
-Paste it into the target as a here-doc:
-
-```sh
-cat >/tmp/kvm-target-commands.txt <<'EOF'
+ansible/bin/nanokvm-virtual-media --hid-paste-file - \
+  --api-password-file /home/smith/private/klokast/nanokvm/oob.password <<'EOF'
 cat >/tmp/nanokvm-recovery.sh <<'SCRIPT_EOF'
 #!/bin/sh
 set -eu
@@ -571,26 +326,8 @@ echo "Recovery started on $(date)"
 ip addr
 ip route
 SCRIPT_EOF
-chmod +x /tmp/nanokvm-recovery.sh
-/tmp/nanokvm-recovery.sh
+sh /tmp/nanokvm-recovery.sh
 EOF
-```
-
-Send it through HID:
-
-```sh
-curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
-  -b "nano-kvm-token=$TOKEN" \
-  --data-urlencode content@/tmp/kvm-target-commands.txt
-```
-
-For French keyboard layout:
-
-```sh
-curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
-  -b "nano-kvm-token=$TOKEN" \
-  --data-urlencode content@/tmp/kvm-target-commands.txt \
-  --data-urlencode langue=fr
 ```
 
 ## Important constraints
@@ -601,7 +338,6 @@ curl -kfsS -X POST https://127.0.0.1/api/hid/paste \
 - If `NanoKVM-Server` is dead, `/api/hid/paste` is also dead. Restart the service first.
 - HID paste only types into the currently focused target console.
 - Prefer ASCII shell scripts; keyboard layout issues can break symbols.
-- Split long payloads into chunks under `900` characters to stay below the API limit.
 - The PC-USB/HID cable must be connected from NanoKVM to the target host.
 - Do not disable NanoKVM authentication except as a short emergency measure on a trusted network.
 
