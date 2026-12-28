@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 from test_infrastructure_guest import load, ROOT
@@ -50,7 +51,7 @@ class RunnerTests(unittest.TestCase):
                 patch.object(self.cli.inputs, 'run', side_effect=lambda argv: events.append(argv[-3:]) or '{"key_ids": []}'), \
                 patch.object(vm_service_updates, 'remove', side_effect=lambda *a: events.append('vm') or {'state': 'removed'}):
             code, output, error = self.run_cli(
-                'remove', '--name', 'boxa-air-old', ansible=lambda play, values, hosts: events.append((play, values['airunner_name'], hosts)),
+                'remove', '--name', 'boxa-air-old', ansible=lambda play, values, hosts, step=None: events.append((play, values['airunner_name'], hosts)),
                 network=lambda *a: events.append('network'))
         self.assertEqual(code, 0, error)
         self.assertEqual(events, [('boxa', 'air-old', 'remove'), ['revoke', '--runner', 'boxa-air-old'], 'vm',
@@ -78,9 +79,20 @@ class RunnerTests(unittest.TestCase):
                 patch.object(self.cli, 'ansible') as ansible:
             self.cli.network('boxa', self.view)
         variables = ansible.call_args.args[1]
-        self.assertEqual(ansible.call_args.kwargs, {'hosts': 'boxa-router'})
+        self.assertEqual(ansible.call_args.kwargs['hosts'], 'boxa-router')
         self.assertEqual(json.loads(variables['platform_resources_desired_json']), compiled)
         self.assertEqual(variables['platform_resources_registry_sha512'], compiled['registry_sha512'])
+
+    def test_a_step_shows_one_line_and_the_native_output_only_after_a_failure(self):
+        for code in (0, 2):
+            with self.subTest(code=code), contextlib.redirect_stderr(io.StringIO()) as error, patch.object(
+                    self.cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, 'TASK [x]\nfatal: native text\n')):
+                if code:
+                    with self.assertRaisesRegex(RuntimeError, 'exit status 2: .*native text'):
+                        self.cli.ansible('p.yml', {}, hosts='boxa-router', step='removing rules')
+                else:
+                    self.cli.ansible('p.yml', {}, hosts='boxa-router', step='removing rules')
+            self.assertEqual(error.getvalue(), 'airunner: removing rules\n' + ('TASK [x]\nfatal: native text\n' if code else ''))
 
 
 if __name__ == '__main__': unittest.main()

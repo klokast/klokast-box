@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / 'ansible/lib'))
 import air_health
 import air_maintenance
+import command_failure
 import ops_replacement_inputs as inputs
 import platform_resource_compiler as compiler
 import platform_resource_runtime as runtime
@@ -34,7 +35,10 @@ def desired():
     return value
 
 
-def ansible(playbook, variables, *, hosts):
+def ansible(playbook, variables, *, hosts, step=None):
+    """Run PLAYBOOK. With STEP, show only this line, and the native output when it fails."""
+    if step:
+        print('airunner: ' + step, file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(prefix='klokast-airunner-') as directory:
         path = Path(directory) / 'variables.json'
         path.write_text(json.dumps(variables)); path.chmod(0o600)
@@ -47,17 +51,21 @@ def ansible(playbook, variables, *, hosts):
             local_inventory.chmod(0o600)
             inventory += ['-i', local_inventory]
         argv = ['ansible-playbook', '-vv', *inventory, REPO / 'ansible/playbooks' / playbook, '--limit', hosts, '-e', '@' + str(path)]
-        # The native output is the log of the caller; stdout holds only the JSON result.
-        result = subprocess.run([str(v) for v in argv], cwd=REPO, stdout=sys.stderr, timeout=7200, check=False)
+        # Without STEP, the native output is the log of the caller; stdout holds only the JSON result.
+        result = subprocess.run([str(v) for v in argv], cwd=REPO, stdout=subprocess.PIPE if step else sys.stderr,
+                                stderr=subprocess.STDOUT if step else None, text=True, timeout=7200, check=False)
         if result.returncode:
-            raise RuntimeError(playbook + ' failed on ' + hosts + ' (exit ' + str(result.returncode) + '); its output is above')
+            if step:
+                sys.stderr.write(result.stdout)
+            raise RuntimeError(playbook + ' failed on ' + hosts + ' (' + command_failure.detail(result) + '); its output is above')
 
 
 def network(box, view):
     compiled = compiler.compile_registry(REGISTRY, [], registry_input=view, repo_root=REPO)
     ansible('69-air-network.yml', {'platform_resources_desired_json': json.dumps(compiled),
                                    'platform_resources_registry_sha512': compiled['registry_sha512'],
-                                   'platform_resources_compiler_version': compiled['compiler_version']}, hosts=box + '-router')
+                                   'platform_resources_compiler_version': compiled['compiler_version']}, hosts=box + '-router',
+            step='removing the network rules from ' + box + '-router')
 
 
 def check(box, role):
@@ -79,7 +87,8 @@ def remove(box, role, view):
     vm_service_runtime.authority(box, role, 'remove')
     result = {'runner': name, 'git': json.loads(inputs.run([*BROKER, 'revoke', '--runner', name]))}
     result['vm'] = vm_service_updates.remove(box, role)
-    ansible('69-air-remove.yml', {'airunner_name': name}, hosts='localhost')
+    ansible('69-air-remove.yml', {'airunner_name': name}, hosts='localhost',
+            step='deleting the Tailnet device ' + name + '; it must be offline first, which can take 5 minutes')
     network(box, view)
     return dict(result, state='removed')
 
