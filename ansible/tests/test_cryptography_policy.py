@@ -123,6 +123,12 @@ class AlgorithmValues(unittest.TestCase):
         self.assertEqual([crypto_policy.TLS_GROUP], self.table['TLS key exchange with browsers'])
         self.assertEqual([crypto_policy.TLS_CIPHERSUITE], self.table['TLS cipher suite'])
 
+    def test_a_secret_behind_touch_id_uses_the_table(self):
+        source = (ROOT / 'klokast-dev/lib/touch_id_secret.swift').read_text()
+        kem, cipher = (values for usage, values in self.table.items() if 'Touch ID' in usage)
+        self.assertEqual(re.findall(r'SecureEnclave\.(\w+)\.PrivateKey', source), kem * 2)
+        self.assertEqual(set(re.findall(r'\b(AES\.\w+|ChaChaPoly)\b', source)), set(cipher))
+
 
 class PolicyInstallation(unittest.TestCase):
     def test_each_platform_sshd_configuration_includes_the_policy(self):

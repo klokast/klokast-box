@@ -72,6 +72,8 @@ and the release that ends it.
 | SSH host key | `rsa-sha2-512` | ML-DSA-87 with P-384 |
 | SSH RSA key size | `3072` | No RSA |
 | SSH user key | `ssh-ed25519` (known violation) | ML-DSA-87 with P-384 |
+| Key encapsulation for a [secret saved behind Touch ID](../klokast-dev/README.md#touch-id) | `MLKEM1024` | ML-KEM-1024 |
+| Cipher for a secret saved behind Touch ID | `AES.GCM` with a 256-bit key | AES-256-GCM |
 | Integrity digest and checksum | `sha512` | SHA-512 |
 | Console and admin password hash | `$6$` | SHA-512 crypt |
 | Random values | `getrandom`, `/dev/urandom` | Kernel random generator |
@@ -317,8 +319,6 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    lists each file as a known violation.
 3. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
-   Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are
-   ECDSA P-256 only.
 4. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
    Python), find out whether it obeys the system OpenSSL configuration. Then
    test each external destination with the policy values. Install one system

@@ -89,7 +89,8 @@ class KlokastDoctorTest(unittest.TestCase):
             "- macOS base utilities | Apple-provided | Run file operations, archives, and proxy checks.",
             "- Bash | Apple-provided | Run MacBook Bash scripts.",
             "- Git | Apple Command Line Tools | Synchronize checkouts and publish private-instance repositories.",
-            "- Apple OpenSSH and CryptoTokenKit | Apple-provided | Provide SSH transport and Touch ID approval signatures.",
+            "- Swift | Apple Command Line Tools | Build the Touch ID program of kk vps.",
+            "- Apple OpenSSH | Apple-provided | Provide SSH transport and make SSH keys.",
             "- Tailscale | Standalone vendor .pkg | Provide Tailnet access and dispatch commands to the controller.",
             "- Homebrew | Official Homebrew installer | Install Python when needed during MacBook setup.",
             "- Python 3 | Homebrew package | Process JSON and configuration data in MacBook helpers.",
@@ -129,7 +130,7 @@ class MacBookBashTest(unittest.TestCase):
                 with self.subTest(args=args):
                     result = subprocess.run([shutil.which('bash'), str(KK), 'doctor', *args],
                                             env=environment, capture_output=True, text=True)
-                    # Native Apple signer checks can fail on the Linux test host.
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('ok: Python PyYAML module found', result.stdout)
                     self.assertNotIn('Homebrew Bash', result.stdout + result.stderr)
                     self.assertFalse(marker.exists())

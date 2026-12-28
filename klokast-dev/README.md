@@ -514,7 +514,7 @@ kk vps delete build
 ```
 
 - `create` shows the machine, asks for a confirmation and for the API token of the
-  provider, makes the machine, waits until it accepts SSH, then installs the
+  provider or your [fingerprint](#touch-id), makes the machine, waits until it accepts SSH, then installs the
   packages of the ISO build. The default is the cheapest amd64 machine: `cx23` in
   Helsinki (`hel1`) at Hetzner, `vc2-1c-1gb` in Seoul (`icn`) at Vultr.
   `--location CODE` selects another location, and `--size CODE` another size, for
@@ -531,10 +531,11 @@ The rules of these machines:
 
 - Put no credential and no Platform data on a machine: its provider can read all
   of it. It is not in the Tailnet.
-- `kk` asks for the API token at each `create` and `delete`, gives it to Terraform
-  in the environment, and stores it nowhere. At Hetzner, use a separate project, so
+- `kk` gives the API token to Terraform in the environment, and stores it only
+  when you run [`kk vps token`](#touch-id). At Hetzner, use a separate project, so
   that the token controls only disposable machines. A Vultr key controls the
-  full account: delete it after the work.
+  full account: permit only the public IP address of the MacBook, and delete the
+  key at Vultr when you do not need it.
 - The only open port is SSH, from any address, because the public address of the
   MacBook can change during the work. The machine accepts only the new key of this
   MacBook, no password, and only the values of the
@@ -552,6 +553,36 @@ and `kk` refuses another one. To change a version, edit `main.tf` and
 delete the lock file, then run
 `terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=linux_amd64`
 in that directory.
+
+### Touch ID
+
+`kk` asks for the API token at each `create` and `delete`. To use your fingerprint
+instead, paste the token one time:
+
+```sh
+kk vps token hetzner
+kk vps token vultr
+```
+
+- The command asks for your fingerprint once, to prove that the protection works,
+  then saves the encrypted token in `~/.local/state/klokast/vps-tokens`. It does
+  not ask the provider whether the token is valid: `create` shows that.
+- Only the Secure Enclave of this MacBook can decrypt the file, and only after a
+  fingerprint. There is no password as a second way. A copy of the file is of no
+  use on another computer.
+- When you add or remove a fingerprint in macOS, the saved token becomes useless.
+  Thus a person who knows only your macOS password cannot add a fingerprint and
+  use the token. Run the command again to save the token again, also when the
+  provider gives you a new token.
+- `kk vps token hetzner --delete` deletes the saved token; `kk` then asks for it at
+  each use, for example while the MacBook is closed and has no fingerprint reader.
+- This does not stop a program that already runs as you on the MacBook: it can
+  read the token while Terraform uses it, or change `kk`.
+
+[`touch_id_secret.swift`](lib/touch_id_secret.swift) does this with the Apple
+libraries only. `kk` builds it at each use. It needs macOS 26 and the Apple Command
+Line Tools (`xcode-select --install`). The Passwords application cannot do this: it
+gives no password to a command-line program.
 
 ## Other MacBook tools
 

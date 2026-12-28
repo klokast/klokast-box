@@ -77,8 +77,3 @@ After a successful check, the doctor prints the short list of direct software
 dependencies that Klokast uses on the MacBook. The declared acquisition
 classes are informational. The doctor does not verify acquisition provenance
 or package hashes.
-
-The doctor also checks Apple's native CryptoTokenKit and system OpenSSH
-features: `sc_auth`, `ssh-keygen`, `ssh-agent`, `ssh-add`, and
-`/usr/lib/ssh-keychain.dylib`. These checks do not install another OpenSSH
-build or configure an ambient agent.

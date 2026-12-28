@@ -51,6 +51,20 @@ echo "$*" >>"$VPS_TEST/ssh-calls"
 '''
 
 
+# The stand-in swiftc writes a stand-in program. That one "encrypts" with base64, and records its arguments.
+SWIFTC = r'''#!/bin/sh
+[ -z "${VPS_SWIFT_FAIL:-}" ] || { echo "error: native swiftc error" >&2; exit 1; }
+[ "$1" = -o ] && [ -f "$3" ] || exit 9
+cat >"$2" <<'PROGRAM'
+#!/bin/sh
+echo "$*" >>"$VPS_TEST/touch-id-calls"
+[ -z "${VPS_TOUCH_FAIL:-}" ] || { echo "Touch ID: native error" >&2; exit 1; }
+case $1 in seal) base64 ;; open) base64 -d ;; esac
+PROGRAM
+chmod 755 "$2"
+'''
+
+
 class DisposableMachine(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -59,6 +73,7 @@ class DisposableMachine(unittest.TestCase):
         (self.root / 'bin').mkdir()
         self.command('terraform', TERRAFORM.replace('/usr/bin/env python3', sys.executable))
         self.command('ssh', SSH)
+        self.command('swiftc', SWIFTC)
         self.machine = self.root / '.local/state/klokast/vps/build'
         patches = [mock.patch.dict(os.environ, {
             'HOME': str(self.root), 'VPS_TEST': str(self.root), 'PATH': f"{self.root / 'bin'}:{os.environ['PATH']}",
@@ -211,6 +226,45 @@ class DisposableMachine(unittest.TestCase):
                 self.assertIn(provider + ': default size ' + value['size'], text)
                 for code, city in value['locations'].items():
                     self.assertIn('%s (%s)' % (code, city), text)
+
+    def test_a_saved_token_needs_the_fingerprint_and_no_paste(self):
+        saved = self.root / '.local/state/klokast/vps-tokens/hetzner'
+        output = self.kk('token', 'hetzner', confirm='n')
+        self.assertNotIn(TOKEN, output + saved.read_text())
+        self.assertEqual((saved.stat().st_mode & 0o777, saved.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        with mock.patch('getpass.getpass', side_effect=AssertionError('kk asked for the token')):
+            self.kk('create', 'build', '--provider', 'hetzner')
+            self.kk('delete', 'build')
+        self.assertEqual({call['env']['HCLOUD_TOKEN'] for call in self.calls()}, {TOKEN})
+        self.assertEqual((self.root / 'touch-id-calls').read_text().splitlines(), ['seal hetzner', 'open hetzner', 'open hetzner'])
+        # The token of one provider is not used for the other one.
+        with mock.patch('getpass.getpass', return_value='other-token'):
+            self.kk('create', 'build', '--provider', 'vultr')
+            self.kk('delete', 'build')
+        self.assertEqual(self.calls()[-1]['env']['VULTR_API_KEY'], 'other-token')
+        # Without the saved token, kk asks again.
+        self.assertIn('still valid at the provider', self.kk('token', 'hetzner', '--delete'))
+        self.assertFalse(saved.exists())
+        self.assertIn('kk vps token hetzner', self.kk('create', 'build', '--provider', 'hetzner'))
+        self.assertIn('has no saved hetzner API token', self.kk('token', 'hetzner', '--delete', code=2))
+
+    def test_a_refused_fingerprint_makes_nothing_and_names_the_commands(self):
+        self.kk('token', 'hetzner', confirm='n')
+        with mock.patch('getpass.getpass', side_effect=AssertionError('kk asked for the token')):
+            error = self.kk('create', 'build', '--provider', 'hetzner', code=2, VPS_TOUCH_FAIL='1')
+        self.assertIn('Touch ID did not give the hetzner API token, exit status 1', error)
+        self.assertIn('kk vps token hetzner --delete', error)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.machine.exists())
+
+    def test_a_token_that_cannot_be_protected_is_not_saved(self):
+        for failure, text in (('VPS_TOUCH_FAIL', 'Touch ID did not give'), ('VPS_SWIFT_FAIL', 'swiftc could not build')):
+            with self.subTest(failure=failure):
+                self.assertIn(text, self.kk('token', 'vultr', confirm='n', code=2, **{failure: '1'}))
+        with mock.patch('shutil.which', return_value=None), \
+                mock.patch('getpass.getpass', side_effect=AssertionError('kk asked for the token')):
+            self.assertIn('xcode-select --install', self.kk('token', 'vultr', confirm='n', code=2))
+        self.assertFalse((self.root / '.local/state/klokast/vps-tokens').exists())
 
     def test_ssh_runs_a_command_on_the_machine(self):
         self.kk('create', 'build', '--provider', 'hetzner')

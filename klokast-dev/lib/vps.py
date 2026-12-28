@@ -1,7 +1,8 @@
 """kk vps: one disposable amd64 Debian machine at a cloud provider (klokast-dev/README.md#disposable-machines).
 
-Terraform makes and deletes the machine. The API token of the provider is asked for at each use. It goes
-to Terraform in the environment only: it is in no file, argument list or message.
+Terraform makes and deletes the machine. The API token of the provider goes to Terraform in the environment
+only: it is in no argument list or message. kk asks for it at each use, or `kk vps token` saves it in a file
+that only the Secure Enclave of this MacBook can decrypt, after Touch ID.
 
 The machine gets its SSH host key from this MacBook, so the first connection already proves which machine
 answers. Without this, a person on the network path could answer as the machine and return a changed ISO.
@@ -17,6 +18,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 
@@ -26,6 +28,7 @@ import platform_client as client
 REPO = Path(__file__).resolve().parents[2]
 MODULES = REPO / 'klokast-dev/terraform'
 SSH_POLICY = REPO / 'ansible/lib/ssh-crypto-policy.conf'
+TOUCH_ID = REPO / 'klokast-dev/lib/touch_id_secret.swift'
 # The SSH user key of doc/cryptography.md#exceptions. It comes before the lines of the policy file: ssh and
 # sshd use the first value of an option.
 USER_KEY = 'PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384\n'
@@ -43,7 +46,7 @@ PROVIDERS = {
         'mel': 'Melbourne', 'mex': 'Mexico City', 'mia': 'Miami', 'mxp': 'Milan', 'nrt': 'Tokyo', 'ord': 'Chicago',
         'sao': 'Sao Paulo', 'scl': 'Santiago', 'sea': 'Seattle', 'sgp': 'Singapore', 'sjc': 'Silicon Valley',
         'sto': 'Stockholm', 'syd': 'Sydney', 'tlv': 'Tel Aviv', 'waw': 'Warsaw', 'yto': 'Toronto'}, 'page': 'https://my.vultr.com/settings/#settingsapi',
-              'help': 'Enable the API, and permit the public IP address of this MacBook under Access Control.'},
+              'help': 'Enable the API, and permit only the public IP address of this MacBook under Access Control.'},
 }
 # A new machine answers after 1 to 3 minutes.
 BOOT_DEADLINE = 600
@@ -93,10 +96,43 @@ def need(program, advice):
         raise VpsError(program + ' is missing: ' + advice)
 
 
-def ask_token(provider):
+def saved_token(provider):
+    return Path.home() / '.local/state/klokast/vps-tokens' / provider
+
+
+def touch_id(action, provider, data):
+    """Encrypt ("seal") or decrypt ("open") DATA with a key of the Secure Enclave. macOS asks for the fingerprint."""
+    need('swiftc', 'run `xcode-select --install`')
+    # The program is built at each use: a saved one could be older than its source.
+    with tempfile.TemporaryDirectory() as directory:
+        program = directory + '/kk-vps'
+        build = subprocess.run(['swiftc', '-o', program, str(TOUCH_ID)], stdin=subprocess.DEVNULL)
+        if build.returncode:
+            raise VpsError('swiftc could not build %s, exit status %d; its error is above' % (TOUCH_ID, build.returncode))
+        result = subprocess.run([program, action, provider], input=data, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise VpsError('Touch ID did not give the %s API token, exit status %d; its error is above' % (provider, result.returncode))
+    return result.stdout
+
+
+def paste_token(provider):
     prompts.say('%s API token. %s' % (provider, PROVIDERS[provider]['help']))
     prompts.offer(PROVIDERS[provider]['page'])
     return prompts.ask('  Token (it does not show): ', secret=True)
+
+
+def get_token(provider):
+    path = saved_token(provider)
+    if not path.is_file():
+        client.bullet('To use Touch ID the next time, save the token with: kk vps token ' + provider)
+        return paste_token(provider)
+    client.bullet('Touch ID: use your fingerprint to give the saved %s API token to Terraform.' % provider)
+    try:
+        return touch_id('open', provider, path.read_text())
+    except VpsError as error:
+        raise VpsError('%s. A change of the enrolled fingerprints makes a saved token useless: save it again with '
+                       '`kk vps token %s`. To paste the token at each use, run `kk vps token %s --delete`' % (
+                           error, provider, provider)) from error
 
 
 def terraform(path, provider, token, *arguments, capture=False):
@@ -198,7 +234,7 @@ def create(args):
     if not prompts.confirm('Create this machine?'):
         print('Nothing was created.')
         return 1
-    token = ask_token(args.provider)
+    token = get_token(args.provider)
     path.mkdir(mode=0o700, parents=True)
     write(path / 'machine.json', json.dumps({
         'provider': args.provider, 'size': size, 'location': location,
@@ -265,13 +301,32 @@ def delete(args):
         if not prompts.confirm('Delete this machine?'):
             print('Nothing was deleted.')
             return 1
-        token = ask_token(value['provider'])
+        token = get_token(value['provider'])
         initialize(path, value['provider'], token)
         terraform(path, value['provider'], token, 'destroy', '-input=false', '-auto-approve',
                   '-var-file=' + str(path / 'variables.tfvars.json'))
     # Without a state, Terraform made nothing at the provider.
     shutil.rmtree(path)
     client.bullet(args.name + ' is deleted, with its keys.')
+    return 0
+
+
+def token(args):
+    path = saved_token(args.provider)
+    if args.delete:
+        if not path.is_file():
+            raise VpsError('this MacBook has no saved %s API token' % args.provider)
+        path.unlink()
+        client.bullet('The saved %s API token is deleted here. It is still valid at the provider: %s' % (
+            args.provider, PROVIDERS[args.provider]['page']))
+        return 0
+    need('swiftc', 'run `xcode-select --install`')
+    value = paste_token(args.provider)
+    client.bullet('Touch ID: use your fingerprint to test the protection of the token.')
+    protected = touch_id('seal', args.provider, value)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    write(path, protected)
+    client.bullet('Saved. `kk vps create` and `kk vps delete` now ask for your fingerprint, not for the %s API token.' % args.provider)
     return 0
 
 
@@ -294,6 +349,10 @@ def main(argv=None):
     action = actions.add_parser('delete', help='delete a machine at the provider, with its files and keys')
     action.add_argument('name', metavar='NAME')
     action.set_defaults(run=delete)
+    action = actions.add_parser('token', help='save the API token of a provider behind Touch ID, or replace the saved one')
+    action.add_argument('provider', choices=sorted(PROVIDERS))
+    action.add_argument('--delete', action='store_true', help='delete the saved token; kk then asks for it at each use')
+    action.set_defaults(run=token)
     args = parser.parse_args(argv)
     try:
         return args.run(args)
