@@ -19,7 +19,7 @@ COPIES = Path('/home/smith/private/klokast/apps')
 # The copy of the pinned runner setup (Instance field airunner-source); see doc/airunner.md#runner-source.
 RUNNER_COPIES = Path('/home/smith/private/klokast/air')
 MANIFEST = 'platform-resources.yml'
-# The limits of doc/connectors.md#reconstruction. A maintainer can make a revision that
+# The limits of doc/connectors.md#size-limits. A maintainer can make a revision that
 # expands when Git decompresses it (a decompression bomb): MAX_PACK bounds only the
 # compressed download, so the other limits bound the size after decompression.
 MAX_MANIFEST = 256 * 1024

@@ -1355,11 +1355,11 @@ refuses the key unless the Tailnet policy gives `tag:ops` the tag.
 The policy declares the tags of the connectors that the Instance declares. It
 grants only the access that their compiled manifests request: the TCP ports of
 their own VMs, and the web exit through a connector that is an
-[exit node](connectors.md#image-recipe).
+[exit node](connectors.md#flows).
 
 The policy denies traffic between two application tags: no manifest can name
 another application. The VMs of one application on different boxes reach each
-other only on the ports of a [grant with the source `self`](connectors.md#image-recipe).
+other only on the ports of a [grant with the source `self`](connectors.md#flows).
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 
@@ -1905,8 +1905,8 @@ The print-server connector, `github.com/klokast/klokast-print`, has
 `<box>-exit` is a Tailscale exit node: the VM of the connector `exit-node`
 (`github.com/klokast/klokast-exit`), in the DMZ zone. Granted Tailnet members
 send web traffic through it, and web sites see the box's public IPv4 address.
-The connector supplies its nftables filter and the service that enables IPv4
-forwarding; the Platform builds the VM like any
+The connector supplies the filter of the forwarded traffic and the service that
+enables IPv4 forwarding; the Platform builds the VM like any
 [connector VM](connectors.md#image-recipe), with no login, SSH, escalation
 tool or package manager. It holds no data and no Platform credential.
 

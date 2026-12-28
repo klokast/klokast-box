@@ -3,7 +3,7 @@
 The base contains no application. Each application is a
 [connector](../doc/connectors.md) in its own public repository, with its own
 README. Install one with
-[`kk connector add`](../doc/connectors.md#declaration-and-lifecycle).
+[`kk connector add`](../doc/connector-lifecycle.md#declaration-and-lifecycle).
 
 This directory keeps one entry of the Platform itself: [`ops`](ops/README.md)
 describes the controller VM. The builder of the

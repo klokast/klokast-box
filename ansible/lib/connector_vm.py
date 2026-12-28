@@ -89,7 +89,7 @@ DNS_SUFFIX = re.compile(r'[a-z0-9-]+(\.[a-z0-9-]+)+')
 
 
 def guest_values(app, box, hostname, compiled):
-    """The compiled facts that the connector service reads in /etc/klokast-app.conf (doc/connectors.md#image-recipe)."""
+    """The compiled facts that the connector service reads in /etc/klokast-app.conf (doc/connectors.md#start-of-the-vm)."""
     shown = subprocess.run([str(REPO / 'ansible/bin/magicdns-suffix')], capture_output=True, text=True)
     suffix = shown.stdout.strip()
     if shown.returncode or not DNS_SUFFIX.fullmatch(suffix):

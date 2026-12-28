@@ -101,7 +101,7 @@ or declares absent or without a connector, gives an error with exit status `2`.
 
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
-[declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
+[declaration and lifecycle](../doc/connector-lifecycle.md#declaration-and-lifecycle).
 
 `kk connector public NAME HOSTNAME` publishes a connector on the internet
 through a Cloudflare Tunnel; see
@@ -373,7 +373,7 @@ it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
 each runner, the [CPU temperature](../doc/platform-updates.md#role-health-checks)
-of each dom0 and the [connector VM health](../doc/connectors.md#image-recipe) of
+of each dom0 and the [connector VM health](../doc/connector-lifecycle.md#vm-build-and-retirement) of
 a connector VM such as `BOX-exit` or `BOX-print`. A connector VM has no login: its
 status shows the declared state, the Health section and the packages of the
 [image build record](../doc/platform-updates.md#connector-vm-image-lifecycle).

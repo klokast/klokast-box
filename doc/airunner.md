@@ -165,7 +165,7 @@ and replace the root.
 
 The runner setup has its own repository, `github.com/klokast/klokast-air`. The
 Instance field `airunner-source` pins it as it pins a
-[connector source](connectors.md#reconstruction): an HTTPS repository, a full
+[connector source](connector-lifecycle.md#reconstruction): an HTTPS repository, a full
 commit ID, and an optional maintainer key. Without a key, only a development
 deployment accepts the commit, and a runner exists only in development.
 

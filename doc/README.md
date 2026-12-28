@@ -20,7 +20,8 @@ Read these documents in order:
 - [Controller operations](platform-syscalls.md): supported development controller operations.
 - [Apply specification](apply-specification.md): inputs, authorization, and execution rules.
 - [Resource compiler](architecture.md#resource-compiler): resource requests and Platform grants.
-- [Application connectors](connectors.md): how a family admin selects, trusts and declares an application.
+- [Application connectors](connectors.md): the interface between an application and the Platform, for its maintainer; the trust of the family admin.
+- [Connector lifecycle](connector-lifecycle.md): how the controllers add, update, build and remove a connector.
 - [Platform map](platform-map.md): observed state, runtime files, and findings.
 
 ## Operation and mechanisms

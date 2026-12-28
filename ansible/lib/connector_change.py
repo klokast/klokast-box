@@ -2,7 +2,7 @@
 
 kk connector sends a request twice: inspect returns the report that the family
 admin confirms, and publish makes the same change only when its report is the
-same. See doc/connectors.md#declaration-and-lifecycle.
+same. See doc/connector-lifecycle.md#declaration-and-lifecycle.
 """
 import base64
 import copy

@@ -67,8 +67,8 @@ Source: `ansible/bin/`.
 | `platform-tailnet-perf` | controller | `--to BOX-ROLE [--pings N] [--mib N] [--json]` measures latency, loss, path changes and Tailscale SSH throughput to one dom0, router or ops, and fails a path that misses a [performance limit](architecture.md#path-performance). Read-only. |
 | `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the RSA SSH host key that one Tailnet peer publishes in the Tailscale network map. It prints no key of another type, and it refuses an RSA key with fewer than 3072 bits ([SSH host keys](cryptography.md#ssh-host-keys)). It refuses this machine and a name that does not select exactly one peer. `--check` names each peer that publishes SSH host keys but no usable RSA key; the controller converge runs it before it installs the client policy. Installed as `/usr/local/bin/platform-known-hosts`. |
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
-| `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connectors.md#reconstruction). |
-| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connectors.md#declaration-and-lifecycle) command, and `runner-inspect` and `runner-publish` a [runner source](airunner.md#runner-source) for `kk air source`; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
+| `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connector-lifecycle.md#reconstruction). |
+| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connector-lifecycle.md#declaration-and-lifecycle) command, and `runner-inspect` and `runner-publish` a [runner source](airunner.md#runner-source) for `kk air source`; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
 | `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles the development Instance network and installs the nightly schedules; accepts dry-run previews. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
@@ -139,5 +139,5 @@ the VM of a connector without guest shell access. `apply --app NAME --box BOX
 --commit ID [--remove]` starts the apply or removal job of `kk connector`, and
 `status --operation ID` shows it. `retire` removes the VMs that
 earlier builds recorded on this controller, also after `kk connector remove`.
-`health` is read-only and needs any controller. See the [image recipe](connectors.md#image-recipe).
+`health` is read-only and needs any controller. See [VM build and retirement](connector-lifecycle.md#vm-build-and-retirement).
 

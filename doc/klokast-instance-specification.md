@@ -55,7 +55,7 @@ Active applications can bind manifest-declared `app_vm` resources with
 `apps.<app>.app-vms.<resource>.<box>.vm-ipv4-address`. The box must be selected
 by placement, and addresses must not collide with other bindings on that box.
 The Platform compiler validates zone membership. For an application with a
-[connector](connectors.md#declaration-and-lifecycle), `kk connector add` and
+[connector](connector-lifecycle.md#declaration-and-lifecycle), `kk connector add` and
 `update` write these bindings: they keep an existing binding, else take the
 lowest host address of the zone that is not its router, dom0 or reserved
 address and that no other application binds on that box. They remove the
@@ -148,8 +148,8 @@ schemas. Do not add undeclared fields to an Instance file. See
 
 ## Application source
 
-An application declares its [connector](connectors.md). An application without
-a `source` uses its manifest in `apps/` until its [transition](connectors.md#transition):
+An application declares its [connector](connectors.md), which has the manifest
+of the application. This repository contains no manifest.
 
 ```json
 "source": {
@@ -168,7 +168,7 @@ a `source` uses its manifest in `apps/` until its [transition](connectors.md#tra
 The Instance stores the selection and the trust decision. It stores no
 signature, no secret and no executable code. Change these fields with
 `kk connector add`, `kk connector update` and `kk connector remove`; see
-[declaration and lifecycle](connectors.md#declaration-and-lifecycle).
+[declaration and lifecycle](connector-lifecycle.md#declaration-and-lifecycle).
 
 ## Shared VM VPN egress
 
