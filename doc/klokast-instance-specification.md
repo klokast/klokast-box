@@ -115,7 +115,8 @@ one without a controller. All declared runners are required for checks.
 - `number`: only for an additional runner of a box, unique in the box.
 
 `airunner-git-users` gives each harness a Git user name of its own. The check
-requires a name for each declared harness.
+requires a name for each declared harness. The runner makes each commit as
+`NAME <NAME@RUNNER>`, for example `claude <claude@k002-air>`.
 
 `airunner-source` pins the repository of the runner setup: `repository`,
 `commit` and an optional `maintainer-key`, with the patterns of a connector

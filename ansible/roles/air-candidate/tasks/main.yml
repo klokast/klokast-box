@@ -13,6 +13,7 @@
       - air_candidate_bootstrap_dns is sequence
       - air_candidate_bootstrap_dns is not string
       - air_candidate_bootstrap_dns | length == 2
+      - air_candidate_git_user is match('^[a-z][a-z0-9-]{0,30}$')
     fail_msg: the runner render request is invalid; start a new update
 
 # Development permits direct controller use by the runner agent. The verified

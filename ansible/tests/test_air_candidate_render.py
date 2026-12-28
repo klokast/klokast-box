@@ -53,7 +53,8 @@ class RunnerRender(unittest.TestCase):
             (work / 'hosts.json').write_text(json.dumps(inventory))
             result = work / 'out/runner-files.json'; result.parent.mkdir()
             (work / 'args.json').write_text(json.dumps({'air_candidate_result': str(result),
-                                                        'air_candidate_bootstrap_dns': ['1.1.1.1', '8.8.8.8']}))
+                                                        'air_candidate_bootstrap_dns': ['1.1.1.1', '8.8.8.8'],
+                                                        'air_candidate_git_user': 'lechat'}))
             run = subprocess.run(['ansible-playbook', '-i', str(work / 'hosts.json'),
                                   str(work / 'playbooks/74-air-candidate-render.yml'),
                                   '--limit', 'k002-air', '-e', '@' + str(work / 'args.json')],
@@ -66,9 +67,8 @@ class RunnerRender(unittest.TestCase):
         files = self.render()
         self.assertEqual(set(files), {'etc/gitconfig', 'etc/claude-code/managed-settings.json',
                                       'etc/klokast/dns-filter.nft', 'etc/network/if-up.d/10-klokast-dns'})
-        # These are the files that the former post-boot roles wrote on k002-air.
-        self.assertEqual(files['etc/gitconfig'], '# BEGIN KLOKAST RUNNER AUTHOR\n[user]\n    name = Klokast Agent\n'
-                                                 '    email = agent@k002-air\n# END KLOKAST RUNNER AUTHOR\n')
+        self.assertEqual(files['etc/gitconfig'], '# BEGIN KLOKAST RUNNER AUTHOR\n[user]\n    name = lechat\n'
+                                                 '    email = lechat@k002-air\n# END KLOKAST RUNNER AUTHOR\n')
         self.assertEqual(files['etc/network/if-up.d/10-klokast-dns'],
                          HOOK.replace("NAMESERVERS\n", "1.1.1.1\n    printf 'nameserver %s\\n' 8.8.8.8\n"))
         self.assertNotIn('chain output', files['etc/klokast/dns-filter.nft'])
@@ -98,11 +98,16 @@ class RunnerFileValidation(unittest.TestCase):
                 personalize.validate_runner_files(value)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class RunnerFreeze(unittest.TestCase):
+    def test_the_declared_harness_gives_the_git_user(self):
+        sys.path.insert(0, str(ROOT / 'ansible/lib'))
+        from vm_control_configuration import declared_runner
+        instance = {'airunners': {'boxa-air': {'harness': 'codex', 'privilege': 'klokast'}},
+                    'airunner-git-users': {'claude': 'claude', 'codex': 'coder'}}
+        self.assertEqual(declared_runner('boxa-air', instance), {'harness': 'codex', 'git_user': 'coder'})
+        with self.assertRaisesRegex(RuntimeError, 'does not declare the runner boxa-air-x'):
+            declared_runner('boxa-air-x', instance)
+
     def test_a_runner_replacement_freezes_its_rendered_files(self):
         from unittest.mock import patch
         sys.path.insert(0, str(ROOT / 'ansible/lib'))
@@ -116,3 +121,7 @@ class RunnerFreeze(unittest.TestCase):
             values = vm_control_updates.configuration('boxa', 'air', {'accounts': {}, 'persistent_storage': True})
         render.assert_called_once_with('boxa-air', public)
         self.assertEqual(values['infrastructure_creation']['runner_files'], files)
+
+
+if __name__ == '__main__':
+    unittest.main()

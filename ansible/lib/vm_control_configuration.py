@@ -62,6 +62,18 @@ def ops_files(box, *, repo=REPO, inventory=None):
         return json.loads(result.read_text())
 
 
+def declared_runner(name, instance=None):
+    """Return the harness of the runner NAME and the Git user name of this harness, from the verified Instance."""
+    if instance is None:
+        import platform_source
+        instance = platform_source.snapshot()['instance']
+    declaration = instance['airunners'].get(name)
+    if declaration is None:
+        raise RuntimeError('the Instance does not declare the runner ' + name)
+    harness = declaration['harness']
+    return {'harness': harness, 'git_user': instance['airunner-git-users'][harness]}
+
+
 def runner_files(name, public, *, repo=REPO, inventory=None):
     """Render the files of the runner NAME that depend on Instance values.
 
@@ -73,7 +85,8 @@ def runner_files(name, public, *, repo=REPO, inventory=None):
         work = Path(directory)
         arguments, result = work / 'arguments.json', work / 'runner-files.json'
         arguments.write_text(json.dumps({'air_candidate_result': str(result),
-                                         'air_candidate_bootstrap_dns': public['bootstrap_dns']}))
+                                         'air_candidate_bootstrap_dns': public['bootstrap_dns'],
+                                         'air_candidate_git_user': declared_runner(name)['git_user']}))
         # The playbook output goes to the operation log, not to the JSON result.
         completed = subprocess.run(
             ['ansible-playbook', '-i', str(inventory or repo / 'ansible/execution-inventory/hosts'),

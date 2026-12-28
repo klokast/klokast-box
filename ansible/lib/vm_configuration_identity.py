@@ -127,12 +127,14 @@ def instance_inventory():
 def declared(box, role, *, repo=REPO):
     """Return the declared values that the post-boot configuration of this root applies."""
     if roles.kind(role) in roles.INFRASTRUCTURE:
-        from vm_control_configuration import guest_config
+        from vm_control_configuration import declared_runner, guest_config
         view = platform_source.snapshot()['rendered']['projection']
         value = {'creation': guest_config(box, role, view=view)}
         if roles.is_runner(role):
             # The runner permissions name each declared controller (air-candidate role).
-            value['controllers'] = sorted(platform_source.snapshot()['instance'].get('controllers', []))
+            instance = platform_source.snapshot()['instance']
+            value['controllers'] = sorted(instance.get('controllers', []))
+            value['runner'] = declared_runner(box + '-' + role, instance)
         if role == 'ops':
             import ops_replacement_inputs as inputs
             value['instance_repository'] = inputs.run(['git', '-C', inputs.INSTANCE, 'remote', 'get-url', 'origin'])
