@@ -109,8 +109,9 @@ one without a controller. All declared runners are required for checks.
 }
 ```
 
-- `harness`: one name of the [harness catalog](airunner.md#harness-catalog). It
-  does not yet select the programs in the image: each image has all of them.
+- `harness`: one name of the [harness catalog](airunner.md#harness-catalog). The
+  image of the runner contains only this harness. It stays the same for the life
+  of the runner.
 - `privilege`: `klokast`, development access to the Platform.
 - `number`: only for an additional runner of a box, unique in the box.
 

@@ -25,9 +25,11 @@
     assert pwd.getpwnam('agent').pw_shell == '/bin/bash'
     assert int(pathlib.Path('/sys/class/block/xvda/size').read_text()) == 50 * 1024**3 // 512
     assert os.statvfs('/').f_blocks * os.statvfs('/').f_frsize > 49 * 1024**3
-    record = json.loads(pathlib.Path('/etc/klokast-codex.json').read_text())
-    assert subprocess.check_output(['/usr/local/bin/codex', '--version'], text=True).strip() == 'codex-cli ' + record['version']
-    claude = pathlib.Path('/etc/klokast-claude.json')
+    codex, claude = pathlib.Path('/etc/klokast-codex.json'), pathlib.Path('/etc/klokast-claude.json')
+    assert codex.exists() or claude.exists(), 'the runner image contains no harness'
+    if codex.exists():
+        record = json.loads(codex.read_text())
+        assert subprocess.check_output(['/usr/local/bin/codex', '--version'], text=True).strip() == 'codex-cli ' + record['version']
     if claude.exists():
         version = json.loads(claude.read_text())['version'].rsplit('-r', 1)[0]
         assert subprocess.check_output(['/usr/local/bin/claude', '--version'], text=True,
@@ -45,7 +47,7 @@
     installed = {line[2:] for line in pathlib.Path('/lib/apk/db/installed').read_text().splitlines() if line.startswith('P:')}
     assert installed and not installed & {'openssh', 'openssh-server', 'openssh-openrc'}, 'runner OpenSSH server remains installed'
     assert 'platform-bootstrap-ssh' not in subprocess.check_output(['nft', 'list', 'ruleset'], text=True)
-    print('runner identity, storage, numeric ownership, native Codex and Claude Code verified')
+    print('runner identity, storage, numeric ownership and native harness verified')
     PY
   changed_when: false
 - name: Verify public source push access with the runner identity
@@ -68,7 +70,10 @@
   ansible.builtin.shell: |
     set -eu
     python3 -B - <<'PY'
-    import os, subprocess, tempfile
+    import os, pathlib, subprocess, tempfile
+    codex = [['codex', 'sandbox', '-c', 'sandbox_mode="read-only"', '--',
+              '/bin/sh', '-c', 'test "$(id -un)" = agent']]
+    if not pathlib.Path('/etc/klokast-codex.json').exists(): codex = []
     with tempfile.TemporaryDirectory(prefix='klokast-air-tools-') as directory:
         environment = dict(os.environ, HOME=directory,
                            XDG_CONFIG_HOME=directory + '/config',
@@ -82,8 +87,7 @@
                         ['ansible-doc', '-t', 'become', 'community.general.doas'],
                         ['ansible-doc', 'ansible.posix.sysctl'],
                         ['python3', '-c', 'import cryptography, github, jinja2, requests'],
-                        ['codex', 'sandbox', '-c', 'sandbox_mode="read-only"', '--',
-                         '/bin/sh', '-c', 'test "$(id -un)" = agent'],
+                        *codex,
                         # As in the VPN gateway check, the rate-limit endpoint stays usable
                         # when a shared exit has used the anonymous API quota. This checks
                         # transport, not API allowance.

@@ -329,7 +329,7 @@ order. Groups with no reported count come last. Within a group, machines sort
 by role and then by target name. For each machine the platform owner reads
 the Alpine release and the explicit package count.
 This count includes installed packages named in `/etc/apk/world`, plus
-Tailscale, Codex and Claude Code when installed outside APK. Dependencies are
+Tailscale and the harness of a runner when installed outside APK. Dependencies are
 excluded unless they are also explicit packages. Upstream tool versions come
 from their version commands. The summary and target details use the same list.
 UPDATED shows the time of the last accepted update of the machine, whatever

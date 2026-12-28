@@ -137,12 +137,13 @@ The profiles are `air-alpine-v1` for the runner, `ops-alpine-v1` for the
 controller, `vpn-egress-alpine-v1` for the VPN gateway and `router-alpine-v3`
 for the router. `dom0-alpine-v1` prepares the [dom0 bundle](dom0-updates.md).
 The option is mandatory. Each profile selects current stable Alpine and current
-packages at build time. The runner profile also resolves the current stable
-Codex musl package from the official release metadata and verifies its SHA-512
-checksum. It also resolves current stable Claude Code from Anthropic's signed
-APK index with the pinned key. It tests native tools, unprivileged Codex
-sandbox execution and Claude Code execution without authentication or
-deployment credentials.
+packages at build time. The runner profile also requires `--harness`, one name
+of the [harness catalog](airunner.md#harness-catalog), and resolves its current
+stable release: the Codex musl package from the official release metadata, with
+its SHA-256 checksum, or Claude Code from Anthropic's signed APK index, with the
+pinned key. It tests the native tools and the harness as an unprivileged user,
+without authentication or deployment credentials; for Codex, it also tests the
+sandbox.
 
 Each profile also resolves the latest upstream stable Tailscale release from
 `pkgs.tailscale.com`. The controller verifies the upstream signature of the
@@ -176,8 +177,9 @@ then reuses that image. Unrelated Klokast commits, package checksums, and whole 
 do not trigger a rebuild. The signed package
 downloads are still verified on every request. A version change or a missing
 or damaged image starts a new build in a disposable, networkless Xen guest.
-For runner images, a Codex or Claude Code version or artifact checksum change
-also requires a new build. Reuse requires the matching native tool and sandbox test evidence.
+For runner images, a version or artifact checksum change of the harness of the
+image also requires a new build, and only images with the same harness are
+compared. Reuse requires the matching native test evidence.
 For all images, a Tailscale version, signed archive, or OpenRC service change
 also requires a new build. For router images, a retained-state recipe change
 requires new native qualification. An image frozen with the Alpine Tailscale
@@ -549,7 +551,7 @@ The entry point of the controller process sets `KLOKAST_UPDATE_TRIGGER`:
 it, a person started the update. The prepare step stores the trigger in the
 operation record, so a resume keeps the trigger of the start. Entries written
 before 2026-12-16 have no trigger. The packages
-include the Tailscale, Codex and Claude Code versions outside APK. A value that
+include the Tailscale and harness versions outside APK. A value that
 is not known, such as the packages of a root without a retained receipt, is
 `null`. A dom0 has no configuration identity, so its `configuration` is `null`.
 A `seeded` entry was made from an older operation record.

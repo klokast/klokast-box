@@ -9,6 +9,7 @@ import sys
 import subprocess
 import tempfile
 import threading
+import harness_catalog
 import vm_local_images
 from platform_maintenance import progress
 from platform_updates import no_application_release, digest
@@ -26,8 +27,13 @@ def runner_source():
     return source
 
 
-def qualify_profile(profile, *, repo):
-    """Bind infrastructure image reuse to the same public guest recipe."""
+def qualify_profile(profile, *, repo, harness=None):
+    """Bind infrastructure image reuse to the same public guest recipe.
+
+    A runner image contains only HARNESS, so the harness is part of its profile.
+    """
+    if (profile['profile'] == 'air-alpine-v1') != (harness is not None):
+        raise RuntimeError('a runner image requires its harness, and only a runner image has one')
     recipe_files = (
         'vm-template-builder/files/vm-template-build-guest',
         'vm-template-builder/files/vm-template-build-dom0',
@@ -55,7 +61,7 @@ def qualify_profile(profile, *, repo):
                          '../lib/vm_template_inputs.py',
                          *sorted({'../' + source for source, _mode in vm_template_inputs.AIR_BASE_FILES.values()}))
         # The other root files come from the pinned runner commit: a new pin is a new recipe.
-        profile = dict(profile, airunner_source=runner_source())
+        profile = dict(profile, harness=harness_catalog.require(harness), airunner_source=runner_source())
     if profile['profile'] == 'vpn-egress-alpine-v1':
         recipe_files += ('vm-template-builder/files/vm_vpn_reconstruct.py',
                          'vm-template-builder/files/vm_service_test.py',
@@ -82,7 +88,7 @@ def prepare_image(box, profile, *, repo):
     REPO = Path(repo)
     def command(argv):
         return subprocess.check_output([str(v) for v in argv], cwd=REPO, text=True, timeout=7200)
-    if not vm_local_images.BOX.fullmatch(box) or profile not in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'):
+    if not vm_local_images.BOX.fullmatch(box) or profile not in ('ops-alpine-v1', 'vpn-egress-alpine-v1', 'router-alpine-v3'):
         raise RuntimeError('unsupported infrastructure image box or profile')
     if socket.gethostname().split('.')[0] != box + '-ops':
         # Start only on the existing local controller. There is no download VM,
@@ -150,7 +156,10 @@ def streamed(argv, script, timeout):
     return result
 
 
-def local_action(box, profile, revision, action, keep=None):
+def local_action(box, profile, revision, action, keep=None, harness=None):
+    if (action == 'prepare' and profile == 'air-alpine-v1') != (harness is not None):
+        raise RuntimeError('the preparation of a runner image requires its harness, and no other image action has one')
+    if harness is not None: harness_catalog.require(harness)
     if (not vm_local_images.BOX.fullmatch(box) or (profile not in PROFILES and not (profile == 'dom0-alpine-v1' and action == 'prepare')) or
             not re.fullmatch('[0-9a-f]{40}', revision) or
             action not in ('prepare', 'cleanup-before', 'cleanup', 'image-receipt') or
@@ -164,6 +173,7 @@ revision=$2
 action=$3
 keep=$4
 profile=$5
+harness=$6
 /usr/local/sbin/klokast-controller-guard --require-local-image-box "$box" >/dev/null
 source=/home/smith/src/klokast/klokast-box
 if ! git -C "$source" diff --quiet || ! git -C "$source" diff --cached --quiet ||
@@ -194,7 +204,9 @@ git -C "$work/public" checkout --quiet --detach "$revision"
 test "$(git -C "$work/public" rev-parse HEAD)" = "$revision"
 cd "$work/public"
 if [ "$action" = prepare ]; then
-  timeout 7200 ansible/bin/platform-update prepare --box "$box" --profile "$profile"
+  set -- ansible/bin/platform-update prepare --box "$box" --profile "$profile"
+  if [ "$harness" != - ]; then set -- "$@" --harness "$harness"; fi
+  timeout 7200 "$@"
 elif [ "$action" = image-receipt ]; then
   ansible/bin/platform-update image-receipt --box "$box" --operation-id "$keep"
 else
@@ -206,9 +218,9 @@ fi
     # Capture the single JSON stdout; stderr progress belongs in the private log.
     argv = ['sh', '-s', '--'] if socket.gethostname().split('.')[0] == box + '-ops' else ['tailscale', 'ssh', 'smith@' + box + '-ops', 'sh', '-s', '--']
     if action == 'prepare':
-        result = streamed([*argv, box, revision, action, '-', profile], script, 7500)
+        result = streamed([*argv, box, revision, action, '-', profile, harness or '-'], script, 7500)
     else:
-        result = subprocess.run([*argv, box, revision, action, keep or '-', profile], input=script, capture_output=True, text=True,
+        result = subprocess.run([*argv, box, revision, action, keep or '-', profile, '-'], input=script, capture_output=True, text=True,
                                 timeout=4800)
         if result.stderr: print(result.stderr, file=sys.stderr, flush=True)
     if result.returncode:

@@ -14,6 +14,7 @@
       - air_candidate_bootstrap_dns is not string
       - air_candidate_bootstrap_dns | length == 2
       - air_candidate_git_user is match('^[a-z][a-z0-9-]{0,30}$')
+      - air_candidate_harness is match('^[a-z]+$')
     fail_msg: the runner render request is invalid; start a new update
 
 # Development permits direct controller use by the runner agent. The verified
@@ -52,17 +53,16 @@
       - vm_dns_installed_bootstrap | reject('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}$') | list | length == 0
     fail_msg: the declared runner DNS resolvers are invalid
 
-# The image selects Claude Code. Alpine's musl build uses the image ripgrep.
+# The Claude Code settings. Alpine's musl build uses the image ripgrep.
 # The classic renderer keeps answers in tmux history for copy-mode scrolling.
 # Claude Code deletes its own transcripts after the Platform log retention period
 # (ansible/ansible.md#log-retention).
 # The session hooks write the live workspace record that returns after an
 # unplanned stop (doc/airunner.md#unplanned-stop).
-- name: Render the runner files through the common templates
+- name: Render the managed Claude Code settings
   ansible.builtin.set_fact:
-    air_candidate_files: >-
-      {{ {'etc/gitconfig': lookup('ansible.builtin.template', 'gitconfig.j2'),
-          'etc/claude-code/managed-settings.json':
+    air_candidate_claude: >-
+      {{ {'etc/claude-code/managed-settings.json':
             ({'cleanupPeriodDays': 14,
               'env': {'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN': '1',
                       'DISABLE_AUTOUPDATER': '1',
@@ -73,9 +73,16 @@
                                                    'command': '/usr/local/bin/klokast-air-workspace record --claude-hook'}]}]},
               'permissions': {'allow': air_candidate_hostnames
                                        | map('regex_replace', '^', 'Bash(tailscale ssh smith@')
-                                       | map('regex_replace', '$', ':*)') | list}} | to_nice_json),
+                                       | map('regex_replace', '$', ':*)') | list}} | to_nice_json)} }}
+  when: air_candidate_harness == 'claude'
+
+- name: Render the runner files through the common templates
+  ansible.builtin.set_fact:
+    air_candidate_files: >-
+      {{ {'etc/gitconfig': lookup('ansible.builtin.template', 'gitconfig.j2'),
           'etc/klokast/dns-filter.nft': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-filter.nft.j2'),
-          'etc/network/if-up.d/10-klokast-dns': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-hook.sh.j2')} }}
+          'etc/network/if-up.d/10-klokast-dns': lookup('ansible.builtin.template', playbook_dir ~ '/../roles/vm-dns/templates/dns-hook.sh.j2')}
+         | combine(air_candidate_claude | default({})) }}
 
 - name: Write the bounded runner files on the controller
   ansible.builtin.copy:

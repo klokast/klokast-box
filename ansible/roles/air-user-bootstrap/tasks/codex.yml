@@ -1,0 +1,81 @@
+---
+- name: Create the runner Codex configuration directory
+  ansible.builtin.file:
+    path: /home/agent/.codex
+    state: directory
+    owner: agent
+    group: agent
+    mode: '0700'
+
+- name: Create an empty Codex configuration only when none exists
+  ansible.builtin.copy:
+    dest: /home/agent/.codex/config.toml
+    content: ''
+    owner: agent
+    group: agent
+    mode: '0600'
+    force: false
+
+- name: Remove shared execution preferences from the TUI table before convergence
+  ansible.builtin.lineinfile:
+    path: /home/agent/.codex/config.toml
+    regexp: '^{{ item }}\s*='
+    state: absent
+  loop:
+    - approval_policy
+    - approvals_reviewer
+    - sandbox_mode
+    - personality
+    - plan_mode_reasoning_effort
+
+- name: Apply shared Codex execution preferences
+  ansible.builtin.lineinfile:
+    path: /home/agent/.codex/config.toml
+    regexp: '^{{ item.key }}\s*='
+    line: '{{ item.line }}'
+    insertbefore: '^\['
+    firstmatch: true
+    create: true
+    owner: agent
+    group: agent
+    mode: '0600'
+  loop:
+    - {key: approval_policy, line: 'approval_policy = "never"'}
+    - {key: approvals_reviewer, line: 'approvals_reviewer = "user"'}
+    - {key: sandbox_mode, line: 'sandbox_mode = "danger-full-access"'}
+    - {key: personality, line: 'personality = "pragmatic"'}
+    - {key: plan_mode_reasoning_effort, line: 'plan_mode_reasoning_effort = "xhigh"'}
+
+- name: Ensure the runner Codex TUI settings table exists
+  ansible.builtin.lineinfile:
+    path: /home/agent/.codex/config.toml
+    regexp: '^\[tui\]\s*$'
+    line: '[tui]'
+    create: true
+    owner: agent
+    group: agent
+    mode: '0600'
+
+- name: Apply shared Codex TUI preferences
+  ansible.builtin.lineinfile:
+    path: /home/agent/.codex/config.toml
+    regexp: '^{{ item.key }}\s*='
+    line: '{{ item.line }}'
+    insertafter: '^\[tui\]\s*$'
+    firstmatch: true
+    create: true
+    owner: agent
+    group: agent
+    mode: '0600'
+  loop:
+    - {key: status_line, line: 'status_line = ["model-with-reasoning", "context-remaining", "weekly-limit", "codex-version", "thread-id"]'}
+    - {key: status_line_use_colors, line: 'status_line_use_colors = true'}
+    - {key: fullscreen_transcript, line: 'fullscreen_transcript = false'}
+
+- name: Validate the runner Codex settings as TOML without printing them
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - 'import pathlib, tomllib; tomllib.loads(pathlib.Path("/home/agent/.codex/config.toml").read_text())'
+  changed_when: false

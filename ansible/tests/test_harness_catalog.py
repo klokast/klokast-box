@@ -41,16 +41,22 @@ class Catalog(unittest.TestCase):
 class StandaloneCode(unittest.TestCase):
     """dom0, the image builder and the guests get single files, so they repeat the names."""
 
-    def test_image_profile(self):
+    def test_the_public_image_profile_names_no_harness(self):
         profile = json.loads((ROOT / 'ansible/update-profiles/air-alpine-v1.json').read_text())
-        for name in catalog.NAMES:
-            self.assertEqual(profile[name], catalog.harness(name)['image_profile'])
+        self.assertFalse({'harness', *catalog.NAMES} & set(profile))
 
-    def test_the_boot_keeps_the_state_of_each_harness(self):
-        import vm_infrastructure_storage
-        for name in catalog.NAMES:
-            for entry in catalog.harness(name)['state']:
-                self.assertIn(entry, vm_infrastructure_storage.AIR_HOME)
+    def test_the_boot_keeps_the_state_of_the_harness_of_the_image(self):
+        import tempfile
+        import vm_infrastructure_storage as storage
+        self.assertEqual(storage.AIR_HARNESS_HOME, {name: catalog.harness(name)['state'] for name in catalog.NAMES})
+        with tempfile.TemporaryDirectory() as directory:
+            etc = Path(directory)
+            with self.assertRaisesRegex(RuntimeError, 'contains no harness; the home was not changed'):
+                storage.air_home(etc)
+            (etc / 'klokast-claude.json').touch()
+            self.assertEqual(storage.air_home(etc), storage.AIR_HOME + ('.claude', '.claude.json'))
+            (etc / 'klokast-codex.json').touch()
+            self.assertEqual(storage.air_home(etc), storage.AIR_HOME + ('.claude', '.claude.json', '.codex'))
 
     def test_update_history_and_status_packages(self):
         packages = {name: catalog.harness(name)['package'] for name in catalog.NAMES}
@@ -68,9 +74,9 @@ class StandaloneCode(unittest.TestCase):
                 self.assertIn('klokast-' + name + '.json', text, str(path))
 
     def test_release_evidence_names_the_checksum(self):
-        text = (ROOT / 'ansible/lib/platform_updates.py').read_text()
-        for name in catalog.NAMES:
-            self.assertIn(name + '_' + catalog.harness(name)['checksum'], text)
+        import platform_updates
+        self.assertEqual(platform_updates.HARNESS_CHECKSUMS,
+                         {name: catalog.harness(name)['checksum'] for name in catalog.NAMES})
 
     def test_retention_covers_the_state_of_each_harness(self):
         import log_retention

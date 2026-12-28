@@ -110,18 +110,21 @@ class StorageTests(unittest.TestCase):
         (home/'.codex-archives').mkdir()
         (home/'.config/gh/link').symlink_to(outside)  # a link inside a retained parent
         (home/'.local/state/klokast/handoffs/inside').symlink_to(outside)  # kept as part of a retained tree
-        removed=storage.reset_home(home)
+        both=storage.AIR_HOME+('.claude','.claude.json','.codex')
+        removed=storage.reset_home(home,both)
         # The retired controller-ha.yml is not retained, so its directory goes.
         self.assertEqual(removed,['.bashrc','.cache','.config/gh/config.yml','.config/gh/link','.config/git','.config/klokast',
                                   '.gitconfig','.local/bin','.local/share','.profile','.ssh/config','.ssh/other_key',
                                   '.tmux.conf','go','work-in-progress'])
         self.assertFalse((home/'.config/klokast').exists())
-        for relative in storage.AIR_HOME:self.assertTrue((home/relative).exists(),relative)
+        for relative in both:self.assertTrue((home/relative).exists(),relative)
         self.assertEqual((outside/'keep').read_text(),'root data')
-        self.assertEqual(storage.reset_home(home),[])
+        self.assertEqual(storage.reset_home(home,both),[])
+        # The first boot of an image with one harness removes the state of the other one.
+        self.assertEqual(storage.reset_home(home,storage.AIR_HOME+('.claude','.claude.json')),['.codex'])
         # A link where a retained path needs a directory is removed, never followed.
         shutil.rmtree(home/'.ssh');(home/'.ssh').symlink_to(outside)
-        self.assertEqual(storage.reset_home(home),['.ssh'])
+        self.assertEqual(storage.reset_home(home,both),['.ssh'])
         self.assertEqual(sorted(p.name for p in outside.iterdir()),['keep'])
 
     def test_controller_boot_keeps_only_listed_entries_in_the_bound_directories(self):
@@ -192,7 +195,7 @@ class StorageTests(unittest.TestCase):
         home=self.root/'home';(home/'.bashrc').parent.mkdir(parents=True);(home/'.bashrc').write_text('x')
         with patch.object(storage.os,'unlink',side_effect=PermissionError('denied')):
             with self.assertRaisesRegex(RuntimeError,'cannot remove non-retained entries; inspect '):
-                storage.reset_home(home)
+                storage.reset_home(home,storage.AIR_HOME)
 
     def test_filesystem_check_stops_before_growth_or_mount_on_unresolved_errors(self):
         identity=subprocess.CompletedProcess([],0,'UUID="'+self.value['filesystem_uuid']+'" TYPE="ext4"','')

@@ -22,8 +22,8 @@ ansible/bin/platform-check --box BOX --target air
 ```
 
 On the MacBook, `kk air NAME` opens or reattaches the `main` tmux workspace of
-a runner through Mosh. Each runner keeps its own workspace and its own Codex and
-Claude Code discussions. No command moves a discussion to another runner.
+a runner through Mosh. Each runner keeps its own workspace and its own
+discussions. No command moves a discussion to another runner.
 Select the Instance with `KLOKAST_INSTANCE` or `kk --instance PATH air`. Use
 `kk air list` to inspect availability, closure, attached clients and
 running work.
@@ -56,9 +56,9 @@ Configure the controller's dedicated GitHub App once through the
 [runner Git setup](../../klokast-dev/runbooks/26-air-github-app.md). The creation
 and this bootstrap play register each runner's public key automatically and
 verify push access. Keep Instance access on the controllers.
-The role preserves existing repositories, author settings, global SSH
-configuration, Codex authentication and project trust. It applies shared Codex
-execution and TUI preferences. Model and reasoning-effort choices stay local to
+The role preserves existing repositories, global SSH
+configuration, Codex authentication and project trust. On a runner with Codex, it
+applies shared Codex execution and TUI preferences. Model and reasoning-effort choices stay local to
 each runner because they can change independently. Repository skills remain
 versioned in the checkout. OpenAI sign-in is a separate operator step on each
 runner; no authentication file is copied.
@@ -95,8 +95,8 @@ which opens the workspace:
 mosh agent@BOX-air -- bash --noprofile --norc
 ```
 
-Codex and Claude Code run directly as `agent`; no AI service daemon
-starts at boot. New user authentication belongs in this runner account. Use
+The harness of the runner runs directly as `agent`; no AI service daemon
+starts at boot. New user authentication belongs in this runner account. For Codex, use
 `codex login --device-auth` when no authentication was migrated, then
 `codex resume --all` to select a session. For Claude Code, run `claude` and
 complete its sign-in once per runner, then use `claude --resume` to select a
@@ -185,8 +185,8 @@ revision. Joining a running job leaves its source in place; an unfinished VM
 transaction continues from its saved source snapshot.
 
 From a runner, use `air-update`, `air-update status`, or
-`air-update resume OPERATION_ID`. This updates the full image, including current
-stable Codex and Claude Code. It does not update packages in the running VM.
+`air-update resume OPERATION_ID`. This updates the full image, including the
+current stable release of its harness. It does not update packages in the running VM.
 Active turns, approval waits and agent work outside a turn prevent shutdown; the
 update detaches the tmux clients itself. Recent use adds no delay. A requested job waits
 15 minutes for a busy runner; failures keep the operation and its private log for resume.

@@ -15,15 +15,15 @@ PYREMOTE
 '''
 
 
-def installed_versions(runner):
-    """Read each installed harness release of the running machine RUNNER as agent."""
-    paths = json.dumps({name: catalog.harness(name)['installed'] for name in catalog.NAMES})
+def installed_versions(runner, names):
+    """Read the installed releases of the harnesses NAMES on the running machine RUNNER as agent."""
+    paths = json.dumps({name: catalog.harness(name)['installed'] for name in names})
     script = SCRIPT.replace('PATHS', paths)
     result = subprocess.run(['tailscale', 'ssh', 'agent@' + runner, 'sh', '-s'], input=script,
                             capture_output=True, text=True, timeout=90)
     if result.returncode:
         import command_failure
-        raise RuntimeError('cannot read the installed ' + catalog.names_text() + ' versions on ' + runner +
+        raise RuntimeError('cannot read the installed ' + catalog.names_text(names) + ' versions on ' + runner +
                            ' (' + command_failure.detail(result) + ')')
     return {name: [catalog.installed_version(name, text) for text in texts]
             for name, texts in json.loads(result.stdout).items()}
@@ -50,7 +50,7 @@ def compare(runner, selected, installed):
         module = catalog.artifact(name)
         if module.version(version) < module.version(module.latest()):
             raise RuntimeError('a newer ' + catalog.harness(name)['name'] + ' release is available; prepare a fresh AIR image')
-    installed = installed_versions(runner) if installed is None else installed
+    installed = installed_versions(runner, sorted(selected)) if installed is None else installed
     for name, version in sorted(selected.items()):
         module = catalog.artifact(name)
         if any(module.version(found) > module.version(version) for found in installed.get(name, [])):

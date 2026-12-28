@@ -20,8 +20,9 @@ def run(argv, *, input=None):
 
 # The controller renders these runner files from Instance values
 # (vm_control_configuration.runner_files). The image owns all other runner files.
-RUNNER_FILES = {'etc/gitconfig': 0o644, 'etc/claude-code/managed-settings.json': 0o644,
-                'etc/klokast/dns-filter.nft': 0o644, 'etc/network/if-up.d/10-klokast-dns': 0o755}
+RUNNER_FILES = {'etc/gitconfig': 0o644, 'etc/klokast/dns-filter.nft': 0o644, 'etc/network/if-up.d/10-klokast-dns': 0o755}
+# Only a runner with Claude Code has this file.
+CLAUDE_SETTINGS = 'etc/claude-code/managed-settings.json'
 
 
 def validate_runner_files(value):
@@ -30,7 +31,7 @@ def validate_runner_files(value):
         raise RuntimeError('only the runner role requires its rendered runner files')
     if files is None:
         return
-    if (not isinstance(files, dict) or set(files) != set(RUNNER_FILES) or
+    if (not isinstance(files, dict) or set(files) - {CLAUDE_SETTINGS} != set(RUNNER_FILES) or
             any(not isinstance(v, str) or not v or len(v) > 65536 or '\0' in v for v in files.values())):
         raise RuntimeError('the rendered runner files are incomplete or invalid')
 
@@ -181,11 +182,14 @@ def finalize(value, digest):
     # uses the temporary Xen disk of the guest-enrollment service.
     if value['role'] == 'air':
         put('etc/nftables.nft', Path('/usr/local/libexec/air-firewall.nft').read_text())
-        # The agent reads the managed Claude Code settings.
-        Path('/etc/claude-code').mkdir(exist_ok=True); Path('/etc/claude-code').chmod(0o755)
+        if (CLAUDE_SETTINGS in value['runner_files']) != Path('/etc/klokast-claude.json').exists():
+            raise RuntimeError('the rendered Claude Code settings do not match the harness of the image')
+        if CLAUDE_SETTINGS in value['runner_files']:
+            # The agent reads the managed Claude Code settings.
+            Path('/etc/claude-code').mkdir(exist_ok=True); Path('/etc/claude-code').chmod(0o755)
         # These replace the generic DNS hook above with the declared client setting.
         for name, content in sorted(value['runner_files'].items()):
-            put(name, content, RUNNER_FILES[name])
+            put(name, content, RUNNER_FILES.get(name, 0o644))
     else:
         put('etc/nftables.nft', 'flush ruleset\ntable inet klokast_vm_filter {\n chain input { type filter hook input priority 100; policy drop; ct state established,related accept; iifname "lo" accept; iifname "tailscale0" accept; ip protocol icmp accept; ip6 nexthdr icmpv6 accept; udp dport 41641 accept; }\n chain forward { type filter hook forward priority 100; policy drop; }\n chain output { type filter hook output priority 100; policy accept; }\n}\n')
     put('etc/conf.d/tailscale', 'no_logs_no_support=yes\nrc_need="localmount networking nftables"\n')

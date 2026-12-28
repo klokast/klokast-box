@@ -146,8 +146,10 @@ if role=='air':
  activity=json.loads(run(['/usr/local/bin/klokast-air-workspace','status']))
  busy=activity['busy_pids']
  if 'wheel' in run(['id','-Gn','agent']).split():raise RuntimeError('agent must remain unprivileged')
- tool=json.loads(P('/etc/klokast-codex.json').read_text())
- if run(['/usr/local/bin/codex','--version']).strip()!='codex-cli '+tool['version']:raise RuntimeError('runner Codex artifact differs')
+ if not P('/etc/klokast-codex.json').exists() and not P('/etc/klokast-claude.json').exists():raise RuntimeError('the runner image contains no harness')
+ if P('/etc/klokast-codex.json').exists():
+  tool=json.loads(P('/etc/klokast-codex.json').read_text())
+  if run(['/usr/local/bin/codex','--version']).strip()!='codex-cli '+tool['version']:raise RuntimeError('runner Codex artifact differs')
  if P('/etc/klokast-claude.json').exists():
   tool=json.loads(P('/etc/klokast-claude.json').read_text())
   if run(['/usr/local/bin/claude','--version']).strip()!=tool['version'].rsplit('-r',1)[0]+' (Claude Code)':raise RuntimeError('runner Claude Code artifact differs')

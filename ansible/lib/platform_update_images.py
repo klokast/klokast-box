@@ -15,6 +15,7 @@ from platform_update_metadata import mirror_stable_branch
 import vm_template_inputs
 import platform_source
 import vm_local_images
+import harness_catalog
 import infrastructure_images
 import log_retention
 from platform_update_runtime import REPO, STATE, CACHE, HOST, now, load, write, command, require_controller
@@ -95,7 +96,7 @@ def cleanup_images(box, profile, keep, dry_run=False, preserve_qualified=False):
 def template_versions(inputs):
     """Compare installed upstream versions, without source or index identities."""
     recipe = inputs.get('profile_sha512')
-    return (inputs['branch'], inputs.get('codex'), inputs.get('claude'), {k:inputs.get('tailscale',{}).get(k) for k in ('version','sha512','openrc_sha512')}, recipe, {row['name']: (row['architecture'], row['version'])
+    return (inputs['branch'], {name: inputs[name] for name in harness_catalog.NAMES if name in inputs}, {k:inputs.get('tailscale',{}).get(k) for k in ('version','sha512','openrc_sha512')}, recipe, {row['name']: (row['architecture'], row['version'])
                                for row in inputs['packages']})
 
 
@@ -191,7 +192,8 @@ def reusable_template(box, inputs, result):
             continue
         try:
             image = saved_image(directory, box, inputs['profile'], inputs['architecture'])
-            if image:
+            # Two runners of a box can have different harnesses; each has its own latest image.
+            if image and set(harness_catalog.frozen_versions(image[3])) == set(harness_catalog.frozen_versions(inputs)):
                 previous.append(image)
         except EVIDENCE_ERRORS:
             incomplete += 1
@@ -282,7 +284,7 @@ def image_receipt(box, operation=None, receive=False):
         return {'operation_id': operation, 'imported': True}
 
 
-def prepare(box, profile_name, inputs_only=False):
+def prepare(box, profile_name, inputs_only=False, harness=None):
     """Build candidate evidence; this command cannot select a production release."""
     platform_source.require_local_image(box)
     if profile_name not in infrastructure_images.PROFILES:
@@ -298,7 +300,7 @@ def prepare(box, profile_name, inputs_only=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise UpdateError("another template build holds the controller build lock") from error
-        profile = infrastructure_images.qualify_profile(load(REPO / 'ansible/update-profiles' / (profile_name + '.json')), repo=REPO)
+        profile = infrastructure_images.qualify_profile(load(REPO / 'ansible/update-profiles' / (profile_name + '.json')), repo=REPO, harness=harness)
         operation = secrets.token_hex(12)
         work = CACHE / ("build-" + operation)
         result = STATE / "builds" / operation

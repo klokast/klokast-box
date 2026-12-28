@@ -168,9 +168,10 @@ def baseline(manifest):
         # the first boot; no post-boot step installs them.
         for relative, item in json.loads((INPUT / 'air-root.json').read_text()).items():
             put(relative, item['content'], item['mode'])
-        install_codex(manifest['codex'])
-        if 'claude' in manifest:
-            install_claude(manifest['claude'])
+        if 'codex' in manifest: install_codex(manifest['codex'])
+        if 'claude' in manifest: install_claude(manifest['claude'])
+        if not {'codex', 'claude'} & set(manifest):
+            raise RuntimeError('the frozen inputs of the runner image contain no harness')
     put("usr/local/libexec/klokast-template-test", (INPUT / "smoke.py").read_text(), 0o700)
     put("etc/hostname", "klokast-template\n")
     put("etc/hosts", "127.0.0.1 localhost\n::1 localhost\n")

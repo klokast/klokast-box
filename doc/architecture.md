@@ -348,8 +348,8 @@ gives no IPv6 keeps the IPv4 path.
 
 New controller and runner images select the latest stable Alpine release and
 current packages at build time. The Ansible collections of a controller come
-from the Alpine package `ansible`. Runner builds select current stable Codex
-and Claude Code.
+from the Alpine package `ansible`. A runner build selects the current stable
+release of the harness of its runner.
 Do not put fixed OS or package versions in their desired configuration. Record
 resolved versions and verified artifact checksums as build evidence; image
 reuse requires those inputs to match.
@@ -365,7 +365,7 @@ workspace and retained home.
 
 - Xen guest `air` or `air-<slug>` on the `usr` bridge, at the reserved address of
   its number and the private IPv6 address of [runner IPv6](#runner-ipv6).
-- Runs Codex and Claude Code as unprivileged `agent`. `neo` provides
+- Runs its harness as unprivileged `agent`. `neo` provides
   maintenance and recovery; root password login is locked.
 - Uses exactly `tag:airunner`. The owner of its box enrolls it with a fresh
   single-use key from the existing broker.

@@ -33,10 +33,20 @@ DIRECTORIES = {'var/lib/tailscale', *EXTRA_OPS,
 # The runner home keeps only work, discussions, logins and its own Git keys. The
 # image and the finalizer own shell, tmux, Git and SSH behavior, so each
 # boot removes every other home entry, for example an edited ~/.bashrc.
-AIR_HOME = ('src', '.codex', '.codex-archives', '.claude', '.claude.json', '.local/state/klokast',
+AIR_HOME = ('src', '.codex-archives', '.local/state/klokast',
             '.ssh/github-klokast-codex', '.ssh/github-klokast-codex.pub',
             '.ssh/github-klokast-plan', '.ssh/github-klokast-plan.pub', '.ssh/klokast-connectors', '.ssh/known_hosts',
             '.config/gh/hosts.yml', '.bash_history', '.terminfo')
+# The state of each harness stays only on an image that contains the harness: a
+# runner never changes its harness (doc/airunner.md#harness-catalog).
+AIR_HARNESS_HOME = {'claude': ('.claude', '.claude.json'), 'codex': ('.codex',)}
+
+
+def air_home(etc=Path('/etc')):
+    present = [name for name in sorted(AIR_HARNESS_HOME) if (etc / ('klokast-' + name + '.json')).exists()]
+    if not present:
+        raise RuntimeError('the runner image contains no harness; the home was not changed')
+    return AIR_HOME + tuple(entry for name in present for entry in AIR_HARNESS_HOME[name])
 
 
 # The boot binds these controller directories whole (bind_mappings), so that
@@ -336,8 +346,8 @@ def verify():
     return expected
 
 
-def reset_home(home, keep=AIR_HOME):
-    """Remove each home entry that AIR_HOME does not retain. Return the removed paths.
+def reset_home(home, keep):
+    """Remove each home entry that KEEP does not retain. Return the removed paths.
 
     It runs before any login and never follows a link: a link is removed, also
     where a retained path needs a directory.
@@ -379,7 +389,7 @@ if __name__ == '__main__':
     if sys.argv[1:] not in (['--verify'], ['--boot']): raise SystemExit('Expected --verify or --boot')
     value = verify()
     if sys.argv[1:] == ['--boot'] and value['role'] == 'air':
-        value = dict(value, removed_from_home=reset_home(safe_path(DATA / 'state', 'home/agent')),
+        value = dict(value, removed_from_home=reset_home(safe_path(DATA / 'state', 'home/agent'), air_home()),
                      workspace_lock_created=workspace_lock())
     if sys.argv[1:] == ['--boot'] and value['role'] == 'ops':
         value = dict(value, removed_from_retained=reset_ops(DATA / 'state'))

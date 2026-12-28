@@ -15,7 +15,6 @@ HARNESSES = {
         # The controller module that gets and verifies the release: latest(), version(),
         # resolve(), verify() and files().
         'artifact': 'claude_artifact',
-        'image_profile': {'channel': 'stable'},
         'checksum': 'sha512',  # the field of the release record that identifies the artifact
         'package': 'claude-code',  # the name in kk status and in the update history
         'program': '/usr/local/bin/claude',
@@ -33,7 +32,6 @@ HARNESSES = {
         'name': 'Codex',
         'provider': 'OpenAI',
         'artifact': 'codex_artifact',
-        'image_profile': {'channel': 'stable', 'target': 'x86_64-unknown-linux-musl'},
         'checksum': 'sha256',
         'package': 'codex',
         'program': '/usr/local/bin/codex',
@@ -66,8 +64,8 @@ def artifact(name):
     return importlib.import_module(harness(name)['artifact'])
 
 
-def names_text(joiner=' and '):
-    return joiner.join(HARNESSES[name]['name'] for name in NAMES)
+def names_text(names):
+    return ' and '.join(harness(name)['name'] for name in names)
 
 
 def resume_text():
@@ -76,7 +74,10 @@ def resume_text():
 
 
 def frozen_versions(manifest):
-    """Return {harness: version} of the harnesses in the inputs of one image."""
+    """Return {harness: version} of the harnesses in the inputs of one image.
+
+    A new image contains one harness. An image older than HARNESS-3 contains two.
+    """
     return {name: manifest[name]['version'] for name in NAMES if (manifest.get(name) or {}).get('version')}
 
 

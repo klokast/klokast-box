@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import traceback
 
+import harness_catalog
 import infrastructure_images as images
 import vm_configuration_identity as configuration_identity
 import ops_replacement_inputs as inputs
@@ -259,6 +260,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             work, variables = inputs.recover(record,configuration_key='service_configuration',image_key='service_image',root=ROOT,source=REPO)
             operation = resume; image = record['image']; checksum = record['inputs_sha512']
         else:
+            harness=declared_harness(box,role)
+            if harness and (installed or failed): require_same_harness(box+'-'+role,harness,installed or failed)
             wanted,components=configuration_identity.describe(box,role)
             current=(installed or {}).get('requested_configuration',{}).get('configuration_sha512')
             if dry_run: return {'state':'planned','box':box,'role':role,'profile':profile(role),'installed_image':installed['image'] if installed else None,
@@ -267,7 +270,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                                'storage':{'root_gib':ROOT_GIB[kind(role)],'data_gib':DATA_GIB} if kind(role) in INFRASTRUCTURE else None}
             if image is None:
                 progress('image build: starting on '+box+'-ops')
-                built=images.local_action(box,profile(role),revision,'prepare')
+                built=images.local_action(box,profile(role),revision,'prepare',harness=harness)
                 if built.get('state') not in ('candidate-built','candidate-reused'): raise RuntimeError('image preparation is incomplete')
                 image=built['operation_id']
             if installed and image==installed['image'] and not rebuild:
@@ -280,7 +283,7 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
             receipt=images.local_action(box,profile(role),revision,'image-receipt',image)
             vm_local_images.validate(box,image,receipt['files'])
             recipe=json.loads((REPO/'ansible/update-profiles'/(profile(role)+'.json')).read_text())
-            if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe,repo=REPO)):
+            if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe,repo=REPO,harness=harness)):
                 raise RuntimeError('selected service image requires qualification with the approved guest recipe')
             catalog = Path('/var/lib/klokast/updates/discovery')
             with (catalog/'build.lock').open('a') as catalog_lock:
@@ -316,9 +319,8 @@ def execute(box, role, *, image=None, resume=None, dry_run=False, lock_held=Fals
                 config['routing_profile'] = selected
             if is_runner(role):
                 import air_image_update
-                import harness_catalog
                 versions=harness_catalog.frozen_versions(receipt['files']['inputs.json'])
-                progress('checking that the image has the latest '+harness_catalog.names_text()+' releases')
+                progress('checking that the image has the latest '+harness_catalog.names_text(versions)+' release')
                 if failed:
                     # The runner is stopped. The failed candidate used the retained home last,
                     # so its frozen versions are the oldest tools that the new image may have.
@@ -402,6 +404,24 @@ CREATION_ACCOUNTS = {'ops': {'neo': [1000, 1000], 'smith': [1002, 1002], 'minion
                      'air': {'neo': [1000, 1000], 'agent': [1004, 1004]}}
 
 
+def declared_harness(box, role):
+    """The one harness of the image of a runner; None for another VM."""
+    if not is_runner(role):
+        return None
+    from vm_control_configuration import declared_runner
+    return declared_runner(box + '-' + role)['harness']
+
+
+def require_same_harness(name, harness, generation):
+    """Refuse a new harness for the runner NAME: its first boot would delete the state of the old one."""
+    recorded = harness_catalog.recorded_versions(generation['requested_configuration'])
+    if harness not in recorded:
+        raise RuntimeError('the Instance declares the harness ' + harness + ' for ' + name + ', and the machine has ' +
+                           (', '.join(recorded) or 'no recorded harness') + '. A runner keeps its harness: declare ' +
+                           (' or '.join(recorded) or 'the harness of the machine') + ' again, and add another runner for ' +
+                           harness + ' (doc/airunner.md#harness-catalog)')
+
+
 def needs_creation(role, observed):
     """True for a runner of which dom0 never accepted a generation; OBSERVED is its dom0 status.
 
@@ -442,10 +462,11 @@ def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_s
             return {'state': 'planned', 'box': box, 'role': role, 'profile': profile(role), 'creation': True,
                     'engine_commit': revision, 'instance_commit': instance}
         catalog = Path('/var/lib/klokast/updates/discovery')
+        harness = declared_harness(box, role)
         if runner:
             if image is None:
                 progress('image build: starting on ' + box + '-ops')
-                built = images.local_action(box, profile(role), revision, 'prepare')
+                built = images.local_action(box, profile(role), revision, 'prepare', harness=harness)
                 if built.get('state') not in ('candidate-built', 'candidate-reused'):
                     raise RuntimeError('image preparation is incomplete')
                 image = built['operation_id']
@@ -456,7 +477,7 @@ def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_s
         if receipt['files']['inputs.json']['profile'] != profile(role):
             raise RuntimeError('image ' + image + ' is not a ' + profile(role) + ' image')
         recipe = json.loads((REPO/'ansible/update-profiles'/(profile(role)+'.json')).read_text())
-        if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe, repo=REPO)):
+        if receipt['files']['inputs.json']['profile_sha512'] != digest(images.qualify_profile(recipe, repo=REPO, harness=harness)):
             raise RuntimeError('selected service image requires qualification with the approved guest recipe')
         from platform_updates import no_application_release
         candidate = receipt['files']['candidate.json']; boot = candidate['boot_test']
@@ -472,7 +493,6 @@ def create(box, role, *, image=None, dry_run=False, lock_held=False, operation_s
         variables = {'service_configuration': config, 'service_image': image, 'service_receipt': receipt}
         if runner:
             import air_image_update
-            import harness_catalog
             versions = harness_catalog.frozen_versions(receipt['files']['inputs.json'])
             # A new runner has no installed harness that the image could downgrade.
             air_image_update.require_current(box + '-' + role, versions, installed={})

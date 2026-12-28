@@ -81,12 +81,14 @@ def runner_files(name, public, *, repo=REPO, inventory=None):
     changes the runner root. The render runs on the controller and does not
     connect to a runner.
     """
+    runner = declared_runner(name)
     with tempfile.TemporaryDirectory(prefix='air-candidate-') as directory:
         work = Path(directory)
         arguments, result = work / 'arguments.json', work / 'runner-files.json'
         arguments.write_text(json.dumps({'air_candidate_result': str(result),
                                          'air_candidate_bootstrap_dns': public['bootstrap_dns'],
-                                         'air_candidate_git_user': declared_runner(name)['git_user']}))
+                                         'air_candidate_git_user': runner['git_user'],
+                                         'air_candidate_harness': runner['harness']}))
         # The playbook output goes to the operation log, not to the JSON result.
         completed = subprocess.run(
             ['ansible-playbook', '-i', str(inventory or repo / 'ansible/execution-inventory/hosts'),

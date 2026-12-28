@@ -368,10 +368,8 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
     tailscale = component_resolver(directory)
     if expected_profile == 'air-alpine-v1':
         import harness_catalog
-        for name in harness_catalog.NAMES:
-            if profile.get(name) != harness_catalog.harness(name)['image_profile']:
-                raise UpdateError('runner profile must select the current stable ' + harness_catalog.harness(name)['name'])
-        harnesses = {name: harness_catalog.artifact(name).resolve(directory) for name in harness_catalog.NAMES}
+        harness = harness_catalog.require(profile.get('harness'))
+        release = harness_catalog.artifact(harness).resolve(directory)
     manifest = {"kind": KIND, "engine_commit": engine_commit, "profile": profile["profile"],
                 "profile_sha512": digest(profile), "branch": branch, "architecture": "x86_64",
                 "world": sorted(world), "repositories": repositories, "keys": key_hashes,
@@ -381,7 +379,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
         manifest['dom0_linux_args'] = profile.get('dom0_linux_args')
     manifest['tailscale'] = tailscale
     if expected_profile == 'air-alpine-v1':
-        manifest.update(harnesses)
+        manifest[harness] = release
         # The root files are inputs too: frozen with the commit that the profile names.
         if 'airunner_source' not in profile:
             raise UpdateError('the runner profile names no runner commit (airunner-source)')
@@ -408,11 +406,13 @@ def verify_inputs(directory, manifest, *, expected_profile):
     if expected_profile == 'router-alpine-v3' or isinstance(manifest, dict) and 'tailscale' in manifest:
         fields.add("tailscale")
     if expected_profile == 'air-alpine-v1':
-        fields.add('codex')
-        # Images frozen before Claude Code remain verifiable. Their version
-        # tuple differs, so they are never reused for a new runner image.
-        if isinstance(manifest, dict) and 'claude' in manifest:
-            fields.add('claude')
+        import harness_catalog
+        # Images frozen with two harnesses (before HARNESS-3) remain verifiable;
+        # they are never reused for a new runner image.
+        harnesses = [name for name in harness_catalog.NAMES if isinstance(manifest, dict) and name in manifest]
+        if not harnesses:
+            raise UpdateError('the runner image inputs contain no harness')
+        fields.update(harnesses)
         # Images frozen before the runner setup moved (AIR-1c) remain verifiable;
         # their profile digest differs, so they are never reused.
         if isinstance(manifest, dict) and 'air_root' in manifest:
@@ -457,11 +457,8 @@ def verify_inputs(directory, manifest, *, expected_profile):
         if {'tailscale', 'tailscale-openrc'} & names:
             raise UpdateError('image package closure must not contain the Alpine Tailscale package')
     if expected_profile == 'air-alpine-v1':
-        import harness_catalog
-        for name in harness_catalog.NAMES:
-            # The field check above permits only an image older than Claude Code to lack one.
-            if name in manifest:
-                harness_catalog.artifact(name).verify(directory, manifest[name])
+        for name in harnesses:
+            harness_catalog.artifact(name).verify(directory, manifest[name])
         if 'air_root' in manifest:
             frozen = directory / 'air-root.json'
             if (frozen.is_symlink() or not frozen.is_file() or

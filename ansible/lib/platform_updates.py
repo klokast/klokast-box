@@ -122,21 +122,27 @@ def verify_router_qualification(inputs, candidate):
         raise UpdateError('router image identity, reboot, or storage refusal evidence differs')
 
 
+# The field of the release record that identifies the artifact of each harness. This module
+# runs alone on dom0, so it cannot import harness_catalog.
+HARNESS_CHECKSUMS = {'claude': 'sha512', 'codex': 'sha256'}
+
+
 def no_application_release(inputs, candidate, normal):
     """Create non-authoritative release evidence from one checked template build."""
     if inputs.get('profile') == 'vpn-egress-alpine-v1':
         verify_vpn_service_qualification(candidate, normal)
     if inputs.get('profile') == 'air-alpine-v1':
-        codex = inputs.get('codex', {})
-        claude = inputs.get('claude')
-        expected = {'codex_version': codex.get('version'), 'codex_sha256': codex.get('sha256'),
-                    'sandbox': True, 'native_tools': True}
-        if claude is not None:
-            expected.update(claude_version=claude.get('version'), claude_sha512=claude.get('sha512'))
-        if (not codex.get('version') or not codex.get('sha256') or
-                claude is not None and (not claude.get('version') or not claude.get('sha512')) or
+        harnesses = {name: inputs[name] for name in HARNESS_CHECKSUMS if name in inputs}
+        expected = {'native_tools': True}
+        for name, record in harnesses.items():
+            for field in ('version', HARNESS_CHECKSUMS[name]):
+                expected[name + '_' + field] = record.get(field)
+        # Only Codex has a sandbox command that the image test runs.
+        if 'codex' in harnesses:
+            expected['sandbox'] = True
+        if (not harnesses or not all(expected.values()) or
                 candidate.get('boot_test', {}).get('native_tools') != expected):
-            raise UpdateError('runner image lacks matching native Codex, Claude Code and sandbox qualification')
+            raise UpdateError('runner image lacks the matching qualification of its harness')
     if inputs.get('profile') in ('ops-alpine-v1','air-alpine-v1') and candidate.get('boot_test', {}).get('infrastructure_storage') != STORAGE_QUALIFICATION:
         raise UpdateError('infrastructure image lacks retained-state qualification')
     router = inputs.get('profile') == 'router-alpine-v3'

@@ -28,7 +28,7 @@ set -eu
 
 @unittest.skipUnless(shutil.which('ansible-playbook'), 'ansible-playbook is required')
 class RunnerRender(unittest.TestCase):
-    def render(self):
+    def render(self, harness='claude'):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             for role in ('air-candidate', 'vm-dns'):
@@ -54,7 +54,8 @@ class RunnerRender(unittest.TestCase):
             result = work / 'out/runner-files.json'; result.parent.mkdir()
             (work / 'args.json').write_text(json.dumps({'air_candidate_result': str(result),
                                                         'air_candidate_bootstrap_dns': ['1.1.1.1', '8.8.8.8'],
-                                                        'air_candidate_git_user': 'lechat'}))
+                                                        'air_candidate_git_user': 'lechat',
+                                                        'air_candidate_harness': harness}))
             run = subprocess.run(['ansible-playbook', '-i', str(work / 'hosts.json'),
                                   str(work / 'playbooks/74-air-candidate-render.yml'),
                                   '--limit', 'k002-air', '-e', '@' + str(work / 'args.json')],
@@ -81,6 +82,12 @@ class RunnerRender(unittest.TestCase):
             self.assertEqual(settings['hooks'][event], [{'hooks': [{
                 'type': 'command', 'timeout': 30, 'command': '/usr/local/bin/klokast-air-workspace record --claude-hook'}]}])
         personalize.validate_runner_files({'role': 'air', 'runner_files': files})
+        # A runner without Claude Code gets the same files without the Claude Code settings.
+        del files['etc/claude-code/managed-settings.json']
+        codex = self.render('codex')
+        self.assertEqual(codex, files)
+        personalize.validate_runner_files({'role': 'air', 'runner_files': codex})
+
 
 class RunnerFileValidation(unittest.TestCase):
     FILES = {'etc/gitconfig': 'a\n', 'etc/claude-code/managed-settings.json': '{}\n',

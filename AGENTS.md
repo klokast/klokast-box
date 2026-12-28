@@ -11,7 +11,7 @@ Before running any Platform operation, identify where the command must execute.
 
 The IT infrastructure you manage is remote: it consists of self-hosted bare-metal servers physically located in the homes of the user and his family members. The `controller` on which you run Ansible playbooks is hosted within the target infrastructure itself.
 
-- The AI runner is `<box>-air`, or `<box>-air-<slug>` for an additional runner of the box, as user `agent`, for example `k002-air`. It is an in-Platform Xen VM with `tag:airunner`. It runs Codex and Claude Code and is a remote terminal to the controller. It is not the Platform execution locus or credential custodian and must not hold Platform private state, Tailscale OAuth material, or controller credentials. The cloud hosts `vultr-ops` and `hetzner-ops` are decommissioned.
+- The AI runner is `<box>-air`, or `<box>-air-<slug>` for an additional runner of the box, as user `agent`, for example `k002-air`. It is an in-Platform Xen VM with `tag:airunner`. It runs one coding agent, its [harness](doc/airunner.md#harness-catalog), and is a remote terminal to the controller. It is not the Platform execution locus or credential custodian and must not hold Platform private state, Tailscale OAuth material, or controller credentials. The cloud hosts `vultr-ops` and `hetzner-ops` are decommissioned.
 
 - Each box has its own controller `<box>-ops`, which owns that box. Run box
   operations on the owner of the box as `smith`. The guardian of the box, which
@@ -27,7 +27,7 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 
 - Do not direct-SSH from the runner to Platform dom0/router/VM hosts as `root` for inspection. Tailnet policy is expected to reject that path; use the controller that owns the box, checked-in dispatchers, or Ansible inventory from the controller, and escalate with `doas` only inside approved workflows.
 
-- On `<box>-air`, local work is limited to repo editing, syntax checks and repository tests of that source, Codex and Claude Code execution, self-maintenance, and opening the remote-terminal path to `tag:ops`.
+- On `<box>-air`, local work is limited to repo editing, syntax checks and repository tests of that source, execution of the coding agent, self-maintenance, and opening the remote-terminal path to `tag:ops`.
 
 - If the user plans to run bash commands from his MacBook, beware that Tailscale Access List may limit which machines he can reach directly.
 

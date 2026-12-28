@@ -37,12 +37,5 @@
   ],
   "repository_origin": "https://dl-cdn.alpinelinux.org/alpine",
   "security_origin": "https://secdb.alpinelinux.org",
-  "release_metadata": "https://alpinelinux.org/releases.json",
-  "codex": {
-    "channel": "stable",
-    "target": "x86_64-unknown-linux-musl"
-  },
-  "claude": {
-    "channel": "stable"
-  }
+  "release_metadata": "https://alpinelinux.org/releases.json"
 }

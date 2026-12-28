@@ -86,19 +86,27 @@ class RunnerImageTests(unittest.TestCase):
 
     def test_enrollment_and_firewall_sources_invalidate_image_reuse(self):
         profile=json.loads((ROOT/'ansible/update-profiles/air-alpine-v1.json').read_text())
-        qualified=infrastructure_images.qualify_profile(profile,repo=ROOT)
-        self.assertEqual(qualified['airunner_source'],SOURCE)
+        def qualify(harness='claude'):return infrastructure_images.qualify_profile(profile,repo=ROOT,harness=harness)
+        qualified=qualify()
+        self.assertEqual((qualified['airunner_source'],qualified['harness']),(SOURCE,'claude'))
         # A new runner pin is a new profile: image reuse compares its digest (profile_sha512).
         from platform_updates import digest
         with patch.object(infrastructure_images,'runner_source',return_value=dict(SOURCE,commit='b'*40)):
-            self.assertNotEqual(digest(infrastructure_images.qualify_profile(profile,repo=ROOT)),digest(qualified))
+            self.assertNotEqual(digest(qualify()),digest(qualified))
+        # An image of another harness has another profile, so no runner can take it.
+        self.assertNotEqual(digest(qualify('codex')),digest(qualified))
+        with self.assertRaisesRegex(ValueError,"unknown harness 'mistral'"):qualify('mistral')
+        with self.assertRaisesRegex(RuntimeError,'requires its harness'):qualify(None)
+        controller=json.loads((ROOT/'ansible/update-profiles/ops-alpine-v1.json').read_text())
+        with self.assertRaisesRegex(RuntimeError,'only a runner image'):
+            infrastructure_images.qualify_profile(controller,repo=ROOT,harness='claude')
         original=Path.read_bytes
         for relative in ('guest_enrollment.py','guest-enrollment.openrc','air.yml','nftables.nft.j2',
                          'ssh-crypto-policy.conf','air-update'):
             def read(path):
                 return original(path)+(b'\n# changed\n' if path.name==relative else b'')
             with self.subTest(relative=relative),patch.object(Path,'read_bytes',read):
-                altered=infrastructure_images.qualify_profile(profile,repo=ROOT)
+                altered=qualify()
                 self.assertNotEqual(altered['recipe_sha512'],qualified['recipe_sha512'])
         # mosh pulls in the SSH client; freeze() requires it in the closure.
         self.assertNotIn('openssh',profile['packages'])
@@ -118,7 +126,7 @@ class RunnerImageTests(unittest.TestCase):
         module=load('air_personalization_test',ROOT/'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py')
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
-            for name,content in {'etc/klokast-template.json':'{"profile":"air-alpine-v1"}',
+            for name,content in {'etc/klokast-template.json':'{"profile":"air-alpine-v1"}','etc/klokast-claude.json':'{}',
                                  'usr/local/libexec/air-firewall.nft':vm_template_inputs.air_firewall(ROOT)}.items():
                 path=root/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)
             value={'role':'air','box':'boxa','agent_uid':1004,'agent_gid':1004,

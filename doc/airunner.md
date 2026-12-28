@@ -88,7 +88,7 @@ connection asks nothing. `add` and `remove` delete an older key of the name.
 
 - Xen guest name `air` or `air-<slug>`; Alpine Linux; 2 vCPUs, 4096 MiB RAM, a
   50 GiB root LV and a separate 50 GiB data LV.
-- Runs Codex and Claude Code directly as unprivileged `agent`. Preserve its
+- Runs its [harness](#harness-catalog) directly as unprivileged `agent`. Preserve its
   numeric UID and GID and `/home/agent` during migration. `neo` provides
   maintenance and recovery; root password login is locked.
 - Uses the `usr` bridge and the addresses of its [number](#runner-names). The
@@ -100,8 +100,9 @@ connection asks nothing. `add` and `remove` delete an older key of the name.
 ## Image
 
 The runner uses the existing isolated Alpine builder with profile
-`air-alpine-v1`. Image reuse binds the native Codex and Claude Code versions
-and artifact checksums. Images contain no credentials or machine identity.
+`air-alpine-v1` and the harness that the Instance declares for the runner.
+Image reuse binds the version and the artifact checksum of this harness. Images
+contain no credentials or machine identity.
 
 The runner is the test locus for unreviewed source. The image contains the
 Alpine `ansible` and Python packages that the controller profile also
@@ -122,12 +123,12 @@ only the signing key pinned in `ansible/lib/claude_artifact.py` for that index;
 native APK checks the package against it. The builder extracts only the binary
 to `/opt/claude`, outside the Alpine package database.
 
-The latest stable Codex and Claude Code packages are selected for every new
-image. CLI and native app-server packages follow the qualified image; retained
+The latest stable release of the harness is selected for every new image. A
+release of another harness starts no build. CLI and native app-server packages follow the qualified image; retained
 user installers cannot silently keep an older runtime selected. Build version
-records are evidence, not desired-state pins. A candidate older than an
-installed runtime or a newly published stable release of either tool is refused
-before shutdown. Retain all discussion, authentication and configuration state.
+records are evidence, not desired-state pins. A candidate older than the
+installed runtime or than a newly published stable release of its harness is
+refused before shutdown. Retain all discussion, authentication and configuration state.
 Local reconstruction uses native resume and retained files, independent of
 cross-machine storage adapters.
 
@@ -138,13 +139,24 @@ is the only list of the supported harnesses: `claude` (Claude Code) and `codex`
 (Codex). For each one it names the controller module that gets and verifies
 the release, the program and how it prints its version, the state in the
 [retained home](#retained-home), the prompt history, and the setting that turns
-the self-update off. Each image contains all of them.
+the self-update off.
+
+The image of a runner contains one harness: the one that the
+[Instance](klokast-instance-specification.md) declares for it. The builder, the
+image test, the runner checks and the boot read it from the release record
+`/etc/klokast-NAME.json` in the image. Runners of one box with different
+harnesses use different images.
+
+A runner never changes its harness (`DEC-AIR-HARNESS-FIXED`), because each boot
+deletes the state of a harness that the image does not contain. An update
+refuses a declaration with another harness than the machine has. For another
+harness, add another runner with `kk air add`.
 
 Code that runs alone on dom0, in the image builder or in the guest repeats
 these names; `ansible/tests/test_harness_catalog.py` compares them. To add a
 harness: add its catalog entry and its release module, then follow the
 failures of that test. The state folders come first: each boot deletes a home
-entry that `AIR_HOME` does not name.
+entry that `AIR_HOME` and `AIR_HARNESS_HOME` do not name.
 
 ### Runner configuration
 
@@ -210,8 +222,11 @@ code that runs as root in the runner VM. The VM boundary limits it: its
 output decides only the closure and restore of the runner itself.
 
 The image also contains the runner firewall. The files that depend on Instance
-values are the Git author, the Claude Code controller permissions, and the DNS
-setting. Before the freeze, the controller renders them with
+values are the Git author, the DNS setting and, for Claude Code, its managed
+settings with the controller permissions. The Git author is the
+[Git user name](klokast-instance-specification.md) of the harness, with the
+address `NAME@RUNNER`. It is a label: each process of `agent` can change it, so
+it is no proof of the author. Before the freeze, the controller renders them with
 `74-air-candidate-render.yml` (role `air-candidate`), which uses the templates
 of the `vm-dns` role. The finalizer writes them before the first boot;
 `RUNNER_FILES` in `vm_infrastructure_personalize.py` is the exact list. After
@@ -318,7 +333,7 @@ unknown after a loss, so it must not stay valid. Setup and recovery commands are
 
 ## Workspace
 
-Each runner has its own `agent` tmux workspace and its own Codex and Claude Code
+Each runner has its own `agent` tmux workspace and its own
 discussions on its retained home. No command moves a discussion or a workspace
 to another runner, and no runner trusts data from another runner. `kk air`
 refuses a [closed](#runner-closure) runner and names the operation that closed
@@ -478,10 +493,11 @@ earlier boot into such a save, so the next login restores it.
 
 Replacement retains `/home/agent`, same-machine Tailscale state, and the runner
 archive copy. Keep the archive bind read-only. The runner home keeps only
-declared state: the work in `src`, the Codex and Claude Code discussions and
-logins, the workspace saves, the runner Git key, the plan key, the connector repository keys and known hosts, the GitHub CLI
+declared state: the work in `src`, the discussions and logins of its
+[harness](#harness-catalog), the workspace saves, the runner Git key, the plan key, the connector repository keys and known hosts, the GitHub CLI
 login, the controller contacts, the shell history and the terminal
-descriptions. `AIR_HOME` in `vm_infrastructure_storage.py` is the exact list. At
+descriptions. `AIR_HOME` and `AIR_HARNESS_HOME` in
+`vm_infrastructure_storage.py` are the exact list. At
 each boot, before any login, the storage service removes every other home entry
 and follows no link. Thus a change to `~/.bashrc` or another home file does not
 survive a reboot or a replacement. The shell, tmux and Git settings are

@@ -171,6 +171,8 @@ class ServiceDecisions(unittest.TestCase):
         p=patch.object(updates.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext);p.start();self.addCleanup(p.stop)
         p=patch.object(updates,'finish_frozen',side_effect=updates.finish);p.start();self.addCleanup(p.stop)
         p=patch.object(updates.configuration_identity,'describe',return_value=('d'*128,{'role vm-dns':'e'*128}));self.identity=p.start();self.addCleanup(p.stop)
+        # The Instance declares the harness of each runner.
+        p=patch('vm_control_configuration.declared_runner',return_value={'harness':'claude','git_user':'claude'});self.runner=p.start();self.addCleanup(p.stop)
 
     def test_runner_busy_skips_before_any_image_or_disk_work(self):
         with patch.object(air_maintenance,'remote',return_value={'idle':False,'busy_pids':[123,456],'hold_seconds':1800}), \
@@ -181,7 +183,20 @@ class ServiceDecisions(unittest.TestCase):
         self.assertEqual([call.args[2] for call in self.step.call_args_list],['status'])
         image.assert_not_called();self.revision.assert_not_called()
 
+    def test_a_runner_keeps_its_harness(self):
+        self.record['requested_configuration']['codex_version']='1.2.3'
+        with patch.object(air_maintenance,'remote',return_value={'idle':True}),patch.object(updates.images,'local_action') as image:
+            with self.assertRaisesRegex(RuntimeError,'declares the harness claude for boxa-air, and the machine has codex. A runner keeps its harness'):
+                updates.execute('boxa','air')
+            # An image with two harnesses, from before HARNESS-3, contains the declared one.
+            self.record['requested_configuration']['claude_version']='2.1.3-r1'
+            image.side_effect=RuntimeError('image build reached')
+            with self.assertRaisesRegex(RuntimeError,'image build reached'):
+                updates.execute('boxa','air')
+        image.assert_called_once_with('boxa','air-alpine-v1','c'*40,'prepare',harness='claude')
+
     def test_idle_runner_preparation_only_probes_the_target(self):
+        self.record['requested_configuration']['claude_version']='2.1.3-r1'
         with patch.object(air_maintenance,'remote',return_value={'idle':True,'maintenance':False}) as remote:
             result=updates.execute('boxa','air',dry_run=True)
         self.assertEqual(result['state'],'planned')
@@ -236,7 +251,7 @@ class ServiceDecisions(unittest.TestCase):
         self.assertEqual([call.args[2] for call in self.step.call_args_list],['status'])
 
     def test_fenced_runner_is_replaced_from_recorded_evidence_without_runner_access(self):
-        failed={'operation_id':'f'*24,'box':'boxa','role':'air','requested_configuration':{'before':self.before}}
+        failed={'operation_id':'f'*24,'box':'boxa','role':'air','requested_configuration':{'before':self.before,'claude_version':'2.1.3-r1'}}
         self.step.return_value={'pending':[],'installed':None,'failed':failed,
                                 'assignment':{'operation_id':'f'*24,'stage':'failed','selection':'fenced'}}
         with patch.object(air_maintenance,'remote') as remote,patch.object(updates.vm_service_probe,'probe') as live, \

@@ -95,7 +95,8 @@ class LatestTemplateTests(unittest.TestCase):
                 self.assertEqual(first['branch'], 'v3.24')
                 self.assertNotEqual(first['inputs_sha512'], second['inputs_sha512'])
                 for name in ('air-alpine-v1', 'ops-alpine-v1', 'vpn-egress-alpine-v1'):
-                    self.assertEqual(cli.prepare('boxa', inputs_only=True, profile_name=name)['profile'], name)
+                    self.assertEqual(cli.prepare('boxa', inputs_only=True, profile_name=name,
+                                                 harness='claude' if name == 'air-alpine-v1' else None)['profile'], name)
                 cleanup.assert_not_called()
                 reuse.assert_not_called()
 
@@ -249,6 +250,14 @@ class TemplateReuseTests(unittest.TestCase):
             fresh['codex'].update(change)
             self.seal(fresh)
             self.assertIsNone(self.reuse(fresh)[0])
+        # A runner of the same box with another harness has its own latest image; this one is not compared.
+        other = copy.deepcopy(self.inputs)
+        other['claude'] = other.pop('codex')
+        self.seal(other)
+        with patch('sys.stderr', new_callable=io.StringIO) as messages:
+            result, command = self.reuse(other)
+        self.assertIsNone(result); command.assert_not_called()
+        self.assertNotIn('versions changed', messages.getvalue())
         boot['native_tools']['sandbox'] = False
         self.cli.write(self.directory / 'candidate.json', self.candidate)
         self.assertIsNone(self.reuse()[0])

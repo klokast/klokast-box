@@ -89,9 +89,10 @@ def device_test(initialize=False):
 
 
 def native_runner_test():
-    record = json.loads(Path('/etc/klokast-codex.json').read_text())
-    if run(['/usr/local/bin/codex', '--version']) != 'codex-cli ' + record['version']:
-        raise RuntimeError('Codex version differs from frozen native artifact')
+    codex, claude = Path('/etc/klokast-codex.json'), Path('/etc/klokast-claude.json')
+    if not codex.exists() and not claude.exists():
+        raise RuntimeError('the runner image contains no harness')
+    result = {'native_tools': True}
     for command in (['git', '--version'], ['gh', '--version'], ['go', 'version'],
                     ['python3', '--version'], ['sqlite3', '--version'], ['tmux', '-V'],
                     ['mosh-server', '--version'], ['ps', '--version'],
@@ -104,14 +105,16 @@ def native_runner_test():
         pwd.getpwnam('template-test')
     except KeyError:
         run(['adduser', '-D', '-u', '2000', '-h', '/home/template-test', 'template-test'])
-    run(['su', '-s', '/bin/sh', 'template-test', '-c',
-         "cd /home/template-test && exec /usr/local/bin/codex sandbox -c 'sandbox_mode=\"read-only\"' -- /bin/sh -c "
-         "'test $(id -u) = 2000 && ! touch /home/template-test/sandbox-must-deny-write'"])
-    if Path('/home/template-test/sandbox-must-deny-write').exists():
-        raise RuntimeError('native Codex read-only sandbox allowed a home-directory write')
-    result = {'codex_version': record['version'], 'codex_sha256': record['sha256'],
-              'sandbox': True, 'native_tools': True}
-    claude = Path('/etc/klokast-claude.json')
+    if codex.exists():
+        record = json.loads(codex.read_text())
+        if run(['/usr/local/bin/codex', '--version']) != 'codex-cli ' + record['version']:
+            raise RuntimeError('Codex version differs from frozen native artifact')
+        run(['su', '-s', '/bin/sh', 'template-test', '-c',
+             "cd /home/template-test && exec /usr/local/bin/codex sandbox -c 'sandbox_mode=\"read-only\"' -- /bin/sh -c "
+             "'test $(id -u) = 2000 && ! touch /home/template-test/sandbox-must-deny-write'"])
+        if Path('/home/template-test/sandbox-must-deny-write').exists():
+            raise RuntimeError('native Codex read-only sandbox allowed a home-directory write')
+        result.update(codex_version=record['version'], codex_sha256=record['sha256'], sandbox=True)
     if claude.exists():
         record = json.loads(claude.read_text())
         run(['su', '-s', '/bin/sh', 'template-test', '-c',

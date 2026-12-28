@@ -518,9 +518,10 @@ class LocalImageTests(unittest.TestCase):
         for profile in images.PROFILES:
             with self.subTest(profile=profile), patch.object(images.subprocess, 'run',
                     return_value=SimpleNamespace(returncode=0, stdout='{"state":"candidate-reused"}', stderr='')) as run:
-                images.local_action('boxa', profile, 'a' * 40, 'prepare')
+                harness = 'claude' if profile == 'air-alpine-v1' else None
+                images.local_action('boxa', profile, 'a' * 40, 'prepare', harness=harness)
                 self.assertEqual(run.call_args.args[0][2], 'smith@boxa-ops')
-                self.assertEqual(run.call_args.args[0][-1], profile)
+                self.assertEqual(run.call_args.args[0][-2:], [profile, harness or '-'])
                 self.assertIn('checkout --quiet --detach "$revision"', run.call_args.kwargs['input'])
                 self.assertIn('--profile "$profile"', run.call_args.kwargs['input'])
 
@@ -530,7 +531,7 @@ class LocalImageTests(unittest.TestCase):
         from types import SimpleNamespace
         with patch.object(images.subprocess, 'run', return_value=SimpleNamespace(
                 returncode=0, stdout='{}', stderr='')) as remote:
-            images.local_action('boxa', images.PROFILES[0], 'a'*40, 'prepare')
+            images.local_action('boxa', 'ops-alpine-v1', 'a'*40, 'prepare')
             script=remote.call_args.kwargs['input'].split('mkdir -p -m 0700 /var/lib/klokast/updates/discovery/cache',1)[0]
         for condition in ('behind','dirty','diverged','unreachable'):
             with self.subTest(condition=condition), tempfile.TemporaryDirectory() as d:
@@ -552,7 +553,7 @@ class LocalImageTests(unittest.TestCase):
                 if condition=='unreachable':git('remote','set-url','origin',str(root/'absent'),cwd=source)
                 prefix=script.replace('/home/smith/src/klokast/klokast-box',str(source)).replace(
                     '/usr/local/sbin/klokast-controller-guard --require-local-image-box "$box" >/dev/null','true')
-                result=subprocess.run(['sh','-s','--','boxa',revision,'prepare','-',images.PROFILES[0]],
+                result=subprocess.run(['sh','-s','--','boxa',revision,'prepare','-','ops-alpine-v1','-'],
                                       input=prefix,capture_output=True,text=True)
                 if condition=='behind':
                     self.assertEqual(result.returncode,0,result.stderr)
@@ -603,6 +604,13 @@ echo '{"state":"candidate-built"}'
                          ('boxa', 'ops-alpine-v1', 'a' * 40, 'cleanup')):
                 with self.assertRaisesRegex(RuntimeError, 'invalid local image'):
                     images.local_action(*args)
+            for args, harness in ((('boxa', 'air-alpine-v1', 'a' * 40, 'prepare'), None),
+                                  (('boxa', 'ops-alpine-v1', 'a' * 40, 'prepare'), 'claude'),
+                                  (('boxa', 'air-alpine-v1', 'a' * 40, 'cleanup', 'b' * 24), 'claude')):
+                with self.assertRaisesRegex(RuntimeError, 'requires its harness'):
+                    images.local_action(*args, harness=harness)
+            with self.assertRaisesRegex(ValueError, 'unknown harness'):
+                images.local_action('boxa', 'air-alpine-v1', 'a' * 40, 'prepare', harness='x; reboot')
             run.assert_not_called()
 
 

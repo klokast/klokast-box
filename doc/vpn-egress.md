@@ -518,7 +518,7 @@ VMs. On a box with an installed gateway, [router
 redirection](#router-redirection) therefore sends every public download of the
 controller through the gateway: public source Git fetches, Alpine indexes and
 packages, official release metadata, the `community.general` archive,
-the signed upstream Tailscale archive, and the Codex and Claude Code artifacts.
+the signed upstream Tailscale archive, and the release of the runner harness.
 The download commands set no proxy and ignore ambient proxy variables. On a box
 without a gateway, the router routes them direct.
 

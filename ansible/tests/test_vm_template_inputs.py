@@ -262,7 +262,7 @@ class InputsTests(unittest.TestCase):
             with self.assertRaisesRegex(UpdateError, "lacks a dependency of tool"):
                 v.builder_packages(root, manifest, {"tool"})
 
-    def freeze_closure(self, root, name, closure, extra=(), calls=None):
+    def freeze_closure(self, root, name, closure, extra=(), calls=None, harness='claude'):
         """Freeze a real profile while a fake APK resolves it to the given closure."""
         profile = json.loads((REPO / 'ansible/update-profiles' / (name + '.json')).read_text())
         profile['packages'] = [*profile['packages'], *extra]
@@ -289,7 +289,7 @@ class InputsTests(unittest.TestCase):
                 patch('claude_artifact.resolve', return_value={'synthetic': True}), patch('claude_artifact.verify'), \
                 patch.object(v, 'air_root_files', return_value={'etc/motd': {'content': 'm\n', 'mode': 0o644}}):
             if name == 'air-alpine-v1':
-                profile = dict(profile, airunner_source={'repository': 'https://example.com/r', 'commit': 'b' * 40})
+                profile = dict(profile, harness=harness, airunner_source={'repository': 'https://example.com/r', 'commit': 'b' * 40})
             return v.freeze(directory, profile, 'v3.24', 'a' * 40, key_root=root / 'keys', expected_profile=name,
                             component_resolver=lambda directory: {'synthetic': True})
 
@@ -317,7 +317,11 @@ class InputsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             manifest = self.freeze_closure(root, 'air-alpine-v1', closure)
-            self.assertIn('codex', manifest)
+            # The image contains one harness only.
+            self.assertEqual({'claude', 'codex'} & set(manifest), {'claude'})
+            self.assertEqual({'claude', 'codex'} & set(self.freeze_closure(root, 'air-alpine-v1', closure, harness='codex')), {'codex'})
+            with self.assertRaisesRegex(ValueError, 'unknown harness None'):
+                self.freeze_closure(root, 'air-alpine-v1', closure, harness=None)
             # The root files are frozen inputs, with the runner commit of the profile.
             self.assertEqual(manifest['air_root']['source']['commit'], 'b' * 40)
             frozen = next(root.glob('air-alpine-v1-*/air-root.json'))
@@ -493,20 +497,31 @@ class InputsTests(unittest.TestCase):
                          component_resolver=lambda directory: {})
             self.assertFalse((Path(temporary) / 'inputs').exists())
 
-    def test_native_runner_test_creates_its_account_without_the_podman_test(self):
+    def native_runner_test(self, *records):
+        """Run the image test of a runner that contains only the harness records RECORDS."""
         smoke = module('smoke_native_account', REPO / 'ansible/roles/vm-template-builder/files/vm-template-smoke-guest')
         commands = []
         def run(argv):
             commands.append(argv)
             return 'codex-cli 1.2.3' if argv[0] == '/usr/local/bin/codex' else ''
-        exists = Path.exists
         with patch.object(smoke, 'run', side_effect=run), \
                 patch.object(smoke.pwd, 'getpwnam', side_effect=KeyError('template-test')), \
-                patch.object(Path, 'read_text', return_value='{"version": "1.2.3", "sha256": "%s"}' % ('f' * 64)), \
-                patch.object(Path, 'exists', lambda path: False if str(path).startswith(('/etc/klokast-claude', '/home', '/root', '/etc/machine-id')) else exists(path)):
-            self.assertTrue(smoke.native_runner_test()['sandbox'])
+                patch.object(Path, 'read_text', return_value='{"version": "1.2.3", "sha256": "f256", "sha512": "f512"}'), \
+                patch.object(Path, 'exists', lambda path: str(path) in ['/etc/klokast-' + name + '.json' for name in records]):
+            return smoke.native_runner_test(), commands
+
+    def test_native_runner_test_creates_its_account_without_the_podman_test(self):
+        result, commands = self.native_runner_test('codex')
+        self.assertEqual(result, {'native_tools': True, 'sandbox': True, 'codex_version': '1.2.3', 'codex_sha256': 'f256'})
         account = commands.index(['adduser', '-D', '-u', '2000', '-h', '/home/template-test', 'template-test'])
         self.assertLess(account, next(i for i, argv in enumerate(commands) if argv[0] == 'su'))
+
+    def test_native_runner_test_checks_only_the_harness_of_the_image(self):
+        result, commands = self.native_runner_test('claude')
+        self.assertEqual(result, {'native_tools': True, 'claude_version': '1.2.3', 'claude_sha512': 'f512'})
+        self.assertFalse([argv for argv in commands if 'codex' in ' '.join(map(str, argv))])
+        with self.assertRaisesRegex(RuntimeError, 'contains no harness'):
+            self.native_runner_test()
 
     def test_runner_profile_is_refused_with_a_container_runtime(self):
         profile = json.loads((REPO / 'ansible/update-profiles/air-alpine-v1.json').read_text())
