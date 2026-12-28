@@ -97,10 +97,10 @@ values to Platform code.
 ### SSH host keys
 
 Each SSH server of the Platform is a Tailscale SSH server, except for short
-periods: the router first contact, the VM bootstrap and the dom0
-reinstallation. When `tailscaled` runs as root on Linux, it serves the OpenSSH
-host key files in `/etc/ssh`. For a type without a file there, it makes its own
-key in `/var/lib/tailscale/ssh`. Its own RSA key has 2048 bits. Thus:
+periods: the VM bootstrap and the dom0 reinstallation. When `tailscaled` runs
+as root on Linux, it serves the OpenSSH host key files in `/etc/ssh`. For a
+type without a file there, it makes its own key in `/var/lib/tailscale/ssh`.
+Its own RSA key has 2048 bits. Thus:
 
 - The `/etc/ssh` RSA key of a VM or router is its identity for OpenSSH and
   for Tailscale SSH. Identity, retention and update code keeps these files.
@@ -175,7 +175,7 @@ Measured from `k001-ops` and `k002-ops` on 2026-12-06 and 2026-12-07.
 
 | Product | Version | Where | Cryptography that the Platform depends on |
 | --- | --- | --- | --- |
-| OpenSSH | 10.6p2 | Controllers and router template (Alpine 3.25) | SSH client and the first-contact server |
+| OpenSSH | 10.6p2 | Controllers and router template (Alpine 3.25) | SSH client on controllers, key generation on the router |
 | OpenSSH | 10.3p1 | Runners (Alpine 3.24) | SSH client. No ML-DSA keys. |
 | OpenSSH | 10.0 | Bootstrap ISO (Debian 13) | Bootstrap server. No ML-DSA keys. |
 | OpenSSL | 3.5.10 (`k001-dom0`: 3.5.9) | Controllers and dom0 | TLS, key generation. Has ML-KEM-1024 and ML-DSA-87. |
@@ -251,13 +251,11 @@ Measured on 2026-12-05 to 2026-12-07 from `k002-ops` (OpenSSH 10.6, OpenSSL
 
 - The SSH policy file, the client policy on controllers and runners, the
   runner Git command.
-- `platform-known-hosts` and the router first-contact pin return only the RSA
-  key. The pinned `github.com` key is the RSA key: a controller holds it in a
-  root file, and the runner convergence removes the other types from
-  `known_hosts`.
-- The router first contact makes its RSA key with 3072 bits. The dom0 first
-  SSD boot and the `dom0-tailscale` role give dom0 a 3072-bit Tailscale SSH
-  RSA key.
+- `platform-known-hosts` returns only the RSA key. The pinned `github.com` key
+  is the RSA key: a controller holds it in a root file, and the runner
+  convergence removes the other types from `known_hosts`.
+- The dom0 first SSD boot and the `dom0-tailscale` role give dom0 a 3072-bit
+  Tailscale SSH RSA key.
 - `cloudflared` runs with `--post-quantum`.
 - Console hash checks accept only `$6$`. The dom0 health check warns on
   another hash. The unused lbu cipher setting and the Hetzner SSH file are
@@ -314,10 +312,9 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    removed. These are the runner Git key (`air-user-bootstrap`), the
    Instance keys (`68-ops-instance-git.yml`, `ops-controller`), the static
    site and source repository keys, and the checks in `controller_setup.py`
-   and `ksa-air-git`. The keys for Platform OpenSSH
-   servers (router first contact, VM bootstrap, out-of-band upload) change to
-   `ssh-mldsa44-ed25519` with phase 1. The test lists each file as a known
-   violation.
+   and `ksa-air-git`. The keys for Platform OpenSSH servers (VM bootstrap,
+   out-of-band upload) change to `ssh-mldsa44-ed25519` with phase 1. The test
+   lists each file as a known violation.
 3. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
    Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are

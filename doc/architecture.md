@@ -1382,7 +1382,7 @@ controller reads only the pinned RSA key in its root file
 machine publishes its new key in the map. A host that publishes no key, or a
 name that does not select exactly one peer, stops the connection. The Tailscale
 control plane remains the source of these keys: Tailnet Lock is not enabled.
-Bootstrap, first-contact and NanoKVM paths keep their own rules.
+Bootstrap and NanoKVM paths keep their own rules.
 
 <a id="via-derp"></a>
 A Tailnet path is *via-DERP* when its packets go through a Tailscale DERP

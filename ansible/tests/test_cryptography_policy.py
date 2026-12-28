@@ -23,7 +23,6 @@ POLICY_LOOKUP = "playbook_dir ~ '/../lib/ssh-crypto-policy.conf'"
 
 # Each OpenSSH server configuration that the Platform writes.
 # No Ansible file writes an sshd configuration: no VM runs an OpenSSH server.
-# The router first contact writes its own through crypto_policy.
 SSHD_WRITERS = ()
 
 FORBIDDEN = {
@@ -59,10 +58,9 @@ EXCEPTIONS = {
 # doc/cryptography.md#remaining. Each phase removes its entries; the list can
 # only become shorter.
 KNOWN_VIOLATIONS = {
-    # Phase 2, SSH user keys. The first-contact key check also accepts ECDSA.
-    'ECDSA SSH key': {'ansible/lib/router_initial_contact.py'},
+    # Phase 2, SSH user keys.
     'Ed25519 SSH key': {
-        'ansible/lib/ssh-crypto-policy.conf', 'ansible/lib/router_initial_contact.py',
+        'ansible/lib/ssh-crypto-policy.conf',
         'ansible/playbooks/68-ops-instance-git.yml', 'ansible/roles/air-user-bootstrap/tasks/main.yml',
         'ansible/roles/bootstrap-live-builder/tasks/main.yml',
         'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
@@ -168,8 +166,6 @@ class PolicyInstallation(unittest.TestCase):
         start = init.split('\nensure_tailscale_service_started() {\n', 1)[1]
         self.assertTrue(start.startswith('\tensure_tailscale_rsa_host_key || return 1\n'))
         self.assertIn('rsa_keygen_bits:3072', init)
-        router = (ROOT / 'ansible/lib/router_initial_contact.py').read_text()
-        self.assertIn("size = ['-b', '3072'] if name == 'rsa' else []", router)
 
 
 class ForbiddenNames(unittest.TestCase):

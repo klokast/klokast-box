@@ -21,16 +21,3 @@ def ssh_settings():
             keyword, value = line.split(' ', 1)
             settings.append((keyword, value))
     return settings
-
-
-def ssh_config_text():
-    """Return the policy lines for an sshd_config or ssh_config file."""
-    return ''.join(keyword + ' ' + value + '\n' for keyword, value in ssh_settings())
-
-
-def ssh_options():
-    """Return the policy as OpenSSH client arguments: ['-o', 'Keyword=value', ...]."""
-    options = []
-    for keyword, value in ssh_settings():
-        options += ['-o', keyword + '=' + value]
-    return options
