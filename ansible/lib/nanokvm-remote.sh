@@ -710,16 +710,21 @@ hid_paste() {
 import pathlib
 import sys
 
-# The server types one character in 30 ms and refuses a request above 25 s.
-SIZE = 800
-payload = pathlib.Path(sys.argv[1]).read_bytes().decode()
+payload = pathlib.Path(sys.argv[1]).read_bytes()
 chunk_dir = pathlib.Path(sys.argv[2])
 if not payload:
     raise SystemExit("empty HID payload")
-for index in range(0, len(payload), SIZE):
-    path = chunk_dir / f"chunk-{index // SIZE:04d}"
-    path.write_bytes(payload[index:index + SIZE].encode())
+payload.decode()  # Refuse a text that is not UTF-8.
+index = 0
+while payload:
+    # Server 2.3.6 refuses more than 1024 bytes, later servers more than 833
+    # characters. "ignore" removes only a character that the cut divides.
+    piece = payload[:800].decode(errors="ignore").encode()
+    path = chunk_dir / f"chunk-{index:04d}"
+    path.write_bytes(piece)
     print(path)
+    payload = payload[len(piece):]
+    index += 1
 PY
 
   for chunk in "$chunk_dir"/chunk-*; do

@@ -45,6 +45,8 @@ with open(root + '/api', 'a') as stream:
     print(json.dumps({'url': url, 'config': config, 'body': body,
                       'account': open(account).read() if os.path.exists(account) else None}), file=stream)
 failed = os.environ.get('KVM_FAIL') and url.endswith(os.environ['KVM_FAIL'])
+# The limits of server 2.3.6 (bytes) and of later servers (characters).
+failed = failed or url.endswith('/paste') and (len(body.encode()) > 1024 or len(body) > 833)
 print(json.dumps({'code': -1, 'msg': 'refused by the device'} if failed else
                  {'code': 0, 'data': {'token': os.environ['KVM_TOKEN']}}))
 '''
@@ -133,13 +135,11 @@ class VirtualMedia(unittest.TestCase):
         self.assert_no_secret_argument(PASSWORD, TEXT, TEXT.strip())
 
     def test_a_long_text_is_typed_in_order_with_a_token_file(self):
-        text = ''.join(f'line {number} \u20ac\n' for number in range(300))
+        text = ''.join(f'line {number}\n' for number in range(300)) + 'x' + '\u20ac' * 1000
         value = self.run_tool('--hid-paste-file', self.write('text', text), '--token-file',
                               self.write('token', TOKEN + '\n'))
         self.assertEqual(''.join(call['body'] for call in self.calls()), text)
         self.assertEqual(value['hid_chunks'], str(len(self.calls())))
-        # The server refuses a request above 25 s at 30 ms for each character.
-        self.assertLessEqual(max(len(call['body']) for call in self.calls()), 833)
         self.assert_no_secret_argument()
 
     def test_the_text_comes_from_stdin_or_from_an_argument(self):

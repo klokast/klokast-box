@@ -23,8 +23,9 @@ When to use this:
 - Paste form fields:
   - `content`: text to type through HID
   - `langue`: optional keyboard layout, e.g. `fr` or `de`
-- Paste limit for each request: `1024` characters in version 2.3.6; `833`
-  characters (25 s) in later source. The helper sends pieces of 800.
+- Paste limit for each request: `1024` bytes in version 2.3.6; `833`
+  characters (25 s) in later source. The helper sends pieces of at most 800
+  bytes.
 - Login route: `POST /api/auth/login`. It expects the password encrypted with
   the published vendor passphrase, as the web UI does it. The account is in
   `/etc/kvm/pwd`, with a bcrypt hash.
