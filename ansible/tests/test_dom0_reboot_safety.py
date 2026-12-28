@@ -4,8 +4,8 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DOM0_HEALTH_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
+DOM0_HEALTH_PROGRAM = (
+    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "files" / "dom0_health.py"
 )
 # Each program that writes the Xen configuration of a guest.
 XEN_GUEST_WRITERS = [
@@ -24,21 +24,21 @@ DOM0_PLAYBOOK_OVERVIEW = (
 
 class Dom0RebootSafetyTest(unittest.TestCase):
     def test_dom0_health_fails_dirty_lbu_status(self):
-        text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
+        text = DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8")
 
         self.assertIn('lbu_status = capture(["lbu", "status"])', text)
         self.assertIn('lbu_status["stdout"].strip() == ""', text)
         self.assertIn("lbu status is not clean", text)
 
     def test_dom0_health_fails_tailscale_dns_fight(self):
-        text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
+        text = DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8")
 
         self.assertIn("tailscale_dns_health", text)
         self.assertIn("resolv\\.conf overwritten|dns-fight", text)
         self.assertIn("Tailscale DNS health entries", text)
 
     def test_dom0_health_requires_tailscale_openrc_boot_enablement(self):
-        text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
+        text = DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8")
 
         self.assertIn('Path("/etc/runlevels/default/tailscale")', text)
         self.assertIn('os.path.realpath(tailscale_openrc_path)', text)

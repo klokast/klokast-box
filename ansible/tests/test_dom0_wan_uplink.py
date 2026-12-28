@@ -223,7 +223,7 @@ class InstallationTest(unittest.TestCase):
         self.assertIn('--require-box', play['pre_tasks'][0]['ansible.builtin.command'])
 
     def test_dom0_health_requires_the_watcher(self):
-        health = (ROOT / 'ansible/roles/dom0-health-verification/tasks/main.yml').read_text()
+        health = (ROOT / 'ansible/roles/dom0-health-verification/files/dom0_health.py').read_text()
         self.assertIn('"/etc/udhcpc/post-bound/klokast-wan-network"', health)
         self.assertIn('capture(["rc-service", "klokast-wan-uplink", "status"])', health)
 

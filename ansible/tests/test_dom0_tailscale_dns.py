@@ -81,8 +81,8 @@ class Dom0TailscaleDnsTest(unittest.TestCase):
             / "ansible"
             / "roles"
             / "dom0-health-verification"
-            / "tasks"
-            / "main.yml"
+            / "files"
+            / "dom0_health.py"
         ).read_text(encoding="utf-8")
 
         self.assertIn("/etc/udhcpc/udhcpc.conf", health)

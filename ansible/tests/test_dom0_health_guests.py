@@ -8,9 +8,8 @@ import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HEALTH_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
-)
+HEALTH_ROLE = REPO_ROOT / "ansible" / "roles" / "dom0-health-verification"
+HEALTH_PROGRAM = HEALTH_ROLE / "files" / "dom0_health.py"
 VM_DOM0_VARS = REPO_ROOT / "ansible" / "inventory-policy" / "group_vars" / "vm_dom0.yml"
 
 
@@ -25,11 +24,7 @@ def health_function(script, name):
 
 
 def health_script():
-    for task in yaml.safe_load(HEALTH_TASKS.read_text(encoding="utf-8")):
-        shell = task.get("ansible.builtin.shell", "")
-        if "python3 - <<'PY'" in shell:
-            return shell.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-    raise AssertionError("dom0 health script is missing")
+    return HEALTH_PROGRAM.read_text(encoding="utf-8")
 
 
 class Dom0HealthWorldTest(unittest.TestCase):
@@ -52,15 +47,11 @@ class Dom0HealthWorldTest(unittest.TestCase):
 
 
 class Dom0HealthTaskTest(unittest.TestCase):
-    def test_ansible_can_split_the_health_shell_arguments(self):
-        # Ansible counts quotes in a free-form shell task, also in comments.
-        try:
-            from ansible.parsing.splitter import split_args
-        except ImportError:
-            self.skipTest("ansible is not installed")
-        for task in yaml.safe_load(HEALTH_TASKS.read_text(encoding="utf-8")):
-            if "ansible.builtin.shell" in task:
-                split_args(task["ansible.builtin.shell"])
+    def test_the_task_gives_each_value_that_the_program_reads(self):
+        tasks = yaml.safe_load((HEALTH_ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))
+        self.assertEqual(tasks[0]["ansible.builtin.command"],
+                         {"argv": ["python3", "-"], "stdin": "{{ lookup('file', 'dom0_health.py') }}"})
+        self.assertEqual(set(re.findall(r'"(DOM0_HEALTH_[A-Z0-9_]+)"', health_script())), set(tasks[0]["environment"]))
 
 
 class Dom0HealthConsoleTest(unittest.TestCase):
@@ -181,7 +172,7 @@ class Dom0HealthGuestSelectionTest(unittest.TestCase):
 
     def select(self, present):
         defaults = yaml.safe_load(
-            (REPO_ROOT / "ansible/roles/dom0-health-verification/defaults/main.yml").read_text())
+            (HEALTH_ROLE / "defaults" / "main.yml").read_text())
         script = health_script()
         block = "expected_guests = []" + script.split("expected_guests = []", 1)[1].split("checked_guest_names = []", 1)[0]
         specs = {key: {"guest_name": key, "config_path": "/etc/xen/%s.cfg" % key,

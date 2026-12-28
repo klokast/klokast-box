@@ -13,8 +13,8 @@ SYSTEM_IDENTITY_TASKS = (
 DOM0_BASE_VERIFY_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "dom0-base-verification" / "tasks" / "main.yml"
 )
-DOM0_HEALTH_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
+DOM0_HEALTH_PROGRAM = (
+    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "files" / "dom0_health.py"
 )
 PROVISION_BOX = REPO_ROOT / "ansible" / "bin" / "provision-box"
 ARCHITECTURE_DOC = REPO_ROOT / "doc" / "architecture.md"
@@ -49,7 +49,7 @@ class Dom0ConsoleAccessTest(unittest.TestCase):
 
     def test_dom0_verification_rejects_missing_console_access(self):
         base_text = DOM0_BASE_VERIFY_TASKS.read_text(encoding="utf-8")
-        health_text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
+        health_text = DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8")
 
         self.assertIn("Collect dom0 console shadow entries", base_text)
         self.assertIn("is search('^' ~ dom0_admin_user_name ~ ':\\\\$6\\\\$'", base_text)

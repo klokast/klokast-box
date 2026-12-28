@@ -33,6 +33,7 @@ PHASE_22 = REPO_ROOT / "ansible" / "playbooks" / "22-dom0-base-verify.yml"
 HEALTH_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
 )
+HEALTH_PROGRAM = HEALTH_TASKS.parents[1] / "files" / "dom0_health.py"
 
 
 class Dom0ApkPolicyTest(unittest.TestCase):
@@ -145,7 +146,7 @@ class Dom0ApkPolicyTest(unittest.TestCase):
         self.assertNotIn("alpine_repositories", text)
         self.assertIn("alpine_mirrors.MIRROR.pattern", text)
         self.assertIn('DOM0_HEALTH_ALPINE_RELEASE_BRANCH: "{{ alpine_release_branch }}"', text)
-        self.assertIn("re.fullmatch(alpine_mirror_pattern, apk_mirror)", text)
+        self.assertIn("re.fullmatch(alpine_mirror_pattern, apk_mirror)", HEALTH_PROGRAM.read_text(encoding="utf-8"))
 
     def test_phase_22_repairs_existing_steady_state_dom0(self):
         text = PHASE_22.read_text(encoding="utf-8")

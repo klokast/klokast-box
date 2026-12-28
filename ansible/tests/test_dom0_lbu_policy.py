@@ -11,8 +11,8 @@ ALPINE_BASE_TASKS = REPO_ROOT / "ansible" / "roles" / "alpine-base" / "tasks" / 
 ALPINE_HISTORY_TASKS = REPO_ROOT / "ansible" / "roles" / "alpine-base" / "tasks" / "lbu-history.yml"
 DOM0_BASE_VERIFY_PLAYBOOK = REPO_ROOT / "ansible" / "playbooks" / "22-dom0-base-verify.yml"
 DOM0_STORAGE_TASKS = REPO_ROOT / "ansible" / "roles" / "dom0-storage" / "tasks" / "main.yml"
-DOM0_HEALTH_TASKS = (
-    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "tasks" / "main.yml"
+DOM0_HEALTH_PROGRAM = (
+    REPO_ROOT / "ansible" / "roles" / "dom0-health-verification" / "files" / "dom0_health.py"
 )
 DOM0_BASE_VERIFICATION_TASKS = (
     REPO_ROOT / "ansible" / "roles" / "dom0-base-verification" / "tasks" / "main.yml"
@@ -69,11 +69,11 @@ class Dom0LbuPolicyTest(unittest.TestCase):
         )
         self.assertIn(
             'f"-home/{dom0_admin_user_name}/.ash_history" in lbu_paths',
-            DOM0_HEALTH_TASKS.read_text(encoding="utf-8"),
+            DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8"),
         )
 
     def test_dom0_health_rejects_dom0_data_lbu_include(self):
-        text = DOM0_HEALTH_TASKS.read_text(encoding="utf-8")
+        text = DOM0_HEALTH_PROGRAM.read_text(encoding="utf-8")
 
         self.assertIn("dom0 data mount is included in lbu protected paths", text)
         self.assertIn("dom0 data mount is not excluded from lbu protected paths", text)
