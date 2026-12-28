@@ -392,7 +392,8 @@ image:
 The build gives the account and the group of its name this number, also on the
 files of the image. Never change a number after its first release. The first
 release with `accounts` changes the owner of the files that the data disk
-already has, before a daemon starts: the disk has the old numbers.
+already has, before a daemon starts: the disk has the old numbers. An older
+release can then no longer read them.
 
 ## Filter
 
@@ -491,9 +492,9 @@ The path of a request:
    long operation runs.
 5. The listener in the VM (`klokast-operation`) answers with the text of the
    program and closes the connection. The last line is `ok` when the operation
-   succeeded; else the answer gives the cause. The platform owner waits at most 5 minutes and reads at most 64 KiB. It
-   replaces each copy of the input and each control character in the answer,
-   and `kk` shows the answer.
+   succeeded; else the answer gives the cause. The platform owner waits at most
+   5 minutes and reads at most 64 KiB. It replaces each copy of the input and
+   each control character in the answer, and `kk` shows the answer.
 
 The event log of the platform owner records the start and the result of each
 operation with the name of the VM, without the input and without the answer
