@@ -445,8 +445,7 @@ def recreate_accounts(root, contract):
 def reconstruct(value, source, *, root=Path('/')):
     """Use the frozen router recipe, never old configuration or account tables.
 
-    The common router image must include this module and the existing
-    router_personalize renderer. Legacy router-alpine-v2 images cannot use it.
+    The router image includes this module and router_personalize.
     """
     isolated()
     import router_personalize

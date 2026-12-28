@@ -274,7 +274,7 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                                             not 1 <= apk_network_timeout <= 30):
         raise UpdateError("template APK network timeout is invalid")
     if (not isinstance(profile, dict) or profile.get("kind") != "klokast.vm-template-profile.v1" or
-            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "app-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "app-alpine-v1"} or
             profile.get("profile") != expected_profile or
             profile.get("architecture") != "x86_64" or profile.get("repository_origin") != ORIGIN or
             profile.get("repositories") != ["main", "community"]):
@@ -285,8 +285,8 @@ def freeze(directory, profile, branch, engine_commit, *, key_root=Path("/etc/apk
                  if expected_profile == 'dom0-alpine-v1' else
                  # The router needs the full ip command of iproute2-minimal, for
                  # example for `ip rule ... ipproto tcp dport`.
-                 {"dhcpcd", "dnsmasq", "nftables", "iproute2-minimal", "openssh" if expected_profile=='router-alpine-v2' else 'openssh-keygen'}
-                 if expected_profile in ("router-alpine-v2", "router-alpine-v3") else
+                 {"dhcpcd", "dnsmasq", "nftables", "iproute2-minimal", "openssh-keygen"}
+                 if expected_profile == 'router-alpine-v3' else
                  {"ca-certificates"} if expected_profile == 'app-alpine-v1' else
                  # The runner uses Git over SSH. The Claude Code binary is
                  # extracted outside APK and links libgcc and libstdc++.
@@ -405,7 +405,7 @@ def verify_inputs(directory, manifest, *, expected_profile):
         fields |= {'dom0_world', 'dom0_linux_args'}
     # Images frozen with the Alpine Tailscale package remain verifiable. Their
     # version tuple differs, so they are never reused for a new image.
-    if expected_profile in ("router-alpine-v2", "router-alpine-v3") or isinstance(manifest, dict) and 'tailscale' in manifest:
+    if expected_profile == 'router-alpine-v3' or isinstance(manifest, dict) and 'tailscale' in manifest:
         fields.add("tailscale")
     if expected_profile == 'air-alpine-v1':
         fields.add('codex')
@@ -423,7 +423,7 @@ def verify_inputs(directory, manifest, *, expected_profile):
     if (not isinstance(manifest["branch"], str) or
             not isinstance(manifest["engine_commit"], str) or
             not re.fullmatch(r"[0-9a-f]{40}", manifest["engine_commit"]) or
-            expected_profile not in {"dom0-alpine-v1", "router-alpine-v2", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "app-alpine-v1"} or
+            expected_profile not in {"dom0-alpine-v1", "router-alpine-v3", "air-alpine-v1", "ops-alpine-v1", "vpn-egress-alpine-v1", "app-alpine-v1"} or
             manifest["profile"] != expected_profile or not matches(HASH, manifest["profile_sha512"])):
         raise UpdateError("template source or profile identity is invalid")
     branch_number(manifest["branch"])
@@ -467,8 +467,7 @@ def verify_inputs(directory, manifest, *, expected_profile):
             if (frozen.is_symlink() or not frozen.is_file() or
                     hashlib.sha512(frozen.read_bytes()).hexdigest() != manifest['air_root'].get('sha512')):
                 raise UpdateError('frozen runner root files differ from the input manifest')
-    # Only the legacy first-contact router image has a server; its finalizer removes it.
-    if expected_profile != 'router-alpine-v2' and {'openssh', 'openssh-server', 'openssh-openrc'} & names:
+    if {'openssh', 'openssh-server', 'openssh-openrc'} & names:
         raise UpdateError('image package closure must not contain an OpenSSH server')
     world = manifest["world"]
     if expected_profile == 'dom0-alpine-v1':

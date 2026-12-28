@@ -1,60 +1,32 @@
-"""A new router clone must preserve package provenance and reject existing identity."""
+"""Router configuration accepts only the fixed file set, and its writer follows no links."""
 import copy
-import hashlib
-import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import router_personalize as p
-import test_router_template as generic
 
 
-class PersonalizationTests(unittest.TestCase):
-    put = generic.GenericTests.put
-
+class Validation(unittest.TestCase):
     def setUp(self):
-        generic.GenericTests.setUp(self)
-        self.put('etc/passwd', 'root:x:0:0:root:/root:/bin/ash\n'
-                 'tailscale:x:103:103:tailscale:/var/lib/tailscale:/sbin/nologin\n'
-                 'dhcpcd:x:104:104:dhcpcd:/var/lib/dhcpcd:/sbin/nologin\n')
-        self.put('etc/group', 'root:x:0:\nwheel:x:10:root\n')
-        self.put('etc/klokast-router-inputs.json', json.dumps(self.manifest))
-        self.put('usr/local/libexec/router-template-test', '# synthetic qualification hook\n')
-        (self.root / 'etc/ssh').mkdir(exist_ok=True)
-        for name in p.SERVICES:
-            self.put('etc/init.d/' + name, '#!/sbin/openrc-run\n')
         files = {name: '# synthetic\n' for name in p.FILES}
         files.update({'etc/hostname': 'boxa-router\n',
                       'etc/dnsmasq.conf': 'dhcp-leasefile=/var/lib/misc/dnsmasq.leases\n'})
         self.request = {'kind': 'klokast.router-personalization.v1', 'box': 'boxa', 'role': 'router',
-                        'inputs_sha512': self.manifest['inputs_sha512'], 'files': files,
-                        'packages': {v['name']: v['version'] for v in self.manifest['packages']}}
+                        'inputs_sha512': 'a' * 128, 'files': files,
+                        'packages': {name: '1-r0' for name in ('linux-virt', 'dhcpcd', 'dnsmasq', 'nftables')}}
 
-    def apply(self):
-        with patch.object(p, 'environment'), patch.object(p.os, 'chown'):
-            return p.personalize(self.root, self.request)
-
-    def test_personalization_keeps_packages_and_has_no_identity_or_bootstrap_key(self):
-        before = (self.root / 'lib/apk/db/installed').read_bytes()
-        result = self.apply()
-        self.assertTrue(result['packages_unchanged'])
-        self.assertFalse(result['replacement_authorized'])
-        self.assertEqual((self.root / 'lib/apk/db/installed').read_bytes(), before)
-        self.assertEqual((self.root / 'etc/hostname').read_text(), 'boxa-router\n')
-        self.assertIn('neo:!:0:', (self.root / 'etc/shadow').read_text())
-        self.assertEqual({v.name for v in (self.root / 'etc/runlevels/default').iterdir()}, set(p.SERVICES))
-        self.assertEqual(list((self.root / 'var/lib/tailscale').iterdir()), [])
-        self.assertFalse((self.root / 'root/.ssh').exists())
-        self.assertFalse((self.root / 'usr/local/libexec/router-template-test').exists())
-        with self.assertRaisesRegex(ValueError, 'generic input'):
-            self.apply()
+    def refused(self, mutate):
+        request = copy.deepcopy(self.request)
+        mutate(request)
+        with self.assertRaises(ValueError):
+            p.validate(request)
 
     def test_wrong_role_box_unknown_file_and_unsupported_state_refuse(self):
-        original = copy.deepcopy(self.request)
+        p.validate(self.request)
         for mutate in (
                 lambda v: v.update(role='dmz'), lambda v: v.update(box='boxb'),
                 lambda v: v['files'].update({'root/.ssh/authorized_keys': 'key\n'}),
@@ -62,78 +34,93 @@ class PersonalizationTests(unittest.TestCase):
                 lambda v: v['files'].update({'etc/klokast/app-resources/router-forward.nft': '# legacy\n'}),
                 lambda v: v.update(overlay_ipv6={}),
                 lambda v: v['files'].update({'etc/sysctl.d/91-klokast-ops-ipv6.conf': 'x=1\n'}),
-                lambda v: v['files'].update({'etc/dnsmasq.conf': 'dhcp-leasefile=/other\n'})):
-            self.request = copy.deepcopy(original)
-            mutate(self.request)
-            with self.assertRaises(ValueError):
-                self.apply()
-            self.assertEqual((self.root / 'etc/hostname').read_text(), 'klokast-router-template\n')
+                lambda v: v['files'].update({'etc/dnsmasq.conf': 'dhcp-leasefile=/other\n'}),
+                lambda v: v['files'].pop('etc/nftables.nft'),
+                lambda v: v['packages'].update(tailscale='1-r0'),
+                lambda v: v['packages'].pop('dhcpcd')):
+            self.refused(mutate)
 
-    def test_changed_package_or_provenance_cannot_be_personalized(self):
-        self.request['packages']['dhcpcd'] = 'different-r0'
-        with self.assertRaisesRegex(ValueError, 'generic input'):
-            self.apply()
-
-    def test_keyed_compiler_include_is_written_and_bound_to_evidence(self):
-        import hashlib
-        name = 'etc/klokast/app-resources/router-forward.d/probe_app.nft'
-        content = '# Synthetic compiler-owned rule.\n'
-        self.request['files'][name] = content
-        result = self.apply()
-        self.assertEqual((self.root / name).read_text(), content)
-        self.assertEqual(result['files'][name], hashlib.sha512(content.encode()).hexdigest())
-
-    def test_include_extension_cannot_escape_its_fixed_directory(self):
-        original = copy.deepcopy(self.request)
+    def test_only_keyed_compiler_includes_are_accepted(self):
+        self.request['files']['etc/klokast/app-resources/router-forward.d/probe_app.nft'] = '# rule\n'
+        p.validate(self.request)
         for path in ('etc/klokast/app-resources/router-forward.d/../escape.nft',
                      'etc/klokast/app-resources/router-forward.d/nested/rule.nft',
                      'etc/dnsmasq.d/injected.conf', 'etc/init.d/injected',
                      '/etc/klokast/app-resources/router-forward.d/absolute.nft'):
-            self.request = copy.deepcopy(original)
-            self.request['files'][path] = '# unsafe selector\n'
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                self.apply()
-        self.assertEqual((self.root/'etc/hostname').read_text(), 'klokast-router-template\n')
+            with self.subTest(path=path):
+                self.refused(lambda v: v['files'].update({path: '# unsafe selector\n'}))
 
-    def test_existing_service_identity_stops_before_hostname_write(self):
-        self.put('var/lib/tailscale/tailscaled.state', 'synthetic existing identity')
-        with self.assertRaisesRegex(ValueError, 'existing service identity'):
-            self.apply()
-        self.assertEqual((self.root / 'etc/hostname').read_text(), 'klokast-router-template\n')
 
-    def test_linked_parent_and_hardlinked_config_are_rejected(self):
+class Writer(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_a_file_replaces_the_old_one_with_its_mode(self):
+        p.put(self.root, 'etc/hostname', 'old\n', 0o644)
+        p.put(self.root, 'etc/hostname', 'new\n', 0o600)
+        self.assertEqual((self.root / 'etc/hostname').read_text(), 'new\n')
+        self.assertEqual((self.root / 'etc/hostname').stat().st_mode & 0o777, 0o600)
+        self.assertEqual([v.name for v in (self.root / 'etc').iterdir()], ['hostname'])
+
+    def test_linked_or_writable_parents_are_refused(self):
         outside = self.root / 'outside'
         outside.mkdir()
+        (self.root / 'etc').mkdir()
         (self.root / 'etc/klokast').symlink_to(outside)
         with self.assertRaisesRegex(ValueError, 'parent is unsafe'):
-            self.apply()
+            p.put(self.root, 'etc/klokast/rule.nft', '# rule\n', 0o644)
         self.assertEqual(list(outside.iterdir()), [])
+        outside.chmod(0o770)
+        with self.assertRaisesRegex(ValueError, 'parent is unsafe'):
+            p.directory(self.root, 'outside')
+        with self.assertRaisesRegex(ValueError, 'escapes the new root'):
+            p.directory(self.root, 'etc/../../outside')
 
-    def test_hardlinked_existing_configuration_is_not_overwritten(self):
+    def test_linked_files_are_not_overwritten(self):
+        p.put(self.root, 'etc/hostname', 'old\n', 0o644)
         os.link(self.root / 'etc/hostname', self.root / 'hostname-copy')
-        with self.assertRaisesRegex(ValueError, 'file is unsafe'):
-            self.apply()
+        (self.root / 'etc/hosts').symlink_to(self.root / 'hostname-copy')
+        for name in ('etc/hostname', 'etc/hosts'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'file is unsafe'):
+                p.put(self.root, name, 'new\n', 0o644)
+        self.assertEqual((self.root / 'hostname-copy').read_text(), 'old\n')
 
-    def test_declared_service_owner_does_not_relax_parent_or_write_checks(self):
-        path = self.root / 'var/lib/tailscale'
-        path.mkdir(parents=True, exist_ok=True)
-        original = Path.lstat
 
-        def owned(item, *args, **kwargs):
-            info = original(item, *args, **kwargs)
-            if item == path:
-                values = list(info)
-                values[4:6] = [103, 103]
-                return os.stat_result(values)
-            return info
+class Accounts(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.tables = {'passwd': 'root:x:0:0:root:/root:/bin/ash\n', 'group': 'root:x:0:\nwheel:x:10:root\n',
+                       'shadow': 'root:!:0:0:99999:7:::\n'}
 
-        with patch.object(Path, 'lstat', owned):
-            self.assertEqual(p.service_directory(self.root, 'var/lib/tailscale'), path)
-            with self.assertRaisesRegex(ValueError, 'parent is unsafe'):
-                p.directory(self.root, 'var/lib/tailscale')
-            path.chmod(0o770)
-            with self.assertRaisesRegex(ValueError, 'parent is unsafe'):
-                p.service_directory(self.root, 'var/lib/tailscale')
+    def files(self, **changed):
+        for name, text in {**self.tables, **changed}.items():
+            p.put(self.root, 'etc/' + name, text, 0o644)
+        return p.account_files(self.root)
+
+    def test_the_management_account_is_locked_and_in_wheel(self):
+        result = self.files()
+        self.assertIn('neo:!:0:', result['etc/shadow'][0])
+        self.assertEqual(result['etc/shadow'][1], 0o600)
+        self.assertIn('wheel:x:10:root,neo\n', result['etc/group'][0])
+
+    def test_an_open_root_or_an_existing_account_is_refused(self):
+        for changed in ({'shadow': 'root::0:0:99999:7:::\n'},
+                        {'passwd': self.tables['passwd'] + 'neo:x:1000:1000::/home/neo:/bin/ash\n'},
+                        {'passwd': self.tables['passwd'] + 'other:x:1000:100::/home/other:/bin/ash\n'}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.files(**changed)
+
+    def test_the_package_database_must_be_complete_and_unique(self):
+        p.put(self.root, 'lib/apk/db/installed', 'P:dhcpcd\nV:1-r0\n\nP:nftables\nV:2-r0\n', 0o644)
+        self.assertEqual(p.packages(self.root), {'dhcpcd': '1-r0', 'nftables': '2-r0'})
+        for text in ('P:dhcpcd\n', 'P:dhcpcd\nV:1-r0\n\nP:dhcpcd\nV:1-r0\n'):
+            p.put(self.root, 'lib/apk/db/installed', text, 0o644)
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                p.packages(self.root)
 
 
 if __name__ == '__main__':

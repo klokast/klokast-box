@@ -256,7 +256,7 @@ class TemplateReuseTests(unittest.TestCase):
     def test_wrong_scope_diagnostic_failed_release_and_incomplete_cleanup_cannot_reuse(self):
         for name, change in (
                 ('request.json', {'box': 'boxb'}),
-                ('inputs.json', {'profile': 'router-alpine-v2'}), ('inputs.json', {'architecture': 'aarch64'}),
+                ('inputs.json', {'profile': 'router-alpine-v3'}), ('inputs.json', {'architecture': 'aarch64'}),
                 ('release-evidence.json', {'kernel_release': 'other'}),
                 ('test-lifecycle.json', {'stage': 'allocated'}), ('candidate.json', {'success': False})):
             path = self.directory / name; original = self.cli.load(path)

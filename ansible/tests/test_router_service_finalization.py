@@ -128,7 +128,6 @@ class Finalization(unittest.TestCase):
                 choices=next((k.value for k in node.keywords if k.arg=='choices'),None)
                 if choices is not None and isinstance(choices,ast.Tuple):selectors[(node.func.value.id,ast.literal_eval(node.args[0]))]=ast.literal_eval(choices)
         self.assertIn('router-alpine-v3',selectors[('prepare_parser','--profile')])
-        self.assertNotIn('router-alpine-v2',selectors[('prepare_parser','--profile')])
 
     def test_finalizer_attaches_exact_data_without_copying_it_and_has_no_network(self):
         work=self.root/'operations'/self.operation;work.mkdir(parents=True)

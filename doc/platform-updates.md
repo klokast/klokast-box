@@ -301,8 +301,7 @@ common recovery removes their data; see
 The [router state and recovery contract](architecture.md#router-state-and-recovery)
 owns the retention and recovery rules. Native common transaction, finalization,
 and root-retirement primitives implement that contract. The common image
-profile `router-alpine-v3` selects this layout. Historical
-`router-alpine-v2` images cannot select it.
+profile `router-alpine-v3` selects this layout.
 
 `platform-update prepare --box BOX --profile router-alpine-v3` uses the common
 builder and the upstream Tailscale resolver. Its disposable Xen tests migrate

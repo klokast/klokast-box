@@ -301,11 +301,10 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    `737e33224f`. That release makes `mldsa44` and `mldsa44_ed25519` key files
    in `/var/lib/tailscale/ssh`. Before the update, add these files to each
    identity contract that lists `('rsa', 'ecdsa', 'ed25519')`, for example
-   `router_state.KEY_TYPES`, `vm_router_state.py`,
-   `vm_guest_identity.py` and `vm_update_engine.py`. Otherwise the router and VM updates find an
-   undeclared identity file. Then change the host key value to
-   `ssh-mldsa44-ed25519` for Tailscale SSH and for each OpenSSH server that
-   the Platform configures. GitHub keeps `rsa-sha2-512` with its own option.
+   `vm_router_state.py`, `vm_guest_identity.py` and `vm_update_engine.py`.
+   Otherwise the router and VM updates find an undeclared identity file. Then
+   change the host key value to `ssh-mldsa44-ed25519` for Tailscale SSH and
+   for each OpenSSH server that the Platform configures. GitHub keeps `rsa-sha2-512` with its own option.
    Remove the dom0 RSA key tasks.
 2. **SSH user keys.** Make new GitHub keys with `ecdsa-sha2-nistp384`. The
    human registers each new public key at GitHub, then the old key is

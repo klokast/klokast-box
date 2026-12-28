@@ -91,23 +91,10 @@ def network():
     run(['ip', 'link', 'set', 'probeclient', 'up'])
 
 
-def dhcp_dns(client_id=2, *, seed_expiry=False, verify_expiry=False):
-    if client_id not in (2, 3):
-        raise RuntimeError('unsupported synthetic LAN client')
-    mac = '02:00:00:00:03:0' + str(client_id)
-    hostname = 'router-probe-client' if client_id == 2 else 'router-probe-latest'
+def dhcp_dns():
+    mac = '02:00:00:00:03:02'
+    hostname = 'router-probe-client'
     run(['ip', 'link', 'set', 'probeclient', 'address', mac])
-    previous = None
-    expiring = None
-    lease_file = Path('/var/lib/misc/dnsmasq.leases')
-    if lease_file.exists():
-        rows = [line.split() for line in lease_file.read_text().splitlines()]
-        previous = next((row[2] for row in rows if len(row) == 5 and row[1] == mac and
-                         row[0].isdigit() and int(row[0]) > time.time()), None)
-        expiring = next((int(row[0]) for row in rows if len(row) == 5 and
-                         row[1] == '02:00:00:00:03:04' and row[0].isdigit()), None)
-    if verify_expiry and expiring is None:
-        raise RuntimeError('native expiry test lost the old synthetic lease')
     upstream = ['ip', 'netns', 'exec', 'router-probe-upstream', 'dnsmasq',
         '--keep-in-foreground', '--conf-file=/dev/null', '--interface=wanpeer',
         '--bind-interfaces', '--port=0', '--dhcp-range=198.19.0.50,198.19.0.100,5m',
@@ -115,8 +102,7 @@ def dhcp_dns(client_id=2, *, seed_expiry=False, verify_expiry=False):
         '--dhcp-option=3,198.19.0.1', '--dhcp-leasefile=' + str(WORK / 'upstream.leases'),
         '--pid-file=' + str(WORK / 'upstream.pid')]
     lan = ['dnsmasq', '--keep-in-foreground', '--conf-file=/etc/dnsmasq.conf',
-           '--pid-file=' + str(WORK / 'lan.pid'),
-           '--dhcp-host=02:00:00:00:03:04,router-probe-expiring,2m']
+           '--pid-file=' + str(WORK / 'lan.pid')]
     with process('upstream', upstream) as server, process('lan', lan) as dns:
         wait_for(lambda: (WORK / 'upstream.pid').exists() and (WORK / 'lan.pid').exists(),
                  [server, dns], 'DHCP service readiness')
@@ -132,17 +118,6 @@ def dhcp_dns(client_id=2, *, seed_expiry=False, verify_expiry=False):
         hook.write_text('#!/bin/sh\nset -eu\ncase "$1" in\nbound|renew) '
                         'printf "%s\\n" "$ip" > /run/router-service-probe/client.address;;\nesac\n')
         hook.chmod(0o700)
-        if verify_expiry:
-            # Renew the old writer's lease before requesting a new client grant.
-            retained = next((row[2] for row in rows if len(row) == 5 and row[1] == '02:00:00:00:03:02'), None)
-            if retained is None:
-                raise RuntimeError('native renewal test lost the old LAN client')
-            run(['ip', 'link', 'set', 'probeclient', 'address', '02:00:00:00:03:02'])
-            run(['busybox', 'udhcpc', '-i', 'probeclient', '-q', '-n', '-t', '3', '-T', '3',
-                 '-x', 'hostname:router-probe-client', '-s', str(hook)], timeout=20)
-            if (WORK / 'client.address').read_text().strip() != retained:
-                raise RuntimeError('new dnsmasq did not renew the old writer LAN assignment')
-            run(['ip', 'link', 'set', 'probeclient', 'address', mac])
         run(['busybox', 'udhcpc', '-i', 'probeclient', '-q', '-n', '-t', '3', '-T', '3',
              '-x', 'hostname:' + hostname, '-s', str(hook)], timeout=20)
         address = (WORK / 'client.address').read_text().strip()
@@ -151,29 +126,10 @@ def dhcp_dns(client_id=2, *, seed_expiry=False, verify_expiry=False):
         rows = [line.split() for line in Path('/var/lib/misc/dnsmasq.leases').read_text().splitlines()]
         if not any(len(row) == 5 and row[1:4] == [mac, address, hostname] for row in rows):
             raise RuntimeError('native dnsmasq did not persist its synthetic LAN assignment')
-        if previous is not None and address != previous:
-            raise RuntimeError('native dnsmasq did not retain the unexpired synthetic client assignment')
         answer = run(['busybox', 'nslookup', hostname, '198.18.3.1']).stdout
         if address not in answer:
             raise RuntimeError('native DNS service did not resolve the persisted LAN client')
-        if seed_expiry:
-            run(['ip', 'link', 'set', 'probeclient', 'address', '02:00:00:00:03:04'])
-            run(['busybox', 'udhcpc', '-i', 'probeclient', '-q', '-n', '-t', '3', '-T', '3',
-                 '-x', 'hostname:router-probe-expiring', '-s', str(hook)], timeout=20)
-            rows = [line.split() for line in lease_file.read_text().splitlines()]
-            expiry = next((int(row[0]) for row in rows if len(row) == 5 and row[1] ==
-                           '02:00:00:00:03:04' and row[0].isdigit()), 0)
-            if not 90 <= expiry - time.time() <= 125:
-                raise RuntimeError('native dnsmasq did not create the bounded expiry fixture')
-        if verify_expiry:
-            wait_for(lambda: all('02:00:00:00:03:04' not in line for line in lease_file.read_text().splitlines()),
-                     [server, dns], 'native expiry of the old LAN lease', seconds=150)
-    result = {'wan_dhcp_identity': True, 'wan_lease': True, 'lan_lease': True, 'lan_dns': True}
-    if seed_expiry:
-        result['expiry_lease_created'] = True
-    if verify_expiry:
-        result.update(expired_lease_removed=True, old_client_renewed=True)
-    return result
+    return {'wan_dhcp_identity': True, 'wan_lease': True, 'lan_lease': True, 'lan_dns': True}
 
 
 def tailscale_state(component=None):
@@ -268,19 +224,3 @@ else:
     with process('avahi', ['/usr/sbin/avahi-daemon', '--debug']):
         run(['ip', 'netns', 'exec', 'router-probe-upstream', 'python3', '-c', query], timeout=20)
     return {'lan_bonjour': True}
-
-
-def execute():
-    guard()
-    WORK.mkdir(mode=0o700)
-    started = time.monotonic()
-    try:
-        network()
-        run(['nft', '-f', '/etc/nftables.nft'])
-        component = json.loads(Path('/etc/klokast-router-inputs.json').read_text())['tailscale']
-        result = {**dhcp_dns(), **bonjour(), **tailscale_state(component)}
-        return {'kind': 'klokast.router-native-services.v1', 'success': True, 'tests': result,
-                'seconds': round(time.monotonic() - started, 3),
-                'production_identity': False, 'cross_release_compatibility': False}
-    finally:
-        run(['ip', 'netns', 'delete', 'router-probe-upstream'], check=False)
