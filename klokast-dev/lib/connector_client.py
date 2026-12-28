@@ -328,8 +328,12 @@ def fingerprint(public_key):
     return 'SHA256:' + base64.b64encode(digest).decode().rstrip('=')
 
 
+def repository_keys(repository):
+    return json.loads(gh('api', 'repos/%s/keys' % repository))
+
+
 def deploy_keys(repository, title):
-    return [key for key in json.loads(gh('api', 'repos/%s/keys' % repository)) if key['title'] == title]
+    return [key for key in repository_keys(repository) if key['title'] == title]
 
 
 def grant_key(repository, runner):
@@ -362,6 +366,9 @@ REPOSITORY_PREFIX = 'klokast-'
 
 
 def repo(args):
+    if args.repo_action == 'list':
+        import connector_repo_list  # it imports this module
+        return connector_repo_list.show(args.instance)
     repository = repository_name(args.repository)
     if args.repo_action == 'create' and not repository.partition('/')[2].startswith(REPOSITORY_PREFIX):
         name = repository.partition('/')[2]
@@ -418,13 +425,14 @@ def main(argv=None):
     add.add_argument('--repository', required=True, metavar='URL')
     add.add_argument('--box', action='append', dest='boxes', metavar='BOX', default=[],
                      help='a box of the placement; repeat it for more boxes (active, then passive)')
-    repos = sub.add_parser('repo', help='create a connector repository on GitHub and give a runner push access to it')
+    repos = sub.add_parser('repo', help='create and list the repositories on GitHub, and give a runner push access to them')
     repo_sub = repos.add_subparsers(dest='repo_action', required=True)
     create = repo_sub.add_parser('create', help='create the repository with your gh login; with --runner, then grant')
     create.add_argument('--private', action='store_true', help='a private repository; the default is public')
     create.add_argument('--description', default='Klokast connector', metavar='TEXT')
     grant = repo_sub.add_parser('grant', help='give the runner push access to an existing repository')
     revoke = repo_sub.add_parser('revoke', help='delete the deploy key of the runner, then its private key')
+    repo_sub.add_parser('list', help='show the family and Klokast repositories, and which runner can push to each')
     for command in (create, grant, revoke):
         command.add_argument('repository', metavar='OWNER/NAME')
         command.add_argument('--runner', required=command is not create, metavar='NAME', help='the runner, for example k001-air')

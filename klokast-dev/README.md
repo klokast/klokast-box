@@ -25,6 +25,7 @@ kk connector public NAME HOSTNAME [--redirect-apex] [--box BOX] [--service URL]
 kk connector repo create OWNER/NAME [--runner NAME] [--private] [--description TEXT]
 kk connector repo grant OWNER/NAME --runner NAME
 kk connector repo revoke OWNER/NAME --runner NAME
+kk connector repo list
 kk log [TARGET] [-f | --all [--to DIRECTORY]] [-n LINES]
 kk log [files [MACHINE [--expired]] | clean [--apply] | view MACHINE PATH | get MACHINE PATH [--to DIRECTORY]]
 kk air [NAME]
@@ -118,6 +119,15 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
   another key with that title is refused until you revoke it.
 - `revoke OWNER/NAME --runner NAME` deletes that deploy key on GitHub, then
   the key on the runner. Run it after a release.
+- `list` shows each repository of the family organization (the owner of the
+  Instance repository) and of `klokast`, also those without a grant. It has
+  one column per declared runner: `push` or `read` with the date of the last
+  use of the key, `-` for no grant, `broken` when GitHub has the deploy key
+  but the runner does not have its private key, and `?` when your GitHub
+  login is not an administrator of the repository. USED BY names the
+  application that uses the repository as its connector or as its content.
+  OTHER KEYS shows the deploy keys of other machines, by title. The command
+  changes nothing. Its exit status is `1` when an item needs attention.
 
 The rules of these keys are in [runner Git credentials](../doc/airunner.md#git-credentials).
 

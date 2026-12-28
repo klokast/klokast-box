@@ -39,4 +39,5 @@ authority and credential rules.
 A connector repository that a runner develops, for example
 `klokast/klokast-print`, has one write-enabled deploy key for that runner,
 titled `klokast runner NAME`. `kk connector repo create`, `grant` and
-`revoke` manage it; see [runner Git credentials](airunner.md#git-credentials).
+`revoke` manage it, and `kk connector repo list` shows the grants; see
+[runner Git credentials](airunner.md#git-credentials).

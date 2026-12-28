@@ -182,6 +182,107 @@ class RepoCommandTest(unittest.TestCase):
         self.assertIn('`gh repo create klokast/klokast-print` failed with exit status 1: GraphQL: klokast-mac cannot create', err)
 
 
+class RepoListTest(unittest.TestCase):
+    """kk connector repo list: a grant is valid when GitHub and the runner have the same key."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        self.instance = Path(directory.name)
+        static = {'repository': 'https://github.com/klokast/klokast-static', 'commit': 'c' * 40}
+        (self.instance / 'klokast-instance.json').write_text(json.dumps({
+            'schema-version': 1, 'boxes': {'k001': {}, 'k002': {}}, 'airunners': {'k001-air': {}, 'k002-air': {}},
+            'apps': {'static-site': {'desired-state': 'present', 'source': static,
+                                     'features': {'repository': 'https://github.com/fam/site-a', 'size': 3}}}}))
+        subprocess.run(['git', 'init', '-q', str(self.instance)], check=True)
+        subprocess.run(['git', '-C', str(self.instance), 'remote', 'add', 'origin',
+                        'ssh://git@ssh.github.com:443/fam/klokast-instance.git'], check=True)
+        self.repositories = {'fam/klokast-instance': 'ADMIN', 'fam/site-a': 'ADMIN', 'klokast/klokast-static': 'ADMIN',
+                             'klokast/klokast-air': 'ADMIN', 'klokast/klokast-exit': 'ADMIN'}
+        self.keys = {'fam/klokast-instance': [self.key('k002-ops', 'OPS', read_only=True)],
+                     'fam/site-a': [self.key('klokast runner k002-air', 'A', last_used='2026-12-28T01:02:03Z')],
+                     'klokast/klokast-air': [self.key('klokast runner k002-air', 'AIR')]}
+        self.held = {'k001-air': {}, 'k002-air': {'fam/site-a': 'A', 'klokast/air': 'AIR'}}
+        self.calls = []
+        for target, name, value in ((cc.air, 'learn_host', None), (cc.shutil, 'which', '/usr/bin/gh')):
+            patcher = mock.patch.object(target, name, return_value=value); patcher.start(); self.addCleanup(patcher.stop)
+        self.real = subprocess.run
+
+    @staticmethod
+    def key(title, value, read_only=False, last_used=None):
+        return {'id': 7, 'title': title, 'key': 'ecdsa-sha2-nistp384 ' + value, 'read_only': read_only, 'last_used': last_used}
+
+    def row(self, name):
+        return {'nameWithOwner': name, 'visibility': 'PUBLIC', 'isArchived': False, 'viewerPermission': self.repositories[name]}
+
+    def run_command(self, argv, **kwargs):
+        if argv[0] == 'git':
+            return self.real(argv, **kwargs)
+        self.calls.append(argv)
+        done = lambda text: subprocess.CompletedProcess(argv, 0, stdout=text, stderr='')
+        if argv[0] == 'ssh':
+            held = self.held[argv[-2].removeprefix('agent@')]
+            if held is None:
+                return subprocess.CompletedProcess(argv, 255, stdout='', stderr='ssh: connect timed out')
+            return done(''.join('.ssh/klokast-connectors/%s.pub:ecdsa-sha2-nistp384 %s agent@x\n' % item for item in held.items()))
+        if argv[1:3] == ['repo', 'list']:
+            return done(json.dumps([self.row(name) for name in self.repositories if name.startswith(argv[3] + '/')]))
+        if argv[1:3] == ['repo', 'view']:
+            return done(json.dumps(self.row({'klokast/air': 'klokast/klokast-air'}[argv[3]])))
+        self.assertEqual((argv[:2], len(argv)), (['gh', 'api'], 3))  # a read
+        return done(json.dumps(self.keys.get(argv[2][len('repos/'):-len('/keys')], [])))
+
+    def list(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(cc.subprocess, 'run', side_effect=self.run_command), redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cc.main(['--instance', str(self.instance), 'repo', 'list'])
+        self.assertEqual(stderr.getvalue(), '')
+        text = stdout.getvalue()
+        return code, text, {line.split()[0]: [cell for cell in line.split('  ') if cell.strip()] for line in text.splitlines() if '/' in line.split(' ')[0]}
+
+    def cells(self, rows, name):
+        return [cell.strip() for cell in rows[name]][1:]
+
+    def test_each_repository_shows_its_use_and_the_access_of_each_runner(self):
+        code, text, rows = self.list()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.cells(rows, 'fam/site-a'), ['public', 'static-site content', '-', 'push, used 2026-12-28', '-'])
+        self.assertEqual(self.cells(rows, 'fam/klokast-instance'), ['public', 'Instance', '-', '-', 'k002-ops (read, never used)'])
+        self.assertEqual(self.cells(rows, 'klokast/klokast-static'), ['public', 'static-site', '-', '-', '-'])
+        self.assertEqual(self.cells(rows, 'klokast/klokast-exit'), ['public', '-', '-', '-', '-'])
+        self.assertLess(text.index('# Family repositories (fam)'), text.index('# Klokast repositories (klokast)'))
+
+    def test_a_renamed_repository_keeps_its_grant_and_names_the_revoke_command(self):
+        code, text, rows = self.list()
+        self.assertEqual((code, self.cells(rows, 'klokast/klokast-air')[3]), (0, 'push, never used'))
+        self.assertIn('Warning: klokast/klokast-air: k002-air keeps its key under the old name; revoke it with '
+                      '`kk connector repo revoke klokast/air --runner k002-air`', text)
+
+    def test_a_grant_with_one_side_missing_needs_attention(self):
+        self.held['k002-air'] = {'klokast/air': 'AIR', 'klokast/klokast-exit': 'EXIT'}
+        code, text, rows = self.list()
+        self.assertEqual((code, self.cells(rows, 'fam/site-a')[3]), (1, 'broken'))
+        self.assertIn('fam/site-a: k002-air does not have the private key of its deploy key', text)
+        self.assertEqual(self.cells(rows, 'klokast/klokast-exit')[3], '-')
+        self.assertIn('klokast/klokast-exit: k002-air has a key that GitHub does not accept', text)
+
+    def test_a_key_of_an_undeclared_runner_names_its_deletion(self):
+        self.keys['klokast/klokast-exit'] = [self.key('klokast runner k009-air', 'OLD')]
+        code, text, _ = self.list()
+        self.assertEqual(code, 1)
+        self.assertIn('`gh api --method DELETE repos/klokast/klokast-exit/keys/7`', text)
+
+    def test_what_cannot_be_read_is_unknown_with_its_cause_not_absent(self):
+        self.held['k002-air'] = None
+        self.repositories['klokast/klokast-exit'] = 'READ'
+        code, text, rows = self.list()
+        self.assertEqual(code, 1)
+        self.assertIn('k002-air: its keys were not read: ssh: connect timed out', text)
+        self.assertEqual(self.cells(rows, 'fam/site-a')[3], 'push, used 2026-12-28 (runner not read)')
+        self.assertEqual(self.cells(rows, 'klokast/klokast-exit')[2:], ['?', '?', '?'])
+        self.assertIn('not an administrator of these repositories, so it cannot read their grants: klokast/klokast-exit', text)
+        self.assertNotIn(['gh', 'api', 'repos/klokast/klokast-exit/keys'], self.calls)
+
+
 class NewRpcauthTest(unittest.TestCase):
     """kk connector --new-rpcauth: the password stays on the Mac and in Apple Passwords."""
 
