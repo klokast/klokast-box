@@ -845,9 +845,14 @@ class NightlyEventTests(NightlyFixture):
 @contextlib.contextmanager
 def nightly_process():
     """Run a process whose arguments name ops-controller-nightly, as a live run record needs."""
-    import subprocess, sys
+    import subprocess, sys, time
     process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', 'ops-controller-nightly'])
     try:
+        # Popen can return before the kernel shows the arguments of the new program.
+        arguments, deadline = Path('/proc/' + str(process.pid) + '/cmdline'), time.monotonic() + 10
+        while b'ops-controller-nightly' not in arguments.read_bytes():
+            if time.monotonic() > deadline: raise RuntimeError(str(arguments) + ' does not name ops-controller-nightly after 10 seconds')
+            time.sleep(0.001)
         yield process.pid
     finally:
         process.kill(); process.wait()

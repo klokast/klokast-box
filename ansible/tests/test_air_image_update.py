@@ -637,10 +637,9 @@ class ControllerJobs(unittest.TestCase):
                          'Follow it with `kk log -f boxa-air`. Cancel it with `kk update --cancel '+'a'*24+'`')
         self.assertEqual([p.name for p in self.job.cycle.ROOT.iterdir() if p.is_dir()],['a'*24])
     def test_a_request_refuses_a_target_that_a_running_nightly_run_updates_now_or_later(self):
-        import subprocess,sys
-        process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)','ops-controller-nightly'])
-        self.addCleanup(process.wait);self.addCleanup(process.kill)
-        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':process.pid,
+        from test_ops_nightly import nightly_process
+        process=contextlib.ExitStack();pid=process.enter_context(nightly_process());self.addCleanup(process.close)
+        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':pid,
             'started':'2026-12-06T01:00:00Z','machines':[{'target':'boxa-vpn-egress','job':'d'*24,'state':'complete'},
                                                          {'target':'boxa-air','job':'e'*24,'state':'queued'}]}))
         with patch.object(self.job.subprocess,'Popen') as launch:
@@ -788,10 +787,10 @@ class NightlyJobs(unittest.TestCase):
         self.path.write_text(json.dumps(dict(dict(operation='b'*24,box='boxa',role='air',created_at=1),**fields)))
 
     def live_run(self,state='running'):
-        """Record a nightly run that does the job now, in a process that lives."""
-        process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)','ops-controller-nightly'])
-        self.addCleanup(process.wait);self.addCleanup(process.kill)
-        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':process.pid,
+        """Record a nightly run that does the job now, in a process that lives until the returned context closes."""
+        from test_ops_nightly import nightly_process
+        process=contextlib.ExitStack();pid=process.enter_context(nightly_process());self.addCleanup(process.close)
+        (self.nightly/'owner-boxa.json').write_text(json.dumps({'state':'running','kind':'owner','box':'boxa','id':'c'*24,'pid':pid,
             'machines':[{'target':'boxa-air','job':'b'*24,'state':state}]}))
         return process
 
@@ -893,7 +892,7 @@ class NightlyJobs(unittest.TestCase):
                                                   'box':'boxa','target':'boxa-air'})
         self.assertTrue((self.nightly/('cancel-'+'b'*24)).exists());self.assertFalse((self.path.parent/self.job.CANCEL).exists())
         # Without its run, the job is interrupted: a cancel ends it, except when it recorded a VM operation.
-        process.kill();process.wait()
+        process.close()
         self.assertFalse(self.job.live(json.loads(self.path.read_text())))
         (self.path.parent/'update-air.json').write_text(json.dumps({'vm_operation':'a'*24}))
         with self.assertRaisesRegex(RuntimeError,'resumes a recorded VM operation'):self.job.cancel('b'*24)
