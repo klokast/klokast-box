@@ -47,12 +47,15 @@ FORBIDDEN = {
 EXCEPTIONS = {
     # Vendor protocols: the NanoKVM password transport.
     'CBC mode': {'ansible/bin/nanokvm-virtual-media'},
-    'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
+    # kk vps puts the user key type of a disposable machine before the lines of the policy file.
+    'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf', 'klokast-dev/lib/vps.py'},
     # Connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
     'ECDSA SSH key': {'doc/connectors.md', 'doc/klokast-instance-specification.md', 'ansible/lib/connector_source.py',
                       'schemas/klokast-instance-v1.schema.json', 'klokast-dev/lib/connector_client.py',
                       # Connector repository Git keys: the same CNSA 1.0 value.
-                      'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md'},
+                      'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md',
+                      # SSH user key of a disposable machine: the same CNSA 1.0 value.
+                      'klokast-dev/lib/vps.py'},
 }
 
 # doc/cryptography.md#remaining. Each phase removes its entries; the list can
