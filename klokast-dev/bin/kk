@@ -34,6 +34,10 @@ Usage:
   kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
   kk air remove NAME [--discard]
   kk air source --commit ID [--repository URL] [--key KEY]
+  kk vps create NAME --provider hetzner|vultr [--size SIZE] [--location LOCATION]
+  kk vps list
+  kk vps ssh NAME [COMMAND...]
+  kk vps delete NAME
   kk doctor [--install]
   kk setup [--instance REPOSITORY_URL]
   kk setup --controller BOX-ops [--check]
@@ -66,6 +70,8 @@ grant gives a runner push access to an existing one, and revoke ends it after a 
 list shows the family and Klokast repositories, and which runner can push to each.
 Use log files to review the log files of all machines; log clean shows the expired files and --apply deletes them.
 Use log view or log get on the MacBook to read one file in vi or download it.
+Use vps create NAME --provider hetzner|vultr to make a disposable Debian machine, for example to build the bootstrap ISO;
+vps ssh connects to it, vps list shows the machines, and vps delete ends the costs. It needs no Instance.
 Use setup to update this checkout and configure the MacBook.
 Use setup --controller BOX-ops to install the missing credentials of one controller.
 Use doctor to check MacBook prerequisites.
@@ -473,6 +479,13 @@ main() {
       [ "$#" -gt 0 ] || die 'app needs an application name. List the declared applications with: kk status'
       current_instance "$instance"
       dispatch_client "$instance" "$@"
+      ;;
+    vps)
+      shift
+      # The API token of the provider can delete machines: only the operator MacBook may use it.
+      asks_help "$@" || [ "$(uname -s)" = Darwin ] || die 'vps must run on the operator MacBook (macOS)'
+      need_command python3
+      exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/vps.py" "$@"
       ;;
     doctor) shift; doctor "$@" ;;
     "") usage; exit 2 ;;

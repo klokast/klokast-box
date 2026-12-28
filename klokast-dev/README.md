@@ -33,6 +33,10 @@ kk air list
 kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
 kk air remove NAME [--discard]
 kk air source --commit ID [--repository URL] [--key KEY]
+kk vps create NAME --provider hetzner|vultr [--size SIZE] [--location LOCATION]
+kk vps list
+kk vps ssh NAME [COMMAND...]
+kk vps delete NAME
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
 kk setup --controller BOX-ops [--check]
@@ -41,7 +45,7 @@ kk --help
 
 `PATH` is the local private Instance worktree. Set `KLOKAST_INSTANCE` to use
 that worktree by default. An explicit `--instance PATH` takes precedence.
-Application, runner and maintenance commands require this selection. Help, `doctor`, and `setup` do not.
+Application, runner and maintenance commands require this selection. Help, `vps`, `doctor`, and `setup` do not.
 `kk COMMAND --help`, for example `kk update --help`, shows the options and the
 output columns of one command. This file is the full reference.
 
@@ -494,6 +498,58 @@ not replace an existing file; use `--to DIRECTORY` to select another directory.
 private Platform state, `view` and `get` run only on the operator MacBook.
 The nightly run applies the same deletions; `clean --apply` does not have to
 wait for it.
+
+## Disposable machines
+
+`kk vps` makes one amd64 Debian 13 machine at a cloud provider, for work that
+must not run on a box or on the MacBook, and deletes it after the work. Its first
+use is the build of the [bootstrap ISO](../doc/platform-deploy.md#bootstrap-iso).
+It needs no Instance. It needs Terraform:
+
+```sh
+brew install hashicorp/tap/terraform
+kk vps create build --provider hetzner
+kk vps ssh build
+kk vps delete build
+```
+
+- `create` shows the machine, asks for a confirmation and for the API token of the
+  provider, makes the machine, waits until it accepts SSH, then installs the
+  packages of the ISO build. `--size` and `--location` replace the defaults, for
+  example when the provider has no free machine of that size. The size must be
+  amd64, with 4 GB of memory for the ISO build.
+- `delete` removes the machine, its firewall and its SSH key at the provider, then
+  the local files. **The provider charges for a machine until you delete it**, also
+  after a failed `create`: the error names the command that deletes it.
+- `list` shows the machines that this MacBook made. The console of the provider
+  shows all of them; their names start with `klokast-`.
+- After `create`, `kk` shows the `scp` command that copies a file from the machine.
+
+The rules of these machines:
+
+- Put no credential and no Platform data on a machine: its provider can read all
+  of it. It is not in the Tailnet.
+- `kk` asks for the API token at each `create` and `delete`, gives it to Terraform
+  in the environment, and stores it nowhere. At Hetzner, use a separate project, so
+  that the token controls only disposable machines. A Vultr key controls the
+  full account: delete it after the work.
+- The only open port is SSH, from any address, because the public address of the
+  MacBook can change during the work. The machine accepts only the new key of this
+  MacBook, no password, and only the values of the
+  [cryptographic policy](../doc/cryptography.md).
+- `kk` makes the SSH host key of the machine on the MacBook, and gives it to the
+  machine at its first boot. Thus the first connection cannot reach another
+  machine without an error.
+- `~/.local/state/klokast/vps/NAME`, for the owner only, holds the keys and the
+  Terraform state. Without the state, delete the machine in the console of the
+  provider.
+
+The Terraform configuration is in [`terraform/`](terraform/), one directory for
+each provider. `.terraform.lock.hcl` pins the provider program with its checksums,
+and `kk` refuses another one. To change a version, edit `main.tf` and
+delete the lock file, then run
+`terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=linux_amd64`
+in that directory.
 
 ## Other MacBook tools
 
