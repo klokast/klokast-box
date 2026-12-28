@@ -115,8 +115,11 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
   `kk` refuses another name and creates nothing.
 - `grant OWNER/NAME --runner NAME` gives the runner push access with a
   deploy key titled `klokast runner NAME`. The runner makes the key; its
-  private key stays there. A second grant with the same key changes nothing;
-  another key with that title is refused until you revoke it.
+  private key stays there. `kk` reads the keys on GitHub and on the runner
+  before it asks for a confirmation. If the grant exists, it says so. If the
+  title belongs to another key, or the key is read-only or of an old type, it
+  names the commands that replace it. In these cases it asks and changes
+  nothing.
 - `revoke OWNER/NAME --runner NAME` deletes that deploy key on GitHub, then
   the key on the runner. Run it after a release.
 - `list` shows each repository of the family organization (the owner of the
