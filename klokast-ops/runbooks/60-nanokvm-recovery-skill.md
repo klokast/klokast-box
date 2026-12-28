@@ -39,6 +39,10 @@ When to use this:
   It uses root SSH to NanoKVM and the same USB gadget state manipulated by the
   NanoKVM UI. Password reset uses the NanoKVM local API so the web/API password
   and the NanoKVM Linux `root` password stay synchronized.
+  The part that runs on NanoKVM is `ansible/lib/nanokvm-remote.sh`. The helper
+  sends it, and each parameter, through the stdin of SSH.
+- An argument list is visible to each process of the machine. When the text to
+  type is a secret, use `--hid-paste-file`, not `--hid-paste`.
 
 ## Recovery procedure
 
