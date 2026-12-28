@@ -110,7 +110,7 @@ def capabilities(manifest):
                 'enum': ' or '.join(entry.get('values') or ()), 'boolean': 'true or false'}[entry['type']]
         lines.append('Parameter %s: %s%s' % (entry['id'], kind, ', default %s' % json.dumps(entry['default']) if 'default' in entry else ''))
     # The text of a manifest is untrusted: it must not add a line or control the terminal.
-    return [command_failure.redact(line) for line in lines]
+    return [command_failure.redact(line) for line in dict.fromkeys(lines)]
 
 
 def parameters(manifest, current, requested):

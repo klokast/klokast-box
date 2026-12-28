@@ -181,6 +181,11 @@ def ensure_all(instance):
 def manifest_text(repository, source):
     """Verify the commit, then return the text of its manifest."""
     verify(repository, source)
+    return committed_manifest(repository, source)
+
+
+def committed_manifest(repository, source):
+    """Return the text of the manifest of a commit; the caller decides the trust in the commit."""
     name = source['commit'] + ':' + MANIFEST
     size = git(repository, 'cat-file', '-s', name)
     if size.returncode:

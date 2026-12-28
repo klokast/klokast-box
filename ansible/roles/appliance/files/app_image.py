@@ -93,13 +93,16 @@ def container_files(text):
         'etc/subgid': ('%s:%d:%d\n' % (ACCOUNT, *SUBIDS), 0o644)}
 
 
+def refuse_platform_target(target, base):
+    if target.lstrip('/') in base or target.startswith('/etc/runlevels/'):
+        raise RuntimeError('the connector file '+target+' belongs to the Platform')
+
+
 def configure(root, manifest, config, inputs):
     base = base_files(config, inputs)
     for entry in config['files']:
-        name = entry['target'].lstrip('/')
-        if name in base or name.startswith('etc/runlevels/'):
-            raise RuntimeError('the connector file '+entry['target']+' belongs to the Platform')
-        path = root/name
+        refuse_platform_target(entry['target'], base)
+        path = root/entry['target'].lstrip('/')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         path.write_bytes((inputs/entry['name']).read_bytes())

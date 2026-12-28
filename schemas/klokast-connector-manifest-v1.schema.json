@@ -89,16 +89,19 @@
           "$ref": "#/$defs/zone"
         },
         "privilege": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "lifecycle": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
         "isolation": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -113,10 +116,12 @@
           "$ref": "#/$defs/app-tag"
         },
         "guest_os": {
-          "const": "alpine"
+          "const": "alpine",
+          "deprecated": true
         },
         "container_runtime": {
-          "const": "none"
+          "const": "none",
+          "deprecated": true
         },
         "memory_mb": {
           "type": "integer",
@@ -289,16 +294,19 @@
           "const": "iot"
         },
         "privilege": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "lifecycle": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
         "isolation": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -332,10 +340,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -390,10 +400,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -406,7 +418,8 @@
         },
         "from_zone": {
           "$ref": "#/$defs/zone",
-          "description": "Leave it out: it is the zone of the VM."
+          "description": "Leave it out: it is the zone of the VM.",
+          "deprecated": true
         },
         "tcp_ports": {
           "$ref": "#/$defs/port-ranges"
@@ -430,10 +443,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -446,7 +461,8 @@
         },
         "from_zone": {
           "$ref": "#/$defs/zone",
-          "description": "Leave it out: it is the zone of the VM."
+          "description": "Leave it out: it is the zone of the VM.",
+          "deprecated": true
         },
         "device": {
           "$ref": "#/$defs/id"
@@ -473,10 +489,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -512,10 +530,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -543,15 +563,18 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "hostname_pattern": {
           "type": "string",
           "pattern": "^\\{box\\}-[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$",
-          "description": "Leave it out: it is {box}- and the name of the VM."
+          "description": "Leave it out: it is {box}- and the name of the VM.",
+          "deprecated": true
         },
         "tag_default": {
           "$ref": "#/$defs/app-tag"
@@ -619,10 +642,12 @@
         },
         "required": {
           "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource."
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -654,10 +679,12 @@
       "$ref": "#/$defs/id"
     },
     "risk_class": {
-      "$ref": "#/$defs/word"
+      "$ref": "#/$defs/word",
+      "deprecated": true
     },
     "default_isolation": {
-      "$ref": "#/$defs/word"
+      "$ref": "#/$defs/word",
+      "deprecated": true
     },
     "placement_mode": {
       "enum": [

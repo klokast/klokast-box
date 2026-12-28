@@ -86,6 +86,16 @@ release refuses them, so leave them out: `risk_class`, `default_isolation`,
 `required`, `enabled_by_default`, `from_zone` and `hostname_pattern`. Today, the
 Platform refuses a value that contradicts the VM.
 
+### Check a connector
+
+On a runner or another Linux computer with this repository, a maintainer checks
+a commit before the release, for example
+`klokast-dev/bin/connector-check ~/src/klokast/klokast-notes`. The command uses the code of
+the controllers (`ansible/lib/connector_check.py`): the schema, the resource
+compiler with each value of each feature, and the files of the image recipe. It
+prints the report that the family admin approves, and the fields to leave out.
+It ends with what it cannot check.
+
 ### More than one installation
 
 The family admin can install one connector several times, for example one

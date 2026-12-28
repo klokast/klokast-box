@@ -226,9 +226,9 @@ def connector_manifest(app_id, text, commit):
     if app_id != value['app'] and not labelled:
         raise InstanceError('connector manifest ' + where + ' is for the application ' + repr(value['app']) +
                             ', or ' + repr(value['app'] + '-LABEL') + ' with a LABEL of 1-16 letters and digits')
-    locations = schema_errors(value, MANIFEST_SCHEMA)
-    if locations:
-        raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + ', '.join(locations))
+    faults = manifest_faults(value)
+    if faults:
+        raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + '; '.join(faults))
     if labelled:
         _label_names(app_id, labelled[1], value)
     _derive_tags(app_id, value, where)
@@ -448,16 +448,31 @@ def schema_errors(value, schema_path=SCHEMA):
             return [error.absolute_path]
         return [path for cause in error.context for path in leaves(cause)]
 
-    locations = set()
-    for error in _validator(schema_path).iter_errors(value):
-        for path in leaves(error):
-            location = '$'
-            for token in path:
-                token = str(token)
-                location += ('.' + token if IDENTIFIER.fullmatch(token) or JSON_NAME.fullmatch(token)
-                             else '[' + json.dumps(token, ensure_ascii=False) + ']')
-            locations.add(location)
-    return sorted(locations)
+    return sorted({_location(path) for error in _validator(schema_path).iter_errors(value) for path in leaves(error)})
+
+
+def _location(path):
+    location = '$'
+    for token in map(str, path):
+        location += ('.' + token if IDENTIFIER.fullmatch(token) or JSON_NAME.fullmatch(token)
+                     else '[' + json.dumps(token, ensure_ascii=False) + ']')
+    return location
+
+
+def manifest_faults(value):
+    """Why the manifest schema refuses a public manifest: each location with the reason of the validator.
+
+    Of the types that an entry can have, the one with the fewest errors gives the reason.
+    """
+    def leaves(error):
+        if not error.context:
+            return [_location(error.absolute_path) + ': ' + error.message[:300]]
+        types = {}
+        for cause in error.context:
+            types.setdefault(cause.schema_path[0], []).extend(leaves(cause))
+        return min(types.values(), key=len)
+
+    return sorted({text for error in _validator(MANIFEST_SCHEMA).iter_errors(value) for text in leaves(error)})
 
 
 # Address and endpoint rules
