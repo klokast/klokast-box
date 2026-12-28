@@ -238,19 +238,6 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
 
 Tests share fixtures in `ansible/tests/platform_resource_test_support.py`.
 The model, compiler, runtime, and CLI suites test their own module boundaries.
-The input-absence integration suite requires `ansible-inventory` on `PATH`:
-
-```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
-  -s ansible/tests -p 'test_instance_input_absence.py'
-```
-
-It runs the current Instance readers, compiler, and health check wrappers in
-disposable checkouts. Test processes supply controller identity and validated
-`klokast` projections. Actual Ansible inventory parsing runs; remote execution
-uses a closed test environment. The `controller-wrapper-commands-v4`
-report includes refusals for registry overrides. It is
-local dependency evidence, not a Platform health check.
 
 # Platform map implementation
 
