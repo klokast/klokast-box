@@ -46,6 +46,10 @@ class ConnectorCheckTest(unittest.TestCase):
         self.assertIn('Leave out these fields; a later release refuses them: privilege, required', lines)
         self.assertIn('The working tree has changes that are not in this commit.', lines)
 
+    def test_it_names_the_files_that_delete_the_filter_of_the_platform(self):
+        self.commit(script='#!/sbin/openrc-run\nstart() {\n\tnft flush ruleset\n}\n')
+        self.assertIn('Remove `flush ruleset`: it deletes the filter of the Platform: vm/notes.openrc', connector_check.check(self.root))
+
     def test_it_compiles_each_value_of_each_feature(self):
         manifest = {'features': [{'id': 'door', 'type': 'boolean'}, {'id': 'size', 'type': 'integer', 'minimum': 1, 'maximum': 9},
                                  {'id': 'mode', 'type': 'enum', 'values': ['a', 'b', 'c']}, {'id': 'name', 'type': 'text'}]}

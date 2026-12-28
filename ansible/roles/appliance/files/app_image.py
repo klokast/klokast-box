@@ -19,6 +19,8 @@ RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': 
 # These numbers own the files of the data disk, so they never change.
 ACCOUNT, UID, SUBIDS = 'containers', 1000, (100000, 65536)
 STORE = 'usr/lib/klokast/images'
+# platform_resource_model.OPERATION_PORT; this module runs in the build VM.
+OPERATION_PORT = 7700
 CONTAINER_RUNTIME = ['podman', 'setpriv']
 # klokast-storage grows the file system of the data disk with resize2fs. The seal removes e2fsprogs unless it is here.
 DATA_DISK_RUNTIME = ['e2fsprogs', 'e2fsprogs-extra']
@@ -36,7 +38,8 @@ log_size_max = 1048576
 [engine]
 events_logger = "none"
 '''
-RUNTIME = ['alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
+# klokast-network loads the filter of filter_rules.
+RUNTIME = ['nftables', 'alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
 
 
 def app_conf(config):
@@ -60,6 +63,30 @@ def app_conf(config):
     return lines
 
 
+def filter_rules(config):
+    """The filter of the incoming traffic, from the compiled plan (doc/connectors.md#filter).
+
+    It has its own table: the filter of the connector can refuse more, but it can allow nothing that this one refuses.
+    """
+    def tcp(match, ports):
+        return [match+' tcp dport { '+', '.join(str(port) for port in ports)+' } accept'] if ports else []
+    operations = [OPERATION_PORT] if config['operations'] else []
+    rules = ['type filter hook input priority 0; policy drop;',
+             # Another account of the VM cannot send an operation.
+             *(['iifname "lo" tcp dport %d drop' % port for port in operations]), 'iifname "lo" accept',
+             'ct state established,related accept', 'ct state invalid drop', 'ip protocol icmp accept', 'meta l4proto ipv6-icmp accept',
+             'iifname "eth0" udp dport 41641 accept',
+             *tcp('iifname "tailscale0"', [*config['tailnet_ports'], *operations]),
+             *tcp('iifname "eth0" ip saddr '+config['lan_subnet'], config['lan_ports'])]
+    chains = {'input': rules, 'forward': ['type filter hook forward priority 0; policy drop;']}
+    if config['exit_node']:
+        # Exit DNS: clients query the peer API of tailscaled, which has no fixed port. The connector filters the forwarded traffic.
+        rules.append('iifname "tailscale0" tcp dport 1024-65535 accept')
+        del chains['forward']
+    return 'table inet klokast {\n'+''.join('\tchain '+name+' {\n'+''.join('\t\t'+rule+'\n' for rule in lines)+'\t}\n'
+                                            for name, lines in chains.items())+'}\n'
+
+
 def base_files(config, inputs):
     """The boot, network and identity of the VM belong to the Platform. Return name: (content, mode)."""
     hostname, text = config['hostname'], lambda name: (inputs/name).read_text()
@@ -75,6 +102,7 @@ def base_files(config, inputs):
                         '::shutdown:/sbin/openrc shutdown\n', 0o644),
         'etc/conf.d/hostname': ('hostname="'+hostname+'"\n', 0o644),
         'etc/klokast-app.conf': (app_conf(config), 0o644),
+        'etc/klokast.nft': (filter_rules(config), 0o644),
         'etc/init.d/klokast-storage': (text('klokast-storage.openrc'), 0o755),
         'etc/init.d/klokast-network': (text('klokast-network.openrc'), 0o755),
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),

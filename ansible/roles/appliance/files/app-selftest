@@ -44,6 +44,7 @@ fi
 /etc/init.d/mdev --nodeps start >/dev/console 2>&1 || fail 'the device manager mdev does not start'
 # The boot runlevel brings up lo before the service, as here.
 /etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
+nft --file /etc/klokast.nft >/dev/console 2>&1 || fail 'the filter of the Platform does not load'
 if [ -z "$podman" ]; then
     mkdir -p /dev/shm /dev/pts
     mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm

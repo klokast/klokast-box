@@ -12,7 +12,7 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',role='passive',peer='boxa-exit',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
-                containers=[],operations=[],operation_program=None,files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+                containers=[],operations=[],operation_program=None,tailnet_ports=[80,8332],lan_ports=[631],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
     def configure(self,services=(),accounts='root:x:0:0::/:/bin/sh\n',**change):
         import app_image,json,shutil,tempfile
@@ -139,6 +139,31 @@ class ConnectorImageTest(unittest.TestCase):
         for request in (b'',b'\n',b'other\n',b'put-secret status\n',b'*\n',b'status/\n',b'$(id)\n'):
             with self.subTest(request=request):
                 self.assertEqual(self.answer(request,'echo ran'),(False,'This VM does not have that operation.'))
+
+    def test_the_filter_opens_only_the_ports_of_the_plan(self):
+        import app_image,platform_resource_model,shutil,subprocess
+        self.assertEqual(app_image.OPERATION_PORT,platform_resource_model.OPERATION_PORT)
+        def rules(**change):return app_image.filter_rules(dict(self.CONFIG,**change))
+        node=rules(exit_node=False)
+        self.assertEqual([line.strip() for line in node.splitlines() if 'dport' in line],
+                         ['iifname "eth0" udp dport 41641 accept','iifname "tailscale0" tcp dport { 80, 8332 } accept',
+                          'iifname "eth0" ip saddr 192.168.1.0/24 tcp dport { 631 } accept'])
+        self.assertEqual(node.count('policy drop;'),2)
+        # Only the forwarding of an exit node is the task of the connector.
+        self.assertNotIn('chain forward',rules(exit_node=True))
+        self.assertIn('iifname "tailscale0" tcp dport 1024-65535 accept',rules(exit_node=True))
+        operations=rules(exit_node=False,operations=['status'])
+        self.assertIn('iifname "tailscale0" tcp dport { 80, 8332, 7700 } accept',operations)
+        self.assertLess(operations.index('iifname "lo" tcp dport 7700 drop'),operations.index('iifname "lo" accept'))
+        closed=rules(exit_node=False,tailnet_ports=[],lan_ports=[],lan_subnet='')
+        self.assertFalse([line for line in closed.splitlines() if 'tcp dport' in line])
+        # A connector filter that starts with `flush ruleset` still loads after this one, or before it.
+        if shutil.which('nft') and subprocess.run(['unshare','-rn','true'],capture_output=True).returncode==0:
+            for text in (node,operations,closed,rules(exit_node=True)):
+                checked=subprocess.run(['unshare','-rn','nft','--check','--file','-'],input=text,text=True,capture_output=True)
+                self.assertEqual((checked.returncode,checked.stderr),(0,''))
+        network=(FILES/'klokast-network').read_text().splitlines()
+        self.assertLess(network.index('nft --file /etc/klokast.nft'),network.index('ifup eth0'))
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.

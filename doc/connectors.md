@@ -195,8 +195,8 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
 
 The Platform owns the boot, the network and the Tailnet identity of the VM. The
 boot runlevel brings up the loopback interface `lo`. The Platform service
-`klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
-network and Tailscale. The connector service declares `need klokast-storage`,
+`klokast-storage` mounts a volatile `/var`; `klokast-network` loads the
+[filter](#filter), then starts the network and Tailscale. The connector service declares `need klokast-storage`,
 and `before klokast-network` or `need net`. A service that starts a daemon in
 the background uses `start-stop-daemon --wait`, so that a daemon that stops at
 once makes the start, and thus the image qualification, fail.
@@ -363,6 +363,26 @@ renamed VM keeps its data.
   keeps the dataset of an absent application; see
   [application presence and retained data](architecture.md#application-presence-and-retained-data).
   A data destruction operation is not implemented.
+
+## Filter
+
+Before the network starts, the Platform loads the nftables table
+`inet klokast` (`/etc/klokast.nft`) from the compiled plan. It drops each
+incoming connection except:
+
+- on `tailscale0`, the TCP ports of the Tailnet grants, and the
+  [operation port](#operations) when the recipe has operations;
+- on `eth0`, the [home LAN port](#home-lan-port) from the home LAN, and the peer
+  transport of Tailscale.
+
+It forwards nothing. An exit node filters its forwarded traffic itself. The
+router, not this table, limits what the VM reaches.
+
+A connector needs a filter of its own only to separate its accounts, for
+example so that only one account connects to the Internet. It uses a table with
+its own name, and not `flush ruleset`: that also deletes the table of the
+Platform. The filter is a second barrier: a program with `root` in the VM can
+change it, so the [boundary](#what-runs-where) stays outside the VM.
 
 ## Parameters
 

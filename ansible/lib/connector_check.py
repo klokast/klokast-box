@@ -92,13 +92,17 @@ def compile_plan(manifest, text, commit, features):
 
 
 def check_files(repository, source, spec):
-    """Check the recipe files of the VM as the image build does, and the syntax of each shell script."""
+    """Check the recipe files of the VM as the image build does, and the syntax of each shell script.
+
+    Return the files that delete the filter of the Platform.
+    """
     entries = spec['image'].get('files', ())
     contents = connector_source.recipe_files(repository, source, [entry['source'] for entry in entries])
     config = {'hostname': spec['node_hostname'], 'network_interfaces': '', 'gateway': '', 'dns_name': '', 'tag': '', 'lan_subnet': '',
               'role': '', 'peer': '', 'devices': {}, 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': '', 'features': spec.get('features', {}), 'containers': spec['image'].get('containers', []),
-              'operations': [], 'operation_program': spec['image'].get('operation_program')}
+              'operations': [], 'tailnet_ports': [], 'lan_ports': [],
+              'operation_program': spec['image'].get('operation_program')}
     platform_files = app_image.base_files(config, appliance_build.FILES)
     for entry, content in zip(entries, contents):
         app_image.refuse_platform_target(entry['target'], platform_files)
@@ -107,6 +111,8 @@ def check_files(repository, source, spec):
             if result.returncode:
                 raise CheckError(entry['source'] + ' is not a valid shell script: ' + command_failure.detail(
                     subprocess.CompletedProcess(result.args, result.returncode, '', result.stderr.decode(errors='replace'))))
+    return sorted({entry['source'] for entry, content in zip(entries, contents)
+                   if re.search(rb'^\s*(nft )?flush ruleset', content, re.MULTILINE)})
 
 
 def git(repository, *arguments):
@@ -129,14 +135,15 @@ def check(repository, revision='HEAD'):
     sets = parameter_sets(manifest)
     for features in sets:
         plan = compile_plan(manifest, text, commit, features)
-    for spec in plan['app_vm_specs'][:1]:
-        check_files(repository, source, spec)
+    flushing = [name for spec in plan['app_vm_specs'][:1] for name in check_files(repository, source, spec)]
     lines = ['The commit %s of %s satisfies the manifest interface; compiled with %d set%s of parameters.' % (
         commit, name, len(sets), '' if len(sets) == 1 else 's'), '', 'The family admin approves:']
     lines += ['  ' + line for line in connector_change.capabilities(manifest)]
     old = fields_to_leave_out(raw)
     if old:
         lines += ['', 'Leave out these fields; a later release refuses them: ' + ', '.join(old)]
+    if flushing:
+        lines += ['', 'Remove `flush ruleset`: it deletes the filter of the Platform: ' + ', '.join(flushing)]
     if git(repository, 'status', '--porcelain'):
         lines += ['', 'The working tree has changes that are not in this commit.']
     return lines + ['', 'Not checked: the signature, the Alpine packages, the nftables rules, and the start of the service.']

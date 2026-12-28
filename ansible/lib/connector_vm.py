@@ -101,7 +101,17 @@ def guest_values(app, box, hostname, compiled):
             devices[device['resource']] = str(ipaddress.IPv4Address(device['ipv4_address']))
     lan = sorted({str(ipaddress.IPv4Network(s['subnet'])) for s in [*compiled['lan_print_services'], *compiled.get('lan_tcp_services', ())]
                   if (s['app'], s['node']) == (app, box)})
-    return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else ''}
+    return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else '',
+            **incoming(app, box, compiled)}
+
+
+def incoming(app, box, compiled):
+    """The TCP ports of the VM that the Tailnet policy and the router open; its own filter opens no others."""
+    tailnet = {port for resource in compiled['tailnet_resources'] if resource['app'] == app and resource['node'] in (box, '')
+               for grant in resource['grants'] for port in (*grant.get('ports', ()), *grant.get('tcp_ports', ()))}
+    lan = {service['port'] for service in [*compiled['lan_print_services'], *compiled.get('lan_tcp_services', ())]
+           if (service['app'], service['node']) == (app, box)}
+    return {'tailnet_ports': sorted(tailnet), 'lan_ports': sorted(lan)}
 
 
 # Retained across controller restarts and replacements: vm_controller_state.PRESERVE.

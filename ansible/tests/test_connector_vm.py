@@ -27,14 +27,19 @@ class ConnectorVmRecordTest(unittest.TestCase):
             {'app': 'demo', 'node': 'boxa', 'resource': 'printer', 'ipv4_address': '192.168.150.78'},
             {'app': 'demo', 'node': 'boxb', 'resource': 'printer', 'ipv4_address': '192.168.150.79'},
             {'app': 'other', 'node': 'boxa', 'resource': 'camera', 'ipv4_address': '192.168.150.80'}],
-            'lan_print_services': [{'app': 'demo', 'node': 'boxa', 'subnet': '192.168.1.0/24'},
-                                   {'app': 'other', 'node': 'boxb', 'subnet': '192.168.2.0/24'}]}
+            'lan_print_services': [{'app': 'demo', 'node': 'boxa', 'subnet': '192.168.1.0/24', 'port': 631},
+                                   {'app': 'other', 'node': 'boxb', 'subnet': '192.168.2.0/24', 'port': 631}],
+            'tailnet_resources': [
+                {'app': 'demo', 'node': 'boxa', 'grants': [{'src': 'group:family', 'tcp_ports': [8080, 80]}, {'src': 'self', 'ports': [80]}]},
+                {'app': 'demo', 'node': 'boxb', 'grants': [{'src': 'group:family', 'tcp_ports': [81]}]},
+                {'app': 'other', 'node': 'boxa', 'grants': [{'src': 'group:family', 'tcp_ports': [82]}]}]}
         suffix = subprocess.CompletedProcess([], 0, stdout='example.ts.net\n', stderr='')
         with mock.patch.object(connector_vm.subprocess, 'run', return_value=suffix):
             self.assertEqual(connector_vm.guest_values('demo', 'boxa', 'boxa-demo', compiled),
                              {'dns_name': 'boxa-demo.example.ts.net', 'devices': {'printer': '192.168.150.78'},
-                              'lan_subnet': '192.168.1.0/24'})
-            self.assertEqual(connector_vm.guest_values('demo', 'boxb', 'boxb-demo', compiled)['lan_subnet'], '')
+                              'lan_subnet': '192.168.1.0/24', 'tailnet_ports': [80, 8080], 'lan_ports': [631]})
+            other = connector_vm.guest_values('demo', 'boxb', 'boxb-demo', compiled)
+            self.assertEqual((other['lan_subnet'], other['tailnet_ports'], other['lan_ports']), ('', [81], []))
         broken = subprocess.CompletedProcess([], 1, stdout='', stderr='tailscale: not running')
         with mock.patch.object(connector_vm.subprocess, 'run', return_value=broken), \
                 self.assertRaisesRegex(RuntimeError, 'tailscale: not running'):
