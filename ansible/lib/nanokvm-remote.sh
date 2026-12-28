@@ -2,7 +2,7 @@
 # the device. The caller sends it to `ssh ... sh -s` after one assignment for
 # each parameter, because an argument list is public to each local process:
 #   action data_dir image_arg media_mode read_mode verify_sha512_sidecar
-#   upload_url_b64 upload_name sha512_url_b64 replace_existing allow_http
+#   image_sha512 upload_url_b64 upload_name sha512_url_b64 replace_existing allow_http
 #   load_after_upload delete_sidecar hid_payload_b64 hid_layout
 #   login_payload_b64 token_b64 mint_account_b64 api_user check_deps_for
 #   show_progress reset_password_payload_b64 api_password_out
@@ -167,32 +167,33 @@ validate_target_image_name() {
 
 verify_sha512_sidecar() {
   local image_path="$1"
-  local image_name
-  local expected
 
-  require_cmd sha512sum
   [ -f "$image_path.sha512" ] || fail "missing SHA512 sidecar: $image_path.sha512"
-  image_name="$(basename "$image_path")"
-  expected="$(awk 'NR == 1 {print $1}' "$image_path.sha512")"
-  [ -n "$expected" ] || fail "empty SHA512 sidecar: $image_path.sha512"
-
-  (
-    cd "$(dirname "$image_path")"
-    printf '%s  %s\n' "$expected" "$image_name" | sha512sum -c - >/dev/null
-  ) || fail "SHA512 verification failed for $image_name"
+  verify_sha512_file "$image_path" "$image_path.sha512"
 }
 
 verify_sha512_file() {
   local file_path="$1"
   local checksum_path="$2"
   local expected
+
+  expected="$(awk 'NR == 1 {print $1}' "$checksum_path")"
+  [ -n "$expected" ] || fail "empty SHA512 sidecar: $checksum_path"
+  check_sha512 "$file_path" "$expected" "$checksum_path"
+}
+
+# Hash the content of FILE and compare it with EXPECTED, which DECLARED_BY holds.
+check_sha512() {
+  local file_path="$1"
+  local expected="$2"
+  local declared_by="$3"
   local actual
 
   require_cmd sha512sum
-  expected="$(awk 'NR == 1 {print $1}' "$checksum_path")"
-  [ -n "$expected" ] || fail "empty SHA512 sidecar: $checksum_path"
-  actual="$(sha512sum "$file_path" | awk '{print $1}')"
-  [ "$actual" = "$expected" ] || fail "SHA512 verification failed for downloaded image"
+  actual="$(sha512sum "$file_path")" || fail "cannot calculate the SHA-512 of $file_path"
+  actual="${actual%% *}"
+  [ "$actual" = "$expected" ] ||
+    fail "the SHA-512 of $file_path is $actual, but $declared_by has $expected"
 }
 
 download_file() {
@@ -713,10 +714,17 @@ payload = pathlib.Path(sys.argv[1]).read_bytes()
 chunk_dir = pathlib.Path(sys.argv[2])
 if not payload:
     raise SystemExit("empty HID payload")
-for index in range(0, len(payload), 900):
-    path = chunk_dir / f"chunk-{index // 900:04d}"
-    path.write_bytes(payload[index:index + 900])
+payload.decode()  # Refuse a text that is not UTF-8.
+index = 0
+while payload:
+    # Server 2.3.6 refuses more than 1024 bytes, later servers more than 833
+    # characters. "ignore" removes only a character that the cut divides.
+    piece = payload[:800].decode(errors="ignore").encode()
+    path = chunk_dir / f"chunk-{index:04d}"
+    path.write_bytes(piece)
     print(path)
+    payload = payload[len(piece):]
+    index += 1
 PY
 
   for chunk in "$chunk_dir"/chunk-*; do
@@ -865,6 +873,9 @@ case "$action" in
     selected_image="$(normalize_image_path "$image_arg")"
     if [ "$verify_sha512_sidecar" = "1" ]; then
       verify_sha512_sidecar "$selected_image"
+    fi
+    if [ -n "$image_sha512" ]; then
+      check_sha512 "$selected_image" "$image_sha512" "ansible/bootstrap-iso.json on the controller"
     fi
     previous_file="$(read_state_file "$mount_device")"
     changed="$(mount_image "$selected_image")"

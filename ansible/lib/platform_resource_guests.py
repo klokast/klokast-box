@@ -166,9 +166,10 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
             )
             if vm_ip in reserved_ips:
                 model.die(f"apps.{app_name}.app_vms.{resource_id}.{box}.vm_ipv4_address is reserved: {vm_ip}")
-            if vm_ip in seen_ips:
-                model.die(f"apps.{app_name}.app_vms duplicate vm_ipv4_address: {vm_ip}")
-            seen_ips.add(vm_ip)
+            # Each box has its own copy of the zones, so only one box can have a conflict.
+            if (box, vm_ip) in seen_ips:
+                model.die(f"apps.{app_name}.app_vms duplicate vm_ipv4_address on {box}: {vm_ip}")
+            seen_ips.add((box, vm_ip))
             hostname_suffix = resource.get("hostname_suffix") or resource_id
             hostname = config.get("hostname") or f"{box}-{hostname_suffix}"
             model.validate_hostname(hostname, f"apps.{app_name}.app_vms.{resource_id}.{box}.hostname")

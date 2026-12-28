@@ -29,7 +29,8 @@ import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network',
-         'klokast-containers.openrc', 'klokast-containers', 'klokast-podman', 'app-selftest')
+         'klokast-containers.openrc', 'klokast-containers', 'klokast-podman', 'klokast-operations.openrc', 'klokast-operation',
+         'app-selftest')
 # The seconds that a started VM has to enroll and connect to the Tailscale control server.
 ENROLL_DEADLINE = 300
 
@@ -63,6 +64,9 @@ def context(app, box):
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
+              'operations': [operation['id'] for operation in spec['image'].get('operations', ())],
+              'operation_program': spec['image'].get('operation_program'),
+              'accounts': spec['image'].get('accounts', []),
               **guest_values(app, box, spec['node_hostname'], compiled),
               **site(declared.get('placement') or {}, box, compiled['app_vm_specs'], app),
               'packages': spec['image']['packages'], 'containers': spec['image'].get('containers', []),
@@ -85,7 +89,7 @@ DNS_SUFFIX = re.compile(r'[a-z0-9-]+(\.[a-z0-9-]+)+')
 
 
 def guest_values(app, box, hostname, compiled):
-    """The compiled facts that the connector service reads in /etc/klokast-app.conf (doc/connectors.md#image-recipe)."""
+    """The compiled facts that the connector service reads in /etc/klokast-app.conf (doc/connectors.md#start-of-the-vm)."""
     shown = subprocess.run([str(REPO / 'ansible/bin/magicdns-suffix')], capture_output=True, text=True)
     suffix = shown.stdout.strip()
     if shown.returncode or not DNS_SUFFIX.fullmatch(suffix):
@@ -98,7 +102,17 @@ def guest_values(app, box, hostname, compiled):
             devices[device['resource']] = str(ipaddress.IPv4Address(device['ipv4_address']))
     lan = sorted({str(ipaddress.IPv4Network(s['subnet'])) for s in [*compiled['lan_print_services'], *compiled.get('lan_tcp_services', ())]
                   if (s['app'], s['node']) == (app, box)})
-    return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else ''}
+    return {'dns_name': hostname + '.' + suffix, 'devices': devices, 'lan_subnet': lan[0] if lan else '',
+            **incoming(app, box, compiled)}
+
+
+def incoming(app, box, compiled):
+    """The TCP ports of the VM that the Tailnet policy and the router open; its own filter opens no others."""
+    tailnet = {port for resource in compiled['tailnet_resources'] if resource['app'] == app and resource['node'] in (box, '')
+               for grant in resource['grants'] for port in (*grant.get('ports', ()), *grant.get('tcp_ports', ()))}
+    lan = {service['port'] for service in [*compiled['lan_print_services'], *compiled.get('lan_tcp_services', ())]
+           if (service['app'], service['node']) == (app, box)}
+    return {'tailnet_ports': sorted(tailnet), 'lan_ports': sorted(lan)}
 
 
 # Retained across controller restarts and replacements: vm_controller_state.PRESERVE.

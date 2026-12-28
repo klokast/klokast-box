@@ -222,7 +222,7 @@ class ChangeTests(Case):
         first = self.release()
         report, result = self.run_change(self.request('add', first))
         self.assertTrue(report['confirm'] and report['new_key'])
-        self.assertEqual(report['added'], ['Network web: the zone dmz connects to the Internet, TCP 443', 'web is optional; a feature enables it'])
+        self.assertEqual(report['added'], ['Network web: the VM connects to the Internet, TCP 443', 'web is optional; a feature enables it'])
         self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'present', 'source': self.source(first),
                                                            'placement': {'mode': 'single-box', 'box': self.box}})
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), result['commit'])
@@ -240,7 +240,7 @@ class ChangeTests(Case):
         wider = self.release(manifest=MANIFEST + FLOW.replace('id: web', 'id: dns').replace('tcp_ports: [443]', 'udp_ports: [53]'))
         report = change.prepare(self.request('update', wider, key=None), self.live)[0]
         self.assertTrue(report['confirm'])
-        self.assertEqual(report['added'], ['Network dns: the zone dmz connects to the Internet, UDP 53', 'dns is optional; a feature enables it'])
+        self.assertEqual(report['added'], ['Network dns: the VM connects to the Internet, UDP 53', 'dns is optional; a feature enables it'])
         rotated = self.release('other')
         self.assertTrue(change.prepare(self.request('update', rotated, key='other'), self.live)[0]['new_key'])
         with self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
@@ -448,7 +448,7 @@ class ChangeTests(Case):
 
     def test_the_platform_derives_the_tag_and_a_connector_cannot_name_one(self):
         def manifest(tag=''):
-            return (MANIFEST + "  compute:\n    - {id: vm, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable}\n"
+            return (MANIFEST + "  compute:\n    - {id: vm, type: app_vm, hostname_suffix: demo, zone: dmz}\n"
                     "  tailnet:\n    - {id: node, hostname_pattern: '{box}-demo'" + tag + '}\n')
         value = instance.connector_manifest('demo', manifest(), 'a' * 40)['resources']
         self.assertEqual((value['compute'][0]['tailnet_tag_default'], value['tailnet'][0]['tag']), ('tag:app-demo',) * 2)
@@ -456,6 +456,76 @@ class ChangeTests(Case):
         for tag in ('tag:app-demo', 'tag:nextcloud'):
             with self.subTest(tag=tag), self.assertRaisesRegex(instance.InstanceError, 'derives tag:app-demo'):
                 instance.connector_manifest('demo', manifest(", tag: '" + tag + "'"), 'a' * 40)
+
+    SHORT = """schema_version: 1
+app: demo
+placement_mode: single_box
+features:
+  - {id: door, type: boolean, resource_bindings: {"true": [web-door]}}
+resources:
+  compute:
+    - {id: vm, type: app_vm, hostname_suffix: web, zone: dmz, memory_mb: 512, image: {packages: [darkhttpd], service: demo}}
+  network:
+    - {id: source, type: wan_egress, tcp_ports: [8443], rationale: Updates.}
+  tailnet:
+    - {id: web-door, grants: [{src: group:family, tcp_ports: [80]}]}
+"""
+
+    def compile_short(self, text, resources=None):
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': resources or {},
+                 'app_vms': {'vm': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
+        registry = {'registry': {'schema_version': 1, 'apps': {'demo': entry}, 'boxes': {}}, 'registry_path': 'x', 'registry_sha512': '0' * 128}
+        with patch.object(connector, 'copy_text', return_value=text):
+            return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+
+    def test_the_platform_completes_a_short_manifest_from_its_vm(self):
+        compiled = self.compile_short(self.SHORT)
+        rules = sorted((c['resource'], c['normalized']['source'], c['normalized']['protocol'], c['normalized']['ports'])
+                       for c in compiled['app_resource_claims'])
+        # Without `required`, a resource is active. The Platform adds the flow of Tailscale: no manifest names it.
+        self.assertEqual(rules, [('source', '192.168.200.60', 'tcp', [8443]), ('tailscale', '192.168.200.60', 'tcp', [443]),
+                                 ('tailscale', '192.168.200.60', 'udp', [3478, 41641])])
+        for claim in compiled['app_resource_claims']:
+            self.assertIn('192.168.0.0/16', claim['normalized']['destination_exclusions'])
+        # A resource that a feature binds is optional.
+        self.assertEqual(compiled['tailnet_resources'], [])
+        opened = self.compile_short(self.SHORT, {'web-door': True})['tailnet_resources']
+        self.assertEqual([(r['hostname'], r['tag']) for r in opened], [(self.box + '-web', 'tag:app-demo')])
+        lines = change.capabilities(instance.connector_manifest('demo', self.SHORT, 'a' * 40))
+        self.assertEqual(lines[:2], ['VM vm in the zone dmz: 512 MiB memory, default CPUs, 4G disk',
+                                     'VM vm connects to Tailscale, TCP 443, UDP 3478 41641, as each connector VM'])
+        self.assertIn('Network source: the VM connects to the Internet, TCP 8443', lines)
+        self.assertIn('Tailnet machine {box}-web with tag:app-demo', lines)
+        self.assertIn('web-door is optional; a feature enables it', lines)
+
+    def test_a_manifest_cannot_contradict_its_vm(self):
+        accepted = self.SHORT.replace('type: wan_egress,', 'type: wan_egress, from_zone: dmz, required: true,').replace(
+            '{id: web-door,', "{id: web-door, required: false, hostname_pattern: '{box}-web',")
+        self.assertEqual(self.compile_short(accepted)['app_resource_claims'], self.compile_short(self.SHORT)['app_resource_claims'])
+        second = '    - {id: other, type: app_vm, zone: dmz}\n  network:'
+        for old, new, message in (
+                ('type: wan_egress,', 'type: wan_egress, from_zone: bak,', 'source has the from_zone bak, and the VM vm has dmz'),
+                ('{id: web-door,', "{id: web-door, hostname_pattern: '{box}-other',", 'web-door has the hostname_pattern {box}-other, and the VM vm has {box}-web'),
+                ('{id: web-door,', '{id: web-door, required: true,', 'a feature binds web-door, so it cannot be required'),
+                ('  network:', second, 'has the VMs vm, other; a connector has one app_vm')):
+            with self.subTest(new=new), self.assertRaises(instance.InstanceError) as caught:
+                instance.connector_manifest('demo', self.SHORT.replace(old, new, 1), 'a' * 40)
+            self.assertIn(message, str(caught.exception))
+
+    def test_the_report_repeats_no_claim_of_the_maintainer_about_accounts(self):
+        # `privilege` is free text without effect: the family admin must not read it as a fact.
+        text = self.SHORT.replace('zone: dmz,', 'zone: dmz, privilege: unprivileged_daemons, lifecycle: disposable,')
+        self.assertNotIn('unprivileged', '\n'.join(change.capabilities(instance.connector_manifest('demo', text, 'a' * 40))))
+
+    def test_one_free_address_on_two_boxes_is_no_conflict(self):
+        text = self.SHORT.replace('single_box', 'multi_box')
+        entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'boxes': ['boxa', 'boxb']}, 'resources': {},
+                 'app_vms': {'vm': {box: {'vm_ipv4_address': '192.168.200.2'} for box in ('boxa', 'boxb')}}}
+        registry = {'registry': {'schema_version': 1, 'apps': {'demo': entry}, 'boxes': {}}, 'registry_path': 'x', 'registry_sha512': '0' * 128}
+        with patch.object(connector, 'copy_text', return_value=text):
+            compiled = platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
+        self.assertEqual([spec['node'] for spec in compiled['app_vm_specs']], ['boxa', 'boxb'])
+        self.assertEqual(len({spec['guest_spec']['vifs'][0]['mac'] for spec in compiled['app_vm_specs']}), 2)
 
     def test_one_connector_has_several_installations_that_share_no_name(self):
         text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, hostname_suffix: web, zone: dmz, privilege: none, '

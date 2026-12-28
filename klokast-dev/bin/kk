@@ -34,6 +34,11 @@ Usage:
   kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
   kk air remove NAME [--discard]
   kk air source --commit ID [--repository URL] [--key KEY]
+  kk vps create NAME --provider hetzner|vultr [--size SIZE] [--location LOCATION]
+  kk vps list
+  kk vps ssh NAME [COMMAND...]
+  kk vps delete NAME
+  kk vps token hetzner|vultr [--delete]
   kk doctor [--install]
   kk setup [--instance REPOSITORY_URL]
   kk setup --controller BOX-ops [--check]
@@ -66,6 +71,9 @@ grant gives a runner push access to an existing one, and revoke ends it after a 
 list shows the family and Klokast repositories, and which runner can push to each.
 Use log files to review the log files of all machines; log clean shows the expired files and --apply deletes them.
 Use log view or log get on the MacBook to read one file in vi or download it.
+Use vps create NAME --provider hetzner|vultr to make a disposable Debian machine, for example to build the bootstrap ISO;
+vps ssh connects to it, vps list shows the machines, and vps delete ends the costs. It needs no Instance.
+vps token saves the API token of a provider behind Touch ID, so that create and delete ask for your fingerprint.
 Use setup to update this checkout and configure the MacBook.
 Use setup --controller BOX-ops to install the missing credentials of one controller.
 Use doctor to check MacBook prerequisites.
@@ -122,21 +130,20 @@ Direct MacBook software dependencies (declared acquisition classes):
 - macOS base utilities | Apple-provided | Run file operations, archives, and proxy checks.
 - Bash | Apple-provided | Run MacBook Bash scripts.
 - Git | Apple Command Line Tools | Synchronize checkouts and publish private-instance repositories.
-- Apple OpenSSH and CryptoTokenKit | Apple-provided | Provide SSH transport and Touch ID approval signatures.
+- Swift | Apple Command Line Tools | Build the Touch ID program of kk vps.
+- Apple OpenSSH | Apple-provided | Provide SSH transport and make SSH keys.
 - Tailscale | Standalone vendor .pkg | Provide Tailnet access and dispatch commands to the controller.
 - Homebrew | Official Homebrew installer | Install Python when needed during MacBook setup.
 - Python 3 | Homebrew package | Process JSON and configuration data in MacBook helpers.
 - PyYAML | PyPI binary wheel | Parse controller HA and private-instance YAML.
 - Mosh | Homebrew package | Keep the remote tmux workspace connected.
+- Terraform | Homebrew package of HashiCorp | Make and delete the machines of kk vps.
 EOF
 }
 
 doctor() {
   local install_missing=false
   local missing=false
-  local sc_auth_help=""
-  local ssh_keygen_help=""
-  local ssh_add_help=""
   local pip_args=()
 
   while [ "$#" -gt 0 ]; do
@@ -229,56 +236,7 @@ PY
     missing=true
   fi
 
-  if [ "$(uname -s)" = "Darwin" ]; then
-    if [ -x /usr/sbin/sc_auth ]; then
-      sc_auth_help="$(/usr/sbin/sc_auth 2>&1 || true)"
-      if printf '%s\n' "$sc_auth_help" | grep -q 'create-ctk-identity' && \
-          printf '%s\n' "$sc_auth_help" | grep -q 'list-ctk-identities'; then
-        printf 'ok: Apple CryptoTokenKit identity commands found\n'
-      else
-        printf 'missing: this macOS release does not provide the required sc_auth CTK identity commands.\n' >&2
-        missing=true
-      fi
-    else
-      printf 'missing: /usr/sbin/sc_auth\n' >&2
-      missing=true
-    fi
-
-    if [ -x /usr/bin/ssh-keygen ]; then
-      ssh_keygen_help="$(/usr/bin/ssh-keygen -? 2>&1 || true)"
-      if printf '%s\n' "$ssh_keygen_help" | grep -q -- '-Y' && \
-          printf '%s\n' "$ssh_keygen_help" | grep -q -- '-w'; then
-        printf 'ok: Apple OpenSSH supports file signing and providers\n'
-      else
-        printf 'missing: Apple ssh-keygen does not provide -Y and -w support.\n' >&2
-        missing=true
-      fi
-    else
-      printf 'missing: /usr/bin/ssh-keygen\n' >&2
-      missing=true
-    fi
-
-    if [ -x /usr/bin/ssh-agent ] && [ -x /usr/bin/ssh-add ]; then
-      ssh_add_help="$(/usr/bin/ssh-add -? 2>&1 || true)"
-      if printf '%s\n' "$ssh_add_help" | grep -Eq -- '(-K|\[[^]]*K[^]]*\])' && \
-          printf '%s\n' "$ssh_add_help" | grep -q -- '-S'; then
-        printf 'ok: Apple OpenSSH supports a short-lived resident-key agent\n'
-      else
-        printf 'missing: Apple ssh-add does not provide -K and -S support.\n' >&2
-        missing=true
-      fi
-    else
-      printf 'missing: Apple /usr/bin/ssh-agent or /usr/bin/ssh-add\n' >&2
-      missing=true
-    fi
-
-    if [ -f /usr/lib/ssh-keychain.dylib ]; then
-      printf 'ok: Apple CryptoTokenKit OpenSSH provider found\n'
-    else
-      printf 'missing: /usr/lib/ssh-keychain.dylib\n' >&2
-      missing=true
-    fi
-  elif command -v ssh-keygen >/dev/null 2>&1; then
+  if command -v ssh-keygen >/dev/null 2>&1; then
     printf 'ok: ssh-keygen found\n'
   else
     printf 'missing: ssh-keygen\n' >&2
@@ -473,6 +431,13 @@ main() {
       [ "$#" -gt 0 ] || die 'app needs an application name. List the declared applications with: kk status'
       current_instance "$instance"
       dispatch_client "$instance" "$@"
+      ;;
+    vps)
+      shift
+      # The API token of the provider can delete machines: only the operator MacBook may use it.
+      asks_help "$@" || [ "$(uname -s)" = Darwin ] || die 'vps must run on the operator MacBook (macOS)'
+      need_command python3
+      exec python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib/vps.py" "$@"
       ;;
     doctor) shift; doctor "$@" ;;
     "") usage; exit 2 ;;

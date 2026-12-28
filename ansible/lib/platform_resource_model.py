@@ -112,7 +112,6 @@ RESOURCE_SECTION_FIELDS = {
     "compute",
     "network",
     "tailnet",
-    "artifacts",
 }
 
 
@@ -171,17 +170,10 @@ NETWORK_COMMON_FIELDS = {
 NETWORK_FIELDS_BY_TYPE = {
     "rg_lan_ipp": NETWORK_COMMON_FIELDS | {"queue", "service_name", "model", "formats", "urf"},
     "rg_lan_tcp": NETWORK_COMMON_FIELDS | {"port"},
-    "interzone_tcp": NETWORK_COMMON_FIELDS
-    | {"from_zone", "to_zone", "ports", "port"},
-    "realm_to_zone_tcp": NETWORK_COMMON_FIELDS
-    | {"from_realm", "to_zone", "ports", "port"},
     "wan_egress": NETWORK_COMMON_FIELDS | {"from_zone", "tcp_ports", "udp_ports"},
     "zone_to_device_tcp": NETWORK_COMMON_FIELDS
     | {"from_zone", "device", "ports", "port"},
-    "device_to_zone_tcp": NETWORK_COMMON_FIELDS
-    | {"device", "to_zone", "ports", "port"},
     "device_wan_egress": NETWORK_COMMON_FIELDS | {"device", "tcp_ports", "udp_ports"},
-    "tailnet_tcp": NETWORK_COMMON_FIELDS,
     "tailnet_exit_node": NETWORK_COMMON_FIELDS | {"tailnet"},
 }
 
@@ -250,20 +242,6 @@ def validate_connector_grant(app_name, resource_id, grant):
         die(f"{field}: a connector grant reaches only its own VM, on TCP ports")
     if OPERATION_PORT in [*(grant.get("ports") or ()), *(grant.get("tcp_ports") or ())]:
         die(f"{field}: TCP {OPERATION_PORT} is the operation port of the VM; only the controllers reach it")
-
-
-ARTIFACT_COMMON_FIELDS = {
-    "id",
-    "type",
-    "rationale",
-}
-
-
-ARTIFACT_FIELDS_BY_TYPE = {
-    "release_artifact": ARTIFACT_COMMON_FIELDS | {"secret_free", "require_sha512"},
-    "npm_package": ARTIFACT_COMMON_FIELDS | {"package", "version", "integrity"},
-    "oci_images": ARTIFACT_COMMON_FIELDS | {"lock_file", "require_digest"},
-}
 
 
 RESERVED_APP_TAILNET_TAGS = {
@@ -602,18 +580,6 @@ def resolve_zone(value, field, topology):
         valid = sorted(set(topology["zones"]) | set(topology["aliases"]))
         die(f"{field} must be one of: {', '.join(valid)}")
     return canonical, topology["zones"][canonical]
-
-
-def resolve_realm(value, field, topology, require_cidr=False):
-    if not isinstance(value, str) or not value:
-        die(f"{field} must be a Platform network realm")
-    if value not in topology["realms"]:
-        valid = sorted(topology["realms"])
-        die(f"{field} must be one of: {', '.join(valid)}")
-    realm = topology["realms"][value]
-    if require_cidr and not realm.get("cidr"):
-        die(f"{field} must reference a realm with a cidr")
-    return value, realm
 
 
 def reject_raw_network_fields(value, field):
@@ -997,7 +963,7 @@ def refuse_shared_vm_compute(app_name, manifest):
         if isinstance(resource, dict) and resource.get("type") in SHARED_VM_COMPUTE_TYPES:
             die(
                 f"apps.{app_name}: its {resource['type']} {resource.get('id')} needs the removed "
-                f"shared {resource.get('zone')} VM; it is not deployable. See doc/connectors.md#transition"
+                f"shared {resource.get('zone')} VM; it is not deployable. See doc/connectors.md#manifest"
             )
 
 
@@ -1125,43 +1091,6 @@ def validate_network_resource_shape(app_name, resource, topology):
         validate_ports([resource.get("port")], f"{app_name}.{resource_id}.port")
         return
 
-    if resource_type == "interzone_tcp":
-        from_zone, _ = resolve_zone(
-            resource.get("from_zone"),
-            f"{app_name}.{resource_id}.from_zone",
-            topology,
-        )
-        to_zone, _ = resolve_zone(
-            resource.get("to_zone"),
-            f"{app_name}.{resource_id}.to_zone",
-            topology,
-        )
-        if from_zone == to_zone:
-            die(f"{app_name}.{resource_id} interzone_tcp requires distinct zones")
-        validate_ports(
-            resource.get("ports", [resource.get("port")]),
-            f"{app_name}.{resource_id}.ports",
-        )
-        return
-
-    if resource_type == "realm_to_zone_tcp":
-        resolve_realm(
-            resource.get("from_realm"),
-            f"{app_name}.{resource_id}.from_realm",
-            topology,
-            require_cidr=True,
-        )
-        resolve_zone(
-            resource.get("to_zone"),
-            f"{app_name}.{resource_id}.to_zone",
-            topology,
-        )
-        validate_ports(
-            resource.get("ports", [resource.get("port")]),
-            f"{app_name}.{resource_id}.ports",
-        )
-        return
-
     if resource_type == "wan_egress":
         resolve_zone(
             resource.get("from_zone"),
@@ -1190,19 +1119,6 @@ def validate_network_resource_shape(app_name, resource, topology):
         )
         return
 
-    if resource_type == "device_to_zone_tcp":
-        validate_id(resource.get("device"), f"{app_name}.{resource_id}.device")
-        resolve_zone(
-            resource.get("to_zone"),
-            f"{app_name}.{resource_id}.to_zone",
-            topology,
-        )
-        validate_ports(
-            resource.get("ports", [resource.get("port")]),
-            f"{app_name}.{resource_id}.ports",
-        )
-        return
-
     if resource_type == "device_wan_egress":
         validate_id(resource.get("device"), f"{app_name}.{resource_id}.device")
         has_ports = False
@@ -1212,9 +1128,6 @@ def validate_network_resource_shape(app_name, resource, topology):
                 has_ports = True
         if not has_ports:
             die(f"{app_name}.{resource_id} device_wan_egress requires tcp_ports or udp_ports")
-        return
-
-    if resource_type == "tailnet_tcp":
         return
 
 
@@ -1247,16 +1160,6 @@ def validate_tailnet_resource_shape(app_name, resource):
                 grant.get("udp_ports"),
                 f"{app_name}.{resource_id}.grants[{index}].udp_ports",
             )
-
-
-def validate_artifact_resource_shape(app_name, resource):
-    resource_id = resource.get("id")
-    validate_id(resource_id, f"{app_name}.artifacts.id")
-    resource_type = resource.get("type")
-    allowed = ARTIFACT_FIELDS_BY_TYPE.get(resource_type)
-    if not allowed:
-        die(f"unsupported artifact resource type for {app_name}.{resource_id}: {resource_type}")
-    reject_unknown_fields(resource, allowed, f"{app_name}.{resource_id}")
 
 
 def validate_manifest_resources(app_name, manifest, topology):
@@ -1359,7 +1262,6 @@ def validate_manifest_resources(app_name, manifest, topology):
     for resource in network:
         if resource.get("type") in (
             "zone_to_device_tcp",
-            "device_to_zone_tcp",
             "device_wan_egress",
         ):
             device_id = resource.get("device")
@@ -1377,14 +1279,6 @@ def validate_manifest_resources(app_name, manifest, topology):
             die(f"{manifest['_manifest_path']} tailnet resources must be mappings")
         validate_tailnet_resource_shape(app_name, resource)
 
-    artifacts = resources.get("artifacts") or []
-    if not isinstance(artifacts, list):
-        die(f"{manifest['_manifest_path']} resources.artifacts must be a list")
-    for resource in artifacts:
-        if not isinstance(resource, dict):
-            die(f"{manifest['_manifest_path']} artifact resources must be mappings")
-        validate_artifact_resource_shape(app_name, resource)
-
 
 def validate_selected_resource_capabilities(app_name, manifest, entry, boxes, box_configs):
     if not bool(entry.get("enabled")):
@@ -1395,7 +1289,7 @@ def validate_selected_resource_capabilities(app_name, manifest, entry, boxes, bo
     resources = manifest.get("resources") or {}
     all_resources = []
     resource_ids = set()
-    for section in ("compute", "network", "tailnet", "artifacts"):
+    for section in ("compute", "network", "tailnet"):
         for resource in resources.get(section) or []:
             if isinstance(resource, dict):
                 all_resources.append(resource)
@@ -1486,6 +1380,16 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
     if any(operation["id"] == HEALTH_OPERATION and operation["input"] != "none" for operation in image.get("operations") or ()):
         die(f"{app_name}.{resource['id']}.image.operations: the health check runs the operation {HEALTH_OPERATION} without an input")
+    accounts = image.get("accounts") or ()
+    for field in ("name", "number"):
+        if len({account[field] for account in accounts}) != len(accounts):
+            die(f"{app_name}.{resource['id']}.image.accounts: each account needs its own {field}")
+    program = image.get("operation_program")
+    if program:
+        if not operations:
+            die(f"{app_name}.{resource['id']}.image.operation_program needs operations")
+        if not any(entry["target"] == program["path"] and entry["mode"] == "0755" for entry in image.get("files") or ()):
+            die(f"{app_name}.{resource['id']}.image.operation_program: no entry of files has the target {program['path']} and the mode 0755")
     return image
 
 

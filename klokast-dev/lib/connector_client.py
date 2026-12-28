@@ -336,28 +336,49 @@ def deploy_keys(repository, title):
     return [key for key in repository_keys(repository) if key['title'] == title]
 
 
-def grant_key(repository, runner):
-    """Give RUNNER push access to REPOSITORY with its own deploy key; return the fingerprint."""
-    value = runner_key(runner, 'public', repository)
-    public_key = value['public_key']
-    if not runner_key_valid(public_key):
-        raise RuntimeError('%s has a %s key for %s, not ecdsa-sha2-nistp384. Replace it: kk connector repo revoke %s --runner %s, '
-                           'then grant' % (runner, public_key.split()[0][:40] if public_key else 'missing', repository, repository, runner))
+def held_key(repository, runner):
+    """Return the public key that RUNNER has for REPOSITORY, or None. It makes no key, unlike the key helper."""
+    import connector_repo_list  # it imports this module
+    path = '.ssh/klokast-connectors/%s.pub' % repository
+    try:
+        keys = connector_repo_list.runner_keys(runner)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        raise RuntimeError('%s: its keys were not read, so nothing was changed: %s' % (runner, error)) from error
+    return next((key for key, found in keys.items() if found == path), None)
+
+
+def granted(repository, runner, public_key):
+    """Return whether PUBLIC_KEY, or None, can push to REPOSITORY; raise when a grant would fail. It changes nothing."""
+    replace = 'kk connector repo revoke %s --runner %s, then kk connector repo grant %s --runner %s' % (
+        repository, runner, repository, runner)
+    if public_key is not None and not runner_key_valid(public_key):
+        raise RuntimeError('%s has a %s key for %s, not ecdsa-sha2-nistp384. Replace it: %s' % (
+            runner, public_key.split()[0][:40] if public_key else 'missing', repository, replace))
     title = KEY_TITLE % runner
     found = deploy_keys(repository, title)
-    same = [key for key in found if key['key'].split()[:2] == public_key.split()]
+    same = [key for key in found if public_key and key['key'].split()[:2] == public_key.split()]
     if found and not same:
-        raise RuntimeError('%s has another deploy key titled "%s" (ID %s). Revoke it first: kk connector repo revoke %s --runner %s'
-                           % (repository, title, ', '.join(str(key['id']) for key in found), repository, runner))
+        raise RuntimeError('%s has a deploy key titled "%s" (ID %s), but %s does not have that key. Replace it: %s' % (
+            repository, title, ', '.join(str(key['id']) for key in found), runner, replace))
     if same and same[0]['read_only']:
-        raise RuntimeError('the deploy key "%s" of %s is read-only. Revoke it first: kk connector repo revoke %s --runner %s'
-                           % (title, repository, repository, runner))
-    if not same:
-        gh('api', '--method', 'POST', 'repos/%s/keys' % repository, '-f', 'title=' + title, '-f', 'key=' + public_key,
-           '-F', 'read_only=false')
+        raise RuntimeError('the deploy key "%s" of %s is read-only. Replace it: %s' % (title, repository, replace))
+    return bool(same)
+
+
+def show_grant(repository, runner, public_key, already):
     client.bullet('%s can push to %s with its deploy key %s%s.' % (
-        runner, repository, fingerprint(public_key), ' (already granted)' if same else ''))
+        runner, repository, fingerprint(public_key), ' (already granted)' if already else ''))
     client.bullet('After the release: kk connector repo revoke %s --runner %s' % (repository, runner))
+
+
+def grant_key(repository, runner):
+    """Give RUNNER push access to REPOSITORY with its own deploy key."""
+    public_key = runner_key(runner, 'public', repository)['public_key']
+    already = granted(repository, runner, public_key)
+    if not already:
+        gh('api', '--method', 'POST', 'repos/%s/keys' % repository, '-f', 'title=' + KEY_TITLE % runner, '-f', 'key=' + public_key,
+           '-F', 'read_only=false')
+    show_grant(repository, runner, public_key, already)
 
 
 # Each repository that kk creates starts with this prefix: the name shows on GitHub, in the Instance and
@@ -396,6 +417,11 @@ def repo(args):
         client.bullet('Visibility: ' + ('private' if args.private else 'public'))
         client.bullet('Description: ' + args.description)
     else:
+        # Before the question: a grant that exists or would fail needs no confirmation.
+        public_key = held_key(repository, runner)
+        if granted(repository, runner, public_key):
+            show_grant(repository, runner, public_key, True)
+            return 0
         print('Give %s push access to %s' % (runner, repository))
     client.bullet('Push access: a deploy key of %s, titled "%s"; its private key stays on %s' % (runner, KEY_TITLE % runner, runner)
                   if runner else 'Push access: only your GitHub access; no runner gets a key')

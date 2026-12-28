@@ -2,7 +2,7 @@
 
 kk connector sends a request twice: inspect returns the report that the family
 admin confirms, and publish makes the same change only when its report is the
-same. See doc/connectors.md#declaration-and-lifecycle.
+same. See doc/connector-lifecycle.md#declaration-and-lifecycle.
 """
 import base64
 import copy
@@ -50,11 +50,13 @@ def capabilities(manifest):
     lines, resources = [], manifest['resources']
     for entry in resources.get('compute', ()):
         if entry['type'] == 'app_vm':
-            lines.append('VM %s in the zone %s: privilege %s, %s MiB memory, %s CPUs, %s disk' % (
-                entry['id'], entry['zone'], entry['privilege'], entry.get('memory_mb', 'default'),
-                entry.get('vcpus', 'default'), entry.get('lv_size', 'default')))
+            lines.append('VM %s in the zone %s: %s MiB memory, %s CPUs, %s disk' % (
+                entry['id'], entry['zone'], entry.get('memory_mb', 'default'), entry.get('vcpus', 'default'),
+                entry.get('lv_size', platform_resource_model.IMAGE_LV_SIZE)))
             image = entry.get('image')
             if image:
+                lines.append('VM %s connects to Tailscale, %s, as each connector VM' % (
+                    entry['id'], ports(platform_resource_compiler.TAILSCALE_FLOW)))
                 lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
                     entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))
                 for container in image.get('containers', ()):
@@ -72,44 +74,32 @@ def capabilities(manifest):
                                      'a secret of at most %d bytes from the family admin' % operation['max_bytes'],
                                      platform_resource_model.OPERATION_PORT))
         else:
-            lines.append('Device %s in the zone iot: privilege %s' % (entry['id'], entry['privilege']))
+            lines.append('Device %s in the zone iot' % entry['id'])
     for entry in resources.get('network', ()):
         kind = entry['type']
-        source = entry.get('from_zone') or entry.get('from_realm') or entry.get('device') or ''
         text = {
-            'wan_egress': 'the zone %s connects to the Internet, %s' % (source, ports(entry)),
-            'device_wan_egress': 'the device %s connects to the Internet, %s' % (source, ports(entry)),
-            'interzone_tcp': 'the zone %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
-            'realm_to_zone_tcp': 'the network %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
-            'zone_to_device_tcp': 'the zone %s connects to the device %s, %s' % (source, entry.get('device'), ports(entry)),
-            'device_to_zone_tcp': 'the device %s connects to the zone %s, %s' % (source, entry.get('to_zone'), ports(entry)),
+            'wan_egress': 'the VM connects to the Internet, %s' % ports(entry),
+            'device_wan_egress': 'the device %s connects to the Internet, %s' % (entry.get('device'), ports(entry)),
+            'zone_to_device_tcp': 'the VM connects to the device %s, %s' % (entry.get('device'), ports(entry)),
             'rg_lan_ipp': 'printing from the home LAN',
             'rg_lan_tcp': 'the home LAN of the box connects to the VM, TCP %s' % entry.get('port'),
-            'tailnet_tcp': 'TCP through the Tailnet',
             'tailnet_exit_node': 'an exit node: Tailnet members can send all their Internet traffic through %s'
                                  % entry.get('tailnet'),
         }[kind]
         lines.append('Network ' + entry['id'] + ': ' + text)
     for entry in resources.get('tailnet', ()):
-        name = entry.get('hostname_pattern') or entry.get('hostname') or entry.get('hostname_default') or entry['id']
-        lines.append('Tailnet machine %s with %s' % (name, entry.get('tag') or entry.get('tag_pattern') or
-                                                      entry.get('tag_default') or 'no declared tag'))
+        name = entry['hostname_pattern']
+        lines.append('Tailnet machine %s with %s' % (name, entry['tag']))
         for grant in entry.get('grants', ()):
             lines.append('Tailnet machine %s: access from %s to %s, %s' % (
                 name, 'the VMs of this application on the other boxes' if grant['src'] == 'self' else grant['src'],
                 grant.get('dst', name), ports(grant)))
     for section in ('compute', 'network', 'tailnet'):
         for entry in resources.get(section, ()):
-            access = entry.get('access')
-            needs = sorted({entry.get('requires_capability'), access['capability'] if access else None} - {None})
-            if needs or access:
-                lines.append('%s needs the box capability %s%s' % (
-                    entry['id'], ', '.join(needs), ' for ' + access['intent'] if access else ''))
+            if entry.get('requires_capability'):
+                lines.append('%s needs the box capability %s' % (entry['id'], entry['requires_capability']))
             if entry.get('required') is False and not entry.get('enabled_by_default'):
                 lines.append(entry['id'] + ' is optional; a feature enables it')
-    for entry in resources.get('artifacts', ()):
-        lines.append('Artifact %s: %s%s' % (entry['id'], entry['type'],
-                                          ' ' + entry['package'] + ' ' + entry['version'] if 'package' in entry else ''))
     for entry in manifest.get('datasets', ()):
         size = entry['size'][:-1] if 'size' in entry else 'the parameter %s in' % entry.get('size_feature')
         disk = ' on a data disk of %s GiB of the VM %s' % (size, entry['vm']) if 'vm' in entry else ''
@@ -120,7 +110,7 @@ def capabilities(manifest):
                 'enum': ' or '.join(entry.get('values') or ()), 'boolean': 'true or false'}[entry['type']]
         lines.append('Parameter %s: %s%s' % (entry['id'], kind, ', default %s' % json.dumps(entry['default']) if 'default' in entry else ''))
     # The text of a manifest is untrusted: it must not add a line or control the terminal.
-    return [command_failure.redact(line) for line in lines]
+    return [command_failure.redact(line) for line in dict.fromkeys(lines)]
 
 
 def parameters(manifest, current, requested):

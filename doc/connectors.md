@@ -17,26 +17,98 @@ A connector is a public Git repository that integrates one application with
 the Platform. Its maintainer owns it: for example the upstream project of the
 application, the Klokast developer, or another person. A connector contains:
 
-- the **manifest**: the resources, flows and capabilities that the application
-  requests; see [app manifests](architecture.md#app-manifests). The manifest
-  declares the manifest interface version that it uses. It is the file
-  `platform-resources.yml` at the root of the repository, at most 256 KiB, and
-  its `app` is the application name in the Instance, or the first part of it
-  for [one more installation](#more-than-one-installation). No text in it has a
-  control or format character, because the family admin reads it on a
-  terminal: write a long text with `>-`.
+- the [**manifest**](#manifest): the resources, flows and capabilities that the
+  application requests.
 - the **entry point**: one fixed program that the Platform starts in each VM
   of the application. It configures, starts, verifies, backs up and stops the
   application inside that VM. It is the
   [target-local application runner](architecture.md#target-local-application-runner).
-- the **image recipes**: the inputs of the application images.
+- the [**image recipe**](#image-recipe): the inputs of the image of the VM.
 - the **operations**: named commands, for example `upload` or `promote`. The
   image recipe of a VM declares each operation and its input. The family admin
-  runs one with `kk app NAME OPERATION`, and the entry point runs it inside the
-  VM; see [operations](#operations).
+  runs one with `kk app NAME OPERATION`, and one program of the connector
+  performs it inside the VM; see [operations](#operations).
 
 A connector contains no code for dom0, the router, a controller or the family
 admin's computer.
+
+This document is the interface between a connector and the Platform. For what
+the controllers do with a connector, see the
+[connector lifecycle](connector-lifecycle.md).
+
+| Subject | The connector gives | The Platform gives |
+| --- | --- | --- |
+| [Request](#manifest) | `platform-resources.yml` | The check, the compiled plan and the approval of the family admin |
+| [Image](#image-recipe) | Packages, files, container images by digest | The build without a network, the sealed root, the qualification |
+| [Start](#start-of-the-vm) | One OpenRC service | The boot, `/etc/klokast-app.conf`, the volatile `/var` |
+| [Network](#flows) | The flows of the application, by name | Addresses, router rules, the Tailnet identity and policy, the [filter](#filter) |
+| [Data](#data-disk) | The dataset and the [account numbers](#accounts) | A data disk that outlives the VM |
+| [Settings](#parameters) | The type and the limits of each parameter | The checked value from the Instance |
+| [Operations](#operations) | One program, and the ID of each operation | The listener, the transport and the result |
+
+### Manifest
+
+The manifest is the file `platform-resources.yml` at the root of the
+repository, at most 256 KiB. It is data: it requests resources and grants
+nothing; see [app manifests](architecture.md#app-manifests). The
+[manifest schema](../schemas/klokast-connector-manifest-v1.schema.json) gives
+each field and its values. A complete manifest can be this short:
+
+```yaml
+schema_version: 1
+app: notes
+placement_mode: single_box
+resources:
+  compute:
+    - id: server
+      type: app_vm
+      zone: dmz
+      hostname_suffix: notes
+      memory_mb: 512
+      vcpus: 1
+      rationale: The notes server. No login or package manager.
+      image:
+        packages: [darkhttpd]
+        files:
+          - {source: vm/notes.openrc, target: /etc/init.d/notes, mode: "0755"}
+        service: notes
+  tailnet:
+    - id: web
+      grants:
+        - {src: group:family, tcp_ports: [80]}
+        - {src: group:operators, tcp_ports: [80]}
+```
+
+- `app` is the application name in the Instance, or the first part of it for
+  [one more installation](#more-than-one-installation).
+- A connector has one `app_vm`. Its name is `BOX-` and the `hostname_suffix`,
+  or its `id` without one. Each flow and each Tailnet resource belongs to this
+  VM.
+- A resource is active. When a feature names it in `resource_bindings`, it is
+  optional, and the value of the feature enables it.
+- The Platform gives the VM its Tailnet identity, and the flow of Tailscale
+  itself: TCP 443, UDP 3478 and 41641 to public addresses. The manifest names
+  only the flows of the application.
+- `rationale` tells the family admin why. The approval report shows what the
+  Platform enforces, not what the maintainer says about the code in the VM.
+- No text has a control or format character, because the family admin reads it
+  on a terminal: write a long text with `>-`.
+
+These fields have no effect, or repeat what the Platform derives. A later
+release refuses them, so leave them out: `risk_class`, `default_isolation`,
+`privilege`, `lifecycle`, `isolation`, `guest_os`, `container_runtime`,
+`required`, `enabled_by_default`, `from_zone` and `hostname_pattern`. Today, the
+Platform refuses a value that contradicts the VM.
+
+### Check a connector
+
+On a runner or another Linux computer with this repository, a maintainer checks
+a commit before the release, for example
+`klokast-dev/bin/connector-check ~/src/klokast/klokast-notes`. The command uses the code of
+the controllers (`ansible/lib/connector_check.py`): the schema, the resource
+compiler with each value of each feature, and the files of the image recipe. It
+prints the report that the family admin approves, and the fields to leave out.
+It ends with what it cannot check.
 
 ### More than one installation
 
@@ -87,8 +159,8 @@ or removes the key.
 
 The boundary of a connector is its VM, dom0 and the router, not an account in
 the VM. OpenRC starts the service of the connector as `root`, and the Platform
-does not check the account that an entry point or an operation uses. A
-connector uses an unprivileged account where it can.
+does not check the accounts that the service then uses. A connector uses an
+unprivileged account where it can.
 
 No connector code runs on dom0, the router, a controller or the family admin's
 computer. Thus a compromised connector reaches only its own VMs, its own data
@@ -132,15 +204,19 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
   see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.
-- `operations`: the [operations](#operations) that the entry point of the VM
-  takes.
+- `accounts`: the [fixed numbers](#accounts) of the accounts that own files on
+  the data disk.
+- `operations` and `operation_program`: the [operations](#operations) of the
+  application, and the program that performs them.
+
+### Start of the VM
 
 The Platform owns the boot, the network and the Tailnet identity of the VM. The
 boot runlevel brings up the loopback interface `lo`. The Platform service
-`klokast-storage` mounts a volatile `/var`; `klokast-network` starts the
-network and Tailscale. The connector service declares `need klokast-storage`,
-and `before klokast-network` or `need net`. A service that starts a daemon in
-the background uses `start-stop-daemon --wait`, so that a daemon that stops at
+`klokast-storage` mounts a volatile `/var`; `klokast-network` loads the
+[filter](#filter), then starts the network and Tailscale. The connector service
+declares `need klokast-storage`, and `before klokast-network` or `need net`. A
+service that starts a daemon in the background uses `start-stop-daemon --wait`, so that a daemon that stops at
 once makes the start, and thus the image qualification, fail.
 `/etc/klokast-app.conf` gives it these shell variables, from the compiled plan:
 
@@ -165,13 +241,17 @@ network. A service that cannot start there is refused.
 In this release, an application has one VM on each box, with a disk of 4 GiB
 (4 to 64 GiB with [container images](#container-images)) and at most one
 [data disk](#data-disk). A rebuild makes a new Tailnet
-identity. The resource type
-`tailnet_exit_node` makes the VM a Tailscale exit node: the Tailnet policy then
-approves its route and lets operators and family members use it. A Tailnet
-grant of a manifest lets `group:family` or `group:operators` reach TCP ports
-of the VM, and nothing else: the compiler refuses another source, a `dst`, UDP
-ports and TCP 7700, the [operation port](#operations). The renderer adds the policy tests: the operator test login
-reaches the port, and the machine tags do not.
+identity.
+
+### Flows
+
+A VM reaches nothing, and nothing reaches it, except through a resource of the
+manifest and the flow of Tailscale itself.
+
+A Tailnet grant lets `group:family` or `group:operators` reach TCP ports of the
+VM, and nothing else: the compiler refuses another source, a `dst`, UDP ports
+and TCP 7700, the [operation port](#operations). The renderer adds the policy
+tests: the operator test login reaches the port, and the machine tags do not.
 
 The source `self` lets the VMs of the same application on the other boxes
 reach the port, for example to copy its data. No manifest can name another
@@ -180,20 +260,27 @@ and other application. The Tailnet does not satisfy
 [rule 7 of the cryptography policy](cryptography.md#rules): the connector
 encrypts this flow with the values for Platform hosts.
 
-The resource type `wan_egress` lets the VMs of one zone connect to public
+The resource type `wan_egress` lets the VM connect to public
 addresses on its `tcp_ports` and `udp_ports`. A list has ports and ranges, for
 example `[443, "1024-65535"]`. No other resource type takes a range. Request a
 wide range only when the protocol gives no fixed port, as BitTorrent does.
 
+The resource type `tailnet_exit_node` makes the VM a Tailscale exit node: the
+Tailnet policy then approves its route and lets operators and family members
+use it.
+
 <a id="home-lan-port"></a>
 The resource type `rg_lan_tcp` with one `port` makes the box router forward
 that TCP port of its own home LAN address to the VM, only for clients in the
-`rg-lan` subnet of the box. It needs `requires_capability: rg-lan` and one
-VM of the application on the box, in any workload zone. The router keeps the
-address of the client, so the VM sees the home LAN subnet. Each port of a box
+`rg-lan` subnet of the box. It needs `requires_capability: rg-lan`, and the VM
+can be in any workload zone. The router keeps the address of the client, so the VM
+sees the home LAN subnet. Each port of a box
 belongs to one application, and TCP 631 is the port of LAN printing. The
 clients use the address of `<box>-router` on the home LAN; the ISP router
 shows it in its list of DHCP clients.
+
+No resource type gives a flow from a managed device, or from another zone, to
+the VM.
 
 The resource type `rg_lan_ipp` makes the box router announce one IPP queue of
 the VM to the home LAN and forward TCP 631 to it. The VM must be in the zone
@@ -201,24 +288,6 @@ the VM to the home LAN and forward TCP 631 to it. The VM must be in the zone
 `NAME (BOX)`), `model`, `formats` and `urf`. They enter the Avahi file of the
 router, so the compiler accepts only the patterns of the
 [manifest schema](../schemas/klokast-connector-manifest-v1.schema.json).
-
-On the controller that owns the box, `ansible/bin/platform-connector-vm build`
-stops the previous VM, then builds, qualifies and starts the new one. It
-reports success only when the Tailscale API shows the one new identity of the
-VM, with its tag, connected to the control server. It waits for that up to 5
-minutes, then fails with the state that it saw; the VM stays installed and
-recorded, so `retire` can remove it. There is no rollback. If an update renamed the VM, the build first removes the VM of the
-old name. `health` is what `kk status BOX-NAME` shows. `retire` removes the VM
-and its identity; its data disk stays.
-
-Each build records the VM that it installed in
-`/home/smith/private/klokast/connector-vms/VM.json` on that controller, which
-keeps it across [restarts and replacements](platform-updates.md#retained-controller-and-runner-state).
-`retire` reads only these records, not the Instance, so it also removes a VM
-that the Instance no longer declares. The build logs in
-`/var/lib/klokast/connector-vms` last until the controller restarts. A removal
-job that finds no record fails if the Tailnet still has a machine of the
-application on the box.
 
 ## Container images
 
@@ -306,6 +375,46 @@ renamed VM keeps its data.
   [application presence and retained data](architecture.md#application-presence-and-retained-data).
   A data destruction operation is not implemented.
 
+<a id="accounts"></a>
+The files on the data disk keep the numbers of their owners, but each build
+makes the accounts again. An Alpine package takes the next free number, so one
+more package can change it: a daemon then cannot read its data, or it can read
+the data of another account. Thus the recipe gives a number from 2000 to 2999 to
+each account that owns files on the data disk:
+
+```yaml
+image:
+  accounts:
+    - {name: bitcoin, number: 2001}
+    - {name: tor, number: 2002}
+```
+
+The build gives the account and the group of its name this number, also on the
+files of the image. Never change a number after its first release. The first
+release with `accounts` changes the owner of the files that the data disk
+already has, before a daemon starts: the disk has the old numbers. An older
+release can then no longer read them.
+
+## Filter
+
+Before the network starts, the Platform loads the nftables table
+`inet klokast` (`/etc/klokast.nft`) from the compiled plan. It drops each
+incoming connection except:
+
+- on `tailscale0`, the TCP ports of the Tailnet grants, and the
+  [operation port](#operations) when the recipe has operations;
+- on `eth0`, the [home LAN port](#home-lan-port) from the home LAN, and the peer
+  transport of Tailscale.
+
+It forwards nothing. An exit node filters its forwarded traffic itself. The
+router, not this table, limits what the VM reaches.
+
+A connector needs a filter of its own only to separate its accounts, for
+example so that only one account connects to the Internet. It uses a table with
+its own name, and not `flush ruleset`: that also deletes the table of the
+Platform. The filter is a second barrier: a program with `root` in the VM can
+change it, so the [boundary](#what-runs-where) stays outside the VM.
+
 ## Parameters
 
 A manifest feature is a choice of the family admin. Its `type` is one of:
@@ -341,7 +450,7 @@ same command starts.
 
 An operation is a named action that the family admin runs in a VM of the
 application with `kk app NAME OPERATION`; `kk app NAME` lists them. The image
-recipe of a VM declares the operations that its entry point takes:
+recipe declares the operations, and the program that performs them:
 
 ```yaml
 image:
@@ -349,6 +458,7 @@ image:
   service: static-site
   operations:
     - {id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token of the Cloudflare Tunnel.}
+  operation_program: {path: /usr/local/libexec/static-site/operation, user: cloudflared}
 ```
 
 - `input: none`: the operation takes no input.
@@ -356,6 +466,16 @@ image:
   bytes (at most 65536). `kk` reads it without echo, or from stdin without
   one final line end. The value is in no argument list, file, record or log
   on the MacBook or a controller.
+- `operation_program`: the Platform listens for the operations and runs `path`,
+  the target of one of the `files`, as the unprivileged account `user`, which a
+  package makes. The only argument is the ID of a declared operation; the input
+  is on stdin. The exit status 0 is a success. The caller sees the text of
+  stdout and stderr. Two connections can run the program at the same time. The
+  listener starts after the connector service, and also when that service
+  fails.
+
+A connector without `operation_program` has its own listener, as the first
+connectors do. A later release refuses it.
 
 The path of a request:
 
@@ -370,11 +490,11 @@ The path of a request:
    the operation ID, one line feed and the input, then it closes its sending
    direction. TCP keepalive holds the connection open in the filters while a
    long operation runs.
-5. The entry point answers with text and closes the connection. The last line
-   is `ok` when the operation succeeded; else the answer gives the cause. The
-   platform owner waits at most 5 minutes and reads at most 64 KiB. It
-   replaces each copy of the input and each control character in the answer,
-   and `kk` shows the answer.
+5. The listener in the VM (`klokast-operation`) answers with the text of the
+   program and closes the connection. The last line is `ok` when the operation
+   succeeded; else the answer gives the cause. The platform owner waits at most
+   5 minutes and reads at most 64 KiB. It replaces each copy of the input and
+   each control character in the answer, and `kk` shows the answer.
 
 The event log of the platform owner records the start and the result of each
 operation with the name of the VM, without the input and without the answer
@@ -382,10 +502,8 @@ operation with the name of the VM, without the input and without the answer
 
 The Tailnet policy lets `tag:ops` reach TCP 7700 of each VM that declares
 operations, and no other source: a connector grant cannot name that port, and
-the policy tests deny it to the other sources. The entry point accepts the
-port only on `tailscale0`, because the Tailnet policy does not control `eth0`,
-and it runs each operation as an unprivileged account. A VM without
-operations needs no listener.
+the policy tests deny it to the other sources. A VM without operations has no
+listener.
 
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
 text parameter is not a secret store.
@@ -413,107 +531,23 @@ connector that follows this convention:
 - The web server of the VM listens on `http://127.0.0.1:8080`. For another
   port, the family admin gives `--service http://127.0.0.1:PORT`.
 
-## Declaration and lifecycle
-
-The family admin uses these `kk` commands. They do not use the
-`kk app` form, because `kk` reserves no application name. The platform owner
-does the work with `ansible/bin/platform-connector`; the MacBook only shows
-the report and asks for the confirmation.
-
-`kk connector add NAME --repository URL --commit ID --key KEY --box BOX [--set ID=VALUE]...`:
-
-1. Fetch the connector at the commit and verify the signature with the key.
-   `KEY` is the public key or its `.pub` file. An unconfirmed connector stays
-   in a temporary directory.
-2. Validate the manifest with the schema of the installed Platform release.
-   Refuse another manifest interface version.
-3. Show the requested capabilities in plain words, and the key fingerprint:
-   zones, public ingress, Tailnet identity, devices, storage, dependencies and
-   operations. The family admin confirms.
-4. Refuse a missing dependency (planned: manifest version 1 has no dependency
-   field). `kk` does not add a dependency itself; see
-   [application dependencies](klokast-instance-specification.md#application-dependencies).
-5. In production, refuse a manifest that needs a resource type that the
-   installed release does not have. That needs a new Platform release.
-6. Run `platform-instance sync` on each controller. It takes the operation
-   lock of the controller, so a controller that updates or does not answer
-   stops the change here, before the publication.
-7. Write the [application source](klokast-instance-specification.md#application-source),
-   the placement and the
-   [VM addresses](klokast-instance-specification.md) in a private clone of the Instance, check and compile it
-   there, and push it. The live checkout never holds an unchecked change. A
-   publication stops if the Instance or the connector changed after the
-   confirmation.
-8. Run `platform-instance sync` on each other controller. If a sync fails,
-   stop: that controller would apply the previous declaration.
-9. Apply: `platform-apply network` on the platform owner, then an apply job on
-   the owner of each box with a VM of the application. The job applies the
-   router rules (`platform-resources --app NAME apply`), then builds the VM
-   (`platform-connector-vm build`). `kk` follows the steps of the job and
-   shows the end of its log when it fails.
-
-The apply job runs detached on the owner of the box, so a closed MacBook
-connection does not stop it; `platform-connector-vm status --operation ID`
-shows it. A job starts only when the owner runs the implementation commit that
-checked the change on the platform owner; else it names both commits. One job
-of an application on a box runs at a time. The jobs are in
-`/var/lib/klokast/connector-jobs` on that controller. The apply also runs when
-the Instance did not change, so the same command completes an apply that
-failed.
-
-Repeat `--box` for more boxes; for an active-passive application, the first box
-is the active one. An application that has a declaration without a source, or
-that is absent, can keep its declared placement or data.
-
-`update` does not change the placement. To move an application, or to exchange
-its active and its passive box, use `kk connector remove NAME`, then
-`kk connector add` with the new boxes. The removal stops each VM first, so two
-active VMs never run at the same time, and the data disks stay.
-
-`kk connector update NAME --commit ID [--key KEY] [--set ID=VALUE]...` does
-the same checks. It shows only what changes. A new capability, a new key or a
-changed [parameter](#parameters) needs a new confirmation.
-
-`kk connector remove NAME` sets `desired-state` to `absent`. The retained data
-of the application stays; see
-[application presence and retained data](architecture.md#application-presence-and-retained-data).
-The Instance has no absent state for an application without data: the command
-removes its declaration.
-
-After the publication and the sync, `kk connector remove` starts a removal
-job on the owner of each box of the previous placement, then applies
-`platform-apply network` on the platform owner. Keep this order: the
-controller sees a connector VM, and can revoke its identity, only while the
-Tailnet policy declares its tag. The job retires the VMs that the
-[build records](#image-recipe) name, then removes the router rules of the
-application. For an absent application that keeps data, the normal apply
-removes them; for a removed declaration,
-`platform-resources --app NAME --box BOX apply-removal` removes each router
-rule that names the application as its owner. A removal job refuses an
-application that the Instance declares present.
-
 ## Interface version
 
-A Platform release accepts one manifest interface version. It refuses a
-connector that declares another version. When the base changes the interface,
-each connector moves to the new version.
+This release accepts the interface version 1 (`schema_version: 1`). The version
+covers the [manifest schema](../schemas/klokast-connector-manifest-v1.schema.json),
+the order of the start, the variables of `/etc/klokast-app.conf`, the operation
+program and the mount of the data disk. A change follows these rules:
 
-## Reconstruction
-
-Each controller keeps a copy of each pinned connector revision, the bare Git
-repository `~/private/klokast/apps/NAME/connector/COMMIT.git`. A controller
-replacement retains it. VM replacement and recovery use this copy, not the Git
-host. Each read of the manifest verifies the signature again with the key in
-the Instance (`ansible/lib/connector_source.py`). An application with a source
-never uses a manifest of `apps/`.
-
-`platform-instance sync` fetches the missing revisions as a
-[public download](vpn-egress.md#controller-public-downloads) before it moves
-the Instance checkout. If a download fails, the
-controller stays on its previous Instance. After a change without
-`kk connector`, or for a new controller, run it on each controller:
-`ansible/bin/platform-instance sync`. A computer without the copy cannot check
-an Instance that declares a connector.
+- An addition keeps the version: a new optional field, resource type or
+  variable. A connector that does not use it continues to work without a new
+  release.
+- A field or a variable never gets another meaning.
+- To remove a field, the schema first makes it optional and `deprecated`, and
+  [`connector-check`](#check-a-connector) names it. The Platform refuses the
+  field only when no installed connector has it: one refused manifest makes the
+  whole Instance invalid.
+- A change that cannot be an addition needs a new version. The Platform then
+  accepts both versions until each installed connector uses the new one.
 
 ## Size limits
 
@@ -535,14 +569,10 @@ revision, and keeps no copy of it, above these limits
 Git reads the size of each object from its header, so the check of the
 revision decompresses no content. Each use of a copy checks the limits again.
 
-## Transition
+## Base functions
 
 The base contains no application and no manifest. An entry that the base itself
 uses, or that needs a resource that only the base can grant, is a base function
 and stays in this repository, for example `ops`. A tool that only a developer
 of the Platform runs is neither: it has its own repository, for example the
 builder of the [bootstrap ISO](platform-deploy.md#bootstrap-iso).
-
-A manifest of a connector cannot use the resource types that end at a removed
-shared zone VM: `podman_workload`, `interzone_tcp`, `realm_to_zone_tcp` and
-`device_to_zone_tcp`. The compiler refuses them.

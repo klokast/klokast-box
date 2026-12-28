@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import appliance_common
@@ -13,12 +14,14 @@ from appliance_common import put
 # loopback brings up lo before the default runlevel: the connector service starts before the network,
 # and musl resolves even a bind to 0.0.0.0 only when 127.0.0.1 answers (AI_ADDRCONFIG).
 RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': ['hostname', 'modules', 'localmount', 'loopback'],
-             # klokast-containers exists only in an image with container images.
-             'default': ['klokast-storage', 'klokast-containers', 'klokast-network'], 'shutdown': ['killprocs', 'mount-ro']}
+             # klokast-containers exists only in an image with container images, klokast-operations only with an operation program.
+             'default': ['klokast-storage', 'klokast-containers', 'klokast-network', 'klokast-operations'], 'shutdown': ['killprocs', 'mount-ro']}
 # The account that runs the containers: rootless Podman maps container user 0 to it and the others to SUBIDS.
 # These numbers own the files of the data disk, so they never change.
 ACCOUNT, UID, SUBIDS = 'containers', 1000, (100000, 65536)
 STORE = 'usr/lib/klokast/images'
+# platform_resource_model.OPERATION_PORT; this module runs in the build VM.
+OPERATION_PORT = 7700
 CONTAINER_RUNTIME = ['podman', 'setpriv']
 # klokast-storage grows the file system of the data disk with resize2fs. The seal removes e2fsprogs unless it is here.
 DATA_DISK_RUNTIME = ['e2fsprogs', 'e2fsprogs-extra']
@@ -36,7 +39,8 @@ log_size_max = 1048576
 [engine]
 events_logger = "none"
 '''
-RUNTIME = ['alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
+# klokast-network loads the filter of filter_rules.
+RUNTIME = ['nftables', 'alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc', 'busybox-openrc', 'linux-virt', 'ca-certificates']
 
 
 def app_conf(config):
@@ -46,6 +50,10 @@ def app_conf(config):
               ('LAN_SUBNET', config['lan_subnet']), ('DATA_DIR', config['data_dir']),
               ('ROLE', config['role']), ('PEER', config['peer'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
+    program = config['operation_program']
+    if program:
+        values += [('OPERATIONS', "'%s'" % ' '.join(config['operations'])), ('OPERATION_PROGRAM', program['path']),
+                   ('OPERATION_USER', program['user'])]
     lines = ''.join('KLOKAST_%s=%s\n' % value for value in values)
     # A text parameter can hold $ or =: single quotes keep it literal when the service sources this file.
     for name, value in sorted(config.get('features', {}).items()):
@@ -54,6 +62,30 @@ def app_conf(config):
             raise RuntimeError('invalid connector parameter '+repr(name)[:80])
         lines += "KLOKAST_FEATURE_%s='%s'\n" % (name.upper().replace('-', '_'), text)
     return lines
+
+
+def filter_rules(config):
+    """The filter of the incoming traffic, from the compiled plan (doc/connectors.md#filter).
+
+    It has its own table: the filter of the connector can refuse more, but it can allow nothing that this one refuses.
+    """
+    def tcp(match, ports):
+        return [match+' tcp dport { '+', '.join(str(port) for port in ports)+' } accept'] if ports else []
+    operations = [OPERATION_PORT] if config['operations'] else []
+    rules = ['type filter hook input priority 0; policy drop;',
+             # Another account of the VM cannot send an operation.
+             *(['iifname "lo" tcp dport %d drop' % port for port in operations]), 'iifname "lo" accept',
+             'ct state established,related accept', 'ct state invalid drop', 'ip protocol icmp accept', 'meta l4proto ipv6-icmp accept',
+             'iifname "eth0" udp dport 41641 accept',
+             *tcp('iifname "tailscale0"', [*config['tailnet_ports'], *operations]),
+             *tcp('iifname "eth0" ip saddr '+config['lan_subnet'], config['lan_ports'])]
+    chains = {'input': rules, 'forward': ['type filter hook forward priority 0; policy drop;']}
+    if config['exit_node']:
+        # Exit DNS: clients query the peer API of tailscaled, which has no fixed port. The connector filters the forwarded traffic.
+        rules.append('iifname "tailscale0" tcp dport 1024-65535 accept')
+        del chains['forward']
+    return 'table inet klokast {\n'+''.join('\tchain '+name+' {\n'+''.join('\t\t'+rule+'\n' for rule in lines)+'\t}\n'
+                                            for name, lines in chains.items())+'}\n'
 
 
 def base_files(config, inputs):
@@ -71,12 +103,15 @@ def base_files(config, inputs):
                         '::shutdown:/sbin/openrc shutdown\n', 0o644),
         'etc/conf.d/hostname': ('hostname="'+hostname+'"\n', 0o644),
         'etc/klokast-app.conf': (app_conf(config), 0o644),
+        'etc/klokast.nft': (filter_rules(config), 0o644),
         'etc/init.d/klokast-storage': (text('klokast-storage.openrc'), 0o755),
         'etc/init.d/klokast-network': (text('klokast-network.openrc'), 0o755),
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),
         'usr/local/libexec/klokast-network': (text('klokast-network'), 0o755),
         'usr/local/libexec/app-selftest': (text('app-selftest'), 0o755),
-        **(container_files(text) if config['containers'] else {})}
+        **(container_files(text) if config['containers'] else {}),
+        **({'etc/init.d/klokast-operations': (text('klokast-operations.openrc'), 0o755),
+            'usr/local/libexec/klokast-operation': (text('klokast-operation'), 0o755)} if config['operation_program'] else {})}
 
 
 def container_files(text):
@@ -93,13 +128,52 @@ def container_files(text):
         'etc/subgid': ('%s:%d:%d\n' % (ACCOUNT, *SUBIDS), 0o644)}
 
 
+def refuse_platform_target(target, base):
+    if target.lstrip('/') in base or target.startswith('/etc/runlevels/'):
+        raise RuntimeError('the connector file '+target+' belongs to the Platform')
+
+
+def fix_accounts(root, accounts):
+    """Give each declared account, and the group of its name, its number, in the account files and on the files of the image.
+
+    A package takes the next free number, so another package can change it. The files of the data
+    disk keep their numbers (doc/connectors.md#accounts).
+    """
+    rows = {name: [line.split(':') for line in (root/'etc'/name).read_text().splitlines()] for name in ('passwd', 'group')}
+    users, groups = {}, {}
+    for entry in accounts:
+        name, number = entry['name'], str(entry['number'])
+        for kind, changed in (('passwd', users), ('group', groups)):
+            if any(row[2] == number for row in rows[kind]):
+                raise RuntimeError('accounts: '+number+' is already in use in /etc/'+kind)
+            for row in rows[kind]:
+                if row[0] == name:
+                    changed[row[2]], row[2] = number, number
+        if number not in users.values():
+            raise RuntimeError('accounts: no package makes the account '+name)
+    for row in rows['passwd']:
+        row[3] = groups.get(row[3], row[3])
+    for name, lines in rows.items():
+        (root/'etc'/name).write_text(''.join(':'.join(row)+'\n' for row in lines))
+    device = root.lstat().st_dev
+    for directory, names, files in os.walk(root):
+        # The build has /proc, /sys and /dev of its own VM below the root.
+        names[:] = [name for name in names if os.lstat(os.path.join(directory, name)).st_dev == device]
+        for path in (os.path.join(directory, name) for name in [*names, *files]):
+            info = os.lstat(path)
+            owner = [int(changed.get(str(old), old)) for changed, old in ((users, info.st_uid), (groups, info.st_gid))]
+            if owner != [info.st_uid, info.st_gid]:
+                os.lchown(path, *owner)
+                # A change of the owner removes the set-ID bits.
+                if not stat.S_ISLNK(info.st_mode): os.chmod(path, stat.S_IMODE(info.st_mode))
+
+
 def configure(root, manifest, config, inputs):
     base = base_files(config, inputs)
+    fix_accounts(root, config['accounts'])
     for entry in config['files']:
-        name = entry['target'].lstrip('/')
-        if name in base or name.startswith('etc/runlevels/'):
-            raise RuntimeError('the connector file '+entry['target']+' belongs to the Platform')
-        path = root/name
+        refuse_platform_target(entry['target'], base)
+        path = root/entry['target'].lstrip('/')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         path.write_bytes((inputs/entry['name']).read_bytes())
@@ -108,6 +182,10 @@ def configure(root, manifest, config, inputs):
         put(root, name, content, mode)
     if not (root/'etc/init.d'/config['service']).is_file():
         raise RuntimeError('no package or connector file installs /etc/init.d/'+config['service'])
+    if config['operation_program']:
+        user = config['operation_program']['user']
+        if not any(line.startswith(user+':') for line in (root/'etc/passwd').read_text().splitlines()):
+            raise RuntimeError('operation_program: no package makes the account '+user)
     for directory in (root/'etc/runlevels').glob('*'):
         if directory.is_dir():
             for path in directory.iterdir():

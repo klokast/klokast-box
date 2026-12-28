@@ -611,19 +611,17 @@ An `app_vm` may declare its `image`: Alpine packages, connector files and one
 OpenRC service. The base isolated Xen builder installs the packages from the
 verified APK index and copies the files; the base keeps the identity, network,
 mount and boot files of the VM. The network type `tailnet_exit_node` requests
-the exit-node approval of one Tailnet identity of the application; the base
-grants it only when the Instance enables the resource. The compiler refuses
-both until the generic application VM path implements them.
+the exit-node approval of the Tailnet identity of the application; the base
+grants it only when the Instance enables the resource. For the fields that a
+maintainer writes, see [the manifest](connectors.md#manifest).
 
 An application may declare requirements such as:
 
 - compute type;
 - workload zone;
 - network flows;
-- Tailnet identity or grants;
-- storage;
-- artifacts;
-- privileged or dedicated execution requirements.
+- Tailnet grants;
+- storage.
 
 Application manifests must not contain deployment-specific authority such as:
 
@@ -646,9 +644,7 @@ The main application resource types are:
 
 - network flows of the zones `bak`, `dmz`, `iot` and `usr`;
 - `app_vm`;
-- `managed_iot_device`;
-- artifacts;
-- controlled builders.
+- `managed_iot_device`.
 
 `app_vm` is the compute resource of each connector. The compute types
 `podman_workload`, `host_service` and `ephemeral_privileged_builder` ran in the
@@ -1359,11 +1355,11 @@ refuses the key unless the Tailnet policy gives `tag:ops` the tag.
 The policy declares the tags of the connectors that the Instance declares. It
 grants only the access that their compiled manifests request: the TCP ports of
 their own VMs, and the web exit through a connector that is an
-[exit node](connectors.md#image-recipe).
+[exit node](connectors.md#flows).
 
 The policy denies traffic between two application tags: no manifest can name
 another application. The VMs of one application on different boxes reach each
-other only on the ports of a [grant with the source `self`](connectors.md#image-recipe).
+other only on the ports of a [grant with the source `self`](connectors.md#flows).
 
 The overlay provides connectivity and identity transport. It does not itself define Platform authorization.
 
@@ -1909,8 +1905,8 @@ The print-server connector, `github.com/klokast/klokast-print`, has
 `<box>-exit` is a Tailscale exit node: the VM of the connector `exit-node`
 (`github.com/klokast/klokast-exit`), in the DMZ zone. Granted Tailnet members
 send web traffic through it, and web sites see the box's public IPv4 address.
-The connector supplies its nftables filter and the service that enables IPv4
-forwarding; the Platform builds the VM like any
+The connector supplies the filter of the forwarded traffic and the service that
+enables IPv4 forwarding; the Platform builds the VM like any
 [connector VM](connectors.md#image-recipe), with no login, SSH, escalation
 tool or package manager. It holds no data and no Platform credential.
 

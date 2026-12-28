@@ -63,7 +63,7 @@ class RepoCommandTest(unittest.TestCase):
         (self.instance / 'klokast-instance.json').write_text(json.dumps({
             'schema-version': 1, 'tailscale': {'tailnet-dns-name': 'example.ts.net'},
             'airunners': {'k002-air': {'harness': 'claude', 'privilege': 'klokast'}}, 'boxes': {'k002': {}}}))
-        self.calls, self.keys = [], []
+        self.calls, self.keys, self.held = [], [], {}
         patcher = mock.patch.object(cc.subprocess, 'run', side_effect=self.run_command)
         patcher.start(); self.addCleanup(patcher.stop)
         for name, value in (('which', lambda name: '/opt/homebrew/bin/gh'),):
@@ -72,6 +72,9 @@ class RepoCommandTest(unittest.TestCase):
     def run_command(self, argv, **kwargs):
         self.calls.append(argv)
         out = lambda value: subprocess.CompletedProcess(argv, 0, stdout=json.dumps(value), stderr='')
+        if argv[0] == 'ssh' and argv[-1].startswith('find .ssh '):
+            return subprocess.CompletedProcess(argv, 0, stderr='', stdout=''.join(
+                '.ssh/klokast-connectors/%s.pub:%s\n' % item for item in self.held.items()))
         if argv[0] == 'ssh':
             action = argv[-1].split()[4]
             return out({'public_key': KEY, 'path': '/x'} if action == 'public' else {'deleted': True})
@@ -81,9 +84,10 @@ class RepoCommandTest(unittest.TestCase):
 
     def kk(self, *argv, answer='y'):
         stdout, stderr = io.StringIO(), io.StringIO()
-        with mock.patch.object(cc.sys.stdin, 'isatty', return_value=True), mock.patch('builtins.input', return_value=answer), \
-                redirect_stdout(stdout), redirect_stderr(stderr):
+        with mock.patch.object(cc.sys.stdin, 'isatty', return_value=True), \
+                mock.patch('builtins.input', return_value=answer) as question, redirect_stdout(stdout), redirect_stderr(stderr):
             code = cc.main(['--instance', str(self.instance), 'repo', *argv])
+        self.asked = question.called
         return code, stdout.getvalue(), stderr.getvalue()
 
     def github(self):
@@ -118,30 +122,54 @@ class RepoCommandTest(unittest.TestCase):
         self.assertEqual((code, self.calls), (1, []))
         self.assertIn('Nothing was changed.', out)
 
-    def test_grant_keeps_the_same_key_and_refuses_another_one(self):
-        self.keys = [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY, 'read_only': False}]
-        code, out, _ = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
-        self.assertEqual(code, 0)
-        self.assertIn('(already granted)', out)
+    def test_a_new_grant_asks_before_the_runner_makes_its_key(self):
+        code, out, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air', answer='n')
+        self.assertEqual((code, err, self.asked), (1, '', True))
+        self.assertIn('Nothing was changed.', out)
+        # Only reads: the public keys of the runner, then the deploy keys.
+        self.assertEqual([call[0] for call in self.calls], ['ssh', 'gh'])
+        self.assertTrue(self.calls[0][-1].startswith('find .ssh '))
         self.assertEqual(self.github(), [['api', 'repos/klokast/klokast-exit/keys']])
-        self.keys = [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY[:-1] + 'B', 'read_only': False}]
-        code, _, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
-        self.assertEqual(code, 2)
-        self.assertIn('another deploy key titled "klokast runner k002-air" (ID 7)', err)
+        code, out, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
+        self.assertEqual((code, err, self.asked), (0, '', True))
+        self.assertEqual(self.github()[-1][:4], ['api', '--method', 'POST', 'repos/klokast/klokast-exit/keys'])
+        self.assertNotIn('already granted', out)
 
-    def test_an_ed25519_runner_key_is_refused_with_its_replacement(self):
-        old = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5' + 'A' * 48
-        def ed25519(argv, **kwargs):
-            self.calls.append(argv)
-            if argv[0] == 'ssh':
-                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({'public_key': old, 'path': '/x'}), stderr='')
-            return self.run_command(argv)
-        cc.subprocess.run.side_effect = ed25519
+    def test_a_grant_that_exists_or_would_fail_asks_nothing(self):
+        repository, revoke = 'klokast/klokast-exit', 'kk connector repo revoke klokast/klokast-exit --runner k002-air, then kk connector repo grant'
+        deploy = lambda **change: [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY, 'read_only': False, **change}]
+        ed25519 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5' + 'A' * 48
+        absent = 'has a deploy key titled "klokast runner k002-air" (ID 7), but k002-air does not have that key. Replace it: ' + revoke
+        for name, held, keys, message in (
+                ('granted', KEY, deploy(), None),
+                ('the runner has no key', None, deploy(), absent),
+                ('the runner has another key', KEY, deploy(key=KEY[:-3] + 'A=='), absent),
+                ('read-only', KEY, deploy(read_only=True), 'is read-only. Replace it: ' + revoke),
+                ('old key type', ed25519, [], 'k002-air has a ssh-ed25519 key for klokast/klokast-exit, not ecdsa-sha2-nistp384. '
+                                              'Replace it: ' + revoke)):
+            with self.subTest(name):
+                self.calls, self.keys, self.held = [], keys, {repository: held} if held else {}
+                code, out, err = self.kk('grant', repository, '--runner', 'k002-air')
+                self.assertFalse(self.asked)
+                self.assertEqual(code, 2 if message else 0)
+                self.assertIn(message or '', err)
+                self.assertEqual('(already granted)' in out, message is None)
+                # Nothing was changed: no key helper on the runner, no write to GitHub.
+                self.assertNotIn(cc.RUNNER_TOOL, str(self.calls))
+                self.assertNotIn('--method', str(self.calls))
+
+    def test_a_grant_to_a_runner_that_does_not_answer_names_it_and_asks_nothing(self):
+        cc.subprocess.run.side_effect = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 255, stdout='', stderr='ssh: timed out')
         code, _, err = self.kk('grant', 'klokast/klokast-exit', '--runner', 'k002-air')
-        self.assertEqual(code, 2)
-        self.assertIn('k002-air has a ssh-ed25519 key for klokast/klokast-exit, not ecdsa-sha2-nistp384. Replace it: '
-                      'kk connector repo revoke klokast/klokast-exit --runner k002-air', err)
-        self.assertEqual(self.github(), [])
+        self.assertEqual((code, self.asked), (2, False))
+        self.assertIn('k002-air: its keys were not read, so nothing was changed: ssh: timed out', err)
+
+    def test_the_grant_checks_the_key_again_after_the_question(self):
+        # `kk air add` and `create` grant without the check before the question.
+        self.keys = [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY, 'read_only': True}]
+        with self.assertRaisesRegex(RuntimeError, 'is read-only'):
+            cc.grant_key('klokast/klokast-exit', 'k002-air')
+        self.assertNotIn('--method', str(self.calls))
 
     def test_revoke_deletes_the_github_key_before_the_runner_key(self):
         self.keys = [{'id': 7, 'title': 'klokast runner k002-air', 'key': KEY, 'read_only': False},

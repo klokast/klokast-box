@@ -3,7 +3,7 @@
 The base contains no application. Each application is a
 [connector](../doc/connectors.md) in its own public repository, with its own
 README. Install one with
-[`kk connector add`](../doc/connectors.md#declaration-and-lifecycle).
+[`kk connector add`](../doc/connector-lifecycle.md#declaration-and-lifecycle).
 
 This directory keeps one entry of the Platform itself: [`ops`](ops/README.md)
 describes the controller VM. The builder of the
@@ -29,6 +29,6 @@ VMs that do not exist now. Read it in the Git history, for example with
 | Application | What it was | What a connector needs first |
 | --- | --- | --- |
 | `nextcloud-v2` | Files, calendars and contacts of the family. | Nothing in the base: Alpine has packages of Nextcloud. |
-| `music` | A music server, and a Raspberry Pi that plays on the home audio system. | A flow from a device to the VM of its application. The compiler refuses `device_to_zone_tcp`. |
+| `music` | A music server, and a Raspberry Pi that plays on the home audio system. | A resource type for a flow from a device to the VM of its application. |
 | `household-vpn` | A VPN gateway for the home Wi-Fi clients. | A decision: the gateway of the box ([VPN egress](../doc/vpn-egress.md)) can do this work. |
 | `local-ingress` | One HTTPS address in the home for several applications. | A decision: each application now has its own VM and Tailnet name. |

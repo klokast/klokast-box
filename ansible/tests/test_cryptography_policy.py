@@ -46,13 +46,16 @@ FORBIDDEN = {
 # doc/cryptography.md#exceptions
 EXCEPTIONS = {
     # Vendor protocols: the NanoKVM password transport.
-    'CBC mode': {'ansible/bin/nanokvm-virtual-media', 'klokast-ops/runbooks/60-nanokvm-recovery-skill.md'},
-    'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf'},
+    'CBC mode': {'ansible/bin/nanokvm-virtual-media'},
+    # kk vps puts the user key type of a disposable machine before the lines of the policy file.
+    'SSH algorithm setting': {'ansible/lib/ssh-crypto-policy.conf', 'klokast-dev/lib/vps.py'},
     # Connector commit signatures: ecdsa-sha2-nistp384 until OpenSSH has ML-DSA.
     'ECDSA SSH key': {'doc/connectors.md', 'doc/klokast-instance-specification.md', 'ansible/lib/connector_source.py',
                       'schemas/klokast-instance-v1.schema.json', 'klokast-dev/lib/connector_client.py',
                       # Connector repository Git keys: the same CNSA 1.0 value.
-                      'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md'},
+                      'klokast-dev/bin/runner-connector-key', 'doc/airunner.md', 'doc/cli-tools.md',
+                      # SSH user key of a disposable machine: the same CNSA 1.0 value.
+                      'klokast-dev/lib/vps.py'},
 }
 
 # doc/cryptography.md#remaining. Each phase removes its entries; the list can
@@ -119,6 +122,12 @@ class AlgorithmValues(unittest.TestCase):
         self.assertEqual([crypto_policy.TLS_VERSION], self.table['TLS version'])
         self.assertEqual([crypto_policy.TLS_GROUP], self.table['TLS key exchange with browsers'])
         self.assertEqual([crypto_policy.TLS_CIPHERSUITE], self.table['TLS cipher suite'])
+
+    def test_a_secret_behind_touch_id_uses_the_table(self):
+        source = (ROOT / 'klokast-dev/lib/touch_id_secret.swift').read_text()
+        kem, cipher = (values for usage, values in self.table.items() if 'Touch ID' in usage)
+        self.assertEqual(re.findall(r'SecureEnclave\.(\w+)\.PrivateKey', source), kem * 2)
+        self.assertEqual(set(re.findall(r'\b(AES\.\w+|ChaChaPoly)\b', source)), set(cipher))
 
 
 class PolicyInstallation(unittest.TestCase):

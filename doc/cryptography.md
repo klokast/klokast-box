@@ -72,6 +72,8 @@ and the release that ends it.
 | SSH host key | `rsa-sha2-512` | ML-DSA-87 with P-384 |
 | SSH RSA key size | `3072` | No RSA |
 | SSH user key | `ssh-ed25519` (known violation) | ML-DSA-87 with P-384 |
+| Key encapsulation for a [secret saved behind Touch ID](../klokast-dev/README.md#touch-id) | `MLKEM1024` | ML-KEM-1024 |
+| Cipher for a secret saved behind Touch ID | `AES.GCM` with a 256-bit key | AES-256-GCM |
 | Integrity digest and checksum | `sha512` | SHA-512 |
 | Console and admin password hash | `$6$` | SHA-512 crypt |
 | Random values | `getrandom`, `/dev/urandom` | Kernel random generator |
@@ -162,8 +164,9 @@ row. Review the table when a listed event occurs.
 | Cloudflare edge: the public TLS of the static site | The cipher suites and key exchanges that the Cloudflare edge offers to visitors | Medium | Cloudflare | Cloudflare permits one key exchange and one cipher suite for each zone. The zone sets minimum TLS 1.3 ([Cloudflare](cloudflare.md)). `cloudflared --post-quantum` permits only a post-quantum key exchange to the edge. |
 | Upstream release signatures | Alpine APK: RSA. Claude Code APK: RSA-4096. Debian, Tailscale and Docker apt repositories: OpenPGP. Tailscale archives ([`tailscale_distsign.py`](../ansible/lib/tailscale_distsign.py)): Ed25519 over a BLAKE2s-256 digest and the length. | Medium: a forged release signature installs code. | Each upstream | The upstream signs with ML-DSA. Verification stays mandatory: without it, security decreases. |
 | Connector repository Git keys ([runner Git credentials](airunner.md#git-credentials)) | `ecdsa-sha2-nistp384` SSH user key (CNSA 1.0) | Medium: no post-quantum signature. A forged signature pushes to the connector repository; a deploy still needs the trust confirmation. | GitHub, OpenSSH | GitHub accepts an ML-DSA user key. |
+| SSH user key of a [disposable machine](../klokast-dev/README.md#disposable-machines) | `ecdsa-sha2-nistp384` (CNSA 1.0). `kk vps` sets this one value itself; the other SSH values come from the policy file. | Low: a new key for each machine, deleted with it. The machine holds no credential. | OpenSSH, cloud providers | The SSH user key row above ends; then use the same value. |
 | Connector commit signatures ([connectors](connectors.md#trust)) | `ecdsa-sha2-nistp384` SSH signature (CNSA 1.0) | Medium: no post-quantum signature. A forged signature installs connector code in the VMs of its application. | OpenSSH, connector maintainers | OpenSSH releases an ML-DSA key type that `ssh-keygen -Y sign` uses; then the connector maintainers change their keys. |
-| Upstream digest formats | SHA-256 where the upstream format sets it: OCI image digests ([`container_images.py`](../ansible/lib/container_images.py)) and Podman image, container and pod IDs; published release checksums, for example the GitHub release asset digest of Codex ([`codex_artifact.py`](../ansible/lib/codex_artifact.py)); the SSH key fingerprints that GitHub shows; HMAC-SHA256 in the `rpcauth` line of Bitcoin Core, which `kk connector --new-rpcauth` makes ([`connector_client.py`](../klokast-dev/lib/connector_client.py)) | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
+| Upstream digest formats | SHA-256 where the upstream format sets it: OCI image digests ([`container_images.py`](../ansible/lib/container_images.py)) and Podman image, container and pod IDs; published release checksums, for example the GitHub release asset digest of Codex ([`codex_artifact.py`](../ansible/lib/codex_artifact.py)); the SSH key fingerprints that GitHub shows; the checksums in the Terraform lock files ([`terraform/`](../klokast-dev/terraform/)); HMAC-SHA256 in the `rpcauth` line of Bitcoin Core, which `kk connector --new-rpcauth` makes ([`connector_client.py`](../klokast-dev/lib/connector_client.py)) | Low: the upstream sets the format. | Each upstream | The upstream publishes SHA-512. |
 | Git object names | SHA-1 with collision detection | Low | Git, GitHub | GitHub hosts SHA-256 repositories. |
 | Labels | SHA-1 in `ansible/bin/render-node-inventory`, `node_xen_mac_octet` in both `group_vars/vm_dom0.yml` files, `ansible/lib/platform_resource_guests.py` and `ansible/lib/klokast_instance.py`. SHA-256 on each line that carries the comment `SHA-256 label`: Xen MAC addresses, VPN relay, rule and cache file names, and a box order | None: these derive MAC addresses, addresses, file names, guest resource names and a sort order. They protect nothing. A change renames live resources. | Platform | A label becomes a security function. |
 | Vendor protocols | NanoKVM password transport: AES-256-CBC, MD5 key derivation, published passphrase. NanoKVM password hash: bcrypt. | Low: the NanoKVM transport is obfuscation, not protection; the Tailnet carries it. | Vendor | The vendor changes the firmware. |
@@ -316,8 +319,6 @@ doas sh -c 'umask 077 && k=/var/lib/tailscale/ssh/ssh_host_rsa_key &&
    lists each file as a known violation.
 3. **MacBook.** `kk` gives the policy options on each SSH command that it
    starts, including Git fetches. Find the MacBook OpenSSH version first.
-   Remove the CryptoTokenKit checks from `kk doctor`: Secure Enclave keys are
-   ECDSA P-256 only.
 4. **TLS clients.** For each TLS client tool (`curl`, `apk`, Git over HTTPS,
    Python), find out whether it obeys the system OpenSSL configuration. Then
    test each external destination with the policy values. Install one system

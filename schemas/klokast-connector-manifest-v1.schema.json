@@ -11,7 +11,7 @@
     "word": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-      "description": "A descriptive class name; the compiler does not act on it."
+      "description": "A descriptive class name without effect. Leave it out: a later release refuses it (doc/connectors.md#interface-version)."
     },
     "rationale": {
       "type": "string",
@@ -73,35 +73,11 @@
         "direct-ingress"
       ]
     },
-    "access": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "capability",
-        "intent"
-      ],
-      "properties": {
-        "intent": {
-          "enum": [
-            "local-presence-control",
-            "private-service-ingress",
-            "file-upload",
-            "household-wan-egress",
-            "public-ingress"
-          ]
-        },
-        "capability": {
-          "$ref": "#/$defs/capability"
-        }
-      }
-    },
     "app_vm": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
-        "lifecycle",
-        "privilege",
         "type",
         "zone"
       ],
@@ -113,22 +89,19 @@
           "$ref": "#/$defs/zone"
         },
         "privilege": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "lifecycle": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
         "isolation": {
-          "$ref": "#/$defs/word"
-        },
-        "cleanup_required": {
-          "type": "boolean"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -143,10 +116,12 @@
           "$ref": "#/$defs/app-tag"
         },
         "guest_os": {
-          "const": "alpine"
+          "const": "alpine",
+          "deprecated": true
         },
         "container_runtime": {
-          "const": "none"
+          "const": "none",
+          "deprecated": true
         },
         "memory_mb": {
           "type": "integer",
@@ -252,6 +227,50 @@
             "$ref": "#/$defs/operation"
           },
           "description": "The operations that the entry point of this VM takes from kk app NAME OPERATION."
+        },
+        "operation_program": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "user"
+          ],
+          "description": "The program that the Platform runs for each operation, and its unprivileged account. Its exit status is the result.",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/usr/local/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$",
+              "description": "The target of one of the files."
+            },
+            "user": {
+              "type": "string",
+              "pattern": "^(?!root$)[a-z_][a-z0-9_-]{0,31}$"
+            }
+          }
+        },
+        "accounts": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The accounts of packages that own files on the data disk. A number never changes after its first release.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "number"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^(?!root$)[a-z_][a-z0-9_-]{0,31}$"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 2000,
+                "maximum": 2999
+              }
+            }
+          }
         }
       }
     },
@@ -308,8 +327,6 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "lifecycle",
-        "privilege",
         "type",
         "zone"
       ],
@@ -321,22 +338,19 @@
           "const": "iot"
         },
         "privilege": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "lifecycle": {
-          "$ref": "#/$defs/word"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
         "isolation": {
-          "$ref": "#/$defs/word"
-        },
-        "cleanup_required": {
-          "type": "boolean"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
+          "$ref": "#/$defs/word",
+          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -346,10 +360,6 @@
         },
         "hostname_suffix": {
           "$ref": "#/$defs/id"
-        },
-        "hostname_default": {
-          "type": "string",
-          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
         },
         "management_tag_default": {
           "$ref": "#/$defs/app-tag"
@@ -373,19 +383,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -424,107 +431,10 @@
         }
       }
     },
-    "network-interzone_tcp": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "from_zone",
-        "id",
-        "to_zone",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
-        },
-        "requires_capability": {
-          "$ref": "#/$defs/capability"
-        },
-        "type": {
-          "const": "interzone_tcp"
-        },
-        "from_zone": {
-          "$ref": "#/$defs/zone"
-        },
-        "to_zone": {
-          "$ref": "#/$defs/zone"
-        },
-        "ports": {
-          "$ref": "#/$defs/ports"
-        },
-        "port": {
-          "$ref": "#/$defs/port"
-        }
-      }
-    },
-    "network-realm_to_zone_tcp": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "from_realm",
-        "id",
-        "to_zone",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
-        },
-        "requires_capability": {
-          "$ref": "#/$defs/capability"
-        },
-        "type": {
-          "const": "realm_to_zone_tcp"
-        },
-        "from_realm": {
-          "$ref": "#/$defs/id"
-        },
-        "to_zone": {
-          "$ref": "#/$defs/zone"
-        },
-        "ports": {
-          "$ref": "#/$defs/ports"
-        },
-        "port": {
-          "$ref": "#/$defs/port"
-        }
-      }
-    },
     "network-wan_egress": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "from_zone",
         "id",
         "type"
       ],
@@ -533,19 +443,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -554,7 +461,9 @@
           "const": "wan_egress"
         },
         "from_zone": {
-          "$ref": "#/$defs/zone"
+          "$ref": "#/$defs/zone",
+          "description": "Leave it out: it is the zone of the VM.",
+          "deprecated": true
         },
         "tcp_ports": {
           "$ref": "#/$defs/port-ranges"
@@ -569,7 +478,6 @@
       "additionalProperties": false,
       "required": [
         "device",
-        "from_zone",
         "id",
         "type"
       ],
@@ -578,19 +486,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -599,58 +504,12 @@
           "const": "zone_to_device_tcp"
         },
         "from_zone": {
-          "$ref": "#/$defs/zone"
+          "$ref": "#/$defs/zone",
+          "description": "Leave it out: it is the zone of the VM.",
+          "deprecated": true
         },
         "device": {
           "$ref": "#/$defs/id"
-        },
-        "ports": {
-          "$ref": "#/$defs/ports"
-        },
-        "port": {
-          "$ref": "#/$defs/port"
-        }
-      }
-    },
-    "network-device_to_zone_tcp": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "device",
-        "id",
-        "to_zone",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
-        },
-        "requires_capability": {
-          "$ref": "#/$defs/capability"
-        },
-        "type": {
-          "const": "device_to_zone_tcp"
-        },
-        "device": {
-          "$ref": "#/$defs/id"
-        },
-        "to_zone": {
-          "$ref": "#/$defs/zone"
         },
         "ports": {
           "$ref": "#/$defs/ports"
@@ -673,19 +532,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -704,40 +560,6 @@
         }
       }
     },
-    "network-tailnet_tcp": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean"
-        },
-        "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
-        },
-        "requires_capability": {
-          "$ref": "#/$defs/capability"
-        },
-        "type": {
-          "const": "tailnet_tcp"
-        }
-      }
-    },
     "network-tailnet_exit_node": {
       "type": "object",
       "additionalProperties": false,
@@ -751,19 +573,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -787,20 +606,19 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "hostname_default": {
-          "$ref": "#/$defs/id"
-        },
-        "hostname": {
-          "$ref": "#/$defs/id"
+          "type": "boolean",
+          "deprecated": true
         },
         "hostname_pattern": {
           "type": "string",
-          "pattern": "^\\{box\\}-[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$"
+          "pattern": "^\\{box\\}-[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$",
+          "description": "Leave it out: it is {box}- and the name of the VM.",
+          "deprecated": true
         },
         "tag_default": {
           "$ref": "#/$defs/app-tag"
@@ -842,98 +660,8 @@
             }
           }
         },
-        "access": {
-          "$ref": "#/$defs/access"
-        },
         "requires_capability": {
           "$ref": "#/$defs/capability"
-        }
-      }
-    },
-    "release_artifact": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "type": {
-          "const": "release_artifact"
-        },
-        "secret_free": {
-          "const": true
-        },
-        "require_sha512": {
-          "const": true
-        }
-      }
-    },
-    "npm_package": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "integrity",
-        "package",
-        "type",
-        "version"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "type": {
-          "const": "npm_package"
-        },
-        "package": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 214
-        },
-        "version": {
-          "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-        },
-        "integrity": {
-          "type": "string",
-          "pattern": "^sha512-[A-Za-z0-9+/]{86}==$"
-        }
-      }
-    },
-    "oci_images": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "lock_file",
-        "type"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/id"
-        },
-        "rationale": {
-          "$ref": "#/$defs/rationale"
-        },
-        "type": {
-          "const": "oci_images"
-        },
-        "lock_file": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._-]{0,99}\\.yml$"
-        },
-        "require_digest": {
-          "const": true
         }
       }
     },
@@ -957,19 +685,16 @@
           "$ref": "#/$defs/id"
         },
         "required": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Default: true, or false when a feature binds this resource.",
+          "deprecated": true
         },
         "enabled_by_default": {
-          "type": "boolean"
-        },
-        "exclusive": {
-          "type": "boolean"
+          "type": "boolean",
+          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "access": {
-          "$ref": "#/$defs/access"
         },
         "requires_capability": {
           "const": "rg-lan"
@@ -988,8 +713,6 @@
   "required": [
     "schema_version",
     "app",
-    "risk_class",
-    "default_isolation",
     "resources"
   ],
   "properties": {
@@ -1000,10 +723,12 @@
       "$ref": "#/$defs/id"
     },
     "risk_class": {
-      "$ref": "#/$defs/word"
+      "$ref": "#/$defs/word",
+      "deprecated": true
     },
     "default_isolation": {
-      "$ref": "#/$defs/word"
+      "$ref": "#/$defs/word",
+      "deprecated": true
     },
     "placement_mode": {
       "enum": [
@@ -1337,25 +1062,13 @@
                 "$ref": "#/$defs/network-rg_lan_tcp"
               },
               {
-                "$ref": "#/$defs/network-interzone_tcp"
-              },
-              {
-                "$ref": "#/$defs/network-realm_to_zone_tcp"
-              },
-              {
                 "$ref": "#/$defs/network-wan_egress"
               },
               {
                 "$ref": "#/$defs/network-zone_to_device_tcp"
               },
               {
-                "$ref": "#/$defs/network-device_to_zone_tcp"
-              },
-              {
                 "$ref": "#/$defs/network-device_wan_egress"
-              },
-              {
-                "$ref": "#/$defs/network-tailnet_tcp"
               },
               {
                 "$ref": "#/$defs/network-tailnet_exit_node"
@@ -1367,22 +1080,6 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/tailnet"
-          }
-        },
-        "artifacts": {
-          "type": "array",
-          "items": {
-            "oneOf": [
-              {
-                "$ref": "#/$defs/release_artifact"
-              },
-              {
-                "$ref": "#/$defs/npm_package"
-              },
-              {
-                "$ref": "#/$defs/oci_images"
-              }
-            ]
           }
         }
       }

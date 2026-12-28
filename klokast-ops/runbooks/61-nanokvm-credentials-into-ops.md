@@ -40,7 +40,7 @@ ansible/bin/nanokvm-virtual-media --reset-api-password \
   --api-password-file /home/smith/private/klokast/nanokvm/oob.password
 ```
 
-Test from `ops` as user `codex`:
+Test from the same controller, as `smith`. This types into the target host:
 
 ```sh
 ansible/bin/nanokvm-virtual-media --hid-paste 'echo test' \

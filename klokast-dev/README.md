@@ -33,6 +33,10 @@ kk air list
 kk air add NAME --harness HARNESS [--repo OWNER/NAME]... [--detach]
 kk air remove NAME [--discard]
 kk air source --commit ID [--repository URL] [--key KEY]
+kk vps create NAME --provider hetzner|vultr [--size SIZE] [--location LOCATION]
+kk vps list
+kk vps ssh NAME [COMMAND...]
+kk vps delete NAME
 kk doctor [--install]
 kk setup [--instance REPOSITORY_URL]
 kk setup --controller BOX-ops [--check]
@@ -41,7 +45,7 @@ kk --help
 
 `PATH` is the local private Instance worktree. Set `KLOKAST_INSTANCE` to use
 that worktree by default. An explicit `--instance PATH` takes precedence.
-Application, runner and maintenance commands require this selection. Help, `doctor`, and `setup` do not.
+Application, runner and maintenance commands require this selection. Help, `vps`, `doctor`, and `setup` do not.
 `kk COMMAND --help`, for example `kk update --help`, shows the options and the
 output columns of one command. This file is the full reference.
 
@@ -97,7 +101,7 @@ or declares absent or without a connector, gives an error with exit status `2`.
 
 `kk connector add`, `kk connector update` and `kk connector remove` change the
 connector of an application in the Instance; see
-[declaration and lifecycle](../doc/connectors.md#declaration-and-lifecycle).
+[declaration and lifecycle](../doc/connector-lifecycle.md#declaration-and-lifecycle).
 
 `kk connector public NAME HOSTNAME` publishes a connector on the internet
 through a Cloudflare Tunnel; see
@@ -115,8 +119,11 @@ develops. It uses the GitHub CLI login of the MacBook (`brew install gh`, then
   `kk` refuses another name and creates nothing.
 - `grant OWNER/NAME --runner NAME` gives the runner push access with a
   deploy key titled `klokast runner NAME`. The runner makes the key; its
-  private key stays there. A second grant with the same key changes nothing;
-  another key with that title is refused until you revoke it.
+  private key stays there. `kk` reads the keys on GitHub and on the runner
+  before it asks for a confirmation. If the grant exists, it says so. If the
+  title belongs to another key, or the key is read-only or of an old type, it
+  names the commands that replace it. In these cases it asks and changes
+  nothing.
 - `revoke OWNER/NAME --runner NAME` deletes that deploy key on GitHub, then
   the key on the runner. Run it after a release.
 - `list` shows each repository of the family organization (the owner of the
@@ -366,7 +373,7 @@ it. Some roles also have a Health section with checks that apply only to that
 role, for example the [VPN gateway health](../doc/vpn-egress.md#health-report)
 of `BOX-vpn-egress`, the [runner health](../doc/airunner.md#health-report) of
 each runner, the [CPU temperature](../doc/platform-updates.md#role-health-checks)
-of each dom0 and the [connector VM health](../doc/connectors.md#image-recipe) of
+of each dom0 and the [connector VM health](../doc/connector-lifecycle.md#vm-build-and-retirement) of
 a connector VM such as `BOX-exit` or `BOX-print`. A connector VM has no login: its
 status shows the declared state, the Health section and the packages of the
 [image build record](../doc/platform-updates.md#connector-vm-image-lifecycle).
@@ -491,6 +498,91 @@ not replace an existing file; use `--to DIRECTORY` to select another directory.
 private Platform state, `view` and `get` run only on the operator MacBook.
 The nightly run applies the same deletions; `clean --apply` does not have to
 wait for it.
+
+## Disposable machines
+
+`kk vps` makes one amd64 Debian 13 machine at a cloud provider, for work that
+must not run on a box or on the MacBook, and deletes it after the work. Its first
+use is the build of the [bootstrap ISO](../doc/platform-deploy.md#bootstrap-iso).
+It needs no Instance. It needs Terraform:
+
+```sh
+brew install hashicorp/tap/terraform
+kk vps create build --provider hetzner
+kk vps ssh build
+kk vps delete build
+```
+
+- `create` shows the machine, asks for a confirmation and for the API token of the
+  provider or your [fingerprint](#touch-id), makes the machine, waits until it accepts SSH, then installs the
+  packages of the ISO build. The default is the cheapest amd64 machine: `cx23` in
+  Helsinki (`hel1`) at Hetzner, `vc2-1c-1gb` in Seoul (`icn`) at Vultr.
+  `--location CODE` selects another location, and `--size CODE` another size, for
+  example when the provider has no free machine of that size. `kk vps --help`
+  lists the providers and their location codes. A size must be amd64.
+- `delete` removes the machine, its firewall and its SSH key at the provider, then
+  the local files. **The provider charges for a machine until you delete it**, also
+  after a failed `create`: the error names the command that deletes it.
+- `list` shows the machines that this MacBook made. The console of the provider
+  shows all of them; their names start with `klokast-`.
+- After `create`, `kk` shows the `scp` command that copies a file from the machine.
+
+The rules of these machines:
+
+- Put no credential and no Platform data on a machine: its provider can read all
+  of it. It is not in the Tailnet.
+- `kk` gives the API token to Terraform in the environment, and stores it only
+  when you run [`kk vps token`](#touch-id). At Hetzner, use a separate project, so
+  that the token controls only disposable machines. A Vultr key controls the
+  full account: permit only the public IP address of the MacBook, and delete the
+  key at Vultr when you do not need it.
+- The only open port is SSH, from any address, because the public address of the
+  MacBook can change during the work. The machine accepts only the new key of this
+  MacBook, no password, and only the values of the
+  [cryptographic policy](../doc/cryptography.md).
+- `kk` makes the SSH host key of the machine on the MacBook, and gives it to the
+  machine at its first boot. Thus the first connection cannot reach another
+  machine without an error.
+- `~/.local/state/klokast/vps/NAME`, for the owner only, holds the keys and the
+  Terraform state. Without the state, delete the machine in the console of the
+  provider.
+
+The Terraform configuration is in [`terraform/`](terraform/), one directory for
+each provider. `.terraform.lock.hcl` pins the provider program with its checksums,
+and `kk` refuses another one. To change a version, edit `main.tf` and
+delete the lock file, then run
+`terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=linux_amd64`
+in that directory.
+
+### Touch ID
+
+`kk` asks for the API token at each `create` and `delete`. To use your fingerprint
+instead, paste the token one time:
+
+```sh
+kk vps token hetzner
+kk vps token vultr
+```
+
+- The command asks for your fingerprint once, to prove that the protection works,
+  then saves the encrypted token in `~/.local/state/klokast/vps-tokens`. It does
+  not ask the provider whether the token is valid: `create` shows that.
+- Only the Secure Enclave of this MacBook can decrypt the file, and only after a
+  fingerprint. There is no password as a second way. A copy of the file is of no
+  use on another computer.
+- When you add or remove a fingerprint in macOS, the saved token becomes useless.
+  Thus a person who knows only your macOS password cannot add a fingerprint and
+  use the token. Run the command again to save the token again, also when the
+  provider gives you a new token.
+- `kk vps token hetzner --delete` deletes the saved token; `kk` then asks for it at
+  each use, for example while the MacBook is closed and has no fingerprint reader.
+- This does not stop a program that already runs as you on the MacBook: it can
+  read the token while Terraform uses it, or change `kk`.
+
+[`touch_id_secret.swift`](lib/touch_id_secret.swift) does this with the Apple
+libraries only. `kk` builds it at each use. It needs macOS 26 and the Apple Command
+Line Tools (`xcode-select --install`). The Passwords application cannot do this: it
+gives no password to a command-line program.
 
 ## Other MacBook tools
 

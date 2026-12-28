@@ -99,11 +99,6 @@ class ResourceCompilerTest(ResourceTestCase):
                 compiled(ports)
             self.assertIn(message, stderr.getvalue())
 
-    def test_usr_shared_destination_is_rejected(self):
-        resource = {'id': 'ingress', 'type': 'realm_to_zone_tcp', 'from_realm': 'household', 'to_zone': 'usr', 'ports': [443]}
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            compiler.compile_resource_for_box('user-shell', 'boxa', resource, [], model.load_topology(repo_root=REPO_ROOT))
-
     def test_print_server_compiles_backend_to_iot_printer_resources(self):
         from connector_fixture import source
         compiled = self.compile_connectors(

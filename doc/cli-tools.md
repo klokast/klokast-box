@@ -67,14 +67,14 @@ Source: `ansible/bin/`.
 | `platform-tailnet-perf` | controller | `--to BOX-ROLE [--pings N] [--mib N] [--json]` measures latency, loss, path changes and Tailscale SSH throughput to one dom0, router or ops, and fails a path that misses a [performance limit](architecture.md#path-performance). Read-only. |
 | `platform-known-hosts` | controller | OpenSSH `KnownHostsCommand`: prints the RSA SSH host key that one Tailnet peer publishes in the Tailscale network map. It prints no key of another type, and it refuses an RSA key with fewer than 3072 bits ([SSH host keys](cryptography.md#ssh-host-keys)). It refuses this machine and a name that does not select exactly one peer. `--check` names each peer that publishes SSH host keys but no usable RSA key; the controller converge runs it before it installs the client policy. Installed as `/usr/local/bin/platform-known-hosts`. |
 | `platform-check-remote` | runner/laptop | Dispatches `platform-check` to the controller of the selected box over Tailscale SSH. It keeps the installed controller checkout by default; `--pull` updates it first. |
-| `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connectors.md#reconstruction). |
-| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connectors.md#declaration-and-lifecycle) command, and `runner-inspect` and `runner-publish` a [runner source](airunner.md#runner-source) for `kk air source`; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
+| `platform-instance` | controller; platform owner for `update-time` | Validates, initializes, and synchronizes development Instance desired state with ordinary Git. `sync` first fetches each missing [connector copy](connector-lifecycle.md#reconstruction). |
+| `platform-connector` | platform owner | `inspect` and `publish` a connector change for the MacBook [`kk connector`](connector-lifecycle.md#declaration-and-lifecycle) command, and `runner-inspect` and `runner-publish` a [runner source](airunner.md#runner-source) for `kk air source`; the request comes on stdin. `operations` lists and `operation` runs the [operations](connectors.md#operations) of `kk app`, with the input on stdin. |
 | `platform-apply` | owner of the box; platform owner for the Tailnet policy and `nightly` | Reconciles the development Instance network and installs the nightly schedules; accepts dry-run previews. |
 | `platform-map` | controller | Discovers Platform state and stores private observations under `/var/lib/klokast/platform-map`. |
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `provision-box` | guardian of the box | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
-| `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
+| `reinstall-box` | controller | Loads the [pinned bootstrap ISO](platform-deploy.md#bootstrap-iso) or stops, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
 | `secret-authority` | controller | Invokes installed credential brokers on a controller. |
 
@@ -111,8 +111,9 @@ Source: `klokast-dev/bin/`.
 
 | Tool | Locus | What it does |
 | --- | --- | --- |
-| `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update`, shows a read-only summary through `status`, creates connector repositories, and grants, revokes or lists runner push access through `connector repo`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
+| `kk` | laptop | Dispatches Instance-selected application client commands through `app APPLICATION COMMAND`, configures the MacBook through `setup [--instance REPOSITORY_URL]`, installs the missing credentials of one controller through `setup --controller BOX-ops`, checks prerequisites through `doctor [--install]`, requests image updates through `update`, shows a read-only summary through `status`, creates connector repositories, and grants, revokes or lists runner push access through `connector repo`, makes and deletes [disposable machines](../klokast-dev/README.md#disposable-machines) through `vps`, and reserves the help-only `platform` interface for human Platform commands. See the [MacBook interface](../klokast-dev/README.md). |
 | `runner-connector-key` | runner | Makes, shows or deletes the `ecdsa-sha2-nistp384` Git key of one connector repository in `~/.ssh/klokast-connectors`; `kk connector repo` runs it as `agent` and reads only the public key. `configure OWNER/NAME CLONE` sets the push URL and SSH command of a clone. |
+| `connector-check` | runner or another Linux computer | Checks one commit of a connector repository with the code of the controllers, without a box. See [check a connector](connectors.md#check-a-connector). |
 | `install-tailscale-oauth` | laptop | Installs each controller's own Tailscale OAuth env files as root-owned `/etc/klokast/` files. |
 | `install-air-github-app` | laptop | Sends the dedicated runner GitHub App credential over stdin to the broker of the selected controller for validation and root-only storage. |
 | `prepare-private-instance-worktree` | laptop | Clones a private Instance repository with ordinary Git and the operator's credentials. |
@@ -138,5 +139,5 @@ the VM of a connector without guest shell access. `apply --app NAME --box BOX
 --commit ID [--remove]` starts the apply or removal job of `kk connector`, and
 `status --operation ID` shows it. `retire` removes the VMs that
 earlier builds recorded on this controller, also after `kk connector remove`.
-`health` is read-only and needs any controller. See the [image recipe](connectors.md#image-recipe).
+`health` is read-only and needs any controller. See [VM build and retirement](connector-lifecycle.md#vm-build-and-retirement).
 

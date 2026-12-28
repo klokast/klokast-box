@@ -105,10 +105,6 @@ def _compile_device_wan_egress(app_name, box, resource, router_rules, topology, 
             model.validate_ports(ports, f"{app_name}.{resource['id']}.{key}"), protocol)))
 
 
-def _compile_tailnet_tcp(app_name, box, resource, router_rules, topology, sources, devices):
-    """Tailnet resources compile to Tailnet policy, not to router rules."""
-
-
 def _compile_exit_node(app_name, manifest, resource, vm_specs):
     """Mark the VM as an exit node; the Tailnet policy owns who can use it and approves its route."""
     tailnet = (manifest.get("resources") or {}).get("tailnet") or []
@@ -123,12 +119,11 @@ NETWORK_RESOURCE_COMPILERS = {
     "wan_egress": _compile_wan_egress,
     "zone_to_device_tcp": _compile_zone_to_device_tcp,
     "device_wan_egress": _compile_device_wan_egress,
-    "tailnet_tcp": _compile_tailnet_tcp,
 }
 
-
-# These flows end at the shared VM of their destination zone, which is removed.
-SHARED_VM_FLOW_TYPES = ("interzone_tcp", "realm_to_zone_tcp", "device_to_zone_tcp")
+# The Platform gives each connector VM its Tailnet identity, and thus also the flow of Tailscale: its
+# control server and relays (TCP 443), STUN and the paths to its peers.
+TAILSCALE_FLOW = {"tcp_ports": [443], "udp_ports": [3478, 41641]}
 
 
 def compile_resource_for_box(
@@ -143,9 +138,6 @@ def compile_resource_for_box(
     resource_id = resource["id"]
     resource_type = resource.get("type")
     devices = devices or {}
-    if resource_type in SHARED_VM_FLOW_TYPES:
-        model.die(f"{app_name}.{resource_id}: {resource_type} ends at the removed shared VM of its zone; "
-                  "see doc/connectors.md#transition")
     compiler = NETWORK_RESOURCE_COMPILERS.get(resource_type)
     if compiler is None:
         model.die(f"unsupported network resource type for {app_name}.{resource_id}: {resource_type}")
@@ -389,6 +381,10 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
         ]
         plan["app_vm_specs"].extend(box_app_vm_specs)
         network_sources = guests.app_vm_sources_for_box(box_app_vm_specs, box)
+        for spec in box_app_vm_specs:
+            if spec["image"]:
+                _compile_wan_egress(app_name, box, {"id": "tailscale", "from_zone": spec["zone"], **TAILSCALE_FLOW},
+                                    plan["router_rules"], topology, guests.app_vm_sources_for_box([spec], box), {})
         network_resources = (
             model.selected_network_resources(manifest, entry, box_config) if app_enabled else []
         )

@@ -14,13 +14,10 @@ TARGET_DISK_DEVICE="/dev/nvme0n1"
 MAGICDNS_SUFFIX=""
 OOB_HOST="oob"
 OOB_USER="root"
-BOOTSTRAP_ISO=""
-SELECTED_BOOTSTRAP_ISO=""
 BOOTSTRAP_TIMEOUT="3600"
 DRY_RUN=0
 AUTO_CONFIRM=0
 EXTRA_ARGS=()
-NANOKVM_STATUS_CMD=()
 NANOKVM_LOAD_CMD=()
 DECOMMISSION_CMD=()
 PROVISION_CMD=()
@@ -30,9 +27,10 @@ usage() {
 Usage:
   ansible/bin/reinstall-box --box BOX [options] [-- extra ansible-playbook args]
 
-Reinstall one managed box from a clean slate. The flow loads the Klokast Debian
-bootstrap ISO on NanoKVM, decommissions and reboots the current box, waits for
-the operator to enroll the rebooted ISO as BOX-bootstrap, then runs provision-box.
+Reinstall one managed box from a clean slate. The flow loads the bootstrap ISO
+that ansible/bootstrap-iso.json names on NanoKVM, and stops if its SHA-512 is not
+the one in that file. Then it decommissions and reboots the current box, waits for
+the operator to enroll the rebooted ISO as BOX-bootstrap, and runs provision-box.
 
 Options:
   --box BOX                 Box short name, for example boxa
@@ -41,7 +39,6 @@ Options:
   --magicdns-suffix SUFFIX  Tailscale MagicDNS suffix. Default: auto-discovered
   --oob-host HOST           NanoKVM SSH host. Default: oob
   --oob-user USER           NanoKVM SSH user. Default: root
-  --bootstrap-iso NAME      Force a specific ISO basename on NanoKVM
   --bootstrap-timeout SEC   Wait time for BOX-bootstrap enrollment. Default: 3600
   --dry-run-plan            Print the selected commands, then exit
   --yes                     Bypass decommission/provision typed confirmations
@@ -49,7 +46,6 @@ Options:
 
 Examples:
   ansible/bin/reinstall-box --box boxa
-  ansible/bin/reinstall-box --box boxa --bootstrap-iso klokast-bootstrap-debian-trixie-amd64.iso
   ansible/bin/reinstall-box --box boxa --yes -- -vvv
 EOF
 }
@@ -128,11 +124,6 @@ while [ "$#" -gt 0 ]; do
       OOB_USER="$2"
       shift 2
       ;;
-    --bootstrap-iso)
-      [ "$#" -ge 2 ] || die "--bootstrap-iso requires a value"
-      BOOTSTRAP_ISO="$2"
-      shift 2
-      ;;
     --bootstrap-timeout)
       [ "$#" -ge 2 ] || die "--bootstrap-timeout requires a value"
       BOOTSTRAP_TIMEOUT="$2"
@@ -169,12 +160,6 @@ validate_box_name
 if [ -z "$MAGICDNS_SUFFIX" ]; then
   MAGICDNS_SUFFIX="$("$SCRIPT_DIR/magicdns-suffix")"
 fi
-
-case "$BOOTSTRAP_ISO" in
-  ""|klokast-bootstrap-debian-*-amd64.iso) ;;
-  */*|.*) die "--bootstrap-iso must be a basename, not a path: $BOOTSTRAP_ISO" ;;
-  *) die "--bootstrap-iso must match klokast-bootstrap-debian-*-amd64.iso" ;;
-esac
 
 case "$INVENTORY" in
   /*) ;;
@@ -217,81 +202,14 @@ write_state() {
   } >"$STATE_FILE"
 }
 
-build_nanokvm_status_command() {
-  NANOKVM_STATUS_CMD=(
-    "$NANOKVM_VIRTUAL_MEDIA"
-    --status
-    --host "$OOB_HOST"
-    --user "$OOB_USER"
-    --magicdns-suffix "$MAGICDNS_SUFFIX"
-  )
-}
-
 build_nanokvm_load_command() {
-  local iso_name="$1"
-
   NANOKVM_LOAD_CMD=(
     "$NANOKVM_VIRTUAL_MEDIA"
-    --load "$iso_name"
-    --verify-sha512-sidecar
+    --load-bootstrap-iso
     --host "$OOB_HOST"
     --user "$OOB_USER"
     --magicdns-suffix "$MAGICDNS_SUFFIX"
   )
-}
-
-select_bootstrap_iso() {
-  local status_json
-
-  build_nanokvm_status_command
-
-  info ""
-  info "==> inspect NanoKVM virtual media"
-  printf 'Command: '
-  quote_command "${NANOKVM_STATUS_CMD[@]}"
-  write_state "last_started" "inspect NanoKVM virtual media"
-  status_json="$("${NANOKVM_STATUS_CMD[@]}")"
-  printf '%s\n' "$status_json"
-
-  SELECTED_BOOTSTRAP_ISO="$(STATUS_JSON="$status_json" python3 - "$BOOTSTRAP_ISO" <<'PY'
-import json
-import os
-import re
-import sys
-
-forced = sys.argv[1]
-pattern = re.compile(r"^klokast-bootstrap-debian-.+-amd64\.iso$")
-try:
-    data = json.loads(os.environ["STATUS_JSON"])
-except Exception as exc:
-    print(f"error: NanoKVM --status did not return valid JSON: {exc}", file=sys.stderr)
-    sys.exit(1)
-
-images = data.get("available_images") or []
-matching = []
-for image in images:
-    name = os.path.basename(image)
-    if pattern.fullmatch(name):
-        matching.append(name)
-
-if forced:
-    if forced not in matching:
-        print(f"error: requested bootstrap ISO is not available on NanoKVM: {forced}", file=sys.stderr)
-        sys.exit(1)
-    print(forced)
-    sys.exit(0)
-
-if not matching:
-    print("error: no klokast-bootstrap-debian-*-amd64.iso found on NanoKVM", file=sys.stderr)
-    sys.exit(1)
-
-print(matching[0])
-PY
-)"
-  [ -n "$SELECTED_BOOTSTRAP_ISO" ] || die "failed to select a bootstrap ISO from NanoKVM status"
-  write_state "selected_bootstrap_iso" "$SELECTED_BOOTSTRAP_ISO"
-  write_state "last_completed" "inspect NanoKVM virtual media"
-  info "Selected bootstrap ISO: ${SELECTED_BOOTSTRAP_ISO}"
 }
 
 build_decommission_command() {
@@ -417,33 +335,20 @@ run_command() {
 }
 
 print_plan() {
-  build_nanokvm_status_command
-  if [ -n "$BOOTSTRAP_ISO" ]; then
-    build_nanokvm_load_command "$BOOTSTRAP_ISO"
-  fi
+  build_nanokvm_load_command
   build_decommission_command
   build_provision_command
 
   info "Clean reinstall plan for box ${BOX}"
   info "NanoKVM: ${OOB_USER}@${OOB_HOST}"
-  if [ -n "$BOOTSTRAP_ISO" ]; then
-    info "Bootstrap ISO: ${BOOTSTRAP_ISO}"
-  else
-    info "Bootstrap ISO: newest klokast-bootstrap-debian-*-amd64.iso on NanoKVM"
-  fi
+  info "Bootstrap ISO: declared in ${ANSIBLE_DIR}/bootstrap-iso.json"
   info "Bootstrap wait target: root@${BOOTSTRAP_CONNECT_HOST}"
   info "Run directory: ${RUN_DIR}"
   info "Bootstrap known hosts: ${BOOTSTRAP_KNOWN_HOSTS_FILE}"
   info ""
   info "Selected commands:"
   printf '  '
-  quote_command "${NANOKVM_STATUS_CMD[@]}"
-  printf '  '
-  if [ -n "$BOOTSTRAP_ISO" ]; then
-    quote_command "${NANOKVM_LOAD_CMD[@]}"
-  else
-    quote_command "$NANOKVM_VIRTUAL_MEDIA" --load "NEWEST_KLOKAST_BOOTSTRAP_ISO_FROM_STATUS" --verify-sha512-sidecar --host "$OOB_HOST" --user "$OOB_USER" --magicdns-suffix "$MAGICDNS_SUFFIX"
-  fi
+  quote_command "${NANOKVM_LOAD_CMD[@]}"
   printf '  '
   quote_command "${DECOMMISSION_CMD[@]}"
   printf '  wait for %s, then\n' "$BOOTSTRAP_CONNECT_HOST"
@@ -458,11 +363,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-select_bootstrap_iso
-build_nanokvm_load_command "$SELECTED_BOOTSTRAP_ISO"
-build_decommission_command
-build_provision_command
-
+# The ISO check comes first: a refused ISO must leave the current box as it is.
 run_command "load NanoKVM bootstrap ISO" "${NANOKVM_LOAD_CMD[@]}"
 run_command "decommission ${BOX} and reboot" "${DECOMMISSION_CMD[@]}"
 wait_for_bootstrap

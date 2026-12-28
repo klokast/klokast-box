@@ -226,13 +226,44 @@ def connector_manifest(app_id, text, commit):
     if app_id != value['app'] and not labelled:
         raise InstanceError('connector manifest ' + where + ' is for the application ' + repr(value['app']) +
                             ', or ' + repr(value['app'] + '-LABEL') + ' with a LABEL of 1-16 letters and digits')
-    locations = schema_errors(value, MANIFEST_SCHEMA)
-    if locations:
-        raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + ', '.join(locations))
+    faults = manifest_faults(value)
+    if faults:
+        raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + '; '.join(faults))
     if labelled:
         _label_names(app_id, labelled[1], value)
     _derive_tags(app_id, value, where)
+    _complete(value, 'connector manifest ' + where)
     return value
+
+
+def _complete(value, where):
+    """Write what the Platform derives from the one VM of a connector, and refuse a manifest that says otherwise.
+
+    So the report, the router rules and the Tailnet policy read one name, one zone and one state of
+    each resource (doc/connectors.md#manifest).
+    """
+    resources = value['resources']
+    vms = [entry for entry in resources.get('compute') or () if entry['type'] == 'app_vm']
+    if len(vms) > 1:
+        raise InstanceError(where + ' has the VMs ' + ', '.join(entry['id'] for entry in vms) + '; a connector has one app_vm')
+    derived = {}
+    if vms:
+        derived = {'from_zone': vms[0]['zone'], 'hostname_pattern': '{box}-' + vms[0].get('hostname_suffix', vms[0]['id'])}
+    optional = {name for feature in value.get('features') or () for names in (feature.get('resource_bindings') or {}).values()
+                for name in names}
+    for section, field in (('network', 'from_zone'), ('tailnet', 'hostname_pattern')):
+        for entry in resources.get(section) or ():
+            # A feature enables an optional resource; each other resource is active.
+            if entry.setdefault('required', entry['id'] not in optional) and entry['id'] in optional:
+                raise InstanceError(where + ': a feature binds ' + entry['id'] + ', so it cannot be required')
+            if section == 'network' and entry['type'] not in ('wan_egress', 'zone_to_device_tcp'):
+                continue
+            if not vms:
+                if field not in entry:
+                    raise InstanceError(where + ': ' + entry['id'] + ' needs an app_vm')
+            elif entry.setdefault(field, derived[field]) != derived[field]:
+                raise InstanceError(where + ': ' + entry['id'] + ' has the ' + field + ' ' + entry[field] + ', and the VM ' +
+                                    vms[0]['id'] + ' has ' + derived[field] + '; leave out ' + field)
 
 
 def _label_names(app_id, label, value):
@@ -325,7 +356,7 @@ def _summary(value):
         if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
             manifest['data'].add(entry['id'])
     resources = value.get('resources') if isinstance(value.get('resources'), dict) else {}
-    for section in ('compute', 'network', 'tailnet', 'artifacts'):
+    for section in ('compute', 'network', 'tailnet'):
         for entry in resources.get(section) if isinstance(resources.get(section), list) else ():
             if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not entry['id']:
                 continue
@@ -336,7 +367,7 @@ def _summary(value):
             kind = entry.get('type')
             manifest['resources'][entry['id']] = {
                 'required': (entry.get('required') is True or entry.get('enabled_by_default') is True or
-                             section in ('compute', 'artifacts')),
+                             section == 'compute'),
                 'capability': capability if isinstance(capability, str) else '',
                 'managed_device': section == 'compute' and kind == 'managed_iot_device',
                 'app_vm': section == 'compute' and kind == 'app_vm'}
@@ -417,16 +448,31 @@ def schema_errors(value, schema_path=SCHEMA):
             return [error.absolute_path]
         return [path for cause in error.context for path in leaves(cause)]
 
-    locations = set()
-    for error in _validator(schema_path).iter_errors(value):
-        for path in leaves(error):
-            location = '$'
-            for token in path:
-                token = str(token)
-                location += ('.' + token if IDENTIFIER.fullmatch(token) or JSON_NAME.fullmatch(token)
-                             else '[' + json.dumps(token, ensure_ascii=False) + ']')
-            locations.add(location)
-    return sorted(locations)
+    return sorted({_location(path) for error in _validator(schema_path).iter_errors(value) for path in leaves(error)})
+
+
+def _location(path):
+    location = '$'
+    for token in map(str, path):
+        location += ('.' + token if IDENTIFIER.fullmatch(token) or JSON_NAME.fullmatch(token)
+                     else '[' + json.dumps(token, ensure_ascii=False) + ']')
+    return location
+
+
+def manifest_faults(value):
+    """Why the manifest schema refuses a public manifest: each location with the reason of the validator.
+
+    Of the types that an entry can have, the one with the fewest errors gives the reason.
+    """
+    def leaves(error):
+        if not error.context:
+            return [_location(error.absolute_path) + ': ' + error.message[:300]]
+        types = {}
+        for cause in error.context:
+            types.setdefault(cause.schema_path[0], []).extend(leaves(cause))
+        return min(types.values(), key=len)
+
+    return sorted({text for error in _validator(MANIFEST_SCHEMA).iter_errors(value) for text in leaves(error)})
 
 
 # Address and endpoint rules

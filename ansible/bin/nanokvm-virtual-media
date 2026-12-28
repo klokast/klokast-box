@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REMOTE_PROGRAM="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib" && pwd)/nanokvm-remote.sh"
+ANSIBLE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+REMOTE_PROGRAM="$ANSIBLE_DIR/lib/nanokvm-remote.sh"
+BOOTSTRAP_ISO_PIN="$ANSIBLE_DIR/bootstrap-iso.json"
 
 ACTION=""
 ACTION_ARG=""
@@ -13,6 +15,7 @@ CONNECT_TIMEOUT="10"
 MEDIA_MODE="auto"
 READ_MODE="auto"
 VERIFY_SHA512_SIDECAR=0
+IMAGE_SHA512=""
 PRETTY_JSON=0
 
 UPLOAD_URL=""
@@ -63,6 +66,8 @@ Actions:
   --upload-url URL         Download an .iso or .img URL directly on NanoKVM
   --delete IMAGE           Delete an image from the NanoKVM data directory
   --load IMAGE             Load IMAGE from the NanoKVM data directory
+  --load-bootstrap-iso     Load the bootstrap ISO that ansible/bootstrap-iso.json
+                           names; refuse it if its SHA-512 is not the one there
   --unload                 Detach the mounted image and expose the empty media
   --eject                  Alias for --unload
   --hid-paste TEXT         Type TEXT through NanoKVM HID. TEXT is visible in the
@@ -115,7 +120,8 @@ Examples:
   ansible/bin/nanokvm-virtual-media --status --host oob
   ansible/bin/nanokvm-virtual-media --upload-url https://example.invalid/debian.iso --as debian.iso
   ansible/bin/nanokvm-virtual-media --delete debian.iso --delete-sidecar
-  ansible/bin/nanokvm-virtual-media --load klokast-bootstrap-debian-trixie-amd64.iso --verify-sha512-sidecar
+  ansible/bin/nanokvm-virtual-media --load-bootstrap-iso
+  ansible/bin/nanokvm-virtual-media --load debian.iso --verify-sha512-sidecar
   ansible/bin/nanokvm-virtual-media --hid-paste 'echo NANOKVM_HID_OK' --api-password-file /home/smith/private/klokast/nanokvm/oob.password
   ansible/bin/nanokvm-virtual-media --mint-token --token-out /run/klokast/nanokvm-oob.token
   ansible/bin/nanokvm-virtual-media --reset-api-password
@@ -180,6 +186,28 @@ import sys
 name = sys.argv[1]
 if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
     raise SystemExit(f"error: image name contains unsupported characters: {name}")
+PY
+}
+
+# Print the name and the SHA-512 of the only bootstrap ISO that this source accepts.
+read_bootstrap_iso_pin() {
+  python3 - "$BOOTSTRAP_ISO_PIN" <<'PY'
+import json
+import re
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, encoding="utf-8") as stream:
+        pin = json.load(stream)
+    name, sha512 = pin["name"], pin["sha512"]
+    valid = (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.iso", name)
+             and re.fullmatch(r"[0-9a-f]{128}", sha512))
+except (OSError, ValueError, KeyError, TypeError) as error:
+    raise SystemExit(f"error: cannot read the bootstrap ISO pin {path}: {type(error).__name__}: {error}")
+if not valid:
+    raise SystemExit(f"error: {path} needs an .iso file name and a SHA-512 of 128 lowercase hexadecimal digits")
+print(name, sha512)
 PY
 }
 
@@ -389,41 +417,26 @@ PY
   RESET_PASSWORD_TMP=""
 }
 
-prepare_hid_payload() {
-  if [ -n "$HID_PASTE_FILE" ]; then
-    HID_PAYLOAD_B64="$(
-      python3 - "$HID_PASTE_FILE" "$HID_ENTER" <<'PY'
+# The program is an argument because stdin carries the text to type.
+encode_hid_payload() {
+  python3 -c '
 import base64
-import pathlib
 import sys
 
-path, enter = sys.argv[1:3]
-if path == "-":
-    data = sys.stdin.buffer.read()
-else:
-    data = pathlib.Path(path).read_bytes()
-if enter == "1" and not data.endswith(b"\n"):
-    data += b"\n"
-if not data:
-    raise SystemExit("empty HID payload")
-print(base64.b64encode(data).decode())
-PY
-    )"
-  elif [ "$HID_TEXT_SET" -eq 1 ]; then
-    HID_PAYLOAD_B64="$(
-      HID_TEXT="$HID_TEXT" python3 - "$HID_ENTER" <<'PY'
-import base64
-import os
-import sys
-
-data = os.environ["HID_TEXT"].encode()
+data = sys.stdin.buffer.read()
 if sys.argv[1] == "1" and not data.endswith(b"\n"):
     data += b"\n"
 if not data:
     raise SystemExit("empty HID payload")
 print(base64.b64encode(data).decode())
-PY
-    )"
+' "$HID_ENTER"
+}
+
+prepare_hid_payload() {
+  if [ -n "$HID_PASTE_FILE" ]; then
+    HID_PAYLOAD_B64="$(cat -- "$HID_PASTE_FILE" | encode_hid_payload)"
+  elif [ "$HID_TEXT_SET" -eq 1 ]; then
+    HID_PAYLOAD_B64="$(printf '%s' "$HID_TEXT" | encode_hid_payload)"
   fi
 }
 
@@ -555,6 +568,7 @@ remote_parameters() {
   media_mode="$MEDIA_MODE" \
   read_mode="$READ_MODE" \
   verify_sha512_sidecar="$VERIFY_SHA512_SIDECAR" \
+  image_sha512="$IMAGE_SHA512" \
   upload_url_b64="$UPLOAD_URL_B64" \
   upload_name="$UPLOAD_NAME" \
   sha512_url_b64="$SHA512_URL_B64" \
@@ -578,7 +592,7 @@ import shlex
 
 for name in """
     action data_dir image_arg media_mode read_mode verify_sha512_sidecar
-    upload_url_b64 upload_name sha512_url_b64 replace_existing allow_http
+    image_sha512 upload_url_b64 upload_name sha512_url_b64 replace_existing allow_http
     load_after_upload delete_sidecar hid_payload_b64 hid_layout
     login_payload_b64 token_b64 mint_account_b64 api_user check_deps_for
     show_progress reset_password_payload_b64 api_password_out
@@ -671,6 +685,12 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || die "$1 requires an image name"
       set_action "load" "$2"
       shift 2
+      ;;
+    --load-bootstrap-iso)
+      pin="$(read_bootstrap_iso_pin)"
+      set_action "load" "${pin% *}"
+      IMAGE_SHA512="${pin#* }"
+      shift
       ;;
     --load=*)
       set_action "load" "${1#--load=}"

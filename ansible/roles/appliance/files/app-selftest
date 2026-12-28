@@ -44,6 +44,7 @@ fi
 /etc/init.d/mdev --nodeps start >/dev/console 2>&1 || fail 'the device manager mdev does not start'
 # The boot runlevel brings up lo before the service, as here.
 /etc/init.d/loopback --nodeps start >/dev/console 2>&1 || fail 'the loopback interface lo does not start'
+nft --file /etc/klokast.nft >/dev/console 2>&1 || fail 'the filter of the Platform does not load'
 if [ -z "$podman" ]; then
     mkdir -p /dev/shm /dev/pts
     mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
@@ -51,6 +52,14 @@ if [ -z "$podman" ]; then
     /etc/init.d/klokast-containers --nodeps start >/dev/console 2>&1 || fail 'the container runtime does not start'
 fi
 "/etc/init.d/$KLOKAST_SERVICE" --nodeps start >/dev/console 2>&1 || fail "the service $KLOKAST_SERVICE does not start"
+if [ -e /etc/init.d/klokast-operations ]; then
+    /etc/init.d/klokast-operations --nodeps start >/dev/console 2>&1 || fail 'the listener of the operations does not start'
+    for second in 1 2 3 4 5 6 7 8 9 10; do
+        netstat -lnt | grep -q ':7700 ' && break
+        [ "$second" -lt 10 ] || fail 'the listener of the operations does not listen on TCP 7700 after 10 seconds'
+        sleep 1
+    done
+fi
 printf '{"kind":"klokast.app-test.v1","operation_id":"%s","inputs_sha512":"%s","success":true}\000' "$operation" "$inputs" > /dev/xvdb
 sync
 poweroff -f

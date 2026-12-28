@@ -354,6 +354,7 @@ recovery inside the gateway is separate.
 The service runs under OpenRC and starts after networking and nftables.
 It provides DNS on the gateway address at TCP/UDP port 53 for the router of
 the box, which forwards the DNS of the VMs. The guest firewall redirects these requests to unprivileged port 1053.
+<a id="platform-download-hosts"></a>
 With a maintained list, names on the list and the Platform download hosts resolve with
 HTTPS DNS through the VPN group, because they are blocked or poisoned from
 China. All other names use the installed bootstrap resolvers directly: their

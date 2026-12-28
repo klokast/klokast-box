@@ -19,7 +19,7 @@ COPIES = Path('/home/smith/private/klokast/apps')
 # The copy of the pinned runner setup (Instance field airunner-source); see doc/airunner.md#runner-source.
 RUNNER_COPIES = Path('/home/smith/private/klokast/air')
 MANIFEST = 'platform-resources.yml'
-# The limits of doc/connectors.md#reconstruction. A maintainer can make a revision that
+# The limits of doc/connectors.md#size-limits. A maintainer can make a revision that
 # expands when Git decompresses it (a decompression bomb): MAX_PACK bounds only the
 # compressed download, so the other limits bound the size after decompression.
 MAX_MANIFEST = 256 * 1024
@@ -181,6 +181,11 @@ def ensure_all(instance):
 def manifest_text(repository, source):
     """Verify the commit, then return the text of its manifest."""
     verify(repository, source)
+    return committed_manifest(repository, source)
+
+
+def committed_manifest(repository, source):
+    """Return the text of the manifest of a commit; the caller decides the trust in the commit."""
     name = source['commit'] + ':' + MANIFEST
     size = git(repository, 'cat-file', '-s', name)
     if size.returncode:

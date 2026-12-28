@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Check one commit of a connector repository without a box; see doc/connectors.md#check-a-connector."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ansible/lib'))
+import connector_check
+
+if __name__ == '__main__':
+    raise SystemExit(connector_check.main())

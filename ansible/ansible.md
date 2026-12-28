@@ -205,7 +205,7 @@ remote-terminal path to the controller; they do not perform Platform operations 
 7. The guardian creates the controller VM with `ansible/bin/platform-update create`
    ([VM creation](../doc/platform-updates.md#vm-creation)).
 8. `kk connector add` declares and installs each application; see
-   [application connectors](../doc/connectors.md#declaration-and-lifecycle).
+   [application connectors](../doc/connector-lifecycle.md#declaration-and-lifecycle).
 
 See [Platform deployment](../doc/platform-deploy.md) for the supported workflows.
 
