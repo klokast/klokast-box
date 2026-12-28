@@ -184,6 +184,34 @@ class DisposableMachine(unittest.TestCase):
             self.assertIn('brew install hashicorp/tap/terraform', self.kk('create', 'build', '--provider', 'hetzner', code=2))
         self.assertFalse(self.machine.exists())
 
+    def test_the_location_has_a_default_and_can_be_selected(self):
+        for provider, arguments, size, location in (
+                ('hetzner', (), 'cx23', 'hel1'), ('vultr', (), 'vc2-1c-1gb', 'icn'),
+                ('hetzner', ('--location', 'nbg1', '--size', 'cx33'), 'cx33', 'nbg1')):
+            with self.subTest(provider=provider, arguments=arguments):
+                self.kk('create', 'build', '--provider', provider, *arguments)
+                variables = json.loads((self.machine / 'variables.tfvars.json').read_text())
+                self.assertEqual((variables['size'], variables['location']), (size, location))
+                self.kk('delete', 'build')
+        # A code of the other provider stops before the token and before Terraform.
+        before = len(self.calls())
+        error = self.kk('create', 'build', '--provider', 'vultr', '--location', 'hel1', code=2)
+        self.assertIn('vultr has no location hel1', error)
+        self.assertIn('icn (Seoul)', error)
+        self.assertEqual(len(self.calls()), before)
+        self.assertFalse(self.machine.exists())
+
+    def test_the_help_lists_the_providers_and_their_locations(self):
+        for arguments in (['--help'], ['create', '--help']):
+            output = io.StringIO()
+            with self.subTest(arguments=arguments), contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+                vps.main(arguments)
+            text = ' '.join(output.getvalue().split())
+            for provider, value in vps.PROVIDERS.items():
+                self.assertIn(provider + ': default size ' + value['size'], text)
+                for code, city in value['locations'].items():
+                    self.assertIn('%s (%s)' % (code, city), text)
+
     def test_ssh_runs_a_command_on_the_machine(self):
         self.kk('create', 'build', '--provider', 'hetzner')
         with mock.patch('os.execvp') as execute:

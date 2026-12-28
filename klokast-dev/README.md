@@ -515,9 +515,11 @@ kk vps delete build
 
 - `create` shows the machine, asks for a confirmation and for the API token of the
   provider, makes the machine, waits until it accepts SSH, then installs the
-  packages of the ISO build. `--size` and `--location` replace the defaults, for
-  example when the provider has no free machine of that size. The size must be
-  amd64, with 4 GB of memory for the ISO build.
+  packages of the ISO build. The default is the cheapest amd64 machine: `cx23` in
+  Helsinki (`hel1`) at Hetzner, `vc2-1c-1gb` in Seoul (`icn`) at Vultr.
+  `--location CODE` selects another location, and `--size CODE` another size, for
+  example when the provider has no free machine of that size. `kk vps --help`
+  lists the providers and their location codes. A size must be amd64.
 - `delete` removes the machine, its firewall and its SSH key at the provider, then
   the local files. **The provider charges for a machine until you delete it**, also
   after a failed `create`: the error names the command that deletes it.

@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import textwrap
 import time
 
 import controller_setup as prompts
@@ -29,11 +30,19 @@ SSH_POLICY = REPO / 'ansible/lib/ssh-crypto-policy.conf'
 # sshd use the first value of an option.
 USER_KEY = 'PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384\n'
 NAME = re.compile(r'[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?')
-# The build of the bootstrap ISO needs 4 GB of memory. Each default size is amd64.
+# Each default size is the cheapest amd64 machine of the provider in its default location (2026-12-28).
+# The locations are the codes of the provider: docs.hetzner.com/cloud/general/locations and api.vultr.com/v2/regions.
 PROVIDERS = {
-    'hetzner': {'token': 'HCLOUD_TOKEN', 'size': 'cx23', 'location': 'nbg1', 'page': 'https://console.hetzner.com/projects',
+    'hetzner': {'token': 'HCLOUD_TOKEN', 'size': 'cx23', 'location': 'hel1', 'locations': {
+        'fsn1': 'Falkenstein', 'nbg1': 'Nuremberg', 'hel1': 'Helsinki', 'ash': 'Ashburn', 'hil': 'Hillsboro', 'sin': 'Singapore'}, 'page': 'https://console.hetzner.com/projects',
                 'help': 'Make a separate project for disposable machines, then Security, API tokens, Read & Write.'},
-    'vultr': {'token': 'VULTR_API_KEY', 'size': 'vc2-2c-4gb', 'location': 'fra', 'page': 'https://my.vultr.com/settings/#settingsapi',
+    'vultr': {'token': 'VULTR_API_KEY', 'size': 'vc2-1c-1gb', 'location': 'icn', 'locations': {
+        'ams': 'Amsterdam', 'atl': 'Atlanta', 'blr': 'Bangalore', 'bom': 'Mumbai', 'cdg': 'Paris', 'del': 'Delhi',
+        'dfw': 'Dallas', 'ewr': 'New Jersey', 'fra': 'Frankfurt', 'hnl': 'Honolulu', 'icn': 'Seoul', 'itm': 'Osaka',
+        'jnb': 'Johannesburg', 'lax': 'Los Angeles', 'lhr': 'London', 'mad': 'Madrid', 'man': 'Manchester',
+        'mel': 'Melbourne', 'mex': 'Mexico City', 'mia': 'Miami', 'mxp': 'Milan', 'nrt': 'Tokyo', 'ord': 'Chicago',
+        'sao': 'Sao Paulo', 'scl': 'Santiago', 'sea': 'Seattle', 'sgp': 'Singapore', 'sjc': 'Silicon Valley',
+        'sto': 'Stockholm', 'syd': 'Sydney', 'tlv': 'Tel Aviv', 'waw': 'Warsaw', 'yto': 'Toronto'}, 'page': 'https://my.vultr.com/settings/#settingsapi',
               'help': 'Enable the API, and permit the public IP address of this MacBook under Access Control.'},
 }
 # A new machine answers after 1 to 3 minutes.
@@ -157,16 +166,34 @@ def wait_for_boot(path):
         time.sleep(POLL)
 
 
+def places(provider):
+    return ', '.join('%s (%s)' % item for item in PROVIDERS[provider]['locations'].items())
+
+
+def provider_help():
+    """The providers with their defaults and their location codes, for the end of the help."""
+    lines = ['providers:']
+    for name, value in sorted(PROVIDERS.items()):
+        lines += ['  %s: default size %s, default location %s (%s)' % (
+            name, value['size'], value['location'], value['locations'][value['location']]),
+            # A no-break space keeps a code and its city on one line.
+            textwrap.fill('locations: ' + places(name).replace(' ', '\xa0').replace(',\xa0', ', '), 100, initial_indent='    ',
+                          subsequent_indent='      ').replace('\xa0', ' ')]
+    return '\n'.join([*lines, 'A provider does not have each size in each location.'])
+
+
 def create(args):
     path = folder(args.name)
     provider = PROVIDERS[args.provider]
     size, location = args.size or provider['size'], args.location or provider['location']
+    if location not in provider['locations']:
+        raise VpsError('%s has no location %s. Use one of: %s' % (args.provider, location, places(args.provider)))
     if path.exists():
         raise VpsError('%s exists. Use another name, or delete it with: kk vps delete %s' % (args.name, args.name))
     need('terraform', 'run `brew install hashicorp/tap/terraform`')
     need('ssh-keygen', 'install OpenSSH')
     client.bullet('Machine: %s at %s, size %s, location %s, Debian 13 amd64, SSH from any address with a new key.' % (
-        args.name, args.provider, size, location))
+        args.name, args.provider, size, '%s (%s)' % (location, provider['locations'][location])))
     client.bullet('The provider charges for it until you delete it with: kk vps delete ' + args.name)
     if not prompts.confirm('Create this machine?'):
         print('Nothing was created.')
@@ -249,13 +276,14 @@ def delete(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='kk vps', description='One disposable amd64 Debian machine at a cloud provider.')
+    raw = {'formatter_class': argparse.RawDescriptionHelpFormatter, 'epilog': provider_help()}
+    parser = argparse.ArgumentParser(prog='kk vps', description='One disposable amd64 Debian machine at a cloud provider.', **raw)
     actions = parser.add_subparsers(dest='action', required=True)
-    action = actions.add_parser('create', help='make a machine and install the packages for the bootstrap ISO build')
+    action = actions.add_parser('create', help='make a machine and install the packages for the bootstrap ISO build', **raw)
     action.add_argument('name', metavar='NAME')
     action.add_argument('--provider', required=True, choices=sorted(PROVIDERS))
-    action.add_argument('--size', help='default: ' + ', '.join('%s %s' % (k, v['size']) for k, v in sorted(PROVIDERS.items())))
-    action.add_argument('--location', help='default: ' + ', '.join('%s %s' % (k, v['location']) for k, v in sorted(PROVIDERS.items())))
+    action.add_argument('--size', help='size code of the provider, for an amd64 machine; the default is below')
+    action.add_argument('--location', help='location code of the provider; the codes and the default are below')
     action.set_defaults(run=create)
     action = actions.add_parser('list', help='show the machines that this MacBook made and did not delete')
     action.set_defaults(run=show)
