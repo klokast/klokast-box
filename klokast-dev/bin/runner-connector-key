@@ -103,9 +103,9 @@ def unpushed(clone):
     commits = git(clone, 'log', '--oneline', '--branches', 'HEAD', '--not', '--remotes').splitlines() if git(
         clone, 'for-each-ref', '--count=1') else []
     stashes = git(clone, 'stash', 'list').splitlines()
-    for rows, word in ((commits, 'commit'), (changes, 'changed file'), (stashes, 'stash entry')):
+    for rows, one, several in ((commits, 'commit', 'commits'), (changes, 'changed file', 'changed files'), (stashes, 'stash', 'stashes')):
         if rows:
-            found.append('%d %s%s' % (len(rows), word, '' if len(rows) == 1 else 's' if word[-1] != 'y' else ''))
+            found.append('%d %s' % (len(rows), one if len(rows) == 1 else several))
     return ', '.join(found)
 
 
@@ -122,8 +122,13 @@ def main(argv=None):
         print('usage: runner-connector-key public|delete OWNER/NAME | configure OWNER/NAME CLONE | inventory', file=sys.stderr)
         return 2
     try:
-        print(json.dumps(configure(argv[1], Path(argv[2])) if argv[0] == 'configure' else
-                         (public if argv[0] == 'public' else delete)(argv[1])))
+        if argv[0] == 'configure':
+            result = configure(argv[1], Path(argv[2]))
+        elif argv[0] == 'inventory':
+            result = inventory()
+        else:
+            result = (public if argv[0] == 'public' else delete)(argv[1])
+        print(json.dumps(result))
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print('runner-connector-key: ' + str(error), file=sys.stderr)

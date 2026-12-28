@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -78,7 +79,10 @@ class CommandTest(unittest.TestCase):
         self.admin, self.fail = True, None
         client, connectors = air_runner.client, air_runner.connectors
 
-        def remote(user, host, argv, **_):
+        def remote(user, host, argv, **options):
+            if argv[0] == air_runner.AIRUNNER:
+                # Ansible prints its output before the result.
+                self.assertTrue(options.get('last_json'))
             step = Path(argv[0]).name + ' ' + argv[1]
             self.events.append((host, step))
             if step == self.fail:
@@ -197,6 +201,13 @@ class InventoryTest(unittest.TestCase):
             dirty = sources / 'dirty'; git(dirty, 'commit', '-q', '--allow-empty', '-m', 'b'); (dirty / 'new').write_text('x')
             self.assertEqual(tool.inventory(keys, sources),
                              {'repositories': ['o/klokast-plan'], 'unpushed': {str(dirty): '1 commit, 1 changed file'}})
+
+    def test_the_command_prints_the_inventory(self):
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run([sys.executable, '-I', '-B', str(ROOT / 'klokast-dev/bin/runner-connector-key'), 'inventory'],
+                                    env={'HOME': home, 'PATH': os.environ['PATH']}, capture_output=True, text=True, timeout=60)
+        self.assertEqual((result.returncode, result.stderr, json.loads(result.stdout or 'null')),
+                         (0, '', {'repositories': [], 'unpushed': {}}))
 
 
 if __name__ == '__main__':

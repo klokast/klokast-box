@@ -46,7 +46,7 @@ def add(args):
     if not report['changed']:
         raise RuntimeError('%s is declared already. Create or update it with `kk update %s`. Give it a repository with '
                            '`kk connector repo grant OWNER/NAME --runner %s`' % (args.name, args.name, args.name))
-    client.remote('smith', owner + '-ops', [AIRUNNER, 'check', '--name', args.name], timeout=240)
+    client.remote('smith', owner + '-ops', [AIRUNNER, 'check', '--name', args.name], timeout=240, last_json=True)
     print('Add the AI runner ' + args.name)
     client.bullet('Harness: %s (%s); you log in on the runner one time' % (harness['name'], harness['provider']))
     client.bullet('Tailnet: tag:airunner, with a terminal as smith on each controller, so root access to the Platform')

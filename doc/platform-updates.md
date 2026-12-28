@@ -966,8 +966,9 @@ Its only NIC is on `br-ops`, or on `br-usr` for a runner, with a MAC address mad
 from the box and the role. The NIC states its addresses, because the
 [zone ports](architecture.md#flow-control-inside-a-zone) of dom0 do not know the
 name of the enrollment boot or of an additional runner. The router gets the IPv4
-rules of a new runner before its boot, and the IPv6 rules with its next
-replacement by the guardian; until then, the runner uses IPv4. The engine arms it only when the box has no boot definition and no
+rules of a new runner before its boot. The IPv6 rules and the fixed Tailscale
+port come with its next replacement by the guardian; until then, the runner uses
+IPv4 and a port that the router selects. The engine arms it only when the box has no boot definition and no
 guest of the role, and when the role has no accepted generation; a failed
 earlier creation does not stop it. The `stop` step does nothing. A recovery
 before the boot records the failure. After a failure, the engine removes the
