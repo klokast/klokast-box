@@ -696,36 +696,12 @@ class _Checker:
         owner = instance.get('platform-owner', '')
         if owner and owner not in controllers:
             self.add(at + 'platform-owner', 'reference.controller', 'platform-owner must be a box in controllers')
-        self.runners(at, instance, boxes, providers)
+        self.runners(at, instance, boxes)
         for app_id, app in (instance.get('apps') or {}).items():
             self.application(at + 'apps.' + app_id, app, catalog.get(app_id), boxes)
 
-    def runners(self, at, instance, boxes, providers):
-        declared = instance['airunners']
-        if isinstance(declared, dict):
-            self.runner_map(at, instance, boxes)
-            return
-        # The older form: a list of names. Remove it when each Instance has the map.
-        for index, runner in enumerate(declared):
-            path = at + 'airunners[' + str(index) + ']'
-            if runner.endswith('-air') and runner != '-air':
-                if runner[:-4] not in boxes:
-                    self.add(path, 'reference.box', 'airunner VM references an unknown box')
-            elif runner.endswith('-ops') and runner != '-ops':
-                if runner[:-4] in boxes:
-                    self.add(path, 'identity.cloud-collision',
-                             'cloud airunner runtime name collides with a box ops runtime name')
-                elif runner[:-4] not in providers:
-                    self.add(path, 'reference.cloud-provider',
-                             'cloud airunner references an unsupported cloud provider')
-            else:
-                self.add(path, 'identity.airunner',
-                         'airunner ID must be <box>-air or <cloud>-ops')
-
-    def runner_map(self, at, instance, boxes):
+    def runners(self, at, instance, boxes):
         users, numbers = instance.get('airunner-git-users') or {}, {}
-        if 'airunner-llms' in instance:
-            self.add(at + 'airunner-llms', 'airunner.obsolete', 'each runner declares its harness; remove airunner-llms')
         if len(set(users.values())) != len(users):
             self.add(at + 'airunner-git-users', 'airunner.git-user', 'each harness must have its own Git user name')
         for name, value in sorted(instance['airunners'].items()):
@@ -1028,7 +1004,7 @@ def resolve(snapshot):
         'control_plane': {'controllers': [{'box_id': box, 'hostname': box + '-ops'}
                                           for box in sorted(instance.get('controllers') or [])],
                           'platform_owner': instance.get('platform-owner', ''),
-                          'airunners': sorted(instance.get('airunners') or [])},
+                          'airunners': sorted(instance['airunners'])},
         'apps': []}
     for app_id, app in sorted((instance.get('apps') or {}).items()):
         data = app.get('data') or {}
@@ -1159,7 +1135,7 @@ def resolve_registry(snapshot):
             apps[app_id] = {'enabled': False}
         scopes.extend('apps.' + app_id + '.data.' + data for data in sorted(app.get('data') or {}))
     registry = {'schema_version': 1, 'boxes': boxes, 'apps': apps,
-                'airunners': sorted(instance.get('airunners') or [])}
+                'airunners': sorted(instance['airunners'])}
     numbers = runner_numbers(instance)
     if numbers:
         registry['airunner_numbers'] = numbers
@@ -1168,14 +1144,13 @@ def resolve_registry(snapshot):
 
 def runner_numbers(instance):
     """The number of each additional runner; the runner of a box without a slug has none."""
-    declared = instance.get('airunners') or {}
-    return {name: value['number'] for name, value in sorted(declared.items()) if 'number' in value} if isinstance(declared, dict) else {}
+    return {name: value['number'] for name, value in sorted(instance['airunners'].items()) if 'number' in value}
 
 
 def resolve_inventory(snapshot):
     """The Ansible host graph before group policy; no host variables of the caller."""
     instance = snapshot['instance']
-    boxes, runners = sorted(instance['boxes']), sorted(instance.get('airunners') or [])
+    boxes, runners = sorted(instance['boxes']), sorted(instance['airunners'])
     try:
         resolve_registry(snapshot)
     except Incomplete as error:
@@ -1476,10 +1451,8 @@ def _findings(projection, observation):
         online(controller['hostname'], 'tag:ops')
         running(prefixes.get(controller['box_id'], ''), 'ops')
     for runner in projection['control_plane']['airunners']:
-        # Each runner has tag:airunner; the tag of a runner on a cloud VPS is open (plan AIR-11).
         online(runner, 'tag:airunner')
-        if vm_roles.runner(runner):
-            running(*vm_roles.runner(runner))
+        running(*vm_roles.runner(runner))
     findings.sort(key=lambda finding: (finding['path'], finding['code']))
     return findings, checks
 

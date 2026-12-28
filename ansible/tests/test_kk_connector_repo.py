@@ -62,7 +62,7 @@ class RepoCommandTest(unittest.TestCase):
         self.instance = Path(directory.name)
         (self.instance / 'klokast-instance.json').write_text(json.dumps({
             'schema-version': 1, 'tailscale': {'tailnet-dns-name': 'example.ts.net'},
-            'airunners': ['k002-air'], 'boxes': {'k002': {}}}))
+            'airunners': {'k002-air': {'harness': 'claude', 'privilege': 'klokast'}}, 'boxes': {'k002': {}}}))
         self.calls, self.keys = [], []
         patcher = mock.patch.object(cc.subprocess, 'run', side_effect=self.run_command)
         patcher.start(); self.addCleanup(patcher.stop)

@@ -68,9 +68,8 @@ def installed_air_bootstrap(registry):
     """The installed bootstrap DNS of each runner, by runner name."""
     result={}
     for name in registry.get('airunners', []):
-        runner=vm_roles.runner(name)
-        if not runner: continue
-        values=remote(runner[0], 'read-air', role=runner[1])['bootstrap_dns']
+        box, role=vm_roles.runner(name)
+        values=remote(box, 'read-air', role=role)['bootstrap_dns']
         if values is None: continue
         if not isinstance(values, list) or len(values)!=2 or values[0]==values[1] or not all(routing_profile.public_ipv4(v) for v in values):
             raise RuntimeError('installed runner bootstrap DNS is invalid')

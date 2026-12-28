@@ -150,7 +150,7 @@ class CheckTests(Case):
             report = instance.check(self.prepare(change=lambda v: v.update({'nightly-update-time': value})))
             self.assertEqual(report['valid'], valid, (value, report))
 
-    def test_identity_references_and_airunners(self):
+    def test_identity_references(self):
         self.require(self.prepare('two', text=('"boxa",\n    "boxb"\n  ]', '"boxa",\n    "missing"\n  ]')),
                      'reference.box')
         self.require(self.prepare('two', text=('"boxa",\n    "boxb"\n  ]', '"boxa",\n    "boxa"\n  ]')),
@@ -159,38 +159,17 @@ class CheckTests(Case):
         self.require(self.prepare(change=lambda v: v['boxes']['boxa'].pop('country')), 'schema.invalid')
         self.require(self.prepare('two', text=('"site": "site-b"', '"site": "site-a"')), 'site.inconsistent')
 
-        def box(value, name):
-            value['boxes'][name] = {'site': 'site-b', 'country': 'XB', 'description': '',
-                                    'connectivity': ['overlay'],
-                                    'routing-profile': value['boxes']['boxa']['routing-profile']}
-        cases = (
-            ({'preferred': 'boxa-air'}, None, 'schema.invalid'),
-            ([], None, 'schema.invalid'),
-            (['digitalocean-ops'], None, 'reference.cloud-provider'),
-            (['unknown-air'], None, 'reference.box'),
-            (['boxa-air', 'boxa-air'], None, 'schema.invalid'),
-            (['vultr-runner'], None, 'identity.airunner'),
-            (['boxa-airunner'], None, 'identity.airunner'),
-            (['boxa-ops-airunner'], None, 'identity.airunner'),
-            (['vultr-ops'], 'vultr', 'identity.cloud-collision'))
-        for runners, extra, code in cases:
-            with self.subTest(runners=runners):
-                def change(value):
-                    if extra:
-                        box(value, extra)
-                    value['airunners'] = runners
-                self.require(self.prepare('two', change), code)
-
     def test_the_runner_map(self):
         claude = {'harness': 'claude', 'privilege': 'klokast'}
         users = {'claude': 'claude', 'codex': 'codex'}
         def prepare(runners, **fields):
-            return self.prepare('two', lambda v: (v.pop('airunner-llms', None), v.update(
-                {'airunners': runners, 'airunner-git-users': users}, **fields)))
+            return self.prepare('two', lambda v: v.update(
+                {'airunners': runners, 'airunner-git-users': users}, **fields))
         self.valid(prepare({'boxa-air': claude, 'boxa-air-codex': {'harness': 'codex', 'privilege': 'klokast', 'number': 2},
                             'boxb-air-x': dict(claude, number=2)}))
         for runners, code in (
                 ({}, 'schema.invalid'),
+                (['boxa-air'], 'schema.invalid'),
                 ({'boxa-air': {'harness': 'claude'}}, 'schema.invalid'),
                 ({'boxa-air': dict(claude, harness='vibe')}, 'schema.invalid'),
                 ({'boxa-air': dict(claude, privilege='project')}, 'schema.invalid'),
@@ -204,7 +183,7 @@ class CheckTests(Case):
                 ({'boxa-air-x': dict(claude, number=2), 'boxa-air-y': dict(claude, number=2)}, 'airunner.number')):
             with self.subTest(runners=runners):
                 self.require(prepare(runners), code)
-        self.require(prepare({'boxa-air': claude}, **{'airunner-llms': ['claude']}), 'airunner.obsolete')
+        self.require(prepare({'boxa-air': claude}, **{'airunner-llms': ['claude']}), 'schema.invalid')
         self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'codex': 'codex'}}), 'airunner.git-user')
         self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'claude': 'x', 'codex': 'x'}}), 'airunner.git-user')
 
@@ -213,14 +192,11 @@ class CheckTests(Case):
         schema = json.loads((REPO / 'schemas/klokast-instance-v1.schema.json').read_text())
         self.assertEqual(sorted(schema['$defs']['harness']['enum']), sorted(harness_catalog.NAMES))
 
-    def test_platform_owner_and_runner_clients(self):
-        self.valid(self.prepare('two', lambda v: v.update({'platform-owner': 'boxb', 'airunner-llms': ['claude', 'codex']})))
+    def test_platform_owner(self):
+        self.valid(self.prepare('two', lambda v: v.update({'platform-owner': 'boxb'})))
         for change, code in ((lambda v: v.update({'controllers': ['boxa'], 'platform-owner': 'boxb'}), 'reference.controller'),
                              (lambda v: v.update({'platform-owner': 'Box-A'}), 'schema.invalid'),
-                             (lambda v: v.pop('platform-owner'), 'schema.invalid'),
-                             (lambda v: v.update({'airunner-llms': ['gemini']}), 'schema.invalid'),
-                             (lambda v: v.update({'airunner-llms': ['codex', 'codex']}), 'schema.invalid'),
-                             (lambda v: v.update({'airunner-llms': []}), 'schema.invalid')):
+                             (lambda v: v.pop('platform-owner'), 'schema.invalid')):
             self.require(self.prepare('two', change), code)
 
     def test_cloud_provider_catalog(self):
@@ -451,6 +427,9 @@ class RegistrySettingsTests(Case):
         self.valid(self.prepare('two', cups))
 
 
+AIR = {'harness': 'claude', 'privilege': 'klokast'}
+
+
 def registry_fixture(change=None):
     def apply(value):
         for box in value['boxes'].values():
@@ -484,9 +463,10 @@ class ProjectionTests(Case):
         self.assertEqual([c['hostname'] for c in projection['control_plane']['controllers']], ['boxa-ops', 'boxb-ops'])
         self.assertEqual([(s['id'], s['country']) for s in projection['sites']], [('site-a', 'XA'), ('site-b', 'XB')])
         self.assertEqual(projection['control_plane']['airunners'],
-                         ['boxa-air', 'boxb-air', 'hetzner-ops', 'vultr-ops'])
-        swapped = instance.plan(self.prepare('two', text=('"boxb-air",\n    "boxa-air"',
-                                                          '"boxa-air",\n    "boxb-air"')))
+                         ['boxa-air', 'boxb-air'])
+        def swap(value):
+            value['airunners'] = dict(reversed(value['airunners'].items()))
+        swapped = instance.plan(self.prepare('two', swap))
         self.assertEqual(swapped['projection_sha512'], result['projection_sha512'])
         self.assertEqual(result['projection_sha512'], instance.digest(projection))
         invalid = instance.plan(self.prepare(text=('"apps": {}', '"apps": []')))
@@ -564,7 +544,7 @@ class ProjectionTests(Case):
 
     def test_inventory_hosts_and_runner_selection(self):
         def change(value):
-            value['airunners'] = ['vultr-ops', 'boxb-air']
+            value['airunners'] = {'boxb-air': AIR}
             value['boxes']['boxa']['substrate'] = {'bridge-ports': {'lan': ['eth2']}}
         result = instance.inventory(self.prepare('two', registry_fixture(change)))
         self.assertTrue(result['valid'], result)
@@ -572,7 +552,7 @@ class ProjectionTests(Case):
         inventory, hosts = projection['inventory'], projection['inventory']['_meta']['hostvars']
         self.assertNotIn('usr', inventory)
         for group in ('podman_vms', 'backend', 'dmz', 'iot'): self.assertNotIn(group, inventory)
-        self.assertEqual((projection['airunners'], projection['boxes']), (['boxb-air', 'vultr-ops'], ['boxa', 'boxb']))
+        self.assertEqual((projection['airunners'], projection['boxes']), (['boxb-air'], ['boxa', 'boxb']))
         self.assertEqual(len(hosts), 9)
         for box in ('boxa', 'boxb'):
             for role in ('bootstrap', 'dom0', 'router', 'ops'):
@@ -581,15 +561,13 @@ class ProjectionTests(Case):
                                  {'country': {'boxa': 'XA', 'boxb': 'XB'}[box]})
                 self.assertEqual(hosts[box + '-' + role]['platform_bootstrap_dns'], ['1.1.1.1', '8.8.8.8'])
             self.assertEqual(hosts[box + '-ops']['ops_controller_nightly_time'], '03:00')
-        self.assertNotIn('vultr-ops', hosts)
         self.assertEqual(hosts['boxa-bootstrap']['target_disk_device'], '/dev/nvme0n1')
         self.assertEqual(hosts['boxa-dom0']['dom0_bridge_physical_ports'], {'lan': ['eth2']})
         self.assertEqual(hosts['boxa-dom0']['node_xen_mac_octet'], hashlib.sha1(b'boxa').hexdigest()[:2])
         self.assertEqual(inventory['all']['vars'], {'platform_magicdns_suffix': 'example.ts.net'})
         self.assertEqual(inventory['boxa_dom0'], {'hosts': ['boxa-dom0']})
         self.assertIn('boxa_dom0', inventory['vm_dom0']['children'])
-        self.assertEqual(projection['scopes'], ['deployment.control_plane.airunners.boxb-air',
-                                                'deployment.control_plane.airunners.vultr-ops', 'execution_inventory'])
+        self.assertEqual(projection['scopes'], ['deployment.control_plane.airunners.boxb-air', 'execution_inventory'])
         self.assertEqual(projection['inventory_sha512'], instance.digest(inventory))
         self.assertEqual(result['kind'], 'klokast.inventory.v1')
 
@@ -597,7 +575,7 @@ class ProjectionTests(Case):
         def change(value):
             value['boxes']['boxc'] = {'site': 'site-c', 'country': 'XC', 'description': '', 'connectivity': ['overlay', 'vpn-wan-egress'],
                                       'routing-profile': value['boxes']['boxa']['routing-profile'], 'vpn-egress': {}}
-            value['airunners'] = ['boxc-air', 'boxb-air', 'vultr-ops']
+            value['airunners'] = {'boxc-air': AIR, 'boxb-air': AIR}
         hosts = instance.inventory(self.prepare('two', registry_fixture(change)))['projection']['inventory']['_meta']['hostvars']
         self.assertNotIn('boxa-air', hosts)
         self.assertEqual((hosts['boxb-air']['node_name'], hosts['boxc-air']['node_name']), ('boxb', 'boxc'))
@@ -607,7 +585,6 @@ class ProjectionTests(Case):
 
     def test_several_runners_of_a_box_are_hosts_of_the_runner_group(self):
         def change(value):
-            value.pop('airunner-llms', None)
             value['airunner-git-users'] = {'claude': 'claude'}
             value['airunners'] = {'boxb-air': {'harness': 'claude', 'privilege': 'klokast'},
                                   'boxb-air-x': {'harness': 'claude', 'privilege': 'klokast', 'number': 3}}
@@ -638,7 +615,7 @@ def observation(two=False):
                 ('boxa-router', 'tag:vm')]
     boxes = ['boxa']
     if two:
-        machines += [('boxb-air', 'tag:airunner'), ('vultr-ops', 'tag:airunner'), ('hetzner-ops', 'tag:airunner')]
+        machines += [('boxb-air', 'tag:airunner')]
         machines += [('boxb-' + role, {'dom0': 'tag:dom0', 'ops': 'tag:ops'}.get(role, 'tag:vm'))
                      for role in ('dom0', 'ops', 'router')]
         boxes.append('boxb')
@@ -705,8 +682,7 @@ class DoctorTests(Case):
                 self.assertTrue(result['valid'] and not result['healthy'], result)
                 self.assertIn(code, {f['code'] for f in result['findings']})
                 self.assertNotIn('redacted-wrong-role', json.dumps(result))
-        for name, code in (('hetzner-ops', 'tailnet.missing'), ('vultr-ops', 'tailnet.offline'),
-                           ('boxa-air', 'tailnet.tag')):
+        for name, code in (('boxb-air', 'tailnet.missing'), ('boxb-air', 'tailnet.offline'), ('boxa-air', 'tailnet.tag')):
             value = observation(two=True)
             if code == 'tailnet.missing':
                 drop(name)(value)
@@ -813,7 +789,7 @@ class InitTests(Case):
             value['boxes']['builder'] = value['boxes']['boxa']
             value['controllers'] = ['builder']
             value['platform-owner'] = 'builder'
-            value['airunners'] = ['builder-air']
+            value['airunners'] = {'builder-air': AIR}
         for change, code in ((lambda v: v.update(timezone='Europe/Paris'), 'schema.invalid'),
                              (lambda v: v['tailscale'].update(members={}), 'schema.invalid'),
                              (reserved, 'identity.box')):

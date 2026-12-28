@@ -117,9 +117,6 @@ one without a controller. All declared runners are required for checks.
 `airunner-git-users` gives each harness a Git user name of its own. The check
 requires a name for each declared harness.
 
-An older form still loads: a list of runner names, with an optional
-`airunner-llms`. `kk air add` and `kk air remove` refuse it.
-
 `airunner-source` pins the repository of the runner setup: `repository`,
 `commit` and an optional `maintainer-key`, with the patterns of a connector
 source. `kk air source` changes it; see

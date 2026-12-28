@@ -1,11 +1,18 @@
 {
   "$schema": "https://raw.githubusercontent.com/klokast/klokast-box/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/schemas/klokast-instance-v1.schema.json",
-  "airunners": [
-    "boxb-air",
-    "boxa-air",
-    "vultr-ops",
-    "hetzner-ops"
-  ],
+  "airunner-git-users": {
+    "claude": "claude"
+  },
+  "airunners": {
+    "boxb-air": {
+      "harness": "claude",
+      "privilege": "klokast"
+    },
+    "boxa-air": {
+      "harness": "claude",
+      "privilege": "klokast"
+    }
+  },
   "apps": {
     "music": {
       "data": {

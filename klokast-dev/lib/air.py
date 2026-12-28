@@ -39,10 +39,9 @@ def runners(instance):
     value = read_json(Path(instance).expanduser() / 'klokast-instance.json')
     if type(value.get('schema-version')) is not int or value['schema-version'] != 1:
         raise ValueError('Instance schema-version must be 1')
-    # Remove the list form when each Instance has the map (doc/klokast-instance-specification.md#ai-runner-placement).
     declared = value.get('airunners')
-    if not isinstance(declared, (dict, list)) or any(not isinstance(name, str) for name in declared):
-        raise ValueError('Instance airunners must declare the runners by name')
+    if not isinstance(declared, dict):
+        raise ValueError('Instance airunners must be the map of doc/klokast-instance-specification.md#ai-runner-placement')
     names = sorted(name for name in declared if vm_roles.runner(name))
     for name in names:
         if vm_roles.runner(name)[0] not in value.get('boxes', {}):

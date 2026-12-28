@@ -48,13 +48,16 @@ class ClientTest(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, 'k001-air is not usable: SSH connection failed'):
             air.usable('k001-air')
 
-    def test_both_instance_forms_give_the_runner_names(self):
+    def test_the_instance_gives_the_runner_names(self):
         declared = {'harness': 'claude', 'privilege': 'klokast'}
-        for value in (['k002-air', 'k001-air'], {'k002-air': declared, 'k001-air': declared}):
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / 'klokast-instance.json').write_text(json.dumps(
-                    {'schema-version': 1, 'boxes': {'k001': {}, 'k002': {}}, 'airunners': value}))
-                self.assertEqual(air.runners(directory), ['k001-air', 'k002-air'])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'klokast-instance.json'
+            value = {'schema-version': 1, 'boxes': {'k001': {}, 'k002': {}}, 'airunners': {'k002-air': declared, 'k001-air': declared}}
+            path.write_text(json.dumps(value))
+            self.assertEqual(air.runners(directory), ['k001-air', 'k002-air'])
+            path.write_text(json.dumps(dict(value, airunners=['k001-air'])))
+            with self.assertRaisesRegex(ValueError, 'must be the map'):
+                air.runners(directory)
 
     def test_mosh_preserves_ssh_configuration_and_clients(self):
         with patch.object(air.shutil, 'which', return_value='/usr/bin/mosh'), patch.object(air.subprocess, 'run') as run:

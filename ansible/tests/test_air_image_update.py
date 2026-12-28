@@ -161,7 +161,7 @@ class MacCommands(unittest.TestCase):
     def instance(self,directory):
         value={'boxes':{'boxa':{'vpn-egress':{'clients':[]}},
                         'boxb':{},'boxc':{}},
-               'controllers':['boxa','boxb'],'platform-owner':'boxa','airunners':['boxb-air','cloud-ops']}
+               'controllers':['boxa','boxb'],'platform-owner':'boxa','airunners':{'boxb-air':{'harness':'claude','privilege':'klokast'}}}
         (Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
         return value
     def test_missing_or_unknown_target_names_the_status_command(self):
@@ -177,7 +177,7 @@ class MacCommands(unittest.TestCase):
             self.instance(directory)
             with self.assertRaisesRegex(ValueError,'kk status'):self.client.update_target(directory,'boxa-print')
     def declared(self,directory):
-        value=self.instance(directory);value.update(tailscale={'tailnet-dns-name':'example.ts.net'},airunners=['boxa-air','boxb-air'])
+        value=self.instance(directory);value.update(tailscale={'tailnet-dns-name':'example.ts.net'},airunners={name: {'harness': 'claude', 'privilege': 'klokast'} for name in ('boxa-air', 'boxb-air')})
         value['schema-version']=1;(Path(directory)/'klokast-instance.json').write_text(json.dumps(value))
     def test_applications_show_vm_names_box_placement_and_the_command_of_a_connector(self):
         with tempfile.TemporaryDirectory() as directory:

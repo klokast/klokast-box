@@ -335,7 +335,7 @@ def compile_airunners(registry, topology, *, installed_bootstrap=None, redirecte
     for runner in runners:
         box, role = vm_roles.runner(runner) or (None, None)
         if box is None:
-            continue
+            model.die('airunners has a name that is not a runner: ' + runner)
         if box not in registry.get('boxes', {}):
             model.die('airunner references an unknown box: ' + box)
         allocation = topology['air']

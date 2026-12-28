@@ -25,9 +25,6 @@ def requested(request, instance):
     if not selected or selected[0] not in instance['boxes']:
         raise ChangeError('the runner name must be BOX-air or BOX-air-SLUG of a declared box, not ' + repr(name)[:80])
     declared = instance['airunners']
-    if not isinstance(declared, dict):
-        raise ChangeError('the Instance still has the older list of runners; change airunners to the map of '
-                          'doc/klokast-instance-specification.md#ai-runner-placement first')
     before = declared.get(name)
     if request['action'] == 'remove':
         return before, None

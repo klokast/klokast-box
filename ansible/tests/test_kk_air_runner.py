@@ -48,8 +48,6 @@ class DeclarationTest(unittest.TestCase):
                 self.requested(**request)
         with self.assertRaisesRegex(ValueError, "unknown harness 'mistral'; supported: claude, codex"):
             self.requested(action='add', name='boxa-air', harness='mistral')
-        with self.assertRaisesRegex(change.ChangeError, 'older list'):
-            self.requested(dict(INSTANCE, airunners=['boxb-air']), action='add', name='boxa-air', harness='claude')
 
     def test_publish_needs_the_approved_report_and_edits_only_the_runner(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -41,7 +41,7 @@ class RunnerResourcesTests(ResourceTestCase):
     def test_placement_and_exclusive_network_rules(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
         registry = {'boxes': {'boxa': {}, 'boxb': {}},
-                    'airunners': ['boxb-air', 'vultr-ops']}
+                    'airunners': ['boxb-air']}
         guests, rules = compiler.compile_airunners(registry, topology)
         self.assertEqual([v['hostname'] for v in guests], ['boxb-air'])
         self.assertTrue(all(v['app'] == 'platform' and v['exclusive'] for v in rules))
@@ -74,7 +74,7 @@ class RunnerResourcesTests(ResourceTestCase):
 
     def test_unknown_and_duplicate_runners_refused(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
-        for runners in (['missing-air'], ['boxa-air', 'boxa-air']):
+        for runners in (['missing-air'], ['boxa-air', 'boxa-air'], ['boxa-ops']):
             with self.subTest(runners=runners), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 compiler.compile_airunners({'boxes': {'boxa': {}}, 'airunners': runners}, topology)
 
