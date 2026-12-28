@@ -1,7 +1,7 @@
 """Bounded controller jobs that update one VM or one dom0 host.
 
 kk update starts a job in its own worker process. A nightly run does the same job for
-each service VM in its own process; see doc/controller.md#nightly-coordinator.
+each VM in its own process; see doc/controller.md#nightly-coordinator.
 """
 import contextlib
 import fcntl
@@ -90,7 +90,8 @@ def save(path,record):
     record['check_times']={check:times.get(check,now) for check in record.get('checks',[])}
     write(path,record)
     subject=record['box']+'-'+record.get('role','air')
-    if changed:
+    # A nightly run records the end of its job itself (MachineUpdates in ops-controller-nightly).
+    if changed and not (record.get('run') and record.get('state') in ENDED):
         detail=record.get('error') if record.get('state')=='failed' else record.get('reason')
         events.record(subject,'%s job %s: %s%s'%(kind(record.get('reboot')),record['operation'],record.get('state'),
                                                  ': '+str(detail) if detail else ''))
@@ -306,6 +307,7 @@ class Request:
     A nightly run gives its own control with these names (MachineUpdates in ops-controller-nightly).
     """
     frozen=False  # A requested job starts again when the controller source moved.
+    locks_held=False  # A requested guardian job takes the locks of the guarded controller itself.
     idle_wait=IDLE_WAIT
 
     def __init__(self,directory):
@@ -419,11 +421,12 @@ GUARDED=cycle.source.GUARDED_ROLES
 def guarded(box,role,path,record,control):
     """Hold the nightly and operation locks of BOX-ops while a guardian job works on BOX.
 
-    A box without a controller has no such locks. The job holds nothing of its own while it
+    A box without a controller has no such locks, and a guardian run holds them for all its
+    jobs. The job holds nothing of its own while it
     waits, so the owner work of the box can end, and a cancel request stops the wait.
     """
     view=cycle.source.snapshot() if role in GUARDED else None
-    if view is None or box not in view['instance']['controllers']:
+    if view is None or control.locks_held or box not in view['instance']['controllers']:
         yield
         return
     import guardian_locks
@@ -568,7 +571,7 @@ def perform(box,role,operation,path,record,control):
             reason='update of '+target+' is complete' if result.get('replaced',True) else 'image and configuration unchanged; health checks passed'
             if 'workspace' in result:reason+='; tmux workspace '+result['workspace']
             record.update(state='complete',reason=reason,result=result);save(path,record)
-            return result
+            return dict(result,reason=reason)
         except Cancelled as request:
             reason=(str(request) or 'cancelled on request')+' before the update changed the VM'
             record.update(state='cancelled',reason=reason);save(path,record)

@@ -292,7 +292,7 @@ completion, and keeps a private record. The
 times.
 
 - The owner run records the boots, updates the selected service VMs of the box
-  with the [jobs of the run](#jobs-of-the-owner-run), checks its VPN egress
+  with the [jobs of the run](#jobs-of-a-nightly-run), checks its VPN egress
   relay and its machine health, and applies the
   [log retention policy](../ansible/ansible.md#log-retention). Its record is
   `/var/lib/klokast/ops-nightly/owner-BOX.json`. It refuses a box that this
@@ -326,7 +326,7 @@ machine update starts and ends, so the record of a running or a stopped run
 shows the machine that it updates and the machines that it will update. At the
 end of the run, a machine update that did not start becomes `skipped`, or
 `cancelled` after a cancel of the run. A machine whose `kk update` job runs when
-the owner run queues its updates is `skipped`, with the ID of that job. `--running` prints the records of the
+a run queues its updates is `skipped`, with the ID of that job. `--running` prints the records of the
 runs of this controller that run now. A run waits up to 2 hours for another run of
 this controller.
 
@@ -335,7 +335,7 @@ of its machine updates by its ID; see
 [VM image update requests](#air-image-update-requests). A cancel request is the
 file `cancel-ID` in `/var/lib/klokast/ops-nightly`; the run deletes it at its
 end. The run checks the requests before each machine update, while it waits for
-the peer locks, after an image build, and once more just before the first
+the peer locks, and once more just before the first
 change of each machine. That last check marks the machine update as changing,
 under `cancel.lock`: after it, a cancel of that machine update refuses, and the
 update runs to its end. A cancelled machine update ends `cancelled`, and the
@@ -371,13 +371,14 @@ runs. The driver, `--run-plan PLAN`, records its steps in
 starts the next guardian run of the plan. `--plan-status [PLAN]` prints the
 driver record and the run records of a plan on one controller.
 
-<a id="jobs-of-the-owner-run"></a>
+<a id="jobs-of-a-nightly-run"></a>
 
-### Jobs of the owner run
+### Jobs of a nightly run
 
-The owner run updates each service VM with the [job](#air-image-update-requests)
-of `kk update`, one after the other, in its own process. Thus one code path
-updates a service VM. The job makes the same checks, keeps the same record in
+The owner run updates each service VM, and the guardian run updates the router
+and the ops VM, with the [job](#air-image-update-requests)
+of `kk update`, one after the other, in the process of the run. Thus one code
+path updates a VM. The dom0 update does not use this job yet. The job makes the same checks, keeps the same record in
 `~/private/klokast/air-maintenance/ID/`, and creates a declared VM that has no
 generation. Only these points differ:
 
@@ -390,7 +391,10 @@ generation. Only these points differ:
   with the work that it waited for. The guardian run needs the run lock of this
   controller, so a longer wait would stop the updates of the router, the ops VM
   and the dom0. The job waits for the shared update lock for the same time, then
-  it fails and names the holder.
+  it fails and names the holder. A job of the guardian run waits 15 minutes for
+  that lock.
+- The guardian run holds the [peer locks](architecture.md#schedule-and-locks)
+  for all its updates, so its jobs do not take them.
 - The job record contains the ID of the run. The run record lists the job, so
   `vm-image-update list` and `history` read it there. A cancel of the job goes
   to the run.
@@ -399,8 +403,7 @@ The run selects the ID of each job as a `kk update` request does. An
 interrupted job, or a failed latest job, of the VM continues with its ID,
 whichever path started it, and resumes its recorded VM operation. A resumed
 operation already changed the VM, so a cancel refuses. A `kk update` request
-continues an interrupted or failed job of a run in the same way. The router and
-the ops VM do not use these jobs.
+continues an interrupted or failed job of a run in the same way.
 
 ## Request interfaces
 

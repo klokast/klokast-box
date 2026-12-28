@@ -1010,61 +1010,7 @@ class ScheduledServices(unittest.TestCase):
         instance=authority_fixture.instance(('boxa',),boxes=('boxa',),airunners=[])
         instance['boxes']['boxa']={'vpn-egress':{'clients':[]}}
         self.view=authority_fixture.view('boxa',instance)
-        # The guardian run still has its own update path for the router and the ops VM (JOBS-2).
-        # The service VMs use the job of kk update: see NightlyJobs in test_air_image_update.
-        target=patch.object(updates,'target',return_value=None);target.start();self.addCleanup(target.stop)
-
-    def failed_run(self, close, *, started=True):
-        """Run a router update that fails after its operation started; return the error, close_unbooted and execute."""
-        resume = '; resume with: ansible/bin/platform-update update --box boxa --role router --resume ' + 'a'*24
-        def execute(box, role, **options):
-            if options.get('retire'): return {'state': 'complete'}
-            if started: options['operation_started']('a'*24, Path('/frozen'), {})
-            raise RuntimeError('frozen service execution failed; inspect /frozen/execution.log' + (resume if started else ''))
-        with patch.object(updates, 'authority', return_value=None), \
-             patch.object(updates, 'step', return_value={'pending': [], 'installed': {'image': 'c'*24}}), \
-             patch.object(updates, 'execute', side_effect=execute) as executed, \
-             patch.object(updates, 'close_unbooted', **close) as closing, \
-             contextlib.redirect_stderr(io.StringIO()), self.assertRaises(RuntimeError) as failed:
-            self.nightly.service_run('boxa', 'router', False, {updates.profile('router'): 'b'*24})
-        return failed.exception, closing, executed
-
-    def test_a_run_abandons_its_own_attempt_whose_new_vm_never_started(self):
-        error, closing, executed = self.failed_run({'return_value': True})
-        closing.assert_called_once_with('boxa', 'router', 'a'*24)
-        # The resume command no longer applies; the next update starts a new attempt.
-        self.assertNotIn('resume with', str(error))
-        self.assertIn('inspect /frozen/execution.log', str(error))
-        self.assertIn('the update abandoned the attempt ' + 'a'*24 + '; any previous generation runs', str(error))
-        self.assertEqual(executed.call_count, 2)  # retirement before the update, none after the failure
-
-    def test_a_booted_attempt_or_a_failed_closure_keeps_the_resume_command(self):
-        for close, note in (({'return_value': False}, None),
-                            ({'side_effect': RuntimeError('dom0 unreachable')}, 'closing the unbooted attempt also failed')):
-            with self.subTest(note=note):
-                error, closing, _ = self.failed_run(close)
-                closing.assert_called_once_with('boxa', 'router', 'a'*24)
-                self.assertIn('resume with: ansible/bin/platform-update update --box boxa --role router --resume ' + 'a'*24, str(error))
-                if note: self.assertIn(note + ': RuntimeError: dom0 unreachable', str(error))
-                else: self.assertNotIn('abandoned', str(error))
-
-    def test_a_failure_before_the_operation_started_closes_nothing(self):
-        error, closing, _ = self.failed_run({'return_value': True}, started=False)
-        closing.assert_not_called()
-        self.assertEqual(str(error), 'frozen service execution failed; inspect /frozen/execution.log')
-
-    def test_installed_profile_cleans_before_build_and_after_unchanged_health(self):
-        with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value=None), \
-             patch.object(updates,'step',return_value={'pending':[],'installed':{'image':'c'*24}}), \
-             patch.object(updates,'execute',return_value={'state':'complete','replaced':False}), \
-             patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
-             patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
-             patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'c'*24}) as image:
-            self.nightly.replace_router(self.view,'boxa',False)
-        self.assertEqual([c.args[3] for c in image.call_args_list],
-                         ['cleanup-before','prepare','cleanup'])
-        self.assertTrue(all(c.args[4]=='c'*24 for c in image.call_args_list if c.args[3]!='prepare'))
+        # The runs use the job of kk update: see NightlyJobs in test_air_image_update.
 
     def test_service_failure_marks_the_whole_nightly_run_failed(self):
         import tempfile
@@ -1076,48 +1022,6 @@ class ScheduledServices(unittest.TestCase):
              patch.object(self.nightly,'service_runs',side_effect=RuntimeError('service reboot incomplete')):
             self.assertEqual(self.nightly.main(['--box','boxa','--services']),1)
             self.assertEqual(json.loads((Path(temporary)/'owner-boxa.json').read_text())['state'],'failed')
-
-    def test_pending_operation_stops_before_upstream_work(self):
-        with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value=None), \
-             patch.object(updates,'step',return_value={'pending':[{'role':'air','operation_id':'b'*24}]}), \
-             patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
-             patch.object(self.nightly.infrastructure_images,'local_action') as prepare:
-            with self.assertRaisesRegex(RuntimeError,'--resume'):self.nightly.replace_router(self.view,'boxa',False)
-            prepare.assert_not_called()
-
-    def test_the_router_retires_after_acceptance_before_image_cleanup(self):
-        events=[]
-        def execute(*args,**kwargs):
-            events.append('retire' if kwargs.get('retire') else 'accepted')
-            return {'state':'complete','replaced':True}
-        def image(*args):
-            events.append(args[3])
-            return {'state':'candidate-reused','operation_id':'b'*24}
-        with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value=None), \
-             patch.object(updates,'step',return_value={'pending':[]}), \
-             patch.object(updates,'execute',side_effect=execute) as update, \
-             patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
-             patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
-             patch.object(self.nightly.infrastructure_images,'local_action',side_effect=image):
-            self.nightly.replace_router(self.view,'boxa',False)
-        self.assertEqual(events,['retire','prepare','accepted','retire','cleanup'])
-        self.assertTrue(all(c.args[1]=='router' for c in update.call_args_list))
-
-    def test_failed_router_verification_stops_before_final_retirement_and_cleanup(self):
-        with patch.object(self.nightly.platform_source,'snapshot',return_value=self.view), \
-             patch.object(updates,'authority',return_value=None), \
-             patch.object(updates,'step',return_value={'pending':[]}), \
-             patch.object(updates,'execute',side_effect=[{'state':'complete'},RuntimeError('router verification incomplete')]) as update, \
-             patch.object(self.nightly.runtime,'vm_update_installation_lock',side_effect=contextlib.nullcontext), \
-             patch.object(self.nightly.inputs,'revision',return_value='a'*40), \
-             patch.object(self.nightly.infrastructure_images,'local_action',return_value={'state':'candidate-reused','operation_id':'b'*24}) as image:
-            with self.assertRaisesRegex(RuntimeError,'router verification incomplete'):
-                self.nightly.replace_router(self.view,'boxa',False)
-        self.assertEqual(update.call_count,2)
-        self.assertEqual([c.args[3] for c in image.call_args_list],['prepare'])
-
 
 
 class UnbootedAttempts(unittest.TestCase):

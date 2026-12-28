@@ -405,13 +405,8 @@ Unknown resources remain reported and untouched. Controller disk retention is
 owned by [the controller model](architecture.md#controller); retire disks before
 cleaning their images.
 
-The guardian run of the nightly coordinator uses `--preserve-qualified` before
-it prepares the image of the router or the ops VM.
-This keeps unused qualified local candidates available for reuse. It still
-removes eligible input artifacts. After image selection and health checks,
-the coordinator runs normal cleanup with the selected build ID. An update job
-of a service VM needs no such steps: the image build and the retirement after
-the replacement remove the unused images.
+An update job, manual or nightly, needs no separate cleanup: the image build
+and the retirement after the replacement remove the unused images.
 
 ## Image packages and enrollment transport
 
@@ -763,8 +758,8 @@ ansible/bin/platform-update update --box BOX --role vpn-egress --resume OPERATIO
 Requests from the MacBook use `kk update BOX-ROLE`; see
 [MacBook commands](../klokast-dev/README.md#runner-and-maintenance-commands).
 That command starts `ansible/bin/vm-image-update start --box BOX --role ROLE`
-on the executing controller. The nightly owner run does the same job in its own
-process; see [the differences](controller.md#jobs-of-the-owner-run). The job waits for the shared update lock, then runs
+on the executing controller. A nightly run does the same job in its own
+process; see [the differences](controller.md#jobs-of-a-nightly-run). The job waits for the shared update lock, then runs
 this same update. It holds the lock from its check that no other update work is
 ongoing to its end. While it waits, its reason names the process or update job
 that holds the lock. With the lock held, a new job fast-forwards the controller
