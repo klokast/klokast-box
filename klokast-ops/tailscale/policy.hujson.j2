@@ -12,7 +12,9 @@
 
 	"tagOwners": {
 		// The Ansible controller: where ansible-playbook runs.
-		"tag:ops": ["group:operators", "tag:ops"],
+		// Only a controller gives this tag (ts-authkey-ops), so one operator login cannot make a
+		// device a controller. An Owner or Admin of the tailnet can give each tag, for recovery.
+		"tag:ops": ["tag:ops"],
 
 		// The AI runner VM of a box (`<box>-air`). It is a remote terminal,
 		// not a trusted controller.

@@ -53,7 +53,9 @@ Use `ts-authkey-vm` for the router and the gateway (`tag:vm`, and
 
 The controller uses `tag:ops`. The AI runner VMs use `tag:airunner` and the
 declared SSH path to the controller as `smith`. Apps cannot grant themselves
-these identities.
+these identities. In the policy, only `tag:ops` owns these two tags: an operator
+login cannot give them to a device. An Owner or Admin of the tailnet still can,
+for example to recover when no controller is left.
 
 ## Device lifecycle
 

@@ -29,8 +29,8 @@ class RenderTailscalePolicyTest(unittest.TestCase):
     def test_byte_preserving_pilot_template_is_fixed(self):
         self.assertEqual(
             hashlib.sha512(TEMPLATE.read_bytes()).hexdigest(),
-            "8f0d1569a9906df5d40145edd689ac8935513ac149c9380eabddcea060e3c581"
-            "c9b1dd015ebd38f856a9b13fac30317b16726d492fe3444f558a707cb77bdf09",
+            "054b518ae54d1645b58540435c1242d39fa23e2c41edc2be5996c4a918ab27a2"
+            "da62713ac035953f96c3805aa5dd144dd80b6c52816afc3b2f27e522dce16999",
         )
 
 
@@ -41,8 +41,9 @@ class RenderTailscalePolicyTest(unittest.TestCase):
         accounts = {name for users in re.findall(r'"users":\s*\[([^]]*)\]', rules) for name in re.findall(r'"([^"]+)"', users)}
         self.assertEqual(accounts, {'root', 'neo', 'smith', 'minion', 'agent'})
         self.assertNotIn('funnel', text)
-        # A device with tag:airunner reaches tag:ops without a new check of a person.
-        self.assertIn('"tag:airunner": ["tag:ops"],', text)
+        # A device with one of these tags has its access without a new check of a person.
+        for tag in ('ops', 'airunner', 'vm', 'dom0', 'vpn-egress', 'bootstrap'):
+            self.assertIn(f'"tag:{tag}": ["tag:ops"],', text)
 
     def deployment(self, root):
         path = root / "deployment.yml"
