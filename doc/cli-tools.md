@@ -74,7 +74,7 @@ Source: `ansible/bin/`.
 | `platform-plan` | controller | Shows a read-only preview of validated Instance desired state and optional observations. |
 | `platform-resources` | controller | Compiles, lints, shows, diffs, applies, verifies, inventories, and grants Platform resource intent. |
 | `provision-box` | guardian of the box | Common runner from bootstrap ISO through dom0, Xen and the dom0 bridges and VM boot recovery; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
-| `reinstall-box` | controller | Loads a bootstrap ISO, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
+| `reinstall-box` | controller | Loads the [pinned bootstrap ISO](platform-deploy.md#bootstrap-iso) or stops, decommissions the current box, waits for bootstrap enrollment, then runs `provision-box`. |
 | `render-node-inventory` | local helper | Renders temporary per-box Ansible inventory for wrappers and playbooks. |
 | `secret-authority` | controller | Invokes installed credential brokers on a controller. |
 

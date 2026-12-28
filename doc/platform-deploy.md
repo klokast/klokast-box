@@ -21,18 +21,23 @@ the onboarding portal are in
 Only a developer who builds the ISO needs that repository. It has no public
 release now.
 
-The ISO gets full control of the new box. Use only an ISO that you built, or
-one from a maintainer of the Platform that you trust. The controller checks the
-ISO only against the `.sha512` file beside it on the NanoKVM. This finds a
-damaged file, not a replaced one.
+The ISO gets full control of the new box.
+[`ansible/bootstrap-iso.json`](../ansible/bootstrap-iso.json) holds the name and
+the SHA-512 of the only ISO that this source accepts. To use an ISO that you
+built, put its name and its SHA-512 there.
+
+`nanokvm-virtual-media --load-bootstrap-iso` calculates the SHA-512 of the ISO on
+the NanoKVM before it loads it, and refuses another ISO. `reinstall-box` uses the
+same command before it erases a box. This finds an ISO that somebody replaced,
+with or without its `.sha512` file. It does not protect against a NanoKVM that an
+attacker controls: such a device can report one ISO and show another to the box.
 
 On the controller, copy the ISO to the NanoKVM, then load it:
 
 ```sh
 ansible/bin/nanokvm-virtual-media --upload-url "$ISO_URL" \
   --as klokast-bootstrap-debian-trixie-amd64.iso --sha512-url "$ISO_URL.sha512"
-ansible/bin/nanokvm-virtual-media --load klokast-bootstrap-debian-trixie-amd64.iso \
-  --verify-sha512-sidecar
+ansible/bin/nanokvm-virtual-media --load-bootstrap-iso
 ```
 
 Start the mini PC from it. On the home LAN, open `http://kk.local/` or

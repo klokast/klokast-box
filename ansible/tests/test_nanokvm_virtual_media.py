@@ -5,6 +5,7 @@ the NanoKVM API. Each command records its arguments, because an argument list
 is public to every process on the controller and on the NanoKVM.
 """
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -60,7 +61,8 @@ class VirtualMedia(unittest.TestCase):
         shutil.copy(REPO / 'ansible/bin/nanokvm-virtual-media', self.tool)
         remote = (REPO / 'ansible/lib/nanokvm-remote.sh').read_text()
         # The paths of the device, inside the test directory.
-        places = {'/etc/kvm/pwd': 'kvm/pwd', '/tmp/': 'tmp/', '/sys/kernel/config/': 'config/'}
+        places = {'/etc/kvm/pwd': 'kvm/pwd', '/tmp/': 'tmp/', '/sys/kernel/config/': 'config/',
+                  '/sys/class/udc': 'udc'}
         for path in places:
             self.assertIn(path, remote)
         remote = re.sub('|'.join(places), lambda match: str(self.root / places[match[0]]) +
@@ -182,6 +184,74 @@ class VirtualMedia(unittest.TestCase):
         self.assertEqual(output.read_text(), 'old\n')
         self.assertEqual(self.account.read_text(), 'original account')
         self.assertEqual([p.name for p in self.root.iterdir() if p.name.startswith('.old.password')], [])
+
+    def connect_usb(self):
+        """The USB gadget of the device, with its empty media."""
+        lun = self.root / 'config/usb_gadget/g0/functions/mass_storage.disk0/lun.0'
+        lun.mkdir(parents=True)
+        for name, value in {'file': '/dev/mmcblk0p3', 'cdrom': '0', 'ro': '0', 'inquiry_string': ''}.items():
+            (lun / name).write_text(value)
+        (self.root / 'config/usb_gadget/g0/UDC').write_text('port')
+        (self.root / 'udc/port').mkdir(parents=True)
+        return lun / 'file'
+
+    def bootstrap_iso(self, content, **pin):
+        value = {'name': 'pinned.iso', 'sha512': hashlib.sha512(b'accepted ISO').hexdigest(), **pin}
+        self.write('ansible/bootstrap-iso.json', json.dumps(value))
+        iso = self.root / 'data/pinned.iso'
+        iso.write_bytes(content)
+        # The sidecar always agrees with the file: who replaces one can replace both.
+        self.write('data/pinned.iso.sha512', hashlib.sha512(content).hexdigest() + '  pinned.iso\n')
+        return iso
+
+    def test_the_pinned_bootstrap_iso_is_loaded(self):
+        media, iso = self.connect_usb(), self.bootstrap_iso(b'accepted ISO')
+        value = self.run_tool('--load-bootstrap-iso')
+        self.assertEqual((media.read_text(), value['mounted_name'], value['cdrom'], value['ro']),
+                         (str(iso), 'pinned.iso', '1', '1'))
+
+    def test_a_replaced_bootstrap_iso_is_not_loaded(self):
+        media, iso = self.connect_usb(), self.bootstrap_iso(b'replaced ISO')
+        error = self.run_tool('--load-bootstrap-iso', code=1)
+        for text in (str(iso), 'ansible/bootstrap-iso.json', hashlib.sha512(b'accepted ISO').hexdigest(),
+                     hashlib.sha512(b'replaced ISO').hexdigest()):
+            self.assertIn(text, error)
+        self.assertEqual(media.read_text(), '/dev/mmcblk0p3')
+
+    def test_a_missing_or_unreadable_bootstrap_iso_is_not_loaded(self):
+        media, iso = self.connect_usb(), self.bootstrap_iso(b'accepted ISO')
+        self.command('sha512sum', '#!/bin/sh\necho "read error" >&2\nexit 1\n')
+        error = self.run_tool('--load-bootstrap-iso', code=1)
+        self.assertIn('read error', error)
+        self.assertIn('cannot calculate the SHA-512 of ' + str(iso), error)
+        iso.unlink()
+        self.assertIn('image does not exist: ' + str(iso), self.run_tool('--load-bootstrap-iso', code=1))
+        self.assertEqual(media.read_text(), '/dev/mmcblk0p3')
+
+    def test_an_invalid_pin_never_disables_the_check(self):
+        media = self.connect_usb()
+        for pin in ({'sha512': ''}, {'sha512': 'abc'}, {'sha512': None}, {'name': '../pinned.iso'}, {'name': 'a b.iso'}):
+            with self.subTest(pin=pin):
+                self.bootstrap_iso(b'replaced ISO', **pin)
+                self.assertIn('bootstrap-iso.json', self.run_tool('--load-bootstrap-iso', code=1))
+        (self.root / 'ansible/bootstrap-iso.json').unlink()
+        self.assertIn('No such file', self.run_tool('--load-bootstrap-iso', code=1))
+        self.assertEqual(media.read_text(), '/dev/mmcblk0p3')
+
+    def test_the_sidecar_finds_a_damaged_image(self):
+        media, iso = self.connect_usb(), self.bootstrap_iso(b'any ISO')
+        self.run_tool('--load', 'pinned.iso', '--verify-sha512-sidecar')
+        self.assertEqual(media.read_text(), str(iso))
+        media.write_text('/dev/mmcblk0p3')
+        iso.write_bytes(b'damaged')
+        self.assertIn('pinned.iso.sha512 has', self.run_tool('--load', 'pinned.iso', '--verify-sha512-sidecar', code=1))
+        self.assertEqual(media.read_text(), '/dev/mmcblk0p3')
+
+    def test_the_repository_pin_is_valid(self):
+        pin = json.loads((REPO / 'ansible/bootstrap-iso.json').read_text())
+        self.assertEqual(sorted(pin), ['name', 'sha512'])
+        self.assertRegex(pin['sha512'], r'\A[0-9a-f]{128}\Z')
+        self.assertRegex(pin['name'], r'\Aklokast-bootstrap-debian-[a-z]+-amd64\.iso\Z')
 
     def test_an_image_name_cannot_leave_the_data_directory(self):
         (self.root / 'outside.iso').touch()
