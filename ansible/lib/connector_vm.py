@@ -66,6 +66,7 @@ def context(app, box):
               'features': spec.get('features', {}),
               'operations': [operation['id'] for operation in spec['image'].get('operations', ())],
               'operation_program': spec['image'].get('operation_program'),
+              'accounts': spec['image'].get('accounts', []),
               **guest_values(app, box, spec['node_hostname'], compiled),
               **site(declared.get('placement') or {}, box, compiled['app_vm_specs'], app),
               'packages': spec['image']['packages'], 'containers': spec['image'].get('containers', []),

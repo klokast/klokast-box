@@ -63,6 +63,29 @@ class ConnectorCheckTest(unittest.TestCase):
         self.commit(EXAMPLE.replace('resources:\n', feature + 'resources:\n').replace('tcp_ports: [80]', 'tcp_ports: [7700]'))
         self.refused('with the parameters door=true: platform-resources: ')
 
+    RECIPE = '''        service: notes
+        accounts: [{name: notes, number: 2001}, {name: web, number: 2002}]
+        operations: [{id: health, input: none, rationale: The state.}]
+        operation_program: {path: /etc/init.d/notes, user: notes}
+'''
+
+    def test_the_recipe_names_the_accounts_and_the_program_of_the_operations(self):
+        manifest = EXAMPLE.replace('        service: notes\n', self.RECIPE).replace('/etc/init.d/notes', '/usr/local/libexec/notes')
+        self.commit(manifest)
+        self.assertIn('  VM server: the operation health (kk app notes health) sends no input to the VM; the controllers reach it '
+                      'on TCP 7700 through the Tailnet', connector_check.check(self.root))
+        for old, new, message in (
+                ('path: /usr/local/libexec/notes', 'path: /usr/local/libexec/other', 'no entry of files has the target /usr/local/libexec/other'),
+                ('mode: "0755"', 'mode: "0644"', 'and the mode 0755'),
+                ('        operations: [{id: health, input: none, rationale: The state.}]\n', '', 'operation_program needs operations'),
+                ('user: notes', 'user: root', "operation_program.user: 'root' does not match"),
+                ('number: 2002', 'number: 2001', 'each account needs its own number'),
+                ('name: web', 'name: notes', 'each account needs its own name'),
+                ('number: 2002', 'number: 105', '105 is less than the minimum of 2000')):
+            with self.subTest(new=new):
+                self.commit(manifest.replace(old, new))
+                self.refused(message)
+
     def test_it_refuses_what_a_controller_refuses(self):
         copied = connector_source.copy_text
         for manifest, script, message in (

@@ -12,7 +12,7 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',role='passive',peer='boxa-exit',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
-                containers=[],operations=[],operation_program=None,tailnet_ports=[80,8332],lan_ports=[631],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+                containers=[],accounts=[],operations=[],operation_program=None,tailnet_ports=[80,8332],lan_ports=[631],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
     def configure(self,services=(),accounts='root:x:0:0::/:/bin/sh\n',**change):
         import app_image,json,shutil,tempfile
@@ -26,7 +26,7 @@ class ConnectorImageTest(unittest.TestCase):
                      'klokast-containers.openrc','klokast-containers','klokast-podman','klokast-operations.openrc','klokast-operation',
                      'app-selftest'):shutil.copy(FILES/name,inputs)
         (inputs/'connector-file-0').write_text('#!/sbin/openrc-run\n')
-        (root/'etc/passwd').write_text(accounts)
+        (root/'etc/passwd').write_text(accounts);(root/'etc/group').write_text('root:x:0:\n')
         app_image.configure(root,{},dict(self.CONFIG,**change),inputs)
         return root
 
@@ -164,6 +164,33 @@ class ConnectorImageTest(unittest.TestCase):
                 self.assertEqual((checked.returncode,checked.stderr),(0,''))
         network=(FILES/'klokast-network').read_text().splitlines()
         self.assertLess(network.index('nft --file /etc/klokast.nft'),network.index('ifup eth0'))
+
+    def test_a_declared_account_keeps_its_number_whatever_the_other_packages_are(self):
+        # R-DATA-OWNER: a package takes the next free number, and the files of the data disk keep the old one.
+        import app_image,os,tempfile
+        from unittest import mock
+        uid,gid=os.getuid(),os.getgid()
+        def fixed(first,accounts):
+            directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
+            root=Path(directory.name);(root/'etc').mkdir();(root/'var').mkdir()
+            (root/'etc/passwd').write_text('root:x:0:0::/:/bin/sh\n'+first+'tor:x:%d:%d::/var/lib/tor:/sbin/nologin\nbitcoin:x:%d:%d::/:/sbin/nologin\n'%(uid,gid,uid+1,gid))
+            (root/'etc/group').write_text('root:x:0:\ntor:x:%d:bitcoin\nbitcoin:x:%d:\n'%(gid,gid+1))
+            (root/'var/state').write_text('x');(root/'var/state').chmod(0o4750);(root/'var/link').symlink_to('state')
+            changes=[]
+            with mock.patch.object(os,'lchown',lambda path,*owner:changes.append((os.path.relpath(path,root),owner))):
+                app_image.fix_accounts(root,accounts)
+            self.assertEqual((root/'var/state').stat().st_mode&0o7777,0o4750)
+            return (root/'etc/passwd').read_text().splitlines(),(root/'etc/group').read_text().splitlines(),changes
+        numbers=[dict(name='tor',number=2001),dict(name='bitcoin',number=2002)]
+        for first in ('','another:x:%d:%d::/:/sbin/nologin\n'%(uid+7,gid+7)):
+            users,groups,changes=fixed(first,numbers)
+            # Each primary group follows its group; the home directory and the members stay.
+            self.assertEqual(users[-2:],['tor:x:2001:2001::/var/lib/tor:/sbin/nologin','bitcoin:x:2002:2001::/:/sbin/nologin'])
+            self.assertEqual(groups,['root:x:0:','tor:x:2001:bitcoin','bitcoin:x:2002:'])
+            self.assertLessEqual({('var/state',(2001,2001)),('var/link',(2001,2001))},set(changes))
+        self.assertEqual(fixed('',[])[2],[])
+        with self.assertRaisesRegex(RuntimeError,'no package makes the account cloudflared'):fixed('',[dict(name='cloudflared',number=2003)])
+        with self.assertRaisesRegex(RuntimeError,'2001 is already in use in /etc/passwd'):fixed('x:x:2001:5::/:/x\n',numbers)
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.

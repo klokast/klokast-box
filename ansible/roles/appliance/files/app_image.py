@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import appliance_common
@@ -132,8 +133,44 @@ def refuse_platform_target(target, base):
         raise RuntimeError('the connector file '+target+' belongs to the Platform')
 
 
+def fix_accounts(root, accounts):
+    """Give each declared account, and the group of its name, its number, in the account files and on the files of the image.
+
+    A package takes the next free number, so another package can change it. The files of the data
+    disk keep their numbers (doc/connectors.md#accounts).
+    """
+    rows = {name: [line.split(':') for line in (root/'etc'/name).read_text().splitlines()] for name in ('passwd', 'group')}
+    users, groups = {}, {}
+    for entry in accounts:
+        name, number = entry['name'], str(entry['number'])
+        for kind, changed in (('passwd', users), ('group', groups)):
+            if any(row[2] == number for row in rows[kind]):
+                raise RuntimeError('accounts: '+number+' is already in use in /etc/'+kind)
+            for row in rows[kind]:
+                if row[0] == name:
+                    changed[row[2]], row[2] = number, number
+        if number not in users.values():
+            raise RuntimeError('accounts: no package makes the account '+name)
+    for row in rows['passwd']:
+        row[3] = groups.get(row[3], row[3])
+    for name, lines in rows.items():
+        (root/'etc'/name).write_text(''.join(':'.join(row)+'\n' for row in lines))
+    device = root.lstat().st_dev
+    for directory, names, files in os.walk(root):
+        # The build has /proc, /sys and /dev of its own VM below the root.
+        names[:] = [name for name in names if os.lstat(os.path.join(directory, name)).st_dev == device]
+        for path in (os.path.join(directory, name) for name in [*names, *files]):
+            info = os.lstat(path)
+            owner = [int(changed.get(str(old), old)) for changed, old in ((users, info.st_uid), (groups, info.st_gid))]
+            if owner != [info.st_uid, info.st_gid]:
+                os.lchown(path, *owner)
+                # A change of the owner removes the set-ID bits.
+                if not stat.S_ISLNK(info.st_mode): os.chmod(path, stat.S_IMODE(info.st_mode))
+
+
 def configure(root, manifest, config, inputs):
     base = base_files(config, inputs)
+    fix_accounts(root, config['accounts'])
     for entry in config['files']:
         refuse_platform_target(entry['target'], base)
         path = root/entry['target'].lstrip('/')

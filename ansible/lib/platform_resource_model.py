@@ -1380,6 +1380,10 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
     if any(operation["id"] == HEALTH_OPERATION and operation["input"] != "none" for operation in image.get("operations") or ()):
         die(f"{app_name}.{resource['id']}.image.operations: the health check runs the operation {HEALTH_OPERATION} without an input")
+    accounts = image.get("accounts") or ()
+    for field in ("name", "number"):
+        if len({account[field] for account in accounts}) != len(accounts):
+            die(f"{app_name}.{resource['id']}.image.accounts: each account needs its own {field}")
     program = image.get("operation_program")
     if program:
         if not operations:

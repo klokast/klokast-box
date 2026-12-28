@@ -190,6 +190,8 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
   see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.
+- `accounts`: the [fixed numbers](#accounts) of the accounts that own files on
+  the data disk.
 - `operations` and `operation_program`: the [operations](#operations) of the
   application, and the program that performs them.
 
@@ -363,6 +365,25 @@ renamed VM keeps its data.
   keeps the dataset of an absent application; see
   [application presence and retained data](architecture.md#application-presence-and-retained-data).
   A data destruction operation is not implemented.
+
+<a id="accounts"></a>
+The files on the data disk keep the numbers of their owners, but each build
+makes the accounts again. An Alpine package takes the next free number, so one
+more package can change it: a daemon then cannot read its data, or it can read
+the data of another account. Thus the recipe gives a number from 2000 to 2999 to
+each account that owns files on the data disk:
+
+```yaml
+image:
+  accounts:
+    - {name: bitcoin, number: 2001}
+    - {name: tor, number: 2002}
+```
+
+The build gives the account and the group of its name this number, also on the
+files of the image. Never change a number after its first release. The first
+release with `accounts` changes the owner of the files that the data disk
+already has, before a daemon starts: the disk has the old numbers.
 
 ## Filter
 
