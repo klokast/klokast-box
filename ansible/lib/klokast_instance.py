@@ -232,7 +232,38 @@ def connector_manifest(app_id, text, commit):
     if labelled:
         _label_names(app_id, labelled[1], value)
     _derive_tags(app_id, value, where)
+    _complete(value, 'connector manifest ' + where)
     return value
+
+
+def _complete(value, where):
+    """Write what the Platform derives from the one VM of a connector, and refuse a manifest that says otherwise.
+
+    So the report, the router rules and the Tailnet policy read one name, one zone and one state of
+    each resource (doc/connectors.md#manifest).
+    """
+    resources = value['resources']
+    vms = [entry for entry in resources.get('compute') or () if entry['type'] == 'app_vm']
+    if len(vms) > 1:
+        raise InstanceError(where + ' has the VMs ' + ', '.join(entry['id'] for entry in vms) + '; a connector has one app_vm')
+    derived = {}
+    if vms:
+        derived = {'from_zone': vms[0]['zone'], 'hostname_pattern': '{box}-' + vms[0].get('hostname_suffix', vms[0]['id'])}
+    optional = {name for feature in value.get('features') or () for names in (feature.get('resource_bindings') or {}).values()
+                for name in names}
+    for section, field in (('network', 'from_zone'), ('tailnet', 'hostname_pattern')):
+        for entry in resources.get(section) or ():
+            # A feature enables an optional resource; each other resource is active.
+            if entry.setdefault('required', entry['id'] not in optional) and entry['id'] in optional:
+                raise InstanceError(where + ': a feature binds ' + entry['id'] + ', so it cannot be required')
+            if section == 'network' and entry['type'] not in ('wan_egress', 'zone_to_device_tcp'):
+                continue
+            if not vms:
+                if field not in entry:
+                    raise InstanceError(where + ': ' + entry['id'] + ' needs an app_vm')
+            elif entry.setdefault(field, derived[field]) != derived[field]:
+                raise InstanceError(where + ': ' + entry['id'] + ' has the ' + field + ' ' + entry[field] + ', and the VM ' +
+                                    vms[0]['id'] + ' has ' + derived[field] + '; leave out ' + field)
 
 
 def _label_names(app_id, label, value):
@@ -325,7 +356,7 @@ def _summary(value):
         if isinstance(entry, dict) and isinstance(entry.get('id'), str) and entry['id']:
             manifest['data'].add(entry['id'])
     resources = value.get('resources') if isinstance(value.get('resources'), dict) else {}
-    for section in ('compute', 'network', 'tailnet', 'artifacts'):
+    for section in ('compute', 'network', 'tailnet'):
         for entry in resources.get(section) if isinstance(resources.get(section), list) else ():
             if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not entry['id']:
                 continue
@@ -336,7 +367,7 @@ def _summary(value):
             kind = entry.get('type')
             manifest['resources'][entry['id']] = {
                 'required': (entry.get('required') is True or entry.get('enabled_by_default') is True or
-                             section in ('compute', 'artifacts')),
+                             section == 'compute'),
                 'capability': capability if isinstance(capability, str) else '',
                 'managed_device': section == 'compute' and kind == 'managed_iot_device',
                 'app_vm': section == 'compute' and kind == 'app_vm'}

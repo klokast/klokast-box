@@ -17,14 +17,8 @@ A connector is a public Git repository that integrates one application with
 the Platform. Its maintainer owns it: for example the upstream project of the
 application, the Klokast developer, or another person. A connector contains:
 
-- the **manifest**: the resources, flows and capabilities that the application
-  requests; see [app manifests](architecture.md#app-manifests). The manifest
-  declares the manifest interface version that it uses. It is the file
-  `platform-resources.yml` at the root of the repository, at most 256 KiB, and
-  its `app` is the application name in the Instance, or the first part of it
-  for [one more installation](#more-than-one-installation). No text in it has a
-  control or format character, because the family admin reads it on a
-  terminal: write a long text with `>-`.
+- the [**manifest**](#manifest): the resources, flows and capabilities that the
+  application requests.
 - the **entry point**: one fixed program that the Platform starts in each VM
   of the application. It configures, starts, verifies, backs up and stops the
   application inside that VM. It is the
@@ -37,6 +31,60 @@ application, the Klokast developer, or another person. A connector contains:
 
 A connector contains no code for dom0, the router, a controller or the family
 admin's computer.
+
+### Manifest
+
+The manifest is the file `platform-resources.yml` at the root of the
+repository, at most 256 KiB. It is data: it requests resources and grants
+nothing; see [app manifests](architecture.md#app-manifests). The
+[manifest schema](../schemas/klokast-connector-manifest-v1.schema.json) gives
+each field and its values. A complete manifest can be this short:
+
+```yaml
+schema_version: 1
+app: notes
+placement_mode: single_box
+resources:
+  compute:
+    - id: server
+      type: app_vm
+      zone: dmz
+      hostname_suffix: notes
+      memory_mb: 512
+      vcpus: 1
+      rationale: The notes server. No login or package manager.
+      image:
+        packages: [darkhttpd]
+        files:
+          - {source: vm/notes.openrc, target: /etc/init.d/notes, mode: "0755"}
+        service: notes
+  tailnet:
+    - id: web
+      grants:
+        - {src: group:family, tcp_ports: [80]}
+        - {src: group:operators, tcp_ports: [80]}
+```
+
+- `app` is the application name in the Instance, or the first part of it for
+  [one more installation](#more-than-one-installation).
+- A connector has one `app_vm`. Its name is `BOX-` and the `hostname_suffix`,
+  or its `id` without one. Each flow and each Tailnet resource belongs to this
+  VM.
+- A resource is active. When a feature names it in `resource_bindings`, it is
+  optional, and the value of the feature enables it.
+- The Platform gives the VM its Tailnet identity, and the flow of Tailscale
+  itself: TCP 443, UDP 3478 and 41641 to public addresses. The manifest names
+  only the flows of the application.
+- `rationale` tells the family admin why. The approval report shows what the
+  Platform enforces, not what the maintainer says about the code in the VM.
+- No text has a control or format character, because the family admin reads it
+  on a terminal: write a long text with `>-`.
+
+These fields have no effect, or repeat what the Platform derives. A later
+release refuses them, so leave them out: `risk_class`, `default_isolation`,
+`privilege`, `lifecycle`, `isolation`, `guest_os`, `container_runtime`,
+`required`, `enabled_by_default`, `from_zone` and `hostname_pattern`. Today, the
+Platform refuses a value that contradicts the VM.
 
 ### More than one installation
 
@@ -180,7 +228,7 @@ and other application. The Tailnet does not satisfy
 [rule 7 of the cryptography policy](cryptography.md#rules): the connector
 encrypts this flow with the values for Platform hosts.
 
-The resource type `wan_egress` lets the VMs of one zone connect to public
+The resource type `wan_egress` lets the VM connect to public
 addresses on its `tcp_ports` and `udp_ports`. A list has ports and ranges, for
 example `[443, "1024-65535"]`. No other resource type takes a range. Request a
 wide range only when the protocol gives no fixed port, as BitTorrent does.
@@ -188,8 +236,8 @@ wide range only when the protocol gives no fixed port, as BitTorrent does.
 <a id="home-lan-port"></a>
 The resource type `rg_lan_tcp` with one `port` makes the box router forward
 that TCP port of its own home LAN address to the VM, only for clients in the
-`rg-lan` subnet of the box. It needs `requires_capability: rg-lan` and one
-VM of the application on the box, in any workload zone. The router keeps the
+`rg-lan` subnet of the box. It needs `requires_capability: rg-lan`, and the VM can be
+in any workload zone. The router keeps the
 address of the client, so the VM sees the home LAN subnet. Each port of a box
 belongs to one application, and TCP 631 is the port of LAN printing. The
 clients use the address of `<box>-router` on the home LAN; the ISP router
@@ -543,6 +591,4 @@ and stays in this repository, for example `ops`. A tool that only a developer
 of the Platform runs is neither: it has its own repository, for example the
 builder of the [bootstrap ISO](platform-deploy.md#bootstrap-iso).
 
-A manifest of a connector cannot use the resource types that end at a removed
-shared zone VM: `podman_workload`, `interzone_tcp`, `realm_to_zone_tcp` and
-`device_to_zone_tcp`. The compiler refuses them.
+No resource type gives a flow from a device, or from another zone, to the VM.

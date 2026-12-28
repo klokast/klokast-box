@@ -32,15 +32,15 @@ class ResourceModelTest(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         resource = {
             "id": "bad-flow",
-            "type": "interzone_tcp",
+            "type": "wan_egress",
             "router": {"in_interface": "eth2"},
             "from_zone": "dmz",
-            "to_zone": "bak",
-            "ports": [443],
+            "tcp_ports": [443],
         }
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                model.validate_network_resource_shape("badapp", resource, topology)
+        stderr = io.StringIO()
+        with self.assertRaises(SystemExit), redirect_stderr(stderr):
+            model.validate_network_resource_shape("badapp", resource, topology)
+        self.assertIn("router", stderr.getvalue())
 
     def test_app_manifest_cannot_declare_tailnet_tag_ownership(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
@@ -206,14 +206,14 @@ class ResourceModelTest(ResourceTestCase):
         topology = model.load_topology(repo_root=REPO_ROOT)
         resource = {
             "id": "bad-flow",
-            "type": "interzone_tcp",
+            "type": "wan_egress",
             "from_zone": "internet",
-            "to_zone": "bak",
-            "ports": [443],
+            "tcp_ports": [443],
         }
-        with self.assertRaises(SystemExit):
-            with redirect_stderr(io.StringIO()):
-                model.validate_network_resource_shape("badapp", resource, topology)
+        stderr = io.StringIO()
+        with self.assertRaises(SystemExit), redirect_stderr(stderr):
+            model.validate_network_resource_shape("badapp", resource, topology)
+        self.assertIn("bad-flow.from_zone", stderr.getvalue())
 
     def test_ops_role_hostname_is_not_accepted_as_box_name(self):
         with self.assertRaises(SystemExit):

@@ -611,19 +611,17 @@ An `app_vm` may declare its `image`: Alpine packages, connector files and one
 OpenRC service. The base isolated Xen builder installs the packages from the
 verified APK index and copies the files; the base keeps the identity, network,
 mount and boot files of the VM. The network type `tailnet_exit_node` requests
-the exit-node approval of one Tailnet identity of the application; the base
-grants it only when the Instance enables the resource. The compiler refuses
-both until the generic application VM path implements them.
+the exit-node approval of the Tailnet identity of the application; the base
+grants it only when the Instance enables the resource. For the fields that a
+maintainer writes, see [the manifest](connectors.md#manifest).
 
 An application may declare requirements such as:
 
 - compute type;
 - workload zone;
 - network flows;
-- Tailnet identity or grants;
-- storage;
-- artifacts;
-- privileged or dedicated execution requirements.
+- Tailnet grants;
+- storage.
 
 Application manifests must not contain deployment-specific authority such as:
 
@@ -646,9 +644,7 @@ The main application resource types are:
 
 - network flows of the zones `bak`, `dmz`, `iot` and `usr`;
 - `app_vm`;
-- `managed_iot_device`;
-- artifacts;
-- controlled builders.
+- `managed_iot_device`.
 
 `app_vm` is the compute resource of each connector. The compute types
 `podman_workload`, `host_service` and `ephemeral_privileged_builder` ran in the
