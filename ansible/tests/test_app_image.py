@@ -12,9 +12,9 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',role='passive',peer='boxa-exit',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
-                containers=[],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+                containers=[],operations=[],operation_program=None,files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
-    def configure(self,services=(),**change):
+    def configure(self,services=(),accounts='root:x:0:0::/:/bin/sh\n',**change):
         import app_image,json,shutil,tempfile
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
         root,inputs=Path(directory.name)/'root',Path(directory.name)/'inputs';inputs.mkdir()
@@ -23,8 +23,10 @@ class ConnectorImageTest(unittest.TestCase):
         for name in services:(root/'etc/init.d'/name).write_text('#!/sbin/openrc-run\n')
         (root/'etc/runlevels/default/crond').symlink_to('/etc/init.d/crond')
         for name in ('klokast-storage.openrc','klokast-storage','klokast-network.openrc','klokast-network',
-                     'klokast-containers.openrc','klokast-containers','klokast-podman','app-selftest'):shutil.copy(FILES/name,inputs)
+                     'klokast-containers.openrc','klokast-containers','klokast-podman','klokast-operations.openrc','klokast-operation',
+                     'app-selftest'):shutil.copy(FILES/name,inputs)
         (inputs/'connector-file-0').write_text('#!/sbin/openrc-run\n')
+        (root/'etc/passwd').write_text(accounts)
         app_image.configure(root,{},dict(self.CONFIG,**change),inputs)
         return root
 
@@ -99,6 +101,44 @@ class ConnectorImageTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'already uses the account'):app_image.add_account(root)
         self.assertIn('--reuid=1000 --regid=1000 --clear-groups',(FILES/'klokast-podman').read_text())
         self.assertIn('chown 1000:1000',(FILES/'klokast-containers').read_text())
+
+    PROGRAM=dict(operations=['put-secret','status'],operation_program=dict(path='/usr/local/libexec/demo/operation',user='demo'))
+
+    def test_the_platform_runs_the_listener_as_the_account_of_the_connector(self):
+        root=self.configure()
+        self.assertFalse((root/'etc/init.d/klokast-operations').exists())
+        self.assertNotIn('OPERATION',(root/'etc/klokast-app.conf').read_text())
+        with self.assertRaisesRegex(RuntimeError,'operation_program: no package makes the account demo'):
+            self.configure(accounts='root:x:0:0::/:/bin/sh\ndemonstration:x:9:9::/:/sbin/nologin\n',**self.PROGRAM)
+        root=self.configure(accounts='demo:x:101:101::/:/sbin/nologin\n',**self.PROGRAM)
+        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','klokast-operations','demo'})
+        self.assertEqual([line for line in (root/'etc/klokast-app.conf').read_text().splitlines() if 'OPERATION' in line],
+                         ["KLOKAST_OPERATIONS='put-secret status'",'KLOKAST_OPERATION_PROGRAM=/usr/local/libexec/demo/operation','KLOKAST_OPERATION_USER=demo'])
+        for target in ('/usr/local/libexec/klokast-operation','/etc/init.d/klokast-operations'):
+            with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
+                self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')],**self.PROGRAM)
+
+    def answer(self,request,program):
+        """The answer of the listener to one connection, as the controller reads it."""
+        import connector_operation,subprocess,tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            directory=Path(directory)
+            (directory/'program').write_text('#!/bin/sh\n'+program);(directory/'program').chmod(0o755)
+            (directory/'conf').write_text("KLOKAST_OPERATIONS='put-secret status'\nKLOKAST_OPERATION_PROGRAM=%s/program\n"%directory)
+            (directory/'entry').write_text((FILES/'klokast-operation').read_text().replace('/etc/klokast-app.conf',str(directory/'conf')))
+            result=subprocess.run(['sh',str(directory/'entry')],input=request,capture_output=True)
+        self.assertEqual(result.stderr,b'')
+        return connector_operation.answer_text(result.stdout,b'')
+
+    def test_the_exit_status_of_the_program_decides_the_result(self):
+        self.assertEqual(self.answer(b'put-secret\nthe value\nline 2','echo "$1:"; cat'),(True,'put-secret:\nthe value\nline 2'))
+        self.assertEqual(self.answer(b'status\n','printf fine'),(True,'fine'))
+        # A text `ok` of a failed program is no success.
+        self.assertEqual(self.answer(b'status\n','echo broken >&2; echo ok; exit 3'),
+                         (False,'broken\nok\n\nThe operation status failed with exit status 3.'))
+        for request in (b'',b'\n',b'other\n',b'put-secret status\n',b'*\n',b'status/\n',b'$(id)\n'):
+            with self.subTest(request=request):
+                self.assertEqual(self.answer(request,'echo ran'),(False,'This VM does not have that operation.'))
 
     def test_the_data_disk_holds_data_and_never_programs(self):
         # R-DATA-ONLY: the only mount of the data disk has no executables, devices or set-ID files.

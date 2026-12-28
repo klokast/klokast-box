@@ -29,7 +29,8 @@ import platform_source
 
 REPO = Path(__file__).resolve().parents[2]
 FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network',
-         'klokast-containers.openrc', 'klokast-containers', 'klokast-podman', 'app-selftest')
+         'klokast-containers.openrc', 'klokast-containers', 'klokast-podman', 'klokast-operations.openrc', 'klokast-operation',
+         'app-selftest')
 # The seconds that a started VM has to enroll and connect to the Tailscale control server.
 ENROLL_DEADLINE = 300
 
@@ -63,6 +64,8 @@ def context(app, box):
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
+              'operations': [operation['id'] for operation in spec['image'].get('operations', ())],
+              'operation_program': spec['image'].get('operation_program'),
               **guest_values(app, box, spec['node_hostname'], compiled),
               **site(declared.get('placement') or {}, box, compiled['app_vm_specs'], app),
               'packages': spec['image']['packages'], 'containers': spec['image'].get('containers', []),

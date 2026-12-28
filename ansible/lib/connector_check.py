@@ -97,7 +97,8 @@ def check_files(repository, source, spec):
     contents = connector_source.recipe_files(repository, source, [entry['source'] for entry in entries])
     config = {'hostname': spec['node_hostname'], 'network_interfaces': '', 'gateway': '', 'dns_name': '', 'tag': '', 'lan_subnet': '',
               'role': '', 'peer': '', 'devices': {}, 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
-              'data_dir': '', 'features': spec.get('features', {}), 'containers': spec['image'].get('containers', [])}
+              'data_dir': '', 'features': spec.get('features', {}), 'containers': spec['image'].get('containers', []),
+              'operations': [], 'operation_program': spec['image'].get('operation_program')}
     platform_files = app_image.base_files(config, appliance_build.FILES)
     for entry, content in zip(entries, contents):
         app_image.refuse_platform_target(entry['target'], platform_files)

@@ -1380,6 +1380,12 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
     if any(operation["id"] == HEALTH_OPERATION and operation["input"] != "none" for operation in image.get("operations") or ()):
         die(f"{app_name}.{resource['id']}.image.operations: the health check runs the operation {HEALTH_OPERATION} without an input")
+    program = image.get("operation_program")
+    if program:
+        if not operations:
+            die(f"{app_name}.{resource['id']}.image.operation_program needs operations")
+        if not any(entry["target"] == program["path"] and entry["mode"] == "0755" for entry in image.get("files") or ()):
+            die(f"{app_name}.{resource['id']}.image.operation_program: no entry of files has the target {program['path']} and the mode 0755")
     return image
 
 

@@ -227,6 +227,26 @@
             "$ref": "#/$defs/operation"
           },
           "description": "The operations that the entry point of this VM takes from kk app NAME OPERATION."
+        },
+        "operation_program": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "user"
+          ],
+          "description": "The program that the Platform runs for each operation, and its unprivileged account. Its exit status is the result.",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/usr/local/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$",
+              "description": "The target of one of the files."
+            },
+            "user": {
+              "type": "string",
+              "pattern": "^(?!root$)[a-z_][a-z0-9_-]{0,31}$"
+            }
+          }
         }
       }
     },

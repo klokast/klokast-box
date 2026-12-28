@@ -1,0 +1,28 @@
+#!/bin/sh
+# One request of a controller (doc/connectors.md#operations). nc runs this as KLOKAST_OPERATION_USER for
+# each connection, with the connection as stdin and stdout. The first line is the operation ID, the rest
+# is its input. The exit status of the program decides the result, not its text.
+set -u
+# nc gives no stderr to the connection: without this, the caller does not see the cause of a failure.
+exec 2>&1
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+. /etc/klokast-app.conf
+IFS= read -r name || name=
+known=
+case "$name" in
+    ''|*[!a-z0-9-]*) ;;
+    *) case " $KLOKAST_OPERATIONS " in *" $name "*) known=1 ;; esac ;;
+esac
+if [ -z "$known" ]; then
+    echo 'This VM does not have that operation.'
+    exit 1
+fi
+"$KLOKAST_OPERATION_PROGRAM" "$name"
+result=$?
+if [ "$result" = 0 ]; then
+    printf '\nok\n'
+else
+    printf '\nThe operation %s failed with exit status %s.\n' "$name" "$result"
+fi
+exit "$result"

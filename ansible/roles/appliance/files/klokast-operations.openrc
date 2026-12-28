@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+description="Klokast application VM: the listener of the operations of the connector"
+. /etc/klokast-app.conf
+pidfile=/run/klokast-operations.pid
+depend() {
+    need klokast-storage
+    # A failed connector service does not stop the listener: the operation health can then give the cause.
+    after "$KLOKAST_SERVICE"
+}
+start() {
+    ebegin "Starting the listener of the operations"
+    supervise-daemon "$RC_SVCNAME" --start --pidfile "$pidfile" --respawn-delay 5 --respawn-max 0 \
+        --user "$KLOKAST_OPERATION_USER" /usr/bin/nc -- -lk -p 7700 -e /usr/local/libexec/klokast-operation
+    eend $?
+}
+stop() {
+    ebegin "Stopping the listener of the operations"
+    supervise-daemon "$RC_SVCNAME" --stop --pidfile "$pidfile"
+    eend $?
+}

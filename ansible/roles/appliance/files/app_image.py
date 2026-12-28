@@ -13,8 +13,8 @@ from appliance_common import put
 # loopback brings up lo before the default runlevel: the connector service starts before the network,
 # and musl resolves even a bind to 0.0.0.0 only when 127.0.0.1 answers (AI_ADDRCONFIG).
 RUNLEVELS = {'sysinit': ['devfs', 'dmesg', 'dev', 'mdev', 'hwdrivers'], 'boot': ['hostname', 'modules', 'localmount', 'loopback'],
-             # klokast-containers exists only in an image with container images.
-             'default': ['klokast-storage', 'klokast-containers', 'klokast-network'], 'shutdown': ['killprocs', 'mount-ro']}
+             # klokast-containers exists only in an image with container images, klokast-operations only with an operation program.
+             'default': ['klokast-storage', 'klokast-containers', 'klokast-network', 'klokast-operations'], 'shutdown': ['killprocs', 'mount-ro']}
 # The account that runs the containers: rootless Podman maps container user 0 to it and the others to SUBIDS.
 # These numbers own the files of the data disk, so they never change.
 ACCOUNT, UID, SUBIDS = 'containers', 1000, (100000, 65536)
@@ -46,6 +46,10 @@ def app_conf(config):
               ('LAN_SUBNET', config['lan_subnet']), ('DATA_DIR', config['data_dir']),
               ('ROLE', config['role']), ('PEER', config['peer'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
+    program = config['operation_program']
+    if program:
+        values += [('OPERATIONS', "'%s'" % ' '.join(config['operations'])), ('OPERATION_PROGRAM', program['path']),
+                   ('OPERATION_USER', program['user'])]
     lines = ''.join('KLOKAST_%s=%s\n' % value for value in values)
     # A text parameter can hold $ or =: single quotes keep it literal when the service sources this file.
     for name, value in sorted(config.get('features', {}).items()):
@@ -76,7 +80,9 @@ def base_files(config, inputs):
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),
         'usr/local/libexec/klokast-network': (text('klokast-network'), 0o755),
         'usr/local/libexec/app-selftest': (text('app-selftest'), 0o755),
-        **(container_files(text) if config['containers'] else {})}
+        **(container_files(text) if config['containers'] else {}),
+        **({'etc/init.d/klokast-operations': (text('klokast-operations.openrc'), 0o755),
+            'usr/local/libexec/klokast-operation': (text('klokast-operation'), 0o755)} if config['operation_program'] else {})}
 
 
 def container_files(text):
@@ -111,6 +117,10 @@ def configure(root, manifest, config, inputs):
         put(root, name, content, mode)
     if not (root/'etc/init.d'/config['service']).is_file():
         raise RuntimeError('no package or connector file installs /etc/init.d/'+config['service'])
+    if config['operation_program']:
+        user = config['operation_program']['user']
+        if not any(line.startswith(user+':') for line in (root/'etc/passwd').read_text().splitlines()):
+            raise RuntimeError('operation_program: no package makes the account '+user)
     for directory in (root/'etc/runlevels').glob('*'):
         if directory.is_dir():
             for path in directory.iterdir():

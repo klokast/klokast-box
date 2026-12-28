@@ -26,8 +26,8 @@ application, the Klokast developer, or another person. A connector contains:
 - the **image recipes**: the inputs of the application images.
 - the **operations**: named commands, for example `upload` or `promote`. The
   image recipe of a VM declares each operation and its input. The family admin
-  runs one with `kk app NAME OPERATION`, and the entry point runs it inside the
-  VM; see [operations](#operations).
+  runs one with `kk app NAME OPERATION`, and one program of the connector
+  performs it inside the VM; see [operations](#operations).
 
 A connector contains no code for dom0, the router, a controller or the family
 admin's computer.
@@ -145,8 +145,8 @@ or removes the key.
 
 The boundary of a connector is its VM, dom0 and the router, not an account in
 the VM. OpenRC starts the service of the connector as `root`, and the Platform
-does not check the account that an entry point or an operation uses. A
-connector uses an unprivileged account where it can.
+does not check the accounts that the service then uses. A connector uses an
+unprivileged account where it can.
 
 No connector code runs on dom0, the router, a controller or the family admin's
 computer. Thus a compromised connector reaches only its own VMs, its own data
@@ -190,8 +190,8 @@ server and no package manager. The recipe `image` of an `app_vm` gives only:
   at most 16 MiB, and the files of one recipe are at most 64 MiB together;
   see the [size limits](#size-limits).
 - `service`: the one OpenRC service that the VM starts.
-- `operations`: the [operations](#operations) that the entry point of the VM
-  takes.
+- `operations` and `operation_program`: the [operations](#operations) of the
+  application, and the program that performs them.
 
 The Platform owns the boot, the network and the Tailnet identity of the VM. The
 boot runlevel brings up the loopback interface `lo`. The Platform service
@@ -399,7 +399,7 @@ same command starts.
 
 An operation is a named action that the family admin runs in a VM of the
 application with `kk app NAME OPERATION`; `kk app NAME` lists them. The image
-recipe of a VM declares the operations that its entry point takes:
+recipe declares the operations, and the program that performs them:
 
 ```yaml
 image:
@@ -407,6 +407,7 @@ image:
   service: static-site
   operations:
     - {id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token of the Cloudflare Tunnel.}
+  operation_program: {path: /usr/local/libexec/static-site/operation, user: cloudflared}
 ```
 
 - `input: none`: the operation takes no input.
@@ -414,6 +415,16 @@ image:
   bytes (at most 65536). `kk` reads it without echo, or from stdin without
   one final line end. The value is in no argument list, file, record or log
   on the MacBook or a controller.
+- `operation_program`: the Platform listens for the operations and runs `path`,
+  the target of one of the `files`, as the unprivileged account `user`, which a
+  package makes. The only argument is the ID of a declared operation; the input
+  is on stdin. The exit status 0 is a success. The caller sees the text of
+  stdout and stderr. Two connections can run the program at the same time. The
+  listener starts after the connector service, and also when that service
+  fails.
+
+A connector without `operation_program` has its own listener, as the first
+connectors do. A later release refuses it.
 
 The path of a request:
 
@@ -428,9 +439,9 @@ The path of a request:
    the operation ID, one line feed and the input, then it closes its sending
    direction. TCP keepalive holds the connection open in the filters while a
    long operation runs.
-5. The entry point answers with text and closes the connection. The last line
-   is `ok` when the operation succeeded; else the answer gives the cause. The
-   platform owner waits at most 5 minutes and reads at most 64 KiB. It
+5. The listener in the VM (`klokast-operation`) answers with the text of the
+   program and closes the connection. The last line is `ok` when the operation
+   succeeded; else the answer gives the cause. The platform owner waits at most 5 minutes and reads at most 64 KiB. It
    replaces each copy of the input and each control character in the answer,
    and `kk` shows the answer.
 
@@ -440,10 +451,8 @@ operation with the name of the VM, without the input and without the answer
 
 The Tailnet policy lets `tag:ops` reach TCP 7700 of each VM that declares
 operations, and no other source: a connector grant cannot name that port, and
-the policy tests deny it to the other sources. The entry point accepts the
-port only on `tailscale0`, because the Tailnet policy does not control `eth0`,
-and it runs each operation as an unprivileged account. A VM without
-operations needs no listener.
+the policy tests deny it to the other sources. A VM without operations has no
+listener.
 
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
 text parameter is not a secret store.
