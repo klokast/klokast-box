@@ -1,6 +1,6 @@
 # GitHub accounts and Apps
 
-Account inventory confirmed by the human administrator on 2026-11-03.
+Account inventory confirmed by the human administrator on 2026-12-28.
 This inventory does not define an authorization model.
 
 ## Accounts and organizations
@@ -9,30 +9,29 @@ This inventory does not define an authorization model.
 | --- | --- | --- |
 | `xiaoju` | Human GitHub account; also the MacBook login name | None |
 | `klokast` | Organization that owns `klokast/klokast-box` | None |
-| `jfm-home` | Instance organization | `klokast-update-instance-jfm-home`, for the Instance update workflow |
+| `jfm-home` | Instance organization | None |
 
-The App is registered and installed in its listed organization.
 App registration and App installation are separate settings. Check both before
-creating another App. `klokast-mac` is a separate GitHub CLI account, not
-the human `xiaoju` account.
+creating an App. `klokast-mac` is the development agent account, not the human
+`xiaoju` account. It holds the Instance write key of each controller. No runner
+has a login of this account.
 
 ## Public source deploy keys
 
 `klokast/klokast-box` has two write-enabled deploy keys:
 
-| GitHub title | Runner | SHA-256 fingerprint |
-| --- | --- | --- |
-| `k002-ops-airunner` | `k002-air` | `FZOb2JhyAGe695LR2lVZNqzLdQFwWO6UhvFWAjPqVu0` |
-| `Klokast k001-air public source` | `k001-air` | `s+lHWe59SOgEeWqi3nwgrDnp3LbvUfKKKycqYBOnSE4` |
+| Runner | SHA-256 fingerprint |
+| --- | --- |
+| `k002-air` | `gtU07rd5dl/ZOCOVqLOe2haygYYnu7po/5F9ljS8NwY` |
+| `k001-air` | `s+lHWe59SOgEeWqi3nwgrDnp3LbvUfKKKycqYBOnSE4` |
 
 Both runners can push with their existing keys. No new App is needed for
 these pushes. Each private key stays on its runner.
 
 Automatic runner key management is not configured. Its separate App setup is
 in [Runner Git provisioning](../klokast-dev/runbooks/26-air-github-app.md).
-Do not repurpose the existing Instance App for that setup. The
-[runner credential model](airunner.md#git-credentials) owns the
-authority and credential rules.
+The [runner credential model](airunner.md#git-credentials) owns the authority and
+credential rules.
 
 ## Connector repository deploy keys
 
