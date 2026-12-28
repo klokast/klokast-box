@@ -16,13 +16,11 @@ def errors(manifest):
 
 
 class ManifestSchema(unittest.TestCase):
-    def test_the_schema_accepts_each_connector_and_no_manifest_of_the_platform(self):
+    def test_the_schema_accepts_each_connector_and_the_base_has_no_manifest(self):
         for app, text in MANIFESTS.items():
             with self.subTest(connector=app):
                 self.assertEqual(errors(yaml.safe_load(text)), [])
-        # Its compute needs a removed shared zone VM; the compiler refuses it when it is enabled.
-        self.assertEqual([p.parent.name for p in (REPO_ROOT / 'apps').glob('*/platform-resources.yml')], ['bootstrap-iso-debian'])
-        self.assertTrue(errors(model.app_manifest('bootstrap-iso-debian', repo_root=REPO_ROOT)))
+        self.assertEqual(list((REPO_ROOT / 'apps').glob('*/platform-resources.yml')), [])
 
     def test_unknown_fields_raw_network_and_ops_placement_are_refused(self):
         base = self.pilot()

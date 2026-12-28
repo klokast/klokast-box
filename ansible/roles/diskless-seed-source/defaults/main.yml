@@ -3,7 +3,6 @@
 # A mirror can replace the ISO and its checksum together, so the digest is pinned here.
 # To change the version, check the ISO against its `.asc` signature and the release key
 # that https://alpinelinux.org/downloads/ names, then write both values.
-# apps/bootstrap-iso-debian/build-alpine-seed.sh reads these two lines.
 alpine_diskless_seed_release: "3.23.3"
 alpine_diskless_seed_iso_sha512: "aa248bf8dee6fe6637f2d4a6954318c088f580125c5326147396c8833440b4cb6ab5a27961050d56a80e6653eba71c7de34873a60b63ddbd096c6a93c334dd0f"
 alpine_diskless_seed_arch: "{{ apk_repository_arch | default('x86_64') }}"

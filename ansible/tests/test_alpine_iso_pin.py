@@ -11,7 +11,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / 'ansible/roles/diskless-seed-source'
-SCRIPT = ROOT / 'apps/bootstrap-iso-debian/build-alpine-seed.sh'
 FALSE_ISO = b'an ISO that a mirror changed\n'
 
 
@@ -31,7 +30,7 @@ class AlpineIsoPinTests(unittest.TestCase):
             self.assertNotRegex(path.read_text(), r'(?m)^alpine_diskless_seed_(release|iso_sha512)\b', path)
 
     def test_no_code_downloads_a_checksum_of_the_iso(self):
-        for path in (*ROLE.rglob('*.yml'), SCRIPT):
+        for path in ROLE.rglob('*.yml'):
             self.assertNotRegex(path.read_text(), r'iso[^\n]*\.sha(256|512)\b|checksum_url', path)
 
     def test_the_role_checks_the_digest_before_it_extracts(self):
@@ -58,25 +57,6 @@ class AlpineIsoPinTests(unittest.TestCase):
         self.assertIn(hashlib.sha512(FALSE_ISO).hexdigest(), re.sub(r'\s+', '', refused.stdout))
         accepted = self.run_role_check(hashlib.sha512(FALSE_ISO).hexdigest())
         self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
-
-    def test_the_seed_script_refuses_another_digest(self):
-        tools = self.directory / 'bin'
-        tools.mkdir()
-        marker = self.directory / 'extracted'
-        (tools / 'xorriso').write_text('#!/bin/sh\ntouch "%s"\n' % marker)
-        # curl gives the false ISO, as a dishonest mirror does.
-        (tools / 'curl').write_text('#!/bin/sh\nfor last; do :; done\ncp "%s" "$last"\n' % self.iso)
-        for tool in tools.iterdir():
-            tool.chmod(0o755)
-        for source in (['--iso-file', str(self.iso)], ['--iso-url', 'https://mirror.example/alpine.iso'], []):
-            result = subprocess.run(['bash', str(SCRIPT), '--output-dir', str(self.directory / 'out'), *source],
-                                    capture_output=True, text=True,
-                                    env={**os.environ, 'PATH': '%s:%s' % (tools, os.environ['PATH']),
-                                         'ALPINE_MIRROR': 'https://mirror.example/alpine'})
-            self.assertEqual(result.returncode, 1, source)
-            self.assertIn('does not have the SHA-512', result.stderr)
-            self.assertFalse(marker.exists(), source)
-            self.assertEqual(list((self.directory / 'out').iterdir()), [])
 
 
 if __name__ == '__main__':

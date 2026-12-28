@@ -11,6 +11,37 @@ service VMs should come from versioned Alpine templates cloned onto dom0 LVM
 storage; deployment then clones, attaches, boots, and finalizes identity and
 network details.
 
+## Bootstrap ISO
+
+A mini PC without an installed dom0 starts from the bootstrap ISO,
+`klokast-bootstrap-debian-<release>-amd64.iso`: a generic Debian system in RAM,
+without secrets, that joins the Tailnet as `<box>-bootstrap`. Its builder and
+the onboarding portal are in
+[`klokast/klokast-bootstrap-iso`](https://github.com/klokast/klokast-bootstrap-iso).
+Only a developer who builds the ISO needs that repository. It has no public
+release now.
+
+The ISO gets full control of the new box. Use only an ISO that you built, or
+one from a maintainer of the Platform that you trust. The controller checks the
+ISO only against the `.sha512` file beside it on the NanoKVM. This finds a
+damaged file, not a replaced one.
+
+On the controller, copy the ISO to the NanoKVM, then load it:
+
+```sh
+ansible/bin/nanokvm-virtual-media --upload-url "$ISO_URL" \
+  --as klokast-bootstrap-debian-trixie-amd64.iso --sha512-url "$ISO_URL.sha512"
+ansible/bin/nanokvm-virtual-media --load klokast-bootstrap-debian-trixie-amd64.iso \
+  --verify-sha512-sidecar
+```
+
+Start the mini PC from it. On the home LAN, open `http://kk.local/` or
+`http://klokast.local/`, then enter the box name and a single-use Tailscale key
+that can give `tag:bootstrap`. Then run the
+[provisioning phases](#dom0-provisioning-entrypoints). Unload the ISO with
+`ansible/bin/nanokvm-virtual-media --unload` before the mini PC starts from its
+SSD.
+
 ## Dom0 provisioning entrypoints
 
 Run `ansible/bin/provision-box --box BOX` on the guardian of the box. For a

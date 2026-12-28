@@ -55,8 +55,6 @@ Source: `ansible/bin/`.
 | --- | --- | --- |
 | `archive-codex-sessions` | controller | Archives selected Codex session state from a retiring runner into controller private state. |
 | `bootstrap-dom0` | controller | Compatibility entrypoint for the dom0 phases of `provision-box`; see [provisioning entrypoints](platform-deploy.md#dom0-provisioning-entrypoints). |
-| `bootstrap-live-iso` | controller | Converges the bootstrap ISO builder, builds the generic Debian live ISO, transfers it to NanoKVM, and cleans up. |
-| `bootstrap-live-iso-release` | controller/laptop | Validates and publishes a secret-free bootstrap ISO and Alpine seed bundle as GitHub Release assets. |
 | `controller-checkout-update` | controller | Fast-forwards the public checkout of this controller. A declared VPN client fetches through its same-box gateway only. See [checkout update](../apps/ops/README.md#update-the-public-checkout). |
 | `airunner` | owner of the box | Provisions, verifies and retires declared native Alpine runners; `health` reports their [health](airunner.md#health-report) read-only. Select `--box BOX`; use `--dry-run-plan` to preview. See [runner operations](../klokast-ops/runbooks/07-codex-on-ops.md). |
 | `decommission-box` | guardian of the box | Stops guests, deletes stale Tailnet identities, wipes dom0 SSD state, and powers off or reboots one box. It refuses on any other controller. |
@@ -121,15 +119,6 @@ Source: `klokast-dev/bin/`.
 | `publish-private-instance` | laptop | Validates Instance edits and commits and pushes them with ordinary Git when requested. |
 | `macbook-tailnet-direct` | laptop | Checks or applies macOS proxy bypass rules for Tailnet traffic and prints Clash DIRECT rules. |
 
-## Bootstrap ISO Direct Builders
-
-Source: `apps/bootstrap-iso-debian/`.
-
-| Tool | Locus | What it does |
-| --- | --- | --- |
-| `build-alpine-seed.sh` | local builder | Extracts a versioned Alpine diskless seed tarball from an Alpine standard ISO. |
-| `build-bootstrap-iso.sh` | local builder | Builds the generic Debian live bootstrap ISO with the onboarding portal. |
-
 ## Installed Target Helpers
 
 These are installed by Ansible roles or rendered from templates. They are
@@ -138,8 +127,6 @@ normally invoked by OpenRC, Ansible, or higher-level wrappers, not manually.
 | Tool | Locus | What it does |
 | --- | --- | --- |
 | `reconcile-app-resources.py` | target router/VM, staged for each run | Applies or verifies keyed nftables snippets produced by `platform-resources`. Each apply or verification copies it to a root-owned directory under `/run` and removes it after the run. It is not installed, so a replaced VM root does not need it. Earlier releases installed it as `/usr/local/libexec/klokast-app-resources-reconcile`; no step runs that copy. |
-| `bootstrap-live-builder-build` | builder target | Builds the bootstrap live ISO and optional Alpine seed inside the builder workload. |
-| `bootstrap-live-builder-deploy` | builder target | Deploys or refreshes the bootstrap-live-builder runtime service/container. |
 
 See [Development controller operations](platform-syscalls.md) for the current Apply, source, maintenance, and credential broker interfaces.
 

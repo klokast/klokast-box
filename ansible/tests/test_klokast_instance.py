@@ -320,9 +320,9 @@ def saved_configuration(value):
                             'resources': {'private-ingress': False}, 'ingress-mode': 'overlay',
                             'isolation': 'dedicated_vm'},
         'torrent': {'placement': {'primary': 'boxb'}, 'app-vms': {'torrent': {'boxb': {'vm-ipv4-address': '192.0.2.23'}}}},
-        'bootstrap-iso-debian': {'placement': {'builder': 'boxa'},
-                                 'ephemeral': {'privileged-approval': False, 'cleanup-required': True,
-                                               'expires-at': '2000-01-01T00:00:00Z'}}}
+        'old-builder': {'placement': {'builder': 'boxa'},
+                        'ephemeral': {'privileged-approval': False, 'cleanup-required': True,
+                                      'expires-at': '2000-01-01T00:00:00Z'}}}
 
 
 def printer(value):
@@ -346,7 +346,7 @@ class RegistrySettingsTests(Case):
     def test_saved_inactive_configuration_is_accepted(self):
         snapshot, report = instance.load(self.prepare('two', saved_configuration))
         self.assertTrue(report['valid'], report)
-        self.assertFalse(snapshot['instance']['inactive-apps']['bootstrap-iso-debian']['ephemeral']['privileged-approval'])
+        self.assertFalse(snapshot['instance']['inactive-apps']['old-builder']['ephemeral']['privileged-approval'])
 
     def test_closed_schema_and_references(self):
         device = ('inactive-apps', 'music', 'devices', 'local-audio-endpoint')
@@ -384,9 +384,9 @@ class RegistrySettingsTests(Case):
             'placement-duplicate': (lambda v: nested(v, 'inactive-apps', 'music', 'placement').update(boxes=['boxa', 'boxa']), 'schema.invalid'),
             'vm-extra': (lambda v: nested(v, 'inactive-apps', 'torrent', 'app-vms', 'torrent', 'boxb').update(image='arbitrary'), 'schema.invalid'),
             'vm-address': (lambda v: nested(v, 'inactive-apps', 'torrent', 'app-vms', 'torrent', 'boxb').update({'vm-ipv4-address': '0.0.0.0'}), 'binding.ipv4'),
-            'ephemeral-command': (lambda v: nested(v, 'inactive-apps', 'bootstrap-iso-debian', 'ephemeral').update(command='true'), 'schema.invalid'),
-            'ephemeral-bool': (lambda v: nested(v, 'inactive-apps', 'bootstrap-iso-debian', 'ephemeral').update({'privileged-approval': 'true'}), 'schema.invalid'),
-            'ephemeral-date': (lambda v: nested(v, 'inactive-apps', 'bootstrap-iso-debian', 'ephemeral').update({'expires-at': '2000-02-31T00:00:00Z'}), 'ephemeral.time'),
+            'ephemeral-command': (lambda v: nested(v, 'inactive-apps', 'old-builder', 'ephemeral').update(command='true'), 'schema.invalid'),
+            'ephemeral-bool': (lambda v: nested(v, 'inactive-apps', 'old-builder', 'ephemeral').update({'privileged-approval': 'true'}), 'schema.invalid'),
+            'ephemeral-date': (lambda v: nested(v, 'inactive-apps', 'old-builder', 'ephemeral').update({'expires-at': '2000-02-31T00:00:00Z'}), 'ephemeral.time'),
             'present-conflict': (lambda v: v['apps'].update(music={'desired-state': 'present', 'placement': {'mode': 'multi-box', 'boxes': ['boxa']}}), 'app.inactive-conflict'),
             # Per-user app VMs are retired; saved user identities are not accepted.
             'retired-users': (lambda v: nested(v, 'inactive-apps', 'retired-example').update(users=[{'slug': 'example', 'tailscale-login': 'example@example.invalid', 'vm-ipv4-address': '192.0.2.22'}]), 'schema.invalid'),

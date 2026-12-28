@@ -1798,7 +1798,7 @@ Typical flow:
 
 1. The trusted Mac starts the Platform bootstrap workflow.
 2. A temporary `<cloud>-ops` machine may initially host the controller and, in development, the development agent.
-3. The controller prepares a generic bootstrap ISO for NanoKVM.
+3. The controller loads the generic [bootstrap ISO](platform-deploy.md#bootstrap-iso) on the NanoKVM.
 4. The box boots the installer and exposes its local onboarding interface.
 5. The human selects or confirms the box identity and authorizes onboarding.
 6. The box receives a temporary bootstrap network identity.

@@ -362,14 +362,30 @@ class ResourceCompilerTest(ResourceTestCase):
             compiler.undeclared_app_removal(dict(compiled, apps={"print-server": {}}), "print-server", box)
         self.assertIn("apps.print-server is declared", stderr.getvalue())
 
-    def test_an_app_that_needs_a_shared_zone_vm_is_refused(self):
-        path = self.write_registry({"schema_version": 1, "boxes": {}, "apps": {"bootstrap-iso-debian": {
-            "enabled": True, "placement": {"builder_box": "boxa"},
-            "ephemeral": {"privileged_approval": True, "expires_at": "2099-01-01T00:00:00Z", "cleanup_required": True}}}})
+    def test_a_connector_that_needs_a_shared_zone_vm_is_refused(self):
+        import connector_source
+        from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
+        manifest = yaml.safe_load(EXIT_MANIFEST)
+        manifest["resources"] = {"compute": [{"id": "web", "type": "podman_workload", "zone": "dmz",
+                                              "privilege": "rootless", "lifecycle": "steady"}]}
+        entry = {"enabled": True, "placement": {"boxes": ["boxb"]},
+                 "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT}}
+        registry = {"registry": {"schema_version": 1, "boxes": {"boxb": {}}, "apps": {"exit-node": entry}},
+                    "registry_path": "x", "registry_sha512": "0" * 128}
         stderr = io.StringIO()
-        with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            compiler.compile_registry(path, ["bootstrap-iso-debian"], repo_root=REPO_ROOT)
-        self.assertIn("it is not deployable", stderr.getvalue())
+        with (patch.object(connector_source, "copy_text", return_value=yaml.safe_dump(manifest)),
+              redirect_stderr(stderr), self.assertRaises(SystemExit)):
+            compiler.compile_registry(Path("x"), ["exit-node"], repo_root=REPO_ROOT, registry_input=registry)
+        self.assertIn("refuses $.resources.compute.0.type", stderr.getvalue())
+
+    def test_a_disabled_app_without_a_manifest_compiles(self):
+        # An inactive entry of the Instance can name an application that the base no longer has.
+        path = self.write_registry({"schema_version": 1, "boxes": {}, "apps": {"old-builder": {
+            "enabled": False, "placement": {"builder_box": ""},
+            "ephemeral": {"privileged_approval": False, "expires_at": "", "cleanup_required": True}}}})
+        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+        self.assertFalse(compiled["apps"]["old-builder"]["enabled"])
+        self.assertEqual(compiled["apps"]["old-builder"]["boxes"], [])
 
     def test_retired_per_user_app_vm_type_is_refused(self):
         stderr = io.StringIO()

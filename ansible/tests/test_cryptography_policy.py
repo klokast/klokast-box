@@ -62,7 +62,6 @@ KNOWN_VIOLATIONS = {
     'Ed25519 SSH key': {
         'ansible/lib/ssh-crypto-policy.conf',
         'ansible/playbooks/68-ops-instance-git.yml', 'ansible/roles/air-user-bootstrap/tasks/main.yml',
-        'ansible/roles/bootstrap-live-builder/tasks/main.yml',
         'ansible/roles/vm-template-builder/files/vm_control_personalize.py',
         'ansible/roles/vm-template-builder/files/vm_infrastructure_personalize.py',
         'klokast-dev/lib/controller_setup.py',

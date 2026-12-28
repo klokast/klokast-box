@@ -4,7 +4,8 @@ Use the [provisioning entrypoints](../../doc/platform-deploy.md#dom0-provisionin
 to run these phases with the shared runner and operator gates.
 
 # Prerequisite
-The mini PC has booted from the Debian bootstrap iso, that:
+The mini PC has booted from the Debian
+[bootstrap ISO](../../doc/platform-deploy.md#bootstrap-iso), that:
 - Installs `python3` and `tailscale`
 - Includes all necessary packages, as packages must be signed with a key trusted by `/etc/apk/keys`. A plain `apk index` output is not sufficient.
 - Is generic: it does not embed the node name or Tailscale auth key.
@@ -15,8 +16,6 @@ The mini PC has booted from the Debian bootstrap iso, that:
   tag: `tag:bootstrap`)
 - Keeps the Debian live bootstrap identity separate from the later steady-state
   dom0 hostname.
-- Was built as per `klokast/klokast-box/apps/bootstrap-iso-debian/build-bootstrap-iso.md`
-- Was deployed as per `klokast/klokast-box/apps/bootstrap-iso-debian/builder-container.md`
 - Uses a dedicated known-hosts file.
 
 # 10-bootstrap-access.yml

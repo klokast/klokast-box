@@ -192,8 +192,8 @@ infrastructure credentials stay on that controller. Cloud AI runners use the
 remote-terminal path to the controller; they do not perform Platform operations locally.
 
 1. The operator prepares the physical box, NanoKVM, and external accounts.
-2. The controller builds the generic, secret-free Debian bootstrap ISO and
-   Alpine seed through `ansible/bin/bootstrap-live-iso`.
+2. The controller loads the generic, secret-free Debian
+   [bootstrap ISO](../doc/platform-deploy.md#bootstrap-iso) on the NanoKVM.
 3. The operator boots the ISO and supplies the box name and a short-lived,
    single-use bootstrap enrollment key through the onboarding portal.
 4. The guardian of the box runs `ansible/bin/provision-box --box BOX`. Its phase runner
@@ -207,9 +207,7 @@ remote-terminal path to the controller; they do not perform Platform operations 
 8. `kk connector add` declares and installs each application; see
    [application connectors](../doc/connectors.md#declaration-and-lifecycle).
 
-See [Platform deployment](../doc/platform-deploy.md),
-[bootstrap artifacts](../apps/bootstrap-iso-debian/release-artifacts.md) for the
-supported workflows.
+See [Platform deployment](../doc/platform-deploy.md) for the supported workflows.
 
 # Resource compiler implementation
 

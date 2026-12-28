@@ -844,7 +844,7 @@ def selected_boxes(app_name, manifest, entry):
         if value:
             validate_box(value, f"apps.{app_name}.placement.{field}")
             boxes.append(value)
-    if enabled and app_name != "bootstrap-iso-debian":
+    if enabled:
         if placement_mode == "multi_box":
             if not placement_boxes:
                 die(f"apps.{app_name}.placement.boxes is required when enabled")
@@ -864,8 +864,6 @@ def selected_boxes(app_name, manifest, entry):
                     die(f"apps.{app_name}.placement.{field} is required when enabled")
         if placement_mode == "single_box" and placement.get("passive_backup"):
             die(f"apps.{app_name}.placement.passive_backup must be empty for single_box apps")
-    if enabled and app_name == "bootstrap-iso-debian" and not placement.get("builder_box"):
-        die("apps.bootstrap-iso-debian.placement.builder_box is required when enabled")
     if len(set(boxes)) != len(boxes):
         die(f"apps.{app_name} placement boxes must be unique")
     return sorted(set(boxes))

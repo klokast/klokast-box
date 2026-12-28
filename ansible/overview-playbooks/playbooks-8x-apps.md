@@ -21,13 +21,6 @@ The TCB boundary for this flow is defined in `doc/architecture.md`.
 Verification-only variant of `80-platform-resources.yml`. It checks the
 persisted and live platform-resource rules on the router without a change.
 
-
-# 82-bootstrap-iso-debian-builder.yml
-
-No host. The play targets the `backend` group, and the shared `bak` VMs that
-formed it are removed. See the
-[bootstrap ISO status](../../apps/bootstrap-iso-debian/build-bootstrap-iso.md).
-
 # Dedicated App VMs
 
 An application requests a dedicated VM through the `app_vm` resource type. An

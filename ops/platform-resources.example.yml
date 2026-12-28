@@ -41,14 +41,6 @@ boxes:
     dom0_bridge_ports:
       iot:
         - eth3
-apps:
-  # Enabled steady/persistent apps may set runtime_state: running|stopped.
-  # Omit it for the default running state. enabled: false always means stopped.
-  bootstrap-iso-debian:
-    enabled: false
-    placement:
-      builder_box: ""
-    ephemeral:
-      privileged_approval: false
-      expires_at: ""
-      cleanup_required: true
+# Enabled steady/persistent apps may set runtime_state: running|stopped.
+# Omit it for the default running state. enabled: false always means stopped.
+apps: {}

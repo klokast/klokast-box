@@ -5,9 +5,9 @@ The base contains no application. Each application is a
 README. Install one with
 [`kk connector add`](../doc/connectors.md#declaration-and-lifecycle).
 
-This directory keeps two entries of the Platform itself:
-[`bootstrap-iso-debian`](bootstrap-iso-debian/build-bootstrap-iso.md) builds
-the bootstrap ISO, and [`ops`](ops/README.md) describes the controller VM.
+This directory keeps one entry of the Platform itself: [`ops`](ops/README.md)
+describes the controller VM. The builder of the
+[bootstrap ISO](../doc/platform-deploy.md#bootstrap-iso) has its own repository.
 
 ## Connectors of the Klokast developer
 

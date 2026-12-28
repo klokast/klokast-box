@@ -537,13 +537,11 @@ revision decompresses no content. Each use of a copy checks the limits again.
 
 ## Transition
 
-The base contains no application. Its compiler still reads the manifest of
-`apps/bootstrap-iso-debian`, a build tool of the Platform, and refuses to
-deploy it.
-
-An entry that the base itself uses, or that needs a resource that only the
-base can grant, is a base function and stays in this repository: for example
-`bootstrap-iso-debian` and `ops`.
+The base contains no application and no manifest. An entry that the base itself
+uses, or that needs a resource that only the base can grant, is a base function
+and stays in this repository, for example `ops`. A tool that only a developer
+of the Platform runs is neither: it has its own repository, for example the
+builder of the [bootstrap ISO](platform-deploy.md#bootstrap-iso).
 
 A manifest of a connector cannot use the resource types that end at a removed
 shared zone VM: `podman_workload`, `interzone_tcp`, `realm_to_zone_tcp` and
