@@ -120,6 +120,30 @@ class ModuleContracts(unittest.TestCase):
                     {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*128)
             self.assertEqual(result['module'], str(public/'ansible/lib/vm_service_updates.py'))
 
+    def test_a_failed_frozen_worker_gives_its_native_error_and_one_resume_command(self):
+        resume = '; resume with: ansible/bin/platform-update update --box boxa --role air --resume ' + 'a'*24
+        native = ('runner maintenance failed on boxa-air: air workspace: workspace command failed: su: AIR image workspace: '
+                  'cannot identify one Claude Code discussion in a workspace pane')
+        worker = 'vm-service-resume: '
+        for code, cause in (
+                # The worker adds its resume command to its error.
+                (f'print("PLAY RECAP", flush=True); sys.exit({worker + native + resume!r})', native),
+                (f'print({worker + "first line"!r}); print("second line"); sys.exit(1)', 'first line | second line'),
+                # A worker that ended without its error line: its last lines name the cause.
+                ('raise ImportError("no module named x")', 'ImportError: no module named x'),
+                ('sys.exit(3)', 'exit status 3: ')):
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as temporary:
+                work = Path(temporary)
+                (work/'public/ansible/bin').mkdir(parents=True)
+                (work/'public/ansible/bin/vm-service-resume').write_text('import sys\n' + code + '\n')
+                with self.assertRaises(RuntimeError) as failed:
+                    updates.finish_frozen('boxa', 'air', work, {'service_configuration': {}}, {}, 'a'*24, 'b'*24, 'c'*128)
+                text = str(failed.exception)
+                self.assertTrue(text.startswith('frozen service execution failed: '), text)
+                self.assertIn(cause, text)
+                self.assertTrue(text.endswith('; inspect ' + str(work/'execution.log') + resume), text)
+                self.assertEqual(text.count('resume with: '), 1)
+
     def test_command_help_and_retired_contracts(self):
         for command, selectors in (('platform-update', ['update', '--help']),
                                    ('platform-vpn-egress', ['--help'])):

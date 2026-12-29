@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import traceback
 
+import command_failure
 import harness_catalog
 import infrastructure_images as images
 import vm_configuration_identity as configuration_identity
@@ -630,6 +631,19 @@ def retire_older(box, role):
     return {'state': result['state'], 'removed_disks': result['removed_disks']}
 
 
+def frozen_cause(returncode, output):
+    """Return the native error of the frozen worker from the end of its OUTPUT.
+
+    vm-service-resume prints its error last. A worker that ended in another way has no such
+    line: then its last lines name the cause.
+    """
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for index in range(len(lines) - 1, -1, -1):
+        if lines[index].startswith('vm-service-resume: '):
+            return command_failure.redact(' | '.join(lines[index:]).removeprefix('vm-service-resume: '))
+    return command_failure.detail(subprocess.CompletedProcess('vm-service-resume', returncode, stdout=output, stderr=''))
+
+
 def finish_frozen(box, role, work, variables, observed, operation, image, checksum, *, resume=None, abandon=False):
     """Start a clean interpreter so every dependency comes from the verified snapshot."""
     request = {'box': box, 'role': role, 'operation': operation, 'image': image,
@@ -647,6 +661,7 @@ def finish_frozen(box, role, work, variables, observed, operation, image, checks
         log.seek(max(start, end - 65536))
         tail = log.read().decode('utf-8', errors='replace')
     if result.returncode:
-        raise RuntimeError('frozen service execution failed; inspect '+str(work/'execution.log')+
-                           '; resume with: ansible/bin/platform-update update --box '+box+' --role '+role+' --resume '+operation)
+        resume_hint = '; resume with: '+resume_command(box, {'role': role, 'operation_id': operation})
+        raise RuntimeError('frozen service execution failed: '+frozen_cause(result.returncode, tail).replace(resume_hint, '')+
+                           '; inspect '+str(work/'execution.log')+resume_hint)
     return json.loads(tail.strip().splitlines()[-1])
