@@ -117,9 +117,9 @@ class ApplianceDriverTest(unittest.TestCase):
     def test_the_vif_of_the_vm_declares_its_address(self):
         # dom0 gives a guest port without a declared address no network: doc/architecture.md#flow-control-inside-a-zone.
         source=(FILES/'appliance-dom0.py').read_text()
-        self.assertIn("ipv4=ipaddress.IPv4Address(public['ipv4'])",source)
-        self.assertIn("""[f'bridge={public["bridge"]},mac={public["mac"]},ip={ipv4}']""",source)
-        self.assertIn("ipv4=spec['vm_ipv4_address']",(FILES.parents[2]/'lib/appliance_build.py').read_text())
+        self.assertIn("ipv4,ipv6=ipaddress.IPv4Address(public['ipv4']),ipaddress.IPv6Address(public['ipv6'])",source)
+        self.assertIn("""[f'bridge={public["bridge"]},mac={public["mac"]},ip={ipv4} {ipv6}']""",source)
+        self.assertIn("ipv4=spec['vm_ipv4_address'],ipv6=spec['vm_ipv6_address']",(FILES.parents[2]/'lib/appliance_build.py').read_text())
 
     def test_a_rebuild_or_a_retirement_removes_only_the_vm_disk(self):
         source=(FILES/'appliance-dom0.py').read_text()

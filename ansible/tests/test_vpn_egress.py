@@ -378,7 +378,7 @@ class VPNEgressTests(ResourceTestCase):
 
     def test_router_policy_routing_sends_the_tcp_of_each_zone_to_the_gateway(self):
         template = self.router_template('interfaces.j2')
-        values = dict(router_dmz_interface='eth2', router_vpn_egress_redirect_table=111,
+        values = dict(router_dmz_interface='eth2', router_dmz_ipv6='fd09:bc4e:6b1a:200::1/64', router_vpn_egress_redirect_table=111,
                       router_vpn_egress_redirect_priority_base=12000)
         self.assertNotIn('post-up', template.render(**values))
         rendered = template.render(**values, router_vpn_egress_redirect=self.redirect())
@@ -395,9 +395,9 @@ class VPNEgressTests(ResourceTestCase):
                                       for n, source in enumerate(self.redirect()['sources'])])
         self.assertEqual(sorted(int(r.split()[1]) for r in rules),
                          sorted(int(line.split()[-1]) for line in lines if line.startswith('pre-down ip -4 rule del')))
-        # The gateway zone has a private IPv6 link only with a gateway (doc/architecture.md#gateway-ipv6).
+        # Each VM zone has its private IPv6, with or without a gateway (doc/architecture.md#connector-ipv6).
         self.assertEqual(lines[lines.index('iface eth2 inet6 static') + 1], 'address fd09:bc4e:6b1a:200::1/64')
-        self.assertNotIn('inet6', template.render(**values).split('iface eth2', 1)[1].split('\nauto ', 1)[0])
+        self.assertIn('iface eth2 inet6 static\n    address fd09:bc4e:6b1a:200::1/64\n', template.render(**values))
         verification = (REPO_ROOT / 'ansible/roles/router-verification/tasks/main.yml').read_text()
         for text in ("f\"{base}: from {redirect['gateway']} lookup main\"",
                      "f'{base + 1 + n}: from all to {network} lookup main'",
@@ -436,11 +436,9 @@ class VPNEgressTests(ResourceTestCase):
         forward = rendered[rendered.index('chain forward'):rendered.index('chain output')]
         ipv6 = [line.strip() for line in forward.splitlines() if 'iifname "eth2"' in line]
         self.assertEqual(ipv6, ['iifname "eth2" ip6 saddr fd09:bc4e:6b1a:200::41 oifname "eth0" tcp dport 443 accept '
-                                'comment "vpn-egress-tailscale-ipv6-egress"',
-                                'iifname "eth2" meta nfproto ipv6 reject with icmpx admin-prohibited comment "dmz-other-ipv6"'])
-        nat6 = rendered[rendered.index('table ip6 nat'):]
-        self.assertIn('oifname "eth0" ip6 saddr fd09:bc4e:6b1a:200::41 masquerade comment "vpn-egress-ipv6"', nat6)
-        for name in ('vpn-egress-tailscale-ipv6-egress', 'dmz-other-ipv6', 'vpn-egress-ipv6', 'fd09:bc4e:6b1a:200'):
+                                'comment "vpn-egress-tailscale-ipv6-egress"'])
+        self.assertLess(forward.index('vpn-egress-tailscale-ipv6-egress'), forward.index('comment "zone-other-ipv6"'))
+        for name in ('vpn-egress-tailscale-ipv6-egress', 'fd09:bc4e:6b1a:200'):
             self.assertNotIn(name, direct)
         dnsmasq = self.router_template('dnsmasq.conf.j2')
         dns = dict(router_internal_interfaces=['eth2'], router_dns_upstreams=['1.1.1.1', '8.8.8.8'], router_dhcp_ranges=[],

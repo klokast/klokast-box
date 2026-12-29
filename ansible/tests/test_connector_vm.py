@@ -79,7 +79,7 @@ class ConnectorVmRecordTest(unittest.TestCase):
                  '/dev/vg0/lv_demo_node', '/dev/vg0/lv_data.demo.chain']},
                  'network_interfaces': 'iface eth0 inet static\n    gateway 192.168.200.1\n'}
         spec = {'app': 'demo', 'node': 'boxa', 'image': {'service': 'demo', 'packages': []}, 'guest_spec': guest,
-                'node_hostname': 'boxa-node', 'tailnet_tag': 'tag:app-demo', 'exit_node': False,
+                'node_hostname': 'boxa-node', 'tailnet_tag': 'tag:app-demo', 'exit_node': False, 'tailscale_port': 42002,
                 'data': {'dataset': 'chain', 'lv': 'lv_data.demo.chain', 'size': '40G', 'mount': '/var/lib/data/chain'}}
 
         def context(spec):

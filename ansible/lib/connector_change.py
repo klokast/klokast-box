@@ -57,7 +57,7 @@ def capabilities(manifest):
                 entry.get('lv_size', platform_resource_model.IMAGE_LV_SIZE)))
             image = entry.get('image')
             if image:
-                lines.append('VM %s connects to Tailscale, %s, as each connector VM' % (
+                lines.append('VM %s connects to Tailscale, %s, and over IPv6 only to UDP ports of Tailscale, as each connector VM' % (
                     entry['id'], ports(platform_resource_compiler.TAILSCALE_FLOW)))
                 lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
                     entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))

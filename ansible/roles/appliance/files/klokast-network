@@ -5,7 +5,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 # A filter that does not load stops the start: the VM then has no network.
 nft --file /etc/klokast.nft
 ifup eth0
-/usr/sbin/tailscaled --port=41641 --state=/var/lib/tailscale/tailscaled.state >/dev/console 2>&1 &
+/usr/sbin/tailscaled --port="$KLOKAST_TAILSCALE_PORT" --state=/var/lib/tailscale/tailscaled.state >/dev/console 2>&1 &
 for second in $(seq 1 30); do
     [ -S /var/run/tailscale/tailscaled.sock ] && break
     sleep 1

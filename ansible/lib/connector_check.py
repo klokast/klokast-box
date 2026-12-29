@@ -98,7 +98,7 @@ def check_files(repository, source, spec):
     """
     entries = spec['image'].get('files', ())
     contents = connector_source.recipe_files(repository, source, [entry['source'] for entry in entries])
-    config = {'hostname': spec['node_hostname'], 'network_interfaces': '', 'gateway': '', 'dns_name': '', 'tag': '', 'lan_subnet': '',
+    config = {'hostname': spec['node_hostname'], 'network_interfaces': '', 'gateway': '', 'tailscale_port': 0, 'dns_name': '', 'tag': '', 'lan_subnet': '',
               'role': '', 'peer': '', 'devices': {}, 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': '', 'features': spec.get('features', {}), 'containers': spec['image'].get('containers', []),
               'operations': [], 'tailnet_ports': [], 'lan_ports': [],

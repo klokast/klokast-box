@@ -52,30 +52,31 @@ iface {{ router_dmz_interface }} inet static
     post-up ip -4 rule add priority {{ base + 100 + loop.index0 }} from {{ source }} ipproto tcp lookup {{ router_vpn_egress_redirect_table }}
     pre-down ip -4 rule del priority {{ base + 100 + loop.index0 }}
 {% endfor %}
-{# A private address only, for the Tailscale TCP of the gateway; the router sends no router advertisement. See doc/architecture.md#gateway-ipv6. #}
-iface {{ router_dmz_interface }} inet6 static
-    address {{ redirect.router6 }}
 {% endif %}
+{# Each VM zone has a private IPv6 address, only for Tailscale; the router sends no router advertisement. See doc/architecture.md#connector-ipv6. #}
+iface {{ router_dmz_interface }} inet6 static
+    address {{ router_dmz_ipv6 }}
 
 auto {{ router_backend_interface }}
 iface {{ router_backend_interface }} inet static
     address {{ router_backend_ipv4_address }}
     netmask {{ router_backend_ipv4_netmask }}
+iface {{ router_backend_interface }} inet6 static
+    address {{ router_backend_ipv6 }}
 
 auto {{ router_iot_interface }}
 iface {{ router_iot_interface }} inet static
     address {{ router_iot_ipv4_address }}
     netmask {{ router_iot_ipv4_netmask }}
+iface {{ router_iot_interface }} inet6 static
+    address {{ router_iot_ipv6 }}
 
 auto {{ router_usr_interface }}
 iface {{ router_usr_interface }} inet static
     address {{ router_usr_ipv4_address }}
     netmask {{ router_usr_ipv4_netmask }}
-{% if router_air_ipv6 is defined %}
-{# A private address only, for the Tailscale UDP of the runner; the router sends no router advertisement. See doc/architecture.md#runner-ipv6. #}
 iface {{ router_usr_interface }} inet6 static
-    address {{ router_air_ipv6.router6 }}
-{% endif %}
+    address {{ router_usr_ipv6 }}
 
 {# The controller of the box routes and resolves through this link; see doc/architecture.md#controller-network. #}
 auto {{ router_ops_interface }}

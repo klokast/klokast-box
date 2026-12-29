@@ -62,6 +62,7 @@ def context(app, box):
     if spec['image'].get('containers'):
         vm['containers_root'] = guest['lv_size']
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
+              'tailscale_port': spec['tailscale_port'],
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),

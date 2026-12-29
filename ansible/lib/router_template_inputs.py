@@ -21,12 +21,14 @@ def personalization_fixture(repo, manifest, *, runner=True):
     for i, zone in enumerate(('dmz', 'backend', 'iot', 'usr', 'ops'), 1):
         variables.update({f'router_{zone}_interface': 'eth' + str(i),
                           f'router_{zone}_ipv4_address': f'198.18.{i}.1',
-                          f'router_{zone}_ipv4_netmask': '255.255.255.0'})
+                          f'router_{zone}_ipv4_netmask': '255.255.255.0',
+                          f'router_{zone}_ipv6': f'fd00:0:0:{i}::254/64'})
+    variables['router_zone_ipv6_cidrs'] = [f'fd00:0:0:{i}::/64' for i in range(1, 5)]
     variables.update({'router_ops_ipv6_address': 'fd00:0:0:5::1', 'router_ops_ipv6_prefix_length': 64,
                       'router_ops_vm_ipv4_address': '198.18.5.10', 'router_ops_vm_ipv6_address': 'fd00:0:0:5::10',
                       'router_ops_tailscale_nat_port': 41642})
     if runner:
-        variables['router_air_ipv6'] = {'router6': 'fd00:0:0:4::254/64', 'runners': [
+        variables['router_air_ipv6'] = {'runners': [
             {'ipv4': '198.18.4.11', 'ipv6': 'fd00:0:0:4::11', 'nat_port': 41643},
             {'ipv4': '198.18.4.12', 'ipv6': 'fd00:0:0:4::12', 'nat_port': 41644}]}
     files = {'etc/hostname': 'boxa-router\n',

@@ -319,7 +319,7 @@ class BoxAccessTest(ResourceTestCase):
             {item["node"] for item in value["router_managed_dhcp_hosts"]},
             {"boxa"},
         )
-        runner = {"router6": "fd09:bc4e:6b1a:175::254/64", "runners": [
+        runner = {"runners": [
             {"ipv4": "192.168.175.11", "ipv6": "fd09:bc4e:6b1a:175::11", "nat_port": 41643}]}
         compiled["air_ipv6"] = {"boxb": runner}
         self.assertNotIn("router_air_ipv6", compiler.box_access_router_vars(compiled, "boxa"))
@@ -331,7 +331,7 @@ class BoxAccessTest(ResourceTestCase):
         registry = {"boxes": {"boxa": {}, "boxb": {}}, "airunners": ["boxb-air"]}
         value = compiler.air_ipv6(registry, topology)
         first = {"ipv4": "192.168.175.11", "ipv6": "fd09:bc4e:6b1a:175::11", "nat_port": 41643}
-        self.assertEqual(value, {"boxb": {"router6": "fd09:bc4e:6b1a:175::254/64", "runners": [first]}})
+        self.assertEqual(value, {"boxb": {"runners": [first]}})
         # An additional runner takes the addresses and the router port of its number (doc/airunner.md#runner-names).
         several = dict(registry, airunners=["boxb-air", "boxb-air-codex"], airunner_numbers={"boxb-air-codex": 9})
         self.assertEqual(compiler.air_ipv6(several, topology)["boxb"]["runners"],

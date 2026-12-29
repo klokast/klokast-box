@@ -6,7 +6,7 @@ import unittest
 FILES=Path(__file__).resolve().parents[1]/'roles/appliance/files'
 sys.path.insert(0,str(FILES))
 sys.path.insert(0,str(FILES.parents[2]/'lib'))
-CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',network_interfaces='')
+CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',tailscale_port=42002,network_interfaces='')
 
 
 class ConnectorImageTest(unittest.TestCase):
@@ -35,6 +35,7 @@ class ConnectorImageTest(unittest.TestCase):
         self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','demo'})
         self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit',
                          'KLOKAST_DNS_NAME=boxb-exit.example.ts.net','KLOKAST_TAG=tag:app-demo','KLOKAST_GATEWAY=192.168.200.1',
+                         'KLOKAST_TAILSCALE_PORT=42002',
                          'KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo','KLOKAST_LAN_SUBNET=192.168.1.0/24','KLOKAST_DATA_DIR=/var/lib/data/chain',
                          'KLOKAST_ROLE=passive','KLOKAST_PEER=boxa-exit',
                          'KLOKAST_DEVICE_PRINTER=192.168.150.78','KLOKAST_DEVICE_SCAN_UNIT=192.168.150.79',
@@ -146,7 +147,7 @@ class ConnectorImageTest(unittest.TestCase):
         def rules(**change):return app_image.filter_rules(dict(self.CONFIG,**change))
         node=rules(exit_node=False)
         self.assertEqual([line.strip() for line in node.splitlines() if 'dport' in line],
-                         ['iifname "eth0" udp dport 41641 accept','iifname "tailscale0" tcp dport { 80, 8332 } accept',
+                         ['iifname "eth0" udp dport 42002 accept','iifname "tailscale0" tcp dport { 80, 8332 } accept',
                           'iifname "eth0" ip saddr 192.168.1.0/24 tcp dport { 631 } accept'])
         self.assertEqual(node.count('policy drop;'),2)
         # Only the forwarding of an exit node is the task of the connector.
@@ -164,6 +165,8 @@ class ConnectorImageTest(unittest.TestCase):
                 self.assertEqual((checked.returncode,checked.stderr),(0,''))
         network=(FILES/'klokast-network').read_text().splitlines()
         self.assertLess(network.index('nft --file /etc/klokast.nft'),network.index('ifup eth0'))
+        # The VM sends from the port that its filter and the router permit: doc/architecture.md#connector-ipv6.
+        self.assertTrue(any(line.startswith('/usr/sbin/tailscaled --port="$KLOKAST_TAILSCALE_PORT" ') for line in network))
 
     def test_a_declared_account_keeps_its_number_whatever_the_other_packages_are(self):
         # R-DATA-OWNER: a package takes the next free number, and the files of the data disk keep the old one.

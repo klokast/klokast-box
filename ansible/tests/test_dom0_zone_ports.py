@@ -74,6 +74,11 @@ class ZonePortsTest(unittest.TestCase):
         self.assertEqual(elements['ipv4'], [('vif2.0', '192.168.200.2'), ('vif3.0', '192.168.200.3'),
                                             ('vif4.0', '192.168.200.41')])
         self.assertEqual(elements['ipv6'], [('vif4.0', 'fd09::41'), ('vif4.0', 'fe80::/10')])
+        # The vif of a connector VM declares its IPv4 and its IPv6 address: doc/architecture.md#connector-ipv6.
+        both = dict(xenstore(), **{'/local/domain/0/backend/vif/2/0/ip': '192.168.200.2 fd09::2'})
+        elements = self.m.elements(self.m.ports(both, PLATFORM))
+        self.assertIn(('vif2.0', '192.168.200.2'), elements['ipv4'])
+        self.assertEqual(elements['ipv6'][:2], [('vif2.0', 'fd09::2'), ('vif2.0', 'fe80::/10')])
 
     def test_a_platform_guest_ignores_the_address_of_its_vif(self):
         values = dict(xenstore(), **{'/local/domain/0/backend/vif/4/0/ip': '192.168.200.2'})

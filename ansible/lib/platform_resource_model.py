@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import yaml
 
 
-COMPILER_VERSION = 28
+COMPILER_VERSION = 29
 
 
 TAILSCALE_WIREGUARD_PORT = 41641
@@ -560,6 +560,20 @@ def runner_network(topology, number=1):
     if value["ipv4"] not in topology["zones"][allocation["zone"]].get("reserved_ipv4_addresses", []):
         die(f"the Platform runner address {value['ipv4']} must be reserved in its zone")
     return value
+
+
+def connector_vm_network(zone, ipv4_address):
+    """The private IPv6 address and the Tailscale port of a connector VM (doc/architecture.md#connector-ipv6).
+
+    Both follow from the last number of its IPv4 address: 192.168.200.60 has PREFIX:200::60, and its port is
+    the base of the zone plus 60. Thus the NAT of the router never has two VMs with one port.
+    """
+    number = int(ipaddress.IPv4Address(ipv4_address)) - int(ipaddress.IPv4Network(zone["cidr"]).network_address)
+    network, base = ipaddress.IPv6Network(zone["ipv6_cidr"]), zone["tailscale_port_base"]
+    if (not 0 < number < 255 or not network.subnet_of(ipaddress.IPv6Network("fc00::/7"))
+            or ipaddress.IPv6Address(zone["router_ipv6_address"]) not in network or type(base) is not int):
+        die(f"the zone {zone['bridge']} has no valid private IPv6 network for {ipv4_address}")
+    return {"vm_ipv6_address": str(network.network_address + int(str(number), 16)), "tailscale_port": base + number}
 
 
 def dom0_bridge_keys(topology):
