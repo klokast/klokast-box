@@ -320,7 +320,10 @@ without a new connector revision.
   only the JSON manifests and never decompresses a layer. It keeps the layers
   of the last build of each VM. `ghcr.io` has one request limit for all its
   users and refuses some requests of a large image (status 429): the log shows
-  each refusal, and the request waits, for at most 60 seconds.
+  each refusal, and the request waits, for at most 60 seconds. A request
+  without a connection waits in the same way, so that the VPN gateway can
+  [change its relay](vpn-egress.md#gateway-local-feedback). A download that
+  loses its connection continues at the next byte.
 - The isolated build VM has no network. It checks the digest of each manifest,
   and Podman checks each layer. It imports the images into a read-only store of
   the sealed root. No image content runs, and there is no `podman build`.

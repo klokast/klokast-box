@@ -337,6 +337,9 @@ def publish(request, root, approval, repo):
         before = instance.get('apps', {}).get(name) or {}
         # The owner of each box of the previous placement retires the VMs and the router rules of a removal.
         previous_boxes = klokast_instance.placement_boxes(before['placement']) if before.get('placement') else []
+        if request['action'] == 'remove' and not previous_boxes:
+            # A removal that stopped already deleted the placement: each box removes what it still has.
+            previous_boxes = sorted(instance['boxes'])
         if after:
             instance.setdefault('apps', {})[name] = after
         else:

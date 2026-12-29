@@ -26,6 +26,7 @@ import machine_status
 from platform_resource_model import HEALTH_OPERATION, OPERATION_PORT
 import platform_resource_runtime
 import platform_source
+from platform_updates import UpdateError
 
 REPO = Path(__file__).resolve().parents[2]
 FILES = ('klokast-storage.openrc', 'klokast-storage', 'klokast-network.openrc', 'klokast-network',
@@ -325,7 +326,7 @@ def worker(operation):
                     for old in found:
                         retire(old)
                     print('%d recorded VM of %s on %s retired' % (len(found), app, box), flush=True)
-        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, SystemExit) as error:
+        except (UpdateError, RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError, SystemExit) as error:
             # A tool that exits with its reason on stderr wrote it to the log; the record keeps its last lines.
             sys.stdout.flush(); sys.stderr.flush()
             tail = (directory / 'job.log').read_bytes()[-3000:].decode(errors='replace').splitlines()[-25:]

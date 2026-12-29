@@ -52,7 +52,9 @@ checked the change on the platform owner; else it names both commits. One job
 of an application on a box runs at a time. The jobs are in
 `/var/lib/klokast/connector-jobs` on that controller. The apply also runs when
 the Instance did not change, so the same command completes an apply that
-failed.
+failed. A repeated removal runs on each box, because the Instance no longer
+names the placement. Complete a stopped removal before `kk connector add` with
+other boxes: a box without its removal job still runs its VM.
 
 Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or
@@ -88,7 +90,8 @@ application that the Instance declares present.
 ## VM build and retirement
 
 On the controller that owns the box, `ansible/bin/platform-connector-vm build`
-stops the previous VM, then builds, qualifies and starts the new one. It
+downloads all inputs, stops the previous VM, then builds, qualifies and starts
+the new one. A failed download leaves the previous VM as it is. The build
 reports success only when the Tailscale API shows the one new identity of the
 VM, with its tag, connected to the control server. It waits for that up to 5
 minutes, then fails with the state that it saw; the VM stays installed and

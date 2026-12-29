@@ -144,16 +144,16 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
             work=Path(temporary);work.chmod(0o700)
             status=json.loads(subprocess.check_output(['tailscale','status','--json'],text=True))
             inventory=vm_local_images.inventory(REPO,work/'inventory',box,status)
+            # All downloads come before the previous VM stops: a failed download changes nothing.
             if containers:
-                # Before the previous VM stops: a failed download changes nothing.
                 config=dict(config,containers=container_images.fetch(containers,blobs(vm),work/'images.tar'))
                 (evidence/'containers.json').write_text(json.dumps(config['containers'],indent=2)+'\n')
-            playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
-            revoke(config['hostname'],tag)
             inputs=vm_template_inputs.freeze_local(work/'inputs',profile,branch,implementation['commit'],expected_profile=profile_name,
                                                    apk_network_timeout=10,cache_root=cache(),
                                                    component_resolver=lambda directory:router_tailscale.freeze(directory,REPO,openrc=router_tailscale.COMMON_OPENRC))
             (evidence/'inputs.json').write_text(json.dumps(inputs,indent=2)+'\n')
+            playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
+            revoke(config['hostname'],tag)
             base=REPO/'ansible/roles/vm-template-builder/files/vm-template-build-guest'
             boot=vm_template_inputs.bootstrap(work/'inputs',work/'boot',FILES/'build-guest.py',expected_profile=profile_name,
                                                job_files={'base_build.py':base,'appliance_image.py':FILES/(kind+'_image.py'),

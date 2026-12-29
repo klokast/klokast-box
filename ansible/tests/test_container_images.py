@@ -1,8 +1,10 @@
 """The pinned container images of a connector VM: doc/connectors.md#container-images."""
 import hashlib
+import http.client
 import io
 import json
 from pathlib import Path
+import ssl
 import sys
 import tarfile
 import tempfile
@@ -41,7 +43,7 @@ class Registry:
         self.content[kind + '/sha256:' + digest(raw)] = raw
         return digest(raw)
 
-    def request(self, url, token=None):
+    def request(self, url, token=None, start=0):
         self.asked.append(url)
         if '/token?' in url:
             return io.BytesIO(b'{"token": "anonymous"}')
@@ -112,6 +114,63 @@ class ContainerImagesTest(unittest.TestCase):
             result, shown, count = self.ask(status)
             self.assertEqual((count, shown), (1, ''))
             self.assertIn(str(status), result)
+
+    def test_a_connection_that_fails_is_asked_again_and_an_untrusted_certificate_is_not(self):
+        for cut in (urllib.error.URLError(ssl.SSLEOFError('unexpected EOF')), ConnectionResetError('reset'),
+                    http.client.RemoteDisconnected('closed')):
+            result, shown, count = self.ask(cut, cut, 'the content')
+            self.assertEqual((result, count, shown.count('wait of 1 second')), ('the content', 3, 2))
+        result, _, count = self.ask(*[ConnectionResetError('reset')] * (container_images.MAX_WAIT + 1))
+        self.assertEqual(count, container_images.MAX_WAIT + 1)
+        self.assertIn('reset, still after 60 seconds', result)
+        result, _, count = self.ask(urllib.error.URLError(ssl.SSLCertVerificationError('untrusted')))
+        self.assertEqual(count, 1)
+        self.assertIn('untrusted', result)
+
+    def test_a_cut_download_continues_at_the_next_byte(self):
+        content = bytes(range(256)) * 12288  # 3 MiB
+        path, starts = self.base / 'blob', []
+
+        class Cut(io.BytesIO):
+            def __init__(self, raw, end, error):
+                super().__init__(raw[:end])
+                self.length, self.error = len(raw) - len(raw[:end]), error
+
+            def read(self, size):
+                chunk = super().read(size)
+                if not chunk and self.error:
+                    raise self.error
+                return chunk
+
+        def download(*ends):
+            starts.clear()
+            left = list(ends)
+
+            def request(url, token, start):
+                starts.append(start)
+                return Cut(content[start:], *left.pop(0))
+            with mock.patch.object(container_images, 'request', request), \
+                    mock.patch('sys.stderr', new_callable=io.StringIO) as shown:
+                container_images.download('https://ghcr.io/x', None, path, digest(content), len(content))
+            return shown.getvalue()
+        mebibyte = 1024**2
+        shown = download((mebibyte, ssl.SSLEOFError('unexpected EOF')), (mebibyte + 5, None), (None, None))
+        self.assertEqual((starts, path.read_bytes() == content), ([0, mebibyte, 2 * mebibyte + 5], True))
+        self.assertRegex(shown, 'stopped after 1048576 bytes: .*unexpected EOF')
+        self.assertIn('the connection closed 1048571 bytes before the end', shown)
+        path.unlink()
+        # A connection that gives nothing ends the download.
+        with self.assertRaisesRegex(RuntimeError, 'stopped after 1048576 bytes: .*reset'):
+            download((mebibyte, None), (0, ConnectionResetError('reset')))
+        self.assertFalse(path.exists())
+
+    def test_a_server_that_does_not_continue_a_download_is_an_error(self):
+        opener = mock.Mock()
+        opener.open.return_value = mock.MagicMock(status=200)
+        with mock.patch.object(container_images.urllib.request, 'build_opener', return_value=opener), \
+                self.assertRaisesRegex(RuntimeError, 'cannot continue at byte 7: the server answers with the status 200'):
+            container_images.request('https://ghcr.io/x', None, 7)
+        self.assertEqual(opener.open.call_args[0][0].headers['Range'], 'bytes=7-')
 
     def test_changed_content_is_refused_and_not_kept(self):
         for change, message in ((b'other bytes', 'has the digest sha256:'), (b'layer bytes and more', 'is larger than 11 bytes')):
