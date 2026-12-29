@@ -259,6 +259,10 @@ class ChangeTests(Case):
         self.run_change(self.request('remove'))
         kept = {'library': {'box': self.box, 'retention': 'preserve'}}
         self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'absent', 'source': self.source(commit), 'data': kept})
+        # The same command completes a removal that stopped: the Instance no longer names the placement.
+        _, again = self.run_change(self.request('remove'))
+        self.assertEqual((again['changed'], again['previous_boxes']), (False, sorted(self.document()['boxes'])))
+        self.assertIn(self.box, again['previous_boxes'])
         self.run_change(self.request('add', commit))
         self.assertEqual(self.document()['apps']['demo']['data'], kept)
 
