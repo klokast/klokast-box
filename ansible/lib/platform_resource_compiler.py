@@ -915,18 +915,20 @@ def removal_boxes(compiled, app_name):
     return boxes
 
 
-def undeclared_app_removal(compiled, app_name, box):
-    """Return the plan that removes the router resources of an application that the registry no longer declares.
+def app_removal(compiled, app_name, box):
+    """Return the plan that removes the router resources of an application that no longer runs.
 
-    kk connector remove deletes the declaration of an application without data, so no plan names it any more;
+    kk connector remove deletes the declaration of an application without data. An application with data
+    stays declared, disabled and without a box. In both cases no plan names a box for it, so BOX comes from the caller;
     the router reconcile removes each resource that names it as an owner and that the plan does not keep.
     """
     model.validate_app_id(app_name)
-    if app_name in (compiled.get("apps") or {}):
-        model.die(f"apps.{app_name} is declared; apply-removal is only for an application that the registry no longer declares")
+    if ((compiled.get("apps") or {}).get(app_name) or {}).get("enabled"):
+        model.die(f"apps.{app_name} is enabled; apply-removal is only for an application that is absent or disabled")
     if box not in set(compiled["boxes"]) | set(compiled.get("box_configs") or {}):
         model.die(f"registry has no box {box}")
     result = copy.deepcopy(compiled)
+    result["apps"].pop(app_name, None)
     result["app_resource_cleanup_scopes"] = [*(compiled.get("app_resource_cleanup_scopes") or []),
                                              build_app_resource_cleanup_scope(app_name, box, "undeclared-app")]
     return result

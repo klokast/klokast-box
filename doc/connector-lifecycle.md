@@ -40,7 +40,8 @@ the report and asks for the confirmation.
    stop: that controller would apply the previous declaration.
 9. Apply: `platform-apply network` on the platform owner, then an apply job on
    the owner of each box with a VM of the application. The job applies the
-   router rules (`platform-resources --app NAME apply`), then builds the VM
+   router rules of that box
+   (`platform-resources --app NAME --box BOX apply`), then builds the VM
    (`platform-connector-vm build`). `kk` follows the steps of the job and
    shows the end of its log when it fails.
 
@@ -78,10 +79,10 @@ job on the owner of each box of the previous placement, then applies
 controller sees a connector VM, and can revoke its identity, only while the
 Tailnet policy declares its tag. The job retires the VMs that the
 [build records](#vm-build-and-retirement) name, then removes the router rules of the
-application. For an absent application that keeps data, the normal apply
-removes them; for a removed declaration,
+application on that box:
 `platform-resources --app NAME --box BOX apply-removal` removes each router
-rule that names the application as its owner. A removal job refuses an
+rule that names the application as its owner. It does the same for a removed
+declaration and for an absent application that keeps data. A removal job refuses an
 application that the Instance declares present.
 
 ## VM build and retirement

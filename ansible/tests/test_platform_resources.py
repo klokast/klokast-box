@@ -335,13 +335,13 @@ class ResourceCompilerTest(ResourceTestCase):
             compiled_with(manifest, {"rpc-lan": True}, dict(box, rg_lan={}))
         self.assertIn("requires a declared private RG LAN IPv4 subnet", stderr.getvalue())
 
-    def test_the_removal_of_an_undeclared_app_selects_only_its_router(self):
+    def test_the_removal_of_an_app_selects_only_its_router(self):
         path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}}, "apps": {}})
         compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
         box = "boxa"
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             compiler.boxes_for_scope(compiled, ["exit-node"])
-        removal = compiler.undeclared_app_removal(compiled, "exit-node", box)
+        removal = compiler.app_removal(compiled, "exit-node", box)
         self.assertEqual(compiler.boxes_for_scope(removal, ["exit-node"]), [box])
         self.assertEqual(compiler.resource_hosts_for_scope(removal, ["exit-node"]), [box + "-router"])
         self.assertEqual(removal["app_resource_cleanup_scopes"][-1]["reason"], "undeclared-app")
@@ -350,12 +350,16 @@ class ResourceCompilerTest(ResourceTestCase):
         for app, where, message in (("exit-node", "nowhere", "registry has no box nowhere"), ("../x", box, "")):
             stderr = io.StringIO()
             with self.subTest(app=app), redirect_stderr(stderr), self.assertRaises(SystemExit):
-                compiler.undeclared_app_removal(compiled, app, where)
+                compiler.app_removal(compiled, app, where)
             self.assertIn(message, stderr.getvalue())
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            compiler.undeclared_app_removal(dict(compiled, apps={"print-server": {}}), "print-server", box)
-        self.assertIn("apps.print-server is declared", stderr.getvalue())
+            compiler.app_removal(dict(compiled, apps={"print-server": {"enabled": True}}), "print-server", box)
+        self.assertIn("apps.print-server is enabled", stderr.getvalue())
+        # An application that keeps its data stays declared: disabled and without a box.
+        kept = compiler.app_removal(dict(compiled, apps={"photos": {"enabled": False, "boxes": []}}), "photos", box)
+        self.assertEqual(compiler.boxes_for_scope(kept, ["photos"]), [box])
+        self.assertEqual(compiler.resource_hosts_for_scope(kept, ["photos"]), [box + "-router"])
 
     def test_a_connector_that_needs_a_shared_zone_vm_is_refused(self):
         import connector_source
