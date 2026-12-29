@@ -47,6 +47,16 @@ router_iot_ipv4_netmask: "{{ platform_zones.iot.router_ipv4_netmask }}"
 router_usr_ipv4_address: "{{ platform_zones.usr.router_ipv4_address }}"
 router_usr_ipv4_prefix: "{{ platform_zones.usr.router_ipv4_prefix }}"
 router_usr_ipv4_netmask: "{{ platform_zones.usr.router_ipv4_netmask }}"
+# The private IPv6 network of each VM zone; see doc/architecture.md#connector-ipv6.
+router_dmz_ipv6: "{{ platform_zones.dmz.router_ipv6_address }}/{{ platform_zones.dmz.ipv6_prefix_length }}"
+router_backend_ipv6: "{{ platform_zones.bak.router_ipv6_address }}/{{ platform_zones.bak.ipv6_prefix_length }}"
+router_iot_ipv6: "{{ platform_zones.iot.router_ipv6_address }}/{{ platform_zones.iot.ipv6_prefix_length }}"
+router_usr_ipv6: "{{ platform_zones.usr.router_ipv6_address }}/{{ platform_zones.usr.ipv6_prefix_length }}"
+router_zone_ipv6_cidrs:
+  - "{{ platform_zones.dmz.ipv6_cidr }}"
+  - "{{ platform_zones.bak.ipv6_cidr }}"
+  - "{{ platform_zones.iot.ipv6_cidr }}"
+  - "{{ platform_zones.usr.ipv6_cidr }}"
 router_ops_ipv4_address: "{{ platform_control_zones.ops.router_ipv4_address }}"
 router_ops_ipv4_prefix: "{{ platform_control_zones.ops.router_ipv4_prefix }}"
 router_ops_ipv4_netmask: "{{ platform_control_zones.ops.router_ipv4_netmask }}"
@@ -235,14 +245,16 @@ router_static_interfaces: "{{ router_local_presence_static_interfaces + router_b
 
 # Same-box Tailscale direct transport between the controller and the VM zones.
 # Tailnet ACLs still authorize overlay services; these rules only permit the
-# WireGuard underlay, so management traffic of the box does not use a relay.
+# WireGuard underlay, so management traffic of the box does not use a relay. A connector
+# VM has its own Tailscale port (doc/architecture.md#connector-ipv6).
 router_tailscale_interzone_udp_rules: >-
   {%- set rules = [] -%}
   {%- set ops = platform_control_zones.ops -%}
   {%- for name in ['bak', 'dmz', 'iot', 'usr'] -%}
   {%- set zone = platform_zones[name] -%}
   {%- set _ = rules.append({'in_interface': ops.router_interface, 'out_interface': zone.router_interface,
-      'source': ops.vm_ipv4_address, 'destination': zone.cidr, 'port': 41641, 'comment': 'ops-' ~ name ~ '-tailscale-underlay'}) -%}
+      'source': ops.vm_ipv4_address, 'destination': zone.cidr, 'comment': 'ops-' ~ name ~ '-tailscale-underlay',
+      'port': '{ 41641, ' ~ zone.tailscale_port_base ~ '-' ~ (zone.tailscale_port_base + 255) ~ ' }'}) -%}
   {%- set _ = rules.append({'in_interface': zone.router_interface, 'out_interface': ops.router_interface,
       'source': zone.cidr, 'destination': ops.vm_ipv4_address, 'port': 41641, 'comment': name ~ '-ops-tailscale-underlay'}) -%}
   {%- endfor -%}
@@ -254,10 +266,8 @@ router_tailscale_udp_egress_rules:
     source_ports: [41641]
     destination_ports: [3478]
 
-# The VM zones stay IPv4-only: no router advertisement and no prefix delegation.
-# Only the ops link has IPv6, for Tailscale UDP (doc/architecture.md#controller-ipv6),
-# the runner, for Tailscale UDP (doc/architecture.md#runner-ipv6), and the gateway,
-# for Tailscale TCP (doc/architecture.md#gateway-ipv6).
+# No router advertisement and no prefix delegation: the private IPv6 of the ops link and of
+# the VM zones carries only Tailscale (doc/architecture.md#connector-ipv6).
 router_enable_dnsmasq: true
 
 router_base_internal_interfaces:

@@ -206,6 +206,9 @@ class ChangeTests(Case):
         super().setUp()
         self.published_instance()
         self.box = sorted(self.document()['boxes'])[0]
+        self.devices = []
+        patcher = patch.object(change.health_checks, 'tailnet_devices', lambda: self.devices)
+        patcher.start(); self.addCleanup(patcher.stop)
 
     def request(self, action, commit=None, key='maintainer', **values):
         value = {'action': action, 'name': 'demo', **values}
@@ -265,6 +268,40 @@ class ChangeTests(Case):
         self.assertIn(self.box, again['previous_boxes'])
         self.run_change(self.request('add', commit))
         self.assertEqual(self.document()['apps']['demo']['data'], kept)
+
+    def test_an_application_is_not_added_while_an_earlier_vm_exists(self):
+        text = MANIFEST + 'datasets:\n  - {id: library, type: durable_user_data, rationale: Files.}\n'
+        commit = self.release(manifest=text)
+        def machine(name, app): return {'hostname': name, 'tags': ['tag:app-' + app]}
+        # Another installation of the same connector has its own tag.
+        self.devices = [machine(self.box + '-other', 'demo-other'), {'hostname': 'laptop'}]
+        report, _ = self.run_change(self.request('add', commit))
+        # An update and a removal run while the VM exists.
+        self.devices = [machine(self.box + '-demo', 'demo')]
+        self.run_change(self.request('update', commit))
+        self.run_change(self.request('remove'))
+        before = git(self.origin, 'rev-parse', 'main')
+        # The old VM is on a box of the new placement, or on another one.
+        for name in (self.box + '-demo', 'boxz-demo'):
+            self.devices = [machine(name, 'demo')]
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    change.ChangeError, 'did not end: the Tailnet still has ' + name + r'\. Complete it first with `kk connector remove demo`'):
+                change.prepare(self.request('add', commit), self.live)
+        # A VM that comes back after the report stops the publication.
+        self.devices = []
+        request = self.request('add', commit)
+        report = change.prepare(request, self.live)[0]
+        self.devices = [machine(self.box + '-demo', 'demo')]
+        with self.assertRaisesRegex(change.ChangeError, 'did not end'):
+            change.publish(request, self.live, report['approval'], REPO_ROOT)
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
+        # Without a declaration, kk connector remove refuses the name: the message gives the job of the box.
+        with patch.object(platform_source, 'implementation', return_value={'commit': 'c' * 40}), self.assertRaisesRegex(
+                change.ChangeError, 'smith@%s-ops .* --app demo --box %s --commit c{40} --remove`' % (self.box, self.box)):
+            change.require_removed('demo', {'boxes': {self.box: {}}, 'apps': {}})
+        with patch.object(change.health_checks, 'tailnet_devices', side_effect=OSError('no doas')), \
+                self.assertRaisesRegex(change.ChangeError, 'cannot read the Tailnet devices .* no doas'):
+            change.prepare(request, self.live)
 
     def test_parameters_are_set_checked_shown_and_reset(self):
         text = MANIFEST + """features:
@@ -488,19 +525,39 @@ resources:
                        for c in compiled['app_resource_claims'])
         # Without `required`, a resource is active. The Platform adds the flow of Tailscale: no manifest names it.
         self.assertEqual(rules, [('source', '192.168.200.60', 'tcp', [8443]), ('tailscale', '192.168.200.60', 'tcp', [443]),
-                                 ('tailscale', '192.168.200.60', 'udp', [3478, 41641])])
+                                 ('tailscale', '192.168.200.60', 'udp', [3478, 41641]),
+                                 ('tailscale', 'fd09:bc4e:6b1a:200::60', 'udp', [3478, '41641-41651'])])
         for claim in compiled['app_resource_claims']:
-            self.assertIn('192.168.0.0/16', claim['normalized']['destination_exclusions'])
+            if ':' not in claim['normalized']['source']:
+                self.assertIn('192.168.0.0/16', claim['normalized']['destination_exclusions'])
+        # Over IPv6 the VM reaches only the Tailscale ports of public addresses, from its own port: doc/architecture.md#connector-ipv6.
+        ipv6 = next(c['content'] for c in compiled['app_resource_claims'] if ':' in c['normalized']['source'])
+        self.assertIn(' ip6 saddr fd09:bc4e:6b1a:200::60 ip6 daddr 2000::/3 udp sport 42060 '
+                      'udp dport { 3478, 41641-41651 } accept comment ', ipv6)
+        guest = compiled['app_vm_specs'][0]
+        self.assertEqual((guest['vm_ipv6_address'], guest['tailscale_port']), ('fd09:bc4e:6b1a:200::60', 42060))
+        self.assertTrue(guest['guest_spec']['network_interfaces'].endswith(
+            'iface eth0 inet6 static\n    address fd09:bc4e:6b1a:200::60/64\n    gateway fd09:bc4e:6b1a:200::1\n'))
         # A resource that a feature binds is optional.
         self.assertEqual(compiled['tailnet_resources'], [])
         opened = self.compile_short(self.SHORT, {'web-door': True})['tailnet_resources']
         self.assertEqual([(r['hostname'], r['tag']) for r in opened], [(self.box + '-web', 'tag:app-demo')])
         lines = change.capabilities(instance.connector_manifest('demo', self.SHORT, 'a' * 40))
         self.assertEqual(lines[:2], ['VM vm in the zone dmz: 512 MiB memory, default CPUs, 4G disk',
-                                     'VM vm connects to Tailscale, TCP 443, UDP 3478 41641, as each connector VM'])
+                                     'VM vm connects to Tailscale, TCP 443, UDP 3478 41641, and over IPv6 only to UDP ports of Tailscale, as each connector VM'])
         self.assertIn('Network source: the VM connects to the Internet, TCP 8443', lines)
         self.assertIn('Tailnet machine {box}-web with tag:app-demo', lines)
         self.assertIn('web-door is optional; a feature enables it', lines)
+
+    def test_the_vms_of_one_application_reach_each_other_over_ipv6(self):
+        # The copy between two boxes: each VM may also send to the Tailscale port of the other one.
+        vms = [{'node': box, 'resource': 'vm', 'zone': 'dmz', 'vm_ipv4_address': '192.168.200.%d' % number, 'tailscale_port': 42000 + number,
+                'vm_ipv6_address': 'fd09:bc4e:6b1a:200::%d' % number} for box, number in (('boxa', 2), ('boxb', 6))]
+        rules = []
+        topology = platform_resource_compiler.model.load_topology(repo_root=REPO_ROOT)
+        platform_resource_compiler._compile_tailscale('demo', 'boxa', vms[0], vms, rules, topology)
+        ipv6 = [rule for rule in rules if ':' in rule['source']]
+        self.assertEqual([(rule['source_port'], rule['ports']) for rule in ipv6], [(42002, [3478, '41641-41651', 42006])])
 
     def test_a_manifest_cannot_contradict_its_vm(self):
         accepted = self.SHORT.replace('type: wan_egress,', 'type: wan_egress, from_zone: dmz, required: true,').replace(

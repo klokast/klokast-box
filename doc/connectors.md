@@ -87,8 +87,9 @@ resources:
 - A resource is active. When a feature names it in `resource_bindings`, it is
   optional, and the value of the feature enables it.
 - The Platform gives the VM its Tailnet identity, and the flow of Tailscale
-  itself: TCP 443, UDP 3478 and 41641 to public addresses. The manifest names
-  only the flows of the application.
+  itself: TCP 443, UDP 3478 and 41641 to public addresses, and over IPv6 only
+  UDP to the [ports of Tailscale](architecture.md#connector-ipv6). The manifest
+  names only the flows of the application, which use IPv4.
 - `rationale` tells the family admin why. The approval report shows what the
   Platform enforces, not what the maintainer says about the code in the VM.
 - No text has a control or format character, because the family admin reads it
@@ -223,6 +224,7 @@ once makes the start, and thus the image qualification, fail.
 - `KLOKAST_HOSTNAME`, `KLOKAST_DNS_NAME` (the MagicDNS name of the VM) and
   `KLOKAST_TAG`.
 - `KLOKAST_GATEWAY`: the router of the zone, also its DNS resolver.
+- `KLOKAST_TAILSCALE_PORT`: the UDP port from which the Tailscale of the VM sends.
 - `KLOKAST_DEVICE_NAME`: the address of each managed device of the
   application on that box. `NAME` is the device id in capitals, with `_`
   for `-`.
@@ -417,6 +419,19 @@ example so that only one account connects to the Internet. It uses a table with
 its own name, and not `flush ruleset`: that also deletes the table of the
 Platform. The filter is a second barrier: a program with `root` in the VM can
 change it, so the [boundary](#what-runs-where) stays outside the VM.
+
+<a id="filter-ipv6"></a>
+A filter that drops outgoing traffic must permit the
+[private IPv6 of Tailscale](architecture.md#connector-ipv6), or its peers can
+stay via-DERP. Connection tracking does not cover neighbor discovery, so `ct
+state established` does not permit it. Reject all other IPv6, so that a program
+uses IPv4 at once. `tailscale_port` is `KLOKAST_TAILSCALE_PORT`:
+
+```
+oifname "eth0" icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+oifname "eth0" ip6 daddr 2000::/3 udp sport $tailscale_port udp dport { 3478, 41641-41651, 42000-43023 } meta skuid "root" accept
+oifname "eth0" meta nfproto ipv6 reject with icmpx admin-prohibited
+```
 
 ## Parameters
 

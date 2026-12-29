@@ -172,7 +172,7 @@ def main(box,operation,action):
             not re.fullmatch(r'00:16:3e(:[0-9a-f]{2}){3}',public['mac'])):
         raise RuntimeError('invalid compiled '+KIND+' network attachment')
     # dom0 drops each frame of the VM with another source address: klokast-zone-ports.
-    ipv4=ipaddress.IPv4Address(public['ipv4'])
+    ipv4,ipv6=ipaddress.IPv4Address(public['ipv4']),ipaddress.IPv6Address(public['ipv6'])
     for name,record in request['files'].items():
         path=work/name;safe_file(path,2100*MIB)
         if path.stat().st_size!=record['bytes'] or checksum(path)!=record['sha512']:raise RuntimeError(KIND+' input bytes changed')
@@ -234,7 +234,7 @@ def main(box,operation,action):
     public=request['public']
     config=configuration(work,KIND,identity,BASE/'current-kernel',BASE/'current-initramfs',
             'console=hvc0 root=/dev/xvda1 ro modules=ext4', [f'phy:{LV},xvda,w',*([f'phy:{data},xvdb,w'] if data else [])],
-            [f'bridge={public["bridge"]},mac={public["mac"]},ip={ipv4}'],memory=VM['memory'],vcpus=VM['vcpus'])
+            [f'bridge={public["bridge"]},mac={public["mac"]},ip={ipv4} {ipv6}'],memory=VM['memory'],vcpus=VM['vcpus'])
     shutil.copyfile(config,'/etc/xen/'+KIND+'.cfg')
     Path('/etc/xen/auto').mkdir(exist_ok=True)
     Path('/etc/xen/auto/'+KIND+'.cfg').symlink_to('/etc/xen/'+KIND+'.cfg')

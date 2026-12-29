@@ -21,7 +21,10 @@ the report and asks for the confirmation.
    Refuse another manifest interface version.
 3. Show the requested capabilities in plain words, and the key fingerprint:
    zones, public ingress, Tailnet identity, devices, storage, dependencies and
-   operations. The family admin confirms.
+   operations. The family admin confirms. `add` stops here while the Tailnet has
+   a machine with the tag of the application: a removal on some box did not
+   end, and two active VMs would each accept data. The error gives the command
+   that completes the removal.
 4. Refuse a missing dependency (planned: manifest version 1 has no dependency
    field). `kk` does not add a dependency itself; see
    [application dependencies](klokast-instance-specification.md#application-dependencies).
@@ -53,8 +56,7 @@ of an application on a box runs at a time. The jobs are in
 `/var/lib/klokast/connector-jobs` on that controller. The apply also runs when
 the Instance did not change, so the same command completes an apply that
 failed. A repeated removal runs on each box, because the Instance no longer
-names the placement. Complete a stopped removal before `kk connector add` with
-other boxes: a box without its removal job still runs its VM.
+names the placement.
 
 Repeat `--box` for more boxes; for an active-passive application, the first box
 is the active one. An application that has a declaration without a source, or

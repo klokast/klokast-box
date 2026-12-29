@@ -273,17 +273,18 @@
       - '"ops-other-ipv6" in verify_router_nft_ruleset.stdout'
       - >-
         (router_air_ipv6 is not defined)
-        or (verify_router_ip6_route.stdout is search((router_air_ipv6.router6 | regex_replace('::[0-9a-f]+/', '::/')) ~ ' dev ' ~ router_usr_interface)
-            and '"air-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout
-            and '"usr-other-ipv6"' in verify_router_nft_ruleset.stdout
-            and '"air-tailscale-fixed-port"' in verify_router_nft_ruleset.stdout
-            and '"air-ipv6-stun"' in verify_router_nft_ruleset.stdout)
+        or ('"air-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout
+            and '"air-tailscale-fixed-port"' in verify_router_nft_ruleset.stdout)
       - >-
         (router_vpn_egress_redirect is not defined)
-        or (verify_router_ip6_route.stdout is search((router_vpn_egress_redirect.router6 | regex_replace('::[0-9a-f]+/', '::/')) ~ ' dev ' ~ router_dmz_interface)
-            and '"vpn-egress-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout
-            and '"dmz-other-ipv6"' in verify_router_nft_ruleset.stdout
-            and '"vpn-egress-ipv6"' in verify_router_nft_ruleset.stdout)
+        or ('"vpn-egress-tailscale-ipv6-egress"' in verify_router_nft_ruleset.stdout)
+      # The private IPv6 of each VM zone: doc/architecture.md#connector-ipv6.
+      - verify_router_ip6_route.stdout is search(platform_zones.dmz.ipv6_cidr ~ ' dev ' ~ router_dmz_interface)
+      - verify_router_ip6_route.stdout is search(platform_zones.bak.ipv6_cidr ~ ' dev ' ~ router_backend_interface)
+      - verify_router_ip6_route.stdout is search(platform_zones.iot.ipv6_cidr ~ ' dev ' ~ router_iot_interface)
+      - verify_router_ip6_route.stdout is search(platform_zones.usr.ipv6_cidr ~ ' dev ' ~ router_usr_interface)
+      - '"zone-other-ipv6" in verify_router_nft_ruleset.stdout'
+      - '"zone-ipv6" in verify_router_nft_ruleset.stdout'
       - "'noipv4ll' in verify_router_dhcpcd_conf.stdout"
       - "'enable-ra' not in verify_router_dnsmasq_conf.stdout"
       - >-

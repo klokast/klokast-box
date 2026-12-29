@@ -20,7 +20,7 @@ import time
 import appliance_build
 import connector_operation
 import connector_source
-from health_checks import check, tailnet_devices, tailnet_identity, xen_checks
+from health_checks import check, tailnet_devices, tailnet_identity, tailnet_vms, xen_checks
 import klokast_instance
 import machine_status
 from platform_resource_model import HEALTH_OPERATION, OPERATION_PORT
@@ -62,6 +62,7 @@ def context(app, box):
     if spec['image'].get('containers'):
         vm['containers_root'] = guest['lv_size']
     config = {'hostname': spec['node_hostname'], 'network_interfaces': guest['network_interfaces'], 'gateway': gateway,
+              'tailscale_port': spec['tailscale_port'],
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
@@ -144,8 +145,7 @@ def require_no_vm(app, box):
         devices = tailnet_devices()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise RuntimeError('cannot read the Tailnet devices to check that no VM of ' + app + ' is left: ' + str(error)) from error
-    left = sorted(name for name in (str(d.get('hostname', '')).split('.')[0] for d in devices if 'tag:app-' + app in (d.get('tags') or []))
-                  if name.startswith(box + '-'))
+    left = [name for name in tailnet_vms(app, devices) if name.startswith(box + '-')]
     if left:
         raise RuntimeError('no VM of %s on %s is recorded in %s, but the Tailnet has %s; nothing was retired' % (app, box, RECORDS, ', '.join(left)))
 

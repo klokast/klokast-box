@@ -10,10 +10,12 @@ import hashlib
 import ipaddress
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 
 import command_failure
 import connector_source
+import health_checks
 import klokast_instance
 import platform_resource_compiler
 import platform_resource_model
@@ -55,7 +57,7 @@ def capabilities(manifest):
                 entry.get('lv_size', platform_resource_model.IMAGE_LV_SIZE)))
             image = entry.get('image')
             if image:
-                lines.append('VM %s connects to Tailscale, %s, as each connector VM' % (
+                lines.append('VM %s connects to Tailscale, %s, and over IPv6 only to UDP ports of Tailscale, as each connector VM' % (
                     entry['id'], ports(platform_resource_compiler.TAILSCALE_FLOW)))
                 lines.append('VM %s: Alpine packages %s; %d connector files; starts the service %s' % (
                     entry['id'], ' '.join(image['packages']), len(image.get('files', ())), image['service']))
@@ -300,6 +302,30 @@ def advance(root, revision):
     git(root, 'merge', '-q', '--ff-only', revision)
 
 
+def require_removed(name, instance):
+    """Refuse to add an application while a VM of an earlier installation exists on any box.
+
+    An added application was not present, so each VM with its tag is left from a removal that did not end. Two active
+    VMs would each accept data. A box of the new placement counts too: its old VM runs until the apply job of that box.
+    """
+    try:
+        devices = health_checks.tailnet_devices()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ChangeError('cannot read the Tailnet devices to check that no VM of ' + name + ' is left: ' + str(error)) from error
+    left = health_checks.tailnet_vms(name, devices)
+    if not left:
+        return
+    if name in (instance.get('apps') or {}):
+        advice = '`kk connector remove ' + name + '`'
+    else:
+        # kk connector remove needs a declaration; the job of the box needs none.
+        commit = platform_source.implementation()['commit']
+        advice = ' and '.join('`tailscale ssh smith@%s-ops %s/ansible/bin/platform-connector-vm apply --app %s --box %s --commit %s --remove`' % (
+            box, REPO, name, box, commit) for box in sorted(instance['boxes']) if any(vm.startswith(box + '-') for vm in left))
+    raise ChangeError('an earlier removal of %s did not end: the Tailnet still has %s. Complete it first with %s' % (
+        name, ', '.join(left), advice or 'the removal of these machines from the Tailnet'))
+
+
 def prepare(request, root):
     """Return (report, application after the change) for the published Instance at ROOT."""
     raw = (root / klokast_instance.INSTANCE_PATH).read_bytes()
@@ -318,6 +344,8 @@ def prepare(request, root):
                                               [item['source'] for item in entry.get('image', {}).get('files', ())])
             return manifest
         after, previous, manifest = requested(request, instance, load)
+    if request['action'] == 'add':
+        require_removed(request['name'], instance)
     return report(request, instance, hashlib.sha512(raw).hexdigest(), after, previous, manifest), after
 
 

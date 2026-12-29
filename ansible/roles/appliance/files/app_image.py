@@ -46,7 +46,7 @@ RUNTIME = ['nftables', 'alpine-baselayout', 'ifupdown-ng', 'busybox-mdev-openrc'
 def app_conf(config):
     """The shell variables of the connector service; the controller validated each value."""
     values = [('HOSTNAME', config['hostname']), ('DNS_NAME', config['dns_name']), ('TAG', config['tag']),
-              ('GATEWAY', config['gateway']), ('EXIT_NODE', str(int(config['exit_node']))), ('SERVICE', config['service']),
+              ('GATEWAY', config['gateway']), ('TAILSCALE_PORT', str(config['tailscale_port'])), ('EXIT_NODE', str(int(config['exit_node']))), ('SERVICE', config['service']),
               ('LAN_SUBNET', config['lan_subnet']), ('DATA_DIR', config['data_dir']),
               ('ROLE', config['role']), ('PEER', config['peer'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
@@ -76,7 +76,7 @@ def filter_rules(config):
              # Another account of the VM cannot send an operation.
              *(['iifname "lo" tcp dport %d drop' % port for port in operations]), 'iifname "lo" accept',
              'ct state established,related accept', 'ct state invalid drop', 'ip protocol icmp accept', 'meta l4proto ipv6-icmp accept',
-             'iifname "eth0" udp dport 41641 accept',
+             'iifname "eth0" udp dport %d accept' % config['tailscale_port'],
              *tcp('iifname "tailscale0"', [*config['tailnet_ports'], *operations]),
              *tcp('iifname "eth0" ip saddr '+config['lan_subnet'], config['lan_ports'])]
     chains = {'input': rules, 'forward': ['type filter hook forward priority 0; policy drop;']}

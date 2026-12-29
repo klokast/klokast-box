@@ -124,6 +124,23 @@ NETWORK_RESOURCE_COMPILERS = {
 # The Platform gives each connector VM its Tailnet identity, and thus also the flow of Tailscale: its
 # control server and relays (TCP 443), STUN and the paths to its peers.
 TAILSCALE_FLOW = {"tcp_ports": [443], "udp_ports": [3478, 41641]}
+# Over IPv6 no NAT changes the port of a peer, so the router can name each one: STUN, the default port of
+# Tailscale, and the router ports of ops and of the runners (doc/architecture.md#connector-ipv6).
+TAILSCALE_IPV6_PORTS = [3478, "41641-41651"]
+PUBLIC_IPV6 = "2000::/3"
+
+
+def _compile_tailscale(app_name, box, spec, app_vms, router_rules, topology):
+    """The Tailscale flow of the connector VM SPEC. APP_VMS are all VMs of the application, on each box."""
+    resource = {"id": "tailscale", "from_zone": spec["zone"]}
+    _compile_wan_egress(app_name, box, {**resource, **TAILSCALE_FLOW}, router_rules, topology,
+                        guests.app_vm_sources_for_box([spec], box), {})
+    # The VM of the same application on another box, for example for a copy of its data.
+    others = sorted({vm["tailscale_port"] for vm in app_vms if vm["node"] != box})
+    router_rules.append({**_router_rule(
+        box, app_name, resource, _resource_zone(app_name, resource, "from_zone", topology)["router_interface"],
+        topology["realms"]["wan"]["router_interface"], spec["vm_ipv6_address"], PUBLIC_IPV6, "udp",
+        [*TAILSCALE_IPV6_PORTS, *others], f"{spec['resource']}-ipv6"), "source_port": spec["tailscale_port"]})
 
 
 def compile_resource_for_box(
@@ -164,6 +181,8 @@ def normalized_router_rule(rule):
     }
     if rule.get("destination_exclusions"):
         normalized["destination_exclusions"] = rule["destination_exclusions"]
+    if rule.get("source_port"):
+        normalized["source_port"] = rule["source_port"]
     return normalized
 
 
@@ -181,15 +200,17 @@ def rendered_rule_identity(key):
 
 def render_router_resource_rule(normalized, identity):
     destination = ""
+    family = "ip6" if ":" in normalized["source"] else "ip"
+    source_port = f"{normalized['protocol']} sport {normalized['source_port']} " if normalized.get("source_port") else ""
     if normalized.get("destination_exclusions"):
         destination = " ip daddr != { " + ", ".join(normalized["destination_exclusions"]) + " }"
     elif normalized["destination"]:
-        destination = f" ip daddr {normalized['destination']}"
+        destination = f" {family} daddr {normalized['destination']}"
     return (
         f"iifname \"{normalized['in_interface']}\" "
         f"oifname \"{normalized['out_interface']}\" "
-        f"ip saddr {normalized['source']}{destination} "
-        f"{normalized['protocol']} dport {nft_port_expr(normalized['ports'])} "
+        f"{family} saddr {normalized['source']}{destination} "
+        f"{source_port}{normalized['protocol']} dport {nft_port_expr(normalized['ports'])} "
         f"accept comment \"{identity}\""
     )
 
@@ -383,8 +404,7 @@ def _compile_app_network(app_name, manifest, entry, app_enabled, app_boxes, app_
         network_sources = guests.app_vm_sources_for_box(box_app_vm_specs, box)
         for spec in box_app_vm_specs:
             if spec["image"]:
-                _compile_wan_egress(app_name, box, {"id": "tailscale", "from_zone": spec["zone"], **TAILSCALE_FLOW},
-                                    plan["router_rules"], topology, guests.app_vm_sources_for_box([spec], box), {})
+                _compile_tailscale(app_name, box, spec, app_box_vms, plan["router_rules"], topology)
         network_resources = (
             model.selected_network_resources(manifest, entry, box_config) if app_enabled else []
         )
@@ -713,7 +733,7 @@ def air_ipv6(registry, topology):
                 or port in (41641, topology['control_zones']['ops'].get('tailscale_nat_port'))):
             model.die('the runner IPv6 must be a unique local address in the subnet of its router, '
                       'with its own router port')
-    return {box: {'router6': str(router6), 'runners': sorted(rows, key=lambda row: row['nat_port'])}
+    return {box: {'runners': sorted(rows, key=lambda row: row['nat_port'])}
             for box, rows in sorted(declared.items())}
 
 

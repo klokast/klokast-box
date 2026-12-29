@@ -82,6 +82,9 @@ def compile_alpine_app_vm_guest_spec(app_name, box, resource, config, zone, runt
         f"iface {zone['vm_interface']} inet static\n"
         f"    address {vm_ip}/{zone['router_ipv4_prefix']}\n"
         f"    gateway {zone['router_ipv4_address']}\n"
+        f"iface {zone['vm_interface']} inet6 static\n"
+        f"    address {config['vm_ipv6_address']}/{zone['ipv6_prefix_length']}\n"
+        f"    gateway {zone['router_ipv6_address']}\n"
     )
     return {
         "guest_name": guest_name,
@@ -184,9 +187,11 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                 tailnet_tag,
                 f"apps.{app_name}.app_vms.{resource_id}.{box}.tailnet_tag",
             )
+            network = model.connector_vm_network(zone, vm_ip)
             normalized_config = {
                 "hostname": hostname,
                 "vm_ipv4_address": vm_ip,
+                **network,
             }
             guest_spec = compile_alpine_app_vm_guest_spec(
                 app_name,
@@ -216,6 +221,7 @@ def selected_app_vms(app_name, manifest, entry, boxes, topology, box_configs=Non
                     "advertised_tags": [tailnet_tag],
                     "zone": zone_name,
                     "vm_ipv4_address": vm_ip,
+                    **network,
                     "vm_interface": zone["vm_interface"],
                     "router_ipv4_address": zone["router_ipv4_address"],
                     "router_ipv4_prefix": zone["router_ipv4_prefix"],

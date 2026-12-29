@@ -174,7 +174,7 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
             request=dict(box=box,operation_id=operation,inputs_sha512=inputs['inputs_sha512'],
                          files={'capsule.tar':record(work/'capsule.tar'),'bootstrap-kernel':boot['kernel'],'bootstrap-initramfs':boot['initramfs']},
                          public=dict(bridge=spec['guest_spec']['vifs'][0]['bridge'],mac=spec['guest_spec']['vifs'][0]['mac'],
-                                     ipv4=spec['vm_ipv4_address']))
+                                     ipv4=spec['vm_ipv4_address'],ipv6=spec['vm_ipv6_address']))
             if containers:request['files']['images.tar']=record(work/'images.tar')
             (work/'request.json').write_text(json.dumps(request)+'\n')
             playbook(kind,box,operation,work,evidence,'build',inventory,vm)

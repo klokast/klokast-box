@@ -310,9 +310,8 @@ between the boxes in France and China gave no not-via-DERP path, although both
 NATs keep one mapping for each destination. Thus k002-air reached k001-ops
 only via DERP, and each loss on that relay stopped its remote terminal. The
 first runner has `fd09:bc4e:6b1a:175::11/64` on `eth0`, and an additional runner
-has the address and router port of its [number](airunner.md#runner-names). The router has
-`fd09:bc4e:6b1a:175::254` on its `br-usr` NIC, from the ULA prefix of ops. The
-router has this address and these rules only on a box that declares a runner.
+has the address and router port of its [number](airunner.md#runner-names). The
+router has these rules only on a box that declares a runner.
 It translates the runner address to its own WAN IPv6 address (NAT66), forwards
 IPv6 from the runner only from source port 41641 (Tailscale) or to destination
 port 3478 (STUN), and rejects all other IPv6 from `br-usr`. The runner firewall
@@ -327,9 +326,7 @@ Problem (2026-12-17): the VMs behind the router reached the Tailscale DERP and
 control servers only over IPv4. An IPv4 fault toward Europe cut all k001 VMs
 from the Tailnet for 8 minutes, while k001-dom0 kept its IPv6 path (see
 [network censorship](threat-model.md#network-censorship)). The gateway has
-`fd09:bc4e:6b1a:200::41/64` on `eth0`, and the router has
-`fd09:bc4e:6b1a:200::1` on its `br-dmz` NIC, from the ULA prefix of ops. The
-router translates the gateway address to its own WAN IPv6 address (NAT66),
+`fd09:bc4e:6b1a:200::41/64` on `eth0`. The router translates the gateway address to its own WAN IPv6 address (NAT66),
 forwards IPv6 from the gateway only to TCP port 443, and rejects all other IPv6
 from `br-dmz`. The gateway firewall lets the proxy account use IPv6 only for
 TCP 443 to public addresses.
@@ -338,13 +335,42 @@ Each VM reaches the Tailscale servers through the gateway
 ([router redirection](vpn-egress.md#router-redirection)), which dials a
 `tailscale.com` name over IPv6 first ([Tailscale over IPv6](vpn-egress.md#tailscale-ipv6)).
 Thus each VM has the coordination path of dom0, the gateway stays the one
-egress decision point, and no VM gets an IPv6 address. The Tailscale of the
-gateway itself also uses IPv6 for TCP. Peer UDP stays IPv4, except on ops.
-Option not chosen: an IPv6 address for each VM. It adds an address, a route
-and firewall rules to each VM and zone, and ops shows that IPv6 UDP alone does
-not keep coordination: on 2026-12-17, ops had IPv6 UDP, but its DERP and
+egress decision point. The Tailscale of the
+gateway itself also uses IPv6 for TCP. IPv6 UDP in a VM does not replace this
+path: on 2026-12-17, ops had IPv6 UDP, but its DERP and
 control connections used IPv4 through the gateway. Limit: a box whose ISP
 gives no IPv6 keeps the IPv4 path.
+
+<a id="connector-ipv6"></a>
+Each connector VM has a private IPv6 address for Tailscale UDP only. Problem
+(2026-12-29): a laptop in France reached Nextcloud and Immich only
+[via-DERP](#via-derp). The VM may send UDP only to the Tailscale ports, but the
+IPv4 NAT of a peer gives that peer any port. IPv6 needs no NAT at the peer, so
+the peer keeps its Tailscale port and the router can name each destination port.
+
+The router has a private address in each VM zone, on each box. The last number
+of the IPv4 address of a VM gives the other two values, for example for
+`192.168.200.60`: the address `fd09:bc4e:6b1a:200::60`, and the Tailscale port
+`tailscale_port_base` of the zone plus 60 = 42060. The router translates each
+zone address to its own WAN address, and this translation keeps the port of the
+VM, because no other machine of the box sends from it. Tailscale needs this same
+mapping for each peer. With one port for all VMs, the second VM that reaches a
+peer would get a random port.
+
+The router forwards IPv6 from a connector VM only as UDP from the Tailscale port
+of that VM, to public addresses, to these ports: 3478 (STUN), 41641 (the default
+of Tailscale), 41642 to 41651 (the router ports of ops and the runners), and the
+port of the same application on another box. It rejects all other IPv6 from the
+VM zones. No Internet host can start a flow to the VM.
+
+Options not chosen: an IPv4 rule from the Tailscale port of the VM to each port
+of public addresses. A compromised VM could then send UDP to each service of the
+Internet, and on 2026-12-29 a VM with almost this rule was still via-DERP from
+the other box. A Tailscale peer relay needs an opening on the ISP gateway
+([controller IPv6](#controller-ipv6-choice)). Limits: a peer without IPv6, a
+peer with another Tailscale port, or a box whose ISP gives no IPv6 can stay
+via-DERP. The router cannot see if a packet to a permitted port belongs to
+Tailscale.
 
 New controller and runner images select the latest stable Alpine release and
 current packages at build time. The Ansible collections of a controller come
@@ -1393,10 +1419,9 @@ adds much latency. Each controller needs a not-via-DERP path to the dom0,
 router and ops of the box that it owns and of the box that it guards. A
 machine needs an IPv6 address only where that address prevents a via-DERP
 path. Experience shows that an IPv4 path to or from a box in China often goes
-via-DERP. Guests behind the router (`vpn-egress` and the app VMs) have
-only private IPv4 behind two NATs for peer traffic, so a path from another box
-usually goes via-DERP. The runner also has the private IPv6 of
-[runner IPv6](#runner-ipv6). A remote controller's Ansible connection to such a guest goes
+via-DERP. `vpn-egress` has only private IPv4 behind two NATs for peer traffic, so
+a path from another box usually goes via-DERP. The runners and the connector VMs
+also have a private IPv6 ([runner](#runner-ipv6), [connector](#connector-ipv6)). A remote controller's Ansible connection to such a guest goes
 through SSH forwarding on the guest's same-box ops, with the same host key
 check on both hops. Tailscale SSH on the guest sees the ops identity, which
 has the same `tag:ops` policy. Controller code that runs `tailscale ssh` itself

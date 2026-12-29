@@ -143,7 +143,7 @@ class OpsIpv6Test(unittest.TestCase):
         forward = self.nft.split("chain forward {", 1)[1].split("chain output {", 1)[0]
         egress = forward.index('ip6 saddr fd00:0:0:4::11 oifname "eth0" udp sport 41641 accept comment "air-tailscale-ipv6-egress"')
         stun = forward.index('ip6 saddr fd00:0:0:4::11 oifname "eth0" udp dport 3478 accept comment "air-tailscale-ipv6-stun-egress"')
-        reject = forward.index('iifname "eth4" meta nfproto ipv6 reject with icmpx admin-prohibited comment "usr-other-ipv6"')
+        reject = forward.index('meta nfproto ipv6 reject with icmpx admin-prohibited comment "zone-other-ipv6"')
         self.assertLess(forward.index("ct state { established, related } accept"), egress)
         self.assertLess(max(egress, stun), reject)
         nat4 = self.nft.split("table ip nat {", 1)[1].split("\n}\n", 1)[0]
@@ -151,15 +151,39 @@ class OpsIpv6Test(unittest.TestCase):
         self.assertLess(fixed, nat4.index('oifname "eth0" masquerade\n'))
         nat6 = self.nft.split("table ip6 nat {", 1)[1]
         self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:4::11 udp sport 41641 masquerade to :41643', nat6)
-        self.assertIn('oifname "eth0" ip6 saddr fd00:0:0:4::11 masquerade comment "air-ipv6-stun"', nat6)
+        # The STUN of the runner leaves with the rule of the zones, after its fixed port.
+        self.assertLess(nat6.index('"air-tailscale-fixed-port"'), nat6.index('comment "zone-ipv6"'))
         self.assertIn("router_air_ipv6 is not defined", ROUTER_VERIFY)
+
+    def test_each_vm_zone_has_a_private_ipv6_that_carries_only_what_a_rule_names(self):
+        # doc/architecture.md#connector-ipv6
+        interfaces = self.files["etc/network/interfaces"]
+        for number in range(1, 5):
+            self.assertIn(f"iface eth{number} inet6 static\n    address fd00:0:0:{number}::254/64\n", interfaces)
+        forward = self.nft.split("chain forward {", 1)[1].split("chain output {", 1)[0]
+        reject = forward.index('iifname { "eth1", "eth2", "eth3", "eth4" } meta nfproto ipv6 reject with icmpx admin-prohibited')
+        self.assertLess(forward.index('include "'), reject)
+        nat6 = self.nft.split("table ip6 nat {", 1)[1]
+        # No fixed port here: masquerade keeps the port of each VM, because no two VMs of a box share one.
+        self.assertIn('oifname "eth0" ip6 saddr { fd00:0:0:1::/64, fd00:0:0:2::/64, fd00:0:0:3::/64, fd00:0:0:4::/64 } '
+                      'masquerade comment "zone-ipv6"', nat6)
+
+    def test_ops_reaches_the_tailscale_port_of_each_vm_of_the_box(self):
+        import jinja2
+        zones = yaml.safe_load((REPO_ROOT / "ansible/inventory-policy/group_vars/all.yml").read_text())
+        text = yaml.safe_load(ROUTER_VARS)["router_tailscale_interzone_udp_rules"]
+        rules = yaml.safe_load(jinja2.Environment().from_string(text).render(zones))
+        ports = {rule["comment"]: rule["port"] for rule in rules}
+        self.assertEqual(ports["ops-dmz-tailscale-underlay"], "{ 41641, 42000-42255 }")
+        self.assertEqual(ports["dmz-ops-tailscale-underlay"], 41641)
+        bases = sorted(zone["tailscale_port_base"] for zone in zones["platform_zones"].values())
+        self.assertEqual([b - a for a, b in zip(bases, bases[1:])], [256] * 3)
 
     def test_a_box_without_a_runner_gets_no_runner_ipv6(self):
         files = rendered_router_files(runner=False)
         for name in ("etc/nftables.nft", "etc/network/interfaces"):
             self.assertNotIn("air-", files[name])
-            self.assertNotIn("fd00:0:0:4::", files[name])
-        self.assertNotIn("iface eth4 inet6", files["etc/network/interfaces"])
+            self.assertNotIn("fd00:0:0:4::11", files[name])
         self.assertIn("ops-tailscale-fixed-port", files["etc/nftables.nft"])
 
     def test_ipv6_forwarding_keeps_the_wan_a_host(self):
