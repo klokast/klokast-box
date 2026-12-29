@@ -31,6 +31,11 @@ def tailnet_devices():
                                               timeout=60)).get('devices', [])
 
 
+def tailnet_vms(app, devices):
+    """The names of the machines with the tag of APP. A retirement revokes the identity of a VM after the VM is gone."""
+    return sorted(str(d.get('hostname', '')).split('.')[0] for d in devices if 'tag:app-' + app in (d.get('tags') or []))
+
+
 def tailnet_identity(hostname, tags, devices, now):
     """Check the one Tailnet identity of a machine: its tags, its control connection and its key expiry."""
     found = [d for d in devices if str(d.get('hostname', '')).split('.')[0] == hostname]

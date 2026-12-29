@@ -206,6 +206,9 @@ class ChangeTests(Case):
         super().setUp()
         self.published_instance()
         self.box = sorted(self.document()['boxes'])[0]
+        self.devices = []
+        patcher = patch.object(change.health_checks, 'tailnet_devices', lambda: self.devices)
+        patcher.start(); self.addCleanup(patcher.stop)
 
     def request(self, action, commit=None, key='maintainer', **values):
         value = {'action': action, 'name': 'demo', **values}
@@ -265,6 +268,40 @@ class ChangeTests(Case):
         self.assertIn(self.box, again['previous_boxes'])
         self.run_change(self.request('add', commit))
         self.assertEqual(self.document()['apps']['demo']['data'], kept)
+
+    def test_an_application_is_not_added_while_an_earlier_vm_exists(self):
+        text = MANIFEST + 'datasets:\n  - {id: library, type: durable_user_data, rationale: Files.}\n'
+        commit = self.release(manifest=text)
+        def machine(name, app): return {'hostname': name, 'tags': ['tag:app-' + app]}
+        # Another installation of the same connector has its own tag.
+        self.devices = [machine(self.box + '-other', 'demo-other'), {'hostname': 'laptop'}]
+        report, _ = self.run_change(self.request('add', commit))
+        # An update and a removal run while the VM exists.
+        self.devices = [machine(self.box + '-demo', 'demo')]
+        self.run_change(self.request('update', commit))
+        self.run_change(self.request('remove'))
+        before = git(self.origin, 'rev-parse', 'main')
+        # The old VM is on a box of the new placement, or on another one.
+        for name in (self.box + '-demo', 'boxz-demo'):
+            self.devices = [machine(name, 'demo')]
+            with self.subTest(name=name), self.assertRaisesRegex(
+                    change.ChangeError, 'did not end: the Tailnet still has ' + name + r'\. Complete it first with `kk connector remove demo`'):
+                change.prepare(self.request('add', commit), self.live)
+        # A VM that comes back after the report stops the publication.
+        self.devices = []
+        request = self.request('add', commit)
+        report = change.prepare(request, self.live)[0]
+        self.devices = [machine(self.box + '-demo', 'demo')]
+        with self.assertRaisesRegex(change.ChangeError, 'did not end'):
+            change.publish(request, self.live, report['approval'], REPO_ROOT)
+        self.assertEqual(git(self.origin, 'rev-parse', 'main'), before)
+        # Without a declaration, kk connector remove refuses the name: the message gives the job of the box.
+        with patch.object(platform_source, 'implementation', return_value={'commit': 'c' * 40}), self.assertRaisesRegex(
+                change.ChangeError, 'smith@%s-ops .* --app demo --box %s --commit c{40} --remove`' % (self.box, self.box)):
+            change.require_removed('demo', {'boxes': {self.box: {}}, 'apps': {}})
+        with patch.object(change.health_checks, 'tailnet_devices', side_effect=OSError('no doas')), \
+                self.assertRaisesRegex(change.ChangeError, 'cannot read the Tailnet devices .* no doas'):
+            change.prepare(request, self.live)
 
     def test_parameters_are_set_checked_shown_and_reset(self):
         text = MANIFEST + """features:
