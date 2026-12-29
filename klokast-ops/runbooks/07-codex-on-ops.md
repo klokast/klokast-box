@@ -192,7 +192,7 @@ update detaches the tmux clients itself. Recent use adds no delay. A requested j
 15 minutes for a busy runner; failures keep the operation and its private log for resume.
 
 The nightly owner run waits longer for a busy runner, then skips it until the next night;
-see [the jobs of the owner run](../../doc/controller.md#jobs-of-the-owner-run).
+see [the jobs of a nightly run](../../doc/controller.md#jobs-of-a-nightly-run).
 An idle runner can be updated without a healthy spare. That runner is briefly
 unavailable during replacement; other boxes and their routers are not update
 prerequisites. The target must still pass its own health and recovery checks.

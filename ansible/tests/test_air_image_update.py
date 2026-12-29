@@ -749,10 +749,10 @@ class ControllerJobs(unittest.TestCase):
             capture_output=True,text=True,check=True).stdout),{'codex':[],'claude':[]})
 
 class NightlyJobs(unittest.TestCase):
-    """A nightly run does the job of kk update for each service VM, in its own process (JOBS-1)."""
+    """A nightly run does the job of kk update for each VM, in its own process (JOBS-1, JOBS-2)."""
     class Run:
         """The control that a nightly run gives to its jobs."""
-        run='c'*24;frozen=True;idle_wait=7200
+        run='c'*24;frozen=True;idle_wait=7200;locks_held=False
         def __init__(self):self.requested=False;self.changing=False;self.calls=[]
         def check(self):
             if self.requested and not self.changing:raise nightly_runs.Cancelled('job '+'b'*24+' was cancelled on request')
@@ -799,7 +799,8 @@ class NightlyJobs(unittest.TestCase):
             self.assertEqual(os.environ['KLOKAST_PROGRESS'],str(self.path.parent/'progress.json'))
             return {'state':'complete','replaced':False,'image':'old'}
         self.update.side_effect=update
-        self.assertEqual(self.do(),{'state':'complete','replaced':False,'image':'old'})
+        self.assertEqual(self.do(),{'state':'complete','replaced':False,'image':'old',
+            'reason':'image and configuration unchanged; health checks passed'})
         self.update.assert_called_once_with('update','boxa','b'*24,'air',lock_held=True,before_change=self.run_control.before_change)
         self.mock_update_checkout.assert_not_called();self.mock_execv.assert_not_called()
         saved=json.loads(self.path.read_text())
@@ -807,6 +808,26 @@ class NightlyJobs(unittest.TestCase):
             'No other update work is ongoing: OK','The guardian of boxa does not work on boxa: OK']))
         # The later steps of the run are not stages of this job.
         self.assertNotIn('KLOKAST_PROGRESS',os.environ)
+
+    def test_a_guardian_run_holds_the_peer_locks_for_its_router_and_ops_jobs(self):
+        import guardian_locks
+        view=authority_fixture.view('boxb',authority_fixture.instance(airunners=[],boxes=('boxa','boxb')))
+        for held in (True,False):
+            self.run_control.locks_held=held
+            for role in ('router','ops'):
+                with self.subTest(role=role,held=held),patch.object(self.job.cycle.source,'snapshot',return_value=view), \
+                        patch.object(guardian_locks,'hold',side_effect=lambda *_,**__:contextlib.nullcontext()) as hold:
+                    self.assertEqual(self.do(role)['state'],'complete')
+                self.assertEqual(hold.call_count,0 if held else 1)
+        # The guardian of the box does this work, so the job does not ask it.
+        self.mock_guardian_work.assert_not_called()
+
+    def test_the_run_and_not_the_job_records_the_end_event(self):
+        with patch.object(self.job.events,'record') as event:
+            self.do()
+            messages=[c.args[1] for c in event.call_args_list]
+            self.assertTrue(any(': updating: ' in m for m in messages),messages)
+            self.assertFalse(any(': complete' in m for m in messages),messages)
 
     def test_a_moved_checkout_stops_the_job_before_the_vm_changes(self):
         self.mock_moved.return_value='/src from aaaaaaaaaaaa to dddddddddddd'

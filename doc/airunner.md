@@ -377,7 +377,7 @@ closing operation saved and removes the closure.
 
 Manual and nightly replacement use the same job and the same live activity
 check. A `kk update` job waits 15 minutes for a busy runner. A nightly job waits
-until the [guardian run](controller.md#jobs-of-the-owner-run) of the box starts.
+until the [guardian run](controller.md#jobs-of-a-nightly-run) of the box starts.
 The check waits
 only for running agents, because replacement ends every other process. These
 block replacement: a Codex turn or background terminal, a Claude Code client
