@@ -1,4 +1,5 @@
 """A connector VM build records what it installed; a retirement reads only that record."""
+import contextlib
 import fcntl
 import json
 from pathlib import Path
@@ -171,6 +172,33 @@ class ConnectorVmRecordTest(unittest.TestCase):
             self.retire()
 
 
+class BuildOrderTest(unittest.TestCase):
+    def test_a_failed_download_leaves_the_previous_vm(self):
+        build = connector_vm.appliance_build
+        config = {'hostname': 'boxa-demo', 'tag': 'tag:app-demo', 'data_dir': '',
+                  'containers': [{'name': 'server', 'image': 'ghcr.io/team/app@sha256:' + 'a' * 64}]}
+        for failed in ('container_images.fetch', 'vm_template_inputs.freeze_local'):
+            with self.subTest(failed=failed), tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+                patch = lambda owner, name, value: stack.enter_context(mock.patch.object(owner, name, value))
+                patch(build, 'require_controller', lambda *a: None)
+                patch(build, 'root', lambda kind, vm=None: Path(directory) / 'vm')
+                patch(build, 'cache', lambda: Path(directory))
+                patch(build, 'mirror_stable_branch', lambda architecture: ('v3.25', None))
+                patch(build.platform_source, 'implementation', lambda: {'commit': 'c' * 40, 'dirty': False})
+                patch(build.platform_resource_runtime, 'vm_update_installation_lock', contextlib.nullcontext)
+                patch(build.subprocess, 'check_output', lambda *a, **k: '{}')
+                patch(build.vm_local_images, 'inventory', lambda *a: 'inventory')
+                patch(build.container_images, 'fetch', lambda *a: [])
+                changed = [patch(build, name, mock.Mock()) for name in ('playbook', 'revoke')]
+                patch(getattr(build, failed.split('.')[0]), failed.split('.')[1],
+                      mock.Mock(side_effect=connector_vm.UpdateError('native cut')))
+                stack.enter_context(mock.patch('sys.stdout'))
+                with self.assertRaisesRegex(connector_vm.UpdateError, 'native cut'):
+                    build.build('app', 'boxa', config, {}, 'tag:app-demo', {}, {'name': 'demo'})
+                for call in changed:
+                    call.assert_not_called()
+
+
 class RevokeTest(unittest.TestCase):
     """The revocation waits only while the stopped VM still shows online (exit status 5)."""
     DEVICES = json.dumps({'devices': [{'id': '7', 'hostname': 'boxa-demo', 'tags': ['tag:app-demo']}]})
@@ -299,7 +327,7 @@ class ApplyJobTest(unittest.TestCase):
                 mock.patch.object(connector_vm, 'build', build or (lambda app, box: seen.append(('build', app, box)))):
             try:
                 connector_vm.worker(operation)
-            except (RuntimeError, SystemExit):
+            except (connector_vm.UpdateError, RuntimeError, SystemExit):
                 pass
         return json.loads((self.jobs / operation / 'job.json').read_text()), seen
 
@@ -321,6 +349,9 @@ class ApplyJobTest(unittest.TestCase):
         record, _ = self.run_worker(build=refused)
         self.assertEqual((record['state'], record['step'], record['error']), ('failed', 'VM build', 'the step stopped with exit status 1'))
         self.assertEqual(record['log_tail'], ['platform-resources: the native reason'])
+        # A failed download of the build inputs has its own error type.
+        record, _ = self.run_worker(build=mock.Mock(side_effect=connector_vm.UpdateError('cannot download x: native cut')))
+        self.assertEqual((record['state'], record['error']), ('failed', 'cannot download x: native cut'))
 
     def test_a_running_job_without_its_worker_is_interrupted(self):
         operation = connector_vm.start('demo', 'boxa', self.COMMIT)['operation']

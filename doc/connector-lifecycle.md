@@ -88,7 +88,8 @@ application that the Instance declares present.
 ## VM build and retirement
 
 On the controller that owns the box, `ansible/bin/platform-connector-vm build`
-stops the previous VM, then builds, qualifies and starts the new one. It
+downloads all inputs, stops the previous VM, then builds, qualifies and starts
+the new one. A failed download leaves the previous VM as it is. The build
 reports success only when the Tailscale API shows the one new identity of the
 VM, with its tag, connected to the control server. It waits for that up to 5
 minutes, then fails with the state that it saw; the VM stays installed and
