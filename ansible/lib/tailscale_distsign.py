@@ -18,7 +18,9 @@ import os
 from pathlib import Path
 import re
 import ssl
+import sys
 import time
+import urllib.error
 import urllib.request
 
 from cryptography.exceptions import InvalidSignature
@@ -62,9 +64,26 @@ def remaining(deadline, url):
     return left
 
 
+def connect(open_url, url, deadline):
+    """Open URL. After a failed connection, ask again until the deadline.
+
+    The VPN gateway changes its relay only after repeated failures, so its clients ask again (doc/vpn-egress.md).
+    """
+    while True:
+        try:
+            return open_url(url, timeout=remaining(deadline, url))
+        except (OSError, http.client.HTTPException) as error:
+            if (isinstance(error, urllib.error.HTTPError) or time.monotonic() + 2 >= deadline or
+                    isinstance(getattr(error, 'reason', None), ssl.SSLCertVerificationError)):
+                raise
+            print('cannot download ' + url + ': ' + command_failure.detail(error) + '; wait of 1 second',
+                  file=sys.stderr, flush=True)
+        time.sleep(1)
+
+
 def fetch(open_url, url, limit, deadline):
     try:
-        with open_url(url, timeout=remaining(deadline, url)) as response:
+        with connect(open_url, url, deadline) as response:
             body = response.read(limit + 1)
     except (OSError, http.client.HTTPException) as error:
         raise DistsignError('cannot download ' + url + ': ' + command_failure.detail(error)) from error
@@ -118,7 +137,7 @@ def signing_keys(open_url, server, roots, deadline):
 def download_archive(open_url, url, path, limit, deadline):
     digest, checksum, size = hashlib.blake2s(digest_size=32), hashlib.sha512(), 0
     try:
-        with open_url(url, timeout=remaining(deadline, url)) as response:
+        with connect(open_url, url, deadline) as response:
             declared = response.headers.get('Content-Length', '')
             if not declared.isdigit() or not 0 < int(declared) <= limit:
                 raise DistsignError(url + ' has no Content-Length from 1 to ' + str(limit) +

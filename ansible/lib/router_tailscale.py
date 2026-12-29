@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tarfile
+import time
 import urllib.request
 
 from command_failure import exception
@@ -66,10 +67,13 @@ def select(raw):
 
 
 def fetch_metadata():
+    import tailscale_distsign
     request = urllib.request.Request(METADATA, headers={'Accept': 'application/json'})
+    # Ambient proxy settings are ignored; the router of the box selects the path.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        # Ambient proxy settings are ignored; the router of the box selects the path.
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=15) as response:
+        with tailscale_distsign.connect(lambda url, timeout: opener.open(request, timeout=min(15, timeout)),
+                                        METADATA, time.monotonic() + 60) as response:
             if response.url != METADATA or response.status != 200:
                 raise UpdateError('Tailscale stable metadata redirected or failed')
             raw = response.read(MAX_METADATA + 1)

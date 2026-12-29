@@ -4,9 +4,11 @@ Each image is named by its digest. The controller reads only the JSON manifests:
 they come and never decompresses them. The isolated build VM imports them, without a network.
 """
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import re
+import ssl
 import sys
 import tarfile
 import time
@@ -29,7 +31,8 @@ MAX_JSON = 4 * 1024**2
 MAX_LAYERS = 128
 # All images of one VM, compressed. appliance-dom0.py bounds the archive that holds them.
 MAX_BYTES = 2 * 1024**3
-# How long one request waits for a registry that refuses it with the status 429.
+# How long one request waits for a registry that refuses it with the status 429, or for a connection. The VPN
+# gateway changes its relay after two failures within 60 seconds, so its clients ask again (doc/vpn-egress.md).
 MAX_WAIT = 60
 
 
@@ -42,27 +45,36 @@ class HttpsRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, stream, code, message, headers, url)
 
 
-def request(url, token=None):
+def request(url, token=None, start=0):
+    """Open URL, or its content from the byte START on."""
     asked = urllib.request.Request(url, headers={'Accept': ', '.join(INDEXES + MANIFESTS)})
+    if start:
+        asked.add_header('Range', 'bytes=%d-' % start)
     if token:
         # Not sent to the CDN of a redirect.
         asked.add_unredirected_header('Authorization', 'Bearer ' + token)
     deadline = time.monotonic() + MAX_WAIT
     while True:
         try:
-            return urllib.request.build_opener(HttpsRedirect).open(asked, timeout=60)
-        except urllib.error.URLError as error:
+            source = urllib.request.build_opener(HttpsRedirect).open(asked, timeout=60)
+            if start and source.status != 206:
+                with source:
+                    raise RuntimeError('download of ' + url + ' cannot continue at byte %d: the server answers with the '
+                                       'status %d' % (start, source.status))
+            return source
+        except (OSError, http.client.HTTPException) as error:
             failure = 'download of ' + url + ' failed: ' + command_failure.exception(error)
             code, text = getattr(error, 'code', None), b''
             if code is not None:
                 # The refusal is an open response: without this, each one keeps its connection.
                 with error:
                     text = error.read(500)
-            if code != 429:
+            if code not in (None, 429) or isinstance(getattr(error, 'reason', None), ssl.SSLCertVerificationError):
                 raise RuntimeError(failure) from error
-            # ghcr.io has one limit for all its users together, and names the wait in the text of the refusal,
-            # less than a second: its limit refuses some requests of each large image.
-            failure += ': ' + repr(text)[1:]
+            if code:
+                # ghcr.io has one limit for all its users together, and names the wait in the text of the refusal,
+                # less than a second: its limit refuses some requests of each large image.
+                failure += ': ' + repr(text)[1:]
             if time.monotonic() >= deadline:
                 raise RuntimeError(failure + ', still after %d seconds' % MAX_WAIT) from error
             print(failure + '; wait of 1 second', file=sys.stderr, flush=True)
@@ -115,23 +127,32 @@ def sha256(path):  # SHA-256 upstream: OCI image digests
 
 
 def download(url, token, path, digest, size):
-    """Write the content of URL to PATH only if it has DIGEST and at most SIZE bytes."""
+    """Write the content of URL to PATH only if it has DIGEST and at most SIZE bytes.
+
+    After a cut, a new connection continues at the next byte. A connection that gives nothing ends the download.
+    """
     partial = path.with_name(path.name + '.part')
-    count, value = 0, hashlib.sha256()  # SHA-256 upstream: OCI image digests
-    with request(url, token) as source, partial.open('wb') as target:
-        while True:
-            try:
-                chunk = source.read(1024 * 1024)
-            except OSError as error:
-                raise RuntimeError('download of ' + url + ' stopped after %d bytes: ' % count +
-                                   command_failure.exception(error)) from error
-            if not chunk:
-                break
-            count += len(chunk)
-            if count > size:
-                raise RuntimeError('the content of ' + url + ' is larger than %d bytes' % size)
-            value.update(chunk)
-            target.write(chunk)
+    count, value, complete = 0, hashlib.sha256(), False  # SHA-256 upstream: OCI image digests
+    with partial.open('wb') as target:
+        while not complete:
+            start = count
+            with request(url, token, start) as source:
+                try:
+                    while chunk := source.read(1024 * 1024):
+                        count += len(chunk)
+                        if count > size:
+                            raise RuntimeError('the content of ' + url + ' is larger than %d bytes' % size)
+                        value.update(chunk)
+                        target.write(chunk)
+                    # http.client gives no error when the connection closes before the declared end.
+                    if missing := getattr(source, 'length', None):
+                        raise ConnectionError('the connection closed %d bytes before the end' % missing)
+                    complete = True
+                except (OSError, http.client.HTTPException) as error:
+                    failure = 'download of ' + url + ' stopped after %d bytes: ' % count + command_failure.exception(error)
+                    if count == start:
+                        raise RuntimeError(failure) from error
+                    print(failure + '; it continues there', file=sys.stderr, flush=True)
     if value.hexdigest() != digest:
         raise RuntimeError('the content of ' + url + ' has the digest sha256:' + value.hexdigest())
     partial.rename(path)

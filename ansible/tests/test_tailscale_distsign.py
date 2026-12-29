@@ -3,9 +3,11 @@ import base64
 import hashlib
 import io
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -66,6 +68,32 @@ class DistsignTests(unittest.TestCase):
     def download(self, server, directory, **arguments):
         return distsign.download(NAME, directory, limit=LIMIT, open_url=server.open, server=SERVER,
                                  roots=arguments.pop('roots', server.roots()), **arguments)
+
+    def test_a_failed_connection_is_asked_again_until_the_deadline(self):
+        server, now = Server(), [0]
+        cut = urllib.error.URLError(ssl.SSLEOFError('unexpected EOF'))
+
+        def download(*failures):
+            left = list(failures)
+
+            def open_url(url, timeout):
+                now[0] += 10
+                if left:
+                    raise left.pop(0)
+                return server.open(url, timeout)
+            with tempfile.TemporaryDirectory() as directory, mock.patch('sys.stderr', new_callable=io.StringIO) as shown, \
+                    mock.patch.object(distsign.time, 'monotonic', lambda: now[0]), mock.patch.object(distsign.time, 'sleep'):
+                try:
+                    distsign.download(NAME, directory, limit=LIMIT, open_url=open_url, server=SERVER, roots=server.roots())
+                    return 'done', shown.getvalue().count('unexpected EOF'), len(left)
+                except distsign.DistsignError as error:
+                    return str(error), shown.getvalue().count('unexpected EOF'), len(left)
+        self.assertEqual(download(cut, cut), ('done', 2, 0))
+        # The deadline keeps the native error, and an untrusted certificate or an answer of the server is final.
+        self.assertIn('unexpected EOF', download(*[cut] * 40)[0])
+        for final in (urllib.error.URLError(ssl.SSLCertVerificationError('untrusted')),
+                      urllib.error.HTTPError(SERVER, 503, 'Busy', {}, None)):
+            self.assertEqual(download(final, cut)[1:], (0, 1))
 
     def test_valid_signature_publishes_the_archive(self):
         server = Server()

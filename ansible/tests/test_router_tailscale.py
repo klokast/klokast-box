@@ -101,11 +101,14 @@ class TailscaleSourceTests(unittest.TestCase):
         import urllib.error
         opener = source.urllib.request.OpenerDirector()
         with patch.object(source.urllib.request, 'build_opener', return_value=opener), \
-                patch.object(opener, 'open', side_effect=urllib.error.URLError(TimeoutError('timed out'))):
+                patch.object(opener, 'open', side_effect=urllib.error.URLError(TimeoutError('timed out'))) as opened, \
+                patch.object(source.time, 'monotonic', lambda: 20.0 * opened.call_count), \
+                patch.object(source.time, 'sleep'), patch('sys.stderr'):
             with self.assertRaises(UpdateError) as caught:
                 source.fetch_metadata()
         self.assertEqual(str(caught.exception), 'cannot read fresh upstream Tailscale stable metadata from ' +
                          source.METADATA + ': <urlopen error timed out>')
+        self.assertEqual(opened.call_count, 3)
 
     def test_signed_archive_shape_and_frozen_binary_hashes(self):
         with tempfile.TemporaryDirectory() as temporary:
