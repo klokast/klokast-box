@@ -54,7 +54,7 @@ class ResourceCliTest(ResourceTestCase):
                             patch.object(compiler, 'compile_registry', return_value={}), \
                             patch.object(compiler, 'compile_box_registry_plan', return_value={}), \
                             patch.object(runtime, 'assert_approved_commit') as commit, \
-                            patch.object(runtime, 'authority_boxes', return_value=['boxa']), \
+                            patch.object(compiler, 'boxes_for_scope', return_value=['boxa']), \
                             patch.object(runtime, 'require_box_owner') as controller, \
                             patch.object(runtime, 'vm_update_installation_lock') as lock, \
                             patch.object(runtime, 'run_ansible') as resources, \
@@ -76,7 +76,7 @@ class ResourceCliTest(ResourceTestCase):
         compile_plan.assert_not_called()
 
     def test_resource_apply_keeps_the_installation_lock_through_reconciliation(self):
-        args = SimpleNamespace(command='apply', registry='/unused', app=[],
+        args = SimpleNamespace(command='apply', registry='/unused', app=[], box=[],
                                magicdns_suffix='tail.test.ts.net', approved_commit='c' * 40)
         held = [False]
         @contextmanager
@@ -94,7 +94,7 @@ class ResourceCliTest(ResourceTestCase):
                 patch.object(compiler, 'compile_registry', return_value={}), \
                 patch.object(self.cli, 'requested_apps_present'), \
                 patch.object(runtime, 'assert_approved_commit'), \
-                patch.object(runtime, 'authority_boxes', return_value=['boxa']), \
+                patch.object(compiler, 'boxes_for_scope', return_value=['boxa']), \
                 patch.object(runtime, 'require_box_owner') as owner, \
                 patch.object(runtime, 'vm_update_installation_lock', side_effect=lock), \
                 patch.object(runtime, 'run_ansible', side_effect=checked) as resources:
@@ -103,6 +103,26 @@ class ResourceCliTest(ResourceTestCase):
         # The owner of each selected box applies the resources.
         owner.assert_called_once_with('boxa')
         self.assertFalse(held[0])
+
+    def test_an_apply_on_one_box_needs_only_the_owner_of_that_box(self):
+        def applied(*box):
+            args = SimpleNamespace(command='apply', registry='/unused', app=['demo'], box=list(box), check=False,
+                                   magicdns_suffix='tail.test.ts.net', approved_commit='c' * 40)
+            plan = {'apps': {'demo': {'enabled': True, 'boxes': ['boxa', 'boxb']}}}
+            with patch.object(self.cli, 'parse_args', return_value=args), patch.object(self.cli, 'registry_source_input'), \
+                    patch.object(compiler, 'compile_registry', return_value=plan), \
+                    patch.object(runtime, 'assert_approved_commit'), patch.object(runtime, 'require_box_owner') as owner, \
+                    patch.object(runtime, 'vm_update_installation_lock'), patch.object(runtime, 'run_ansible') as run:
+                self.cli.main()
+            return owner.call_args.args, run.call_args.kwargs['box']
+        self.assertEqual(applied('boxb'), (('boxb',), 'boxb'))
+        # Without a box, the controller must own each box of the application.
+        self.assertEqual(applied(), (('boxa', 'boxb'), None))
+        for boxes, message in ((('boxc',), 'the selected resources have no part on box boxc'), (('boxa', 'boxb'), 'at most one --box')):
+            stderr = io.StringIO()
+            with self.subTest(boxes=boxes), redirect_stderr(stderr), self.assertRaises(SystemExit):
+                applied(*boxes)
+            self.assertIn(message, stderr.getvalue())
 
     def test_app_scoped_apply_is_allowed(self):
         args = argparse.Namespace(command="apply", app=["nextcloud-v2"], box=[])

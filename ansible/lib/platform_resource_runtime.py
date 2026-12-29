@@ -37,23 +37,6 @@ def require_box_owner(*boxes):
             model.die(f"this controller cannot change box {box}: {detail}")
 
 
-def authority_boxes(compiled, scope_apps=None):
-    """Return the boxes whose owner must run an apply of the selected apps.
-
-    The owner of the active master box applies a multi-box app, until the app
-    has one half per box; see doc/architecture.md#controller.
-    """
-    if not scope_apps:
-        return compiler.boxes_for_scope(compiled)
-    compiler.boxes_for_scope(compiled, scope_apps)
-    boxes = set()
-    for name in sorted(set(scope_apps)):
-        app = compiled["apps"][name]
-        master = (app.get("placement") or {}).get("active_master")
-        boxes.update([master] if master else app.get("boxes") or [])
-    return sorted(boxes)
-
-
 def lock_holder(info, locks=Path('/proc/locks'), proc=Path('/proc')):
     """Name the process that holds an flock on the file of INFO, from /proc/locks."""
     try:
@@ -226,10 +209,11 @@ def assert_approved_commit(approved_commit, *, repo_root):
         model.die("requested source identity differs from the development checkout")
 
 
-def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_apps=None, *, repo_root):
+def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_apps=None, *, box=None, repo_root):
+    """Apply or verify the plan on each box of the scope, or only on BOX."""
     scope_apps = sorted(set(scope_apps or []))
     compiled = compiler.attach_approved_commit(compiled, approved_commit)
-    boxes = compiler.boxes_for_scope(compiled, scope_apps)
+    boxes = [box] if box else compiler.boxes_for_scope(compiled, scope_apps)
     if not boxes:
         print("platform-resources: no selected boxes; nothing to do")
         return
@@ -267,10 +251,10 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
     write_platform_resources_vars(vars_path, vars_payload, desired_json)
 
     inventory_args = ["-i", str(repo_root / "ansible" / "execution-inventory" / "hosts")]
-    for box in boxes:
-        inventory_path = tmp / f"{box}.yml"
+    for name in boxes:
+        inventory_path = tmp / f"{name}.yml"
         render_inventory(
-            box,
+            name,
             inventory_path,
             magicdns_suffix,
             compiled.get("box_configs"),
@@ -307,6 +291,9 @@ def run_ansible(command, compiled, magicdns_suffix, approved_commit="", scope_ap
 
     def run_resource_playbook():
         resource_hosts = compiler.resource_hosts_for_scope(compiled, scope_apps)
+        if box:
+            # The playbook changes only routers, and the inventory has only the hosts of this box.
+            resource_hosts = [host for host in resource_hosts if host == f"{box}-router"]
         resource_limit = ",".join(resource_hosts)
         if not resource_limit:
             print("platform-resources: no selected Ansible resource hosts; nothing to do")

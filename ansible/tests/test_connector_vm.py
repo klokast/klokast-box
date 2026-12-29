@@ -305,7 +305,7 @@ class ApplyJobTest(unittest.TestCase):
 
     def test_the_worker_applies_the_router_rules_then_builds_the_vm(self):
         record, seen = self.run_worker()
-        self.assertEqual(seen, [(['--app', 'demo', '--approved-commit', self.COMMIT, 'apply'], 'router rules'), ('build', 'demo', 'boxa')])
+        self.assertEqual(seen, [(['--app', 'demo', '--approved-commit', self.COMMIT, '--box', 'boxa', 'apply'], 'router rules'), ('build', 'demo', 'boxa')])
         self.assertEqual((record['state'], record['step']), ('complete', 'VM build'))
 
     def test_a_failed_step_records_its_reason_and_the_end_of_the_log(self):
@@ -338,7 +338,8 @@ class ApplyJobTest(unittest.TestCase):
         retired, ran = [], []
         def run(argv, **options):
             ran.append(argv[1:]); return subprocess.CompletedProcess(argv, 0)
-        for apps, command in (({}, ['--box', 'boxa', 'apply-removal']), ({'demo': {'desired-state': 'absent'}}, ['apply'])):
+        command = ['--box', 'boxa', 'apply-removal']
+        for apps in ({}, {'demo': {'desired-state': 'absent', 'data': {'photos': {'box': 'boxa', 'retention': 'preserve'}}}}):
             retired.clear(); ran.clear()
             with mock.patch.object(connector_vm.platform_source, 'snapshot', lambda: {'instance': {'apps': apps}}), \
                     mock.patch.object(connector_vm, 'records', lambda app, box: [{'vm': {'name': 'demo'}}]), \

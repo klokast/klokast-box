@@ -889,9 +889,9 @@ In the target design, the guardian supplies availability, not integrity: see
 For two controllers `k001` and `k002`, `k001-ops` owns `k001`, and `k002-ops`
 owns `k002`. `k002-ops` guards `k001`, and `k001-ops` guards `k002`.
 
-An application that has machines on more than one box has one owner: the owner
-of its active-master box applies all of its machines. This is a transition.
-The target is a per-box half for each box, applied by the owner of that box.
+An application that has machines on more than one box has one part for each
+box. The owner of a box applies only the part of that box. No controller
+applies the part of a box that it does not own.
 
 The guard flags are `--require-controller`, `--require-box BOX`,
 `--require-guardian BOX`, `--require-platform` and

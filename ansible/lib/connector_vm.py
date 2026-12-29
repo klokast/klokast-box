@@ -338,9 +338,9 @@ def worker(operation):
 
 
 def router_rules(app, box, commit):
-    """Apply the router rules of APP; for an application that the Instance no longer declares, remove them."""
-    declared = app in platform_source.snapshot()['instance'].get('apps', {})
-    command = ['apply'] if declared else ['--box', box, 'apply-removal']
+    """Apply the router rules of APP on BOX; for an application that is not present in the Instance, remove them."""
+    entry = platform_source.snapshot()['instance'].get('apps', {}).get(app, {})
+    command = ['--box', box, 'apply' if entry.get('desired-state') == 'present' else 'apply-removal']
     # The approved commit makes platform-resources refuse a checkout that moved after the start.
     applied = subprocess.run([str(REPO / 'ansible/bin/platform-resources'), '--app', app, '--approved-commit', commit, *command],
                              stdin=subprocess.DEVNULL)

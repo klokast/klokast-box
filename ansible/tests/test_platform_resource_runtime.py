@@ -139,6 +139,19 @@ class ResourceRuntimeTest(ResourceTestCase):
         self.assertIn("31-vm-router.yml", joined_calls)
         self.assertIn("80-platform-resources.yml", joined_calls)
 
+    def test_an_apply_on_one_box_reaches_only_its_router(self):
+        path = self.write_registry({"schema_version": 1, "boxes": {"boxa": {}, "boxb": {}}, "apps": {}})
+        compiled = compiler.compile_registry(path, [], repo_root=REPO_ROOT)
+        compiled["apps"] = {"photos": {"enabled": True, "boxes": ["boxa", "boxb"]}}
+        def limits(**options):
+            with patch.object(runtime.subprocess, "run") as run:
+                runtime.run_ansible("apply", compiled, "example.ts.net", "abc123", scope_apps=["photos"], repo_root=REPO_ROOT, **options)
+            calls = [list(map(str, call.args[0])) for call in run.call_args_list]
+            self.assertEqual(any("boxa" in part for call in calls for part in call), not options)
+            return [call[call.index("--limit") + 1] for call in calls if call[0] == "ansible-playbook"]
+        self.assertEqual(limits(box="boxb"), ["boxb", "boxb-router"])
+        self.assertEqual(limits(), ["boxa,boxb", "boxa-router,boxb-router"])
+
     def test_alpine_app_vms_outside_the_appliance_workflow_are_refused(self):
         # The Podman template clone that built these VMs is retired.
         manifest = {"schema_version": 1, "app": "demo", "placement_mode": "single_box", "_manifest_path": "test://demo",

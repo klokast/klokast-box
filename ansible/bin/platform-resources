@@ -60,7 +60,7 @@ def parse_args():
         "--box",
         action="append",
         default=[],
-        help="Select the box of a box access operation.",
+        help="Select the box of an apply, a removal or a box access operation.",
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -71,7 +71,7 @@ def parse_args():
         help="Print compiled per-box infrastructure intent without app resources.",
     )
     subparsers.add_parser("diff", help="Print desired managed resource comments.")
-    subparsers.add_parser("apply", help="Apply compiled platform resources.")
+    subparsers.add_parser("apply", help="Apply compiled platform resources, on one --box or on each selected box.")
     subparsers.add_parser("verify", help="Verify compiled platform resources.")
     subparsers.add_parser("grant", help="Print an app-scoped approved grant JSON.")
     subparsers.add_parser(
@@ -80,7 +80,7 @@ def parse_args():
     )
     subparsers.add_parser(
         "apply-removal",
-        help="Remove the router resources of one --app that the registry no longer declares, on one --box.",
+        help="Remove the router resources of one --app that is absent from the registry or disabled in it, on one --box.",
     )
     subparsers.add_parser(
         "apply-box-access",
@@ -149,6 +149,9 @@ def assert_command_scope(args):
     if args.command == "apply-removal":
         if len(args.app) != 1 or len(args.box) != 1:
             model.die("apply-removal requires exactly one --app and one --box")
+    elif args.command == "apply":
+        if len(args.box) > 1:
+            model.die("apply accepts at most one --box")
     elif args.command in {
         "show-box-access-vars", "apply-box-access", "verify-box-access"
     }:
@@ -157,7 +160,7 @@ def assert_command_scope(args):
         if args.app:
             model.die("box access operations do not accept app scope")
     elif args.box:
-        model.die("--box is accepted only with box access operations")
+        model.die("--box is accepted only with apply, apply-removal and box access operations")
 
 
 def requested_apps_present(compiled, app_filter):
@@ -216,12 +219,12 @@ def main():
                                        registry_input=registry_input, repo_root=REPO_ROOT)
     )
     if args.command == "apply-removal":
-        compiled = compiler.undeclared_app_removal(compiled, args.app[0], args.box[0])
+        compiled = compiler.app_removal(compiled, args.app[0], args.box[0])
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
         runtime.require_box_owner(args.box[0])
         with runtime.vm_update_installation_lock():
             runtime.run_ansible("apply", compiled, magicdns_suffix(args), args.approved_commit,
-                                scope_apps=args.app, repo_root=REPO_ROOT)
+                                scope_apps=args.app, box=args.box[0], repo_root=REPO_ROOT)
         return
     requested_apps_present(compiled, args.app)
     if args.command == "lint":
@@ -258,7 +261,11 @@ def main():
         return
     if args.command == "apply":
         runtime.assert_approved_commit(args.approved_commit, repo_root=REPO_ROOT)
-        runtime.require_box_owner(*runtime.authority_boxes(compiled, args.app))
+        boxes = compiler.boxes_for_scope(compiled, args.app)
+        box = args.box[0] if args.box else None
+        if box and box not in boxes:
+            model.die(f"the selected resources have no part on box {box}")
+        runtime.require_box_owner(*([box] if box else boxes))
         with runtime.vm_update_installation_lock():
             runtime.run_ansible(
                 "apply",
@@ -266,6 +273,7 @@ def main():
                 magicdns_suffix(args),
                 args.approved_commit,
                 scope_apps=args.app,
+                box=box,
                 repo_root=REPO_ROOT,
             )
         return
