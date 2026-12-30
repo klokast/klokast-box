@@ -500,8 +500,8 @@ class ProjectionTests(Case):
         self.assertEqual(sorted(boxes['boxb']), ['access', 'bootstrap_dns', 'routing_profile'])
         self.assertEqual(boxes['boxa']['dhcp_reservations'], [])
         self.assertEqual(boxes['boxa']['routing_profile'], {
-            'domain-list-url': None, 'bootstrap-dns': ['1.1.1.1', '8.8.8.8'],
-            'vpn-dns': ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query']})
+            'domain-list-url': None, 'bootstrap-dns': ['1.1.1.2', '1.0.0.2'],
+            'vpn-dns': ['https://1.1.1.2/dns-query', 'https://1.0.0.2/dns-query']})
         for scope in ('apps.music.data.library', 'apps.unavailable-app.enabled', 'boxes.boxb.dhcp_reservations',
                       'boxes.boxb.dom0_bridge_ports'):
             self.assertIn(scope, projection['scopes'])
@@ -559,7 +559,7 @@ class ProjectionTests(Case):
                 self.assertEqual(hosts[box + '-' + role]['node_name'], box)
                 self.assertEqual(hosts[box + '-' + role]['platform_download_sources'],
                                  {'country': {'boxa': 'XA', 'boxb': 'XB'}[box]})
-                self.assertEqual(hosts[box + '-' + role]['platform_bootstrap_dns'], ['1.1.1.1', '8.8.8.8'])
+                self.assertEqual(hosts[box + '-' + role]['platform_bootstrap_dns'], ['1.1.1.2', '1.0.0.2'])
             self.assertEqual(hosts[box + '-ops']['ops_controller_nightly_time'], '03:00')
         self.assertEqual(hosts['boxa-bootstrap']['target_disk_device'], '/dev/nvme0n1')
         self.assertEqual(hosts['boxa-dom0']['dom0_bridge_physical_ports'], {'lan': ['eth2']})
