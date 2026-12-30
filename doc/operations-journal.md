@@ -79,7 +79,7 @@ Do not create a journal on a runner.
 
 During development, the loss of a box must not lose the journal. Each
 development runner with a clone of the private development repository
-`klokast/klokast-plan` in `~/src/klokast/plans` (k002-air, k001-air) keeps
+`klokast/klokast-plan` in `~/src/klokast/plans` (k002-air) keeps
 there a copy of the entries of each controller, with the development plan.
 This is not the public or the Instance repository.
 

@@ -18,18 +18,15 @@ has a login of this account.
 
 ## Public source deploy keys
 
-`klokast/klokast-box` has two write-enabled deploy keys:
+`klokast/klokast-box` has one write-enabled deploy key for each runner:
 
 | Runner | SHA-256 fingerprint |
 | --- | --- |
 | `k002-air` | `gtU07rd5dl/ZOCOVqLOe2haygYYnu7po/5F9ljS8NwY` |
-| `k001-air` | `s+lHWe59SOgEeWqi3nwgrDnp3LbvUfKKKycqYBOnSE4` |
 
-Both runners can push with their existing keys. No new App is needed for
-these pushes. Each private key stays on its runner.
-
-Automatic runner key management is not configured. Its separate App setup is
-in [Runner Git provisioning](../klokast-dev/runbooks/26-air-github-app.md).
+The private key stays on its runner. The creation of a runner registers its
+key and the removal revokes it, with the App of
+[Runner Git provisioning](../klokast-dev/runbooks/26-air-github-app.md).
 The [runner credential model](airunner.md#git-credentials) owns the authority and
 credential rules.
 
