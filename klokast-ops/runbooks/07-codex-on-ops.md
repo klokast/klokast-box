@@ -41,8 +41,8 @@ messages. Missing runner prerequisites identify the repository or command.
 A closed runner names the operation that closed it. `kk air list` also
 shows these operation IDs and the missing prerequisites.
 
-The [log retention policy](../../ansible/ansible.md#log-retention) deletes Codex
-discussions after 14 days without change.
+The [log retention policy](../../ansible/ansible.md#log-retention) deletes
+discussions and prompts after the declared number of days.
 
 The creation gives a new runner its public repository and its own Git key. To
 repair them on the controller of its box:

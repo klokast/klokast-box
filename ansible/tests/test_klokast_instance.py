@@ -184,6 +184,10 @@ class CheckTests(Case):
             with self.subTest(runners=runners):
                 self.require(prepare(runners), code)
         self.require(prepare({'boxa-air': claude}, **{'airunner-llms': ['claude']}), 'schema.invalid')
+        for days in (1, 365): self.valid(prepare({'boxa-air': claude}, **{'airunner-retention-days': days}))
+        for days in (0, 366, '14', 1.5, True):
+            with self.subTest(days=days):
+                self.require(prepare({'boxa-air': claude}, **{'airunner-retention-days': days}), 'schema.invalid')
         self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'codex': 'codex'}}), 'airunner.git-user')
         self.require(prepare({'boxa-air': claude}, **{'airunner-git-users': {'claude': 'x', 'codex': 'x'}}), 'airunner.git-user')
 

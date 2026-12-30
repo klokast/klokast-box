@@ -701,6 +701,12 @@
         "pattern": "^[a-z][a-z0-9-]{0,30}$"
       }
     },
+    "airunner-retention-days": {
+      "description": "The age limit in days of the discussions and the prompt history on each runner; 14 without this field. See ansible/ansible.md#log-retention.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 365
+    },
     "airunner-source": {
       "description": "The pinned repository of the runner setup, which the image of each <box>-air takes: doc/airunner.md#runner-source. kk air source changes it.",
       "$ref": "#/$defs/source"

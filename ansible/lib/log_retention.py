@@ -3,12 +3,13 @@
 
 The controllers import this file. Ansible copies it unchanged to dom0 and the VMs
 (76-platform-logs.yml). It uses only the Python standard library. It deletes only the
-files that a rule selects, and old Codex sessions through `codex delete`. It never
+files that a rule selects, old prompts, and old Codex sessions through `codex delete`. It never
 deletes operations journal entries, records outside the selected patterns, or images.
 See ansible/ansible.md#log-retention.
 """
 import argparse
 import collections
+import contextlib
 import fcntl
 import glob
 import json
@@ -24,10 +25,12 @@ import time
 import urllib.parse
 
 DAYS = 14
+FIELD = 'airunner-retention-days'  # the Instance field for the discussions and the prompts of the runners
 RUNS = 10
 LARGE = 16 * 1024**2
 FETCH_LIMIT = 32 * 1024**2
 LISTED = 50
+LOCK_SECONDS = 10
 LOG = r'.+\.(?:log|stdout|stderr)(?:\.[0-9]+|\.previous|\.old|\.gz)?'
 ANY = r'.+'
 ENTRY = r'[0-9]{8}T[0-9]{6}Z-.+\.md'
@@ -43,8 +46,9 @@ Rule = collections.namedtuple('Rule', 'roles root rule pattern purpose')
 # A root can have several rules: the file follows the last rule whose pattern matches its name.
 # runs: keep every file of the newest RUNS children; expire the older files of the other children.
 # age: expire the files that are older than DAYS.
-# codex: expire the Codex sessions older than DAYS with codex delete, except open sessions and
-#        sessions linked by a fork or an attachment to a session that stays.
+# codex: expire the Codex sessions older than the runner retention with codex delete, except open
+#        sessions and sessions linked by a fork or an attachment to a session that stays.
+# history: delete the prompts older than the runner retention from this file; keep the file.
 # audit: report only.
 POLICY = (
     Rule(('ops',), '/var/lib/klokast/*', 'runs', LOG, 'controller operation records'),
@@ -73,12 +77,14 @@ POLICY = (
     Rule(('air',), AGENT + '/.cache/claude-cli-nodejs/*/*', 'age', ANY, 'Claude Code MCP logs'),
     Rule(('air',), AGENT + '/.codex/log', 'age', ANY, 'Codex logs'),
     Rule(('air',), AGENT + '/.codex/app-server-daemon', 'age', LOG, 'Codex daemon logs'),
-    Rule(('air',), AGENT + '/.codex', 'audit', r'.+\.jsonl|' + LOG, 'Codex prompt history and logs'),
+    Rule(('air',), AGENT + '/.codex', 'audit', r'.+\.jsonl|' + LOG, 'Codex logs'),
+    Rule(('air',), AGENT + '/.codex', 'history', r'history\.jsonl', 'Codex prompt history'),
     Rule(('air',), AGENT + '/.codex/sessions', 'codex', r'.+\.jsonl', 'Codex conversations'),
     Rule(('air',), AGENT + '/.codex/archived_sessions', 'codex', r'.+\.jsonl', 'archived Codex conversations'),
     Rule(('air',), AGENT + '/.local/state/klokast/handoffs', 'runs', ANY, 'workspace checkpoints, live workspace records and older Codex handoff exports'),
     Rule(('air',), AGENT + '/.claude', 'audit', r'.+\.jsonl|' + LOG,
-         'Claude Code conversations; Claude Code deletes them after 14 days (cleanupPeriodDays)'),
+         'Claude Code conversations; Claude Code deletes them after the runner retention (cleanupPeriodDays)'),
+    Rule(('air',), AGENT + '/.claude', 'history', r'history\.jsonl', 'Claude Code prompt history'),
     Rule(('*',), '/var/lib/tailscale', 'audit', LOG, 'Tailscale state logs'),
     Rule(('*',), '/var/log', 'audit', ANY, 'system logs; the image owns their rotation'),
 )
@@ -93,6 +99,11 @@ SCAN = {
 PRUNE = {'.git', 'node_modules', 'vendor', 'src', '.venv', 'venv', '_cacache', 'containers', 'overlay',
          'overlay-images', 'overlay-layers', 'vfs', 'vfs-images', 'vfs-layers', 'merged', 'diff',
          'rootfs', 'filesystem'}
+
+
+def runner_days(instance):
+    """Return the declared age limit of the discussions and the prompts of the runners."""
+    return instance.get(FIELD, DAYS)
 
 
 def role_of(machine):
@@ -186,7 +197,7 @@ def writing(home, session):
 def codex_sessions(prefix, cutoff):
     """Return {rollout path: session} of the deletable Codex sessions, and every indexed rollout path.
 
-    A session stays when it changed in the last DAYS, has a live writer, or is linked by a fork
+    A session stays when it changed after CUTOFF, has a live writer, or is linked by a fork
     or an attachment to a session that stays. An unreadable lineage keeps every session.
     """
     home = prefix + AGENT + '/.codex'
@@ -232,12 +243,101 @@ def decide(root, entry, items, cutoff, codex):
     return rows, units
 
 
-def scan(machine, prefix='', now=None):
-    """Classify every log file of this machine. Return the file records and the expired units."""
+def split_history(data, cutoff):
+    """Return the lines of a prompt history to keep, and the number of older prompts."""
+    kept, expired, when = [], 0, None
+    for number, line in enumerate(data.splitlines(keepends=True), 1):
+        try: entry = json.loads(line)
+        except ValueError: entry = None  # an interrupted write; it is as old as the line before it
+        if entry is not None:
+            # Claude Code writes milliseconds in timestamp, Codex writes seconds in ts.
+            fields = entry if isinstance(entry, dict) else {}
+            when = fields['timestamp'] / 1000 if type(fields.get('timestamp')) is int else fields.get('ts')
+            if type(when) not in (int, float):
+                raise RuntimeError('line %d has no time in a known format; no prompt was deleted' % number)
+        if when is not None and when < cutoff: expired += 1
+        else: kept.append(line)
+    return b''.join(kept), expired
+
+
+def wait_for_lock(take, path):
+    """Call TAKE until the harness releases its lock of PATH; each writer holds it for one prompt."""
+    deadline = time.monotonic() + LOCK_SECONDS
+    while True:
+        try: return take()
+        except (FileExistsError, BlockingIOError) as error:
+            if time.monotonic() > deadline:
+                raise RuntimeError('the history lock is still in use after %d s: %s' % (LOCK_SECONDS, error)) from error
+        time.sleep(0.1)
+
+
+def read_history(descriptor):
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode): raise RuntimeError('the prompt history is not a regular file')
+    with os.fdopen(os.dup(descriptor), 'rb') as stream: return stream.read()
+
+
+def rewrite_claude(path, cutoff):
+    """Claude Code opens the file for each prompt under the lock directory PATH.lock: replace the file."""
+    lock, new = path + '.lock', path + '.tmp.klokast'
+    wait_for_lock(lambda: os.mkdir(lock), path)
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try: kept, expired = split_history(read_history(descriptor), cutoff)
+        finally: os.close(descriptor)
+        if expired:
+            with contextlib.suppress(FileNotFoundError): os.unlink(new)
+            with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as stream:
+                stream.write(kept); stream.flush(); os.fsync(stream.fileno())
+            os.replace(new, path)
+        return expired
+    finally: os.rmdir(lock)
+
+
+def rewrite_codex(path, cutoff):
+    """Codex locks the open file: rewrite it in place, or a waiting writer keeps the replaced file."""
+    descriptor = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        wait_for_lock(lambda: fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB), path)
+        kept, expired = split_history(read_history(descriptor), cutoff)
+        if expired:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            with os.fdopen(os.dup(descriptor), 'wb') as stream: stream.write(kept)
+            os.ftruncate(descriptor, len(kept)); os.fsync(descriptor)
+        return expired
+    finally: os.close(descriptor)
+
+
+REWRITE = {'.claude': rewrite_claude, '.codex': rewrite_codex}
+
+
+def expire_prompts(found, cutoff, apply):
+    """Return the number of old prompts, the number of deleted prompts and the errors."""
+    expired, deleted, errors = 0, 0, []
+    for root in [root for root, entries in found for entry in entries if entry.rule == 'history']:
+        path = root + '/history.jsonl'
+        if not os.path.lexists(path): continue
+        try:
+            if apply:
+                count = REWRITE[os.path.basename(root)](path, cutoff); deleted += count
+            else:
+                descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+                try: count = split_history(read_history(descriptor), cutoff)[1]
+                finally: os.close(descriptor)
+            expired += count
+        except (OSError, RuntimeError) as error: errors.append(path + ': ' + str(error))
+    return expired, deleted, errors
+
+
+def scan(machine, prefix='', now=None, days=DAYS):
+    """Classify every log file of this machine. Return the file records and the expired units.
+
+    DAYS is the runner retention: it limits the discussions. The module constant limits the logs.
+    """
     role = role_of(machine)
-    cutoff = (time.time() if now is None else now) - DAYS * 86400
+    now = time.time() if now is None else now
+    cutoff = now - DAYS * 86400
     found = present_roots(role, prefix)
-    codex = codex_sessions(prefix, cutoff) if role == 'air' else ({}, set())
+    codex = codex_sessions(prefix, now - days * 86400) if role == 'air' else ({}, set())
     starts = [root for root, _ in found] + [prefix + path for path in SCAN.get(role, SCAN['*'])]
     owned, rows = {}, []
     for path, info in regular_files(starts):
@@ -246,7 +346,7 @@ def scan(machine, prefix='', now=None):
         elif re.fullmatch(LOG, os.path.basename(path)): rows.append(record(path, info, root, None, 'unregistered'))
     units = []
     for (root, entry), items in sorted(owned.items(), key=lambda item: (item[0][0], item[0][1].rule)):
-        value, expired = decide(root, entry, items, cutoff, codex)
+        value, expired = decide(root, entry, items, now - days * 86400 if entry.rule == 'codex' else cutoff, codex)
         rows += value; units += expired
     return role, found, rows, units
 
@@ -325,10 +425,13 @@ def remove_empty_parents(root, path):
         directory = os.path.dirname(directory)
 
 
-def clean(machine, apply=False, prefix='', now=None):
-    _, found, rows, units = scan(machine, prefix, now)
+def clean(machine, apply=False, prefix='', now=None, days=DAYS):
+    now = time.time() if now is None else now
+    _, found, rows, units = scan(machine, prefix, now, days)
     result = summary(machine, found, rows)
-    deleted, errors = {'files': 0, 'bytes': 0, 'sessions': 0}, []
+    prompts, gone, errors = expire_prompts(found, now - days * 86400, apply)
+    result['totals']['expire_prompts'] = prompts
+    deleted = {'files': 0, 'bytes': 0, 'sessions': 0, 'prompts': gone}
     if apply:
         for unit in units:
             try: gone = remove(unit, rows, prefix)
@@ -355,6 +458,8 @@ def check(machine, path, prefix=''):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--machine', required=True, help='the expected host name of this machine')
+    parser.add_argument('--discussion-days', type=int, default=DAYS, metavar='DAYS',
+                        help='on a runner: the age limit of the discussions and the prompts (Instance field ' + FIELD + ')')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('scan').add_argument('--files', action='store_true', help='also list each file')
     sub.add_parser('clean').add_argument('--apply', action='store_true', help='delete; without it, only plan')
@@ -366,9 +471,9 @@ def main(argv=None):
             raise ValueError('this machine is ' + socket.gethostname() + ', not ' + args.machine)
         if role_of(args.machine) == 'air' and os.geteuid() == 0: become_agent()
         if args.action == 'scan':
-            _, found, rows, _ = scan(args.machine)
+            _, found, rows, _ = scan(args.machine, days=args.discussion_days)
             value = summary(args.machine, found, rows, args.files)
-        elif args.action == 'clean': value = clean(args.machine, args.apply)
+        elif args.action == 'clean': value = clean(args.machine, args.apply, days=args.discussion_days)
         else: value = check(args.machine, args.path)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         message = 'log retention on ' + args.machine + ': ' + str(error)

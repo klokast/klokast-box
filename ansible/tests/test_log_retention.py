@@ -220,6 +220,85 @@ class CodexSessionTests(unittest.TestCase):
         self.assertIn('codex delete kept the session file', result['errors'][0])
 
 
+class PromptHistoryTests(unittest.TestCase):
+    """The prompt history has no native age limit: retention rewrites it under the lock of the harness."""
+    FORMATS = (('.claude', lambda when: {'display': 'x', 'timestamp': when * 1000}),
+               ('.codex', lambda when: {'session_id': 's', 'ts': when, 'text': 'x'}))
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        self.prefix = os.path.realpath(directory.name)
+
+    def history(self, home, lines):
+        path = Path(self.prefix + retention.AGENT, home, 'history.jsonl')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join((line if isinstance(line, str) else json.dumps(line)) + '\n' for line in lines))
+        path.chmod(0o600)
+        return path
+
+    def clean(self, apply=True, days=retention.DAYS):
+        return retention.clean('boxa-air', apply, self.prefix, NOW, days)
+
+    def test_old_prompts_go_and_new_prompts_stay(self):
+        for home, entry in self.FORMATS:
+            with self.subTest(home=home):
+                path = self.history(home, [entry(OLD), entry(OLD + 1), entry(NEW)])
+                before = path.read_bytes()
+                planned = self.clean(apply=False)
+                self.assertEqual((planned['totals']['expire_prompts'], planned['deleted']['prompts']), (2, 0))
+                self.assertEqual(path.read_bytes(), before)
+                result = self.clean()
+                self.assertEqual((result['deleted']['prompts'], result['errors']), (2, []))
+                self.assertEqual(path.read_text(), json.dumps(entry(NEW)) + '\n')
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual([p.name for p in path.parent.iterdir()], ['history.jsonl'])
+                path.unlink()
+
+    def test_the_declared_days_limit_prompts_and_not_logs(self):
+        path = self.history('.claude', [{'timestamp': OLD * 1000}, {'timestamp': NEW * 1000}])
+        log = Path(self.prefix + '/home/agent/.npm/_logs/a.log'); log.parent.mkdir(parents=True); log.write_text('x')
+        os.utime(log, (OLD, OLD))
+        self.assertEqual(self.clean(days=60)['deleted']['prompts'], 0)
+        self.assertFalse(log.exists())
+        self.assertEqual(self.clean(days=1)['deleted']['prompts'], 1)
+        self.assertIn(str(NEW * 1000), path.read_text())
+
+    def test_an_unknown_format_keeps_each_prompt(self):
+        path = self.history('.claude', [{'timestamp': OLD * 1000}, {'time': NEW}])
+        result = self.clean()
+        self.assertIn('line 2 has no time in a known format; no prompt was deleted', result['errors'][0])
+        self.assertEqual(len(path.read_text().splitlines()), 2)
+        self.assertFalse(Path(str(path) + '.lock').exists())
+
+    def test_an_interrupted_line_expires_with_the_line_before_it(self):
+        path = self.history('.codex', [{'ts': OLD}, '{"ts": 19', {'ts': NEW}, '{"ts"'])
+        self.assertEqual(self.clean()['deleted']['prompts'], 2)
+        self.assertEqual(path.read_text(), '{"ts": %d}\n{"ts"\n' % NEW)
+
+    def test_a_lock_of_the_harness_keeps_the_file(self):
+        claude = self.history('.claude', [{'timestamp': OLD * 1000}]); os.mkdir(str(claude) + '.lock')
+        codex = self.history('.codex', [{'ts': OLD}])
+        with codex.open('rb') as held, patch.object(retention, 'LOCK_SECONDS', 0):
+            fcntl.flock(held, fcntl.LOCK_SH)
+            result = self.clean()
+        self.assertEqual(len([e for e in result['errors'] if 'the history lock is still in use after 0 s' in e]), 2)
+        self.assertTrue(claude.read_text() and codex.read_text())
+        self.assertTrue(Path(str(claude) + '.lock').exists())
+
+    def test_a_link_is_not_followed(self):
+        target = Path(self.prefix, 'target'); target.write_text('{"timestamp": %d}\n' % (OLD * 1000))
+        path = self.history('.claude', []); path.unlink(); path.symlink_to(target)
+        self.assertEqual(len(self.clean()['errors']), 1)
+        self.assertTrue(target.read_text() and path.is_symlink())
+
+    def test_the_instance_field_and_its_default(self):
+        self.assertEqual(retention.runner_days({}), 14)
+        self.assertEqual(retention.runner_days({'airunner-retention-days': 30}), 30)
+        schema = json.loads((ROOT / 'schemas/klokast-instance-v1.schema.json').read_text())
+        self.assertIn(retention.FIELD, schema['properties'])
+        self.assertIn('%d without this field' % retention.DAYS, schema['properties'][retention.FIELD]['description'])
+
+
 class RunnerAccountTests(unittest.TestCase):
     """Root on a runner must not follow paths that the agent controls."""
 
@@ -233,7 +312,7 @@ class RunnerAccountTests(unittest.TestCase):
                 patch.object(retention.os, 'setgid', side_effect=lambda *a: steps.append(('setgid', *a))), \
                 patch.object(retention.os, 'setuid', side_effect=lambda *a: steps.append(('setuid', *a))), \
                 patch.dict(os.environ, HOME='/root'), redirect_stdout(io.StringIO()), \
-                patch.object(retention, 'clean', side_effect=lambda *a: steps.append(('clean', os.environ['HOME'])) or {}):
+                patch.object(retention, 'clean', side_effect=lambda *a, **k: steps.append(('clean', os.environ['HOME'])) or {}):
             self.assertEqual(retention.main(['--machine', machine, 'clean', '--apply']), 0)
         return steps
 

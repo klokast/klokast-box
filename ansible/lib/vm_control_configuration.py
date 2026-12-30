@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import log_retention
 import platform_resource_compiler as compiler
 import platform_resource_model as model
 import vm_lifecycle_roles as vm_roles
@@ -63,7 +64,7 @@ def ops_files(box, *, repo=REPO, inventory=None):
 
 
 def declared_runner(name, instance=None):
-    """Return the harness of the runner NAME and the Git user name of this harness, from the verified Instance."""
+    """Return the declared values in the files of the runner NAME, from the verified Instance."""
     if instance is None:
         import platform_source
         instance = platform_source.snapshot()['instance']
@@ -71,7 +72,8 @@ def declared_runner(name, instance=None):
     if declaration is None:
         raise RuntimeError('the Instance does not declare the runner ' + name)
     harness = declaration['harness']
-    return {'harness': harness, 'git_user': instance['airunner-git-users'][harness]}
+    return {'harness': harness, 'git_user': instance['airunner-git-users'][harness],
+            'retention_days': log_retention.runner_days(instance)}
 
 
 def runner_files(name, public, *, repo=REPO, inventory=None):
@@ -88,6 +90,7 @@ def runner_files(name, public, *, repo=REPO, inventory=None):
         arguments.write_text(json.dumps({'air_candidate_result': str(result),
                                          'air_candidate_bootstrap_dns': public['bootstrap_dns'],
                                          'air_candidate_git_user': runner['git_user'],
+                                         'air_candidate_retention_days': runner['retention_days'],
                                          'air_candidate_harness': runner['harness']}))
         # The playbook output goes to the operation log, not to the JSON result.
         completed = subprocess.run(

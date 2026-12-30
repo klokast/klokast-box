@@ -84,6 +84,9 @@ class StandaloneCode(unittest.TestCase):
         for name in catalog.NAMES:
             state = log_retention.AGENT + '/' + catalog.harness(name)['state'][0]
             self.assertTrue(any(path == state for path in paths), state)
+            history = [rule.root + '/history.jsonl' for rule in log_retention.POLICY if rule.rule == 'history']
+            self.assertIn(log_retention.AGENT + '/' + catalog.harness(name)['prompt_history'], history)
+        self.assertEqual(set(log_retention.REWRITE), {catalog.harness(name)['state'][0] for name in catalog.NAMES})
 
     def test_no_shared_python_code_names_a_harness_program(self):
         """Controller code reads the catalog; only the listed files repeat a program path."""

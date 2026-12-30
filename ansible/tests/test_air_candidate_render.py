@@ -55,6 +55,7 @@ class RunnerRender(unittest.TestCase):
             (work / 'args.json').write_text(json.dumps({'air_candidate_result': str(result),
                                                         'air_candidate_bootstrap_dns': ['1.1.1.1', '8.8.8.8'],
                                                         'air_candidate_git_user': 'lechat',
+                                                        'air_candidate_retention_days': 21,
                                                         'air_candidate_harness': harness}))
             run = subprocess.run(['ansible-playbook', '-i', str(work / 'hosts.json'),
                                   str(work / 'playbooks/74-air-candidate-render.yml'),
@@ -77,6 +78,7 @@ class RunnerRender(unittest.TestCase):
         self.assertEqual(settings['permissions']['allow'], ['Bash(tailscale ssh smith@k001-ops:*)',
                                                             'Bash(tailscale ssh smith@k002-ops:*)'])
         self.assertEqual(settings['env']['DISABLE_AUTOUPDATER'], '1')
+        self.assertEqual(settings['cleanupPeriodDays'], 21)
         # Each session start and end writes the live workspace record of the runner.
         for event in ('SessionStart', 'SessionEnd'):
             self.assertEqual(settings['hooks'][event], [{'hooks': [{
@@ -111,7 +113,8 @@ class RunnerFreeze(unittest.TestCase):
         from vm_control_configuration import declared_runner
         instance = {'airunners': {'boxa-air': {'harness': 'codex', 'privilege': 'klokast'}},
                     'airunner-git-users': {'claude': 'claude', 'codex': 'coder'}}
-        self.assertEqual(declared_runner('boxa-air', instance), {'harness': 'codex', 'git_user': 'coder'})
+        self.assertEqual(declared_runner('boxa-air', instance), {'harness': 'codex', 'git_user': 'coder', 'retention_days': 14})
+        self.assertEqual(declared_runner('boxa-air', dict(instance, **{'airunner-retention-days': 30}))['retention_days'], 30)
         with self.assertRaisesRegex(RuntimeError, 'does not declare the runner boxa-air-x'):
             declared_runner('boxa-air-x', instance)
 

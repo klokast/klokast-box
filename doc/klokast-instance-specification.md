@@ -119,6 +119,11 @@ one without a controller. All declared runners are required for checks.
 requires a name for each declared harness. The runner makes each commit as
 `NAME <NAME@RUNNER>`, for example `claude <claude@k002-air>`.
 
+`airunner-retention-days` is the age limit of the discussions and the prompt
+history on each runner, a whole number of days from 1 to 365. Without this
+field it is 14. A change replaces each runner at its next update. See
+[log retention](../ansible/ansible.md#log-retention).
+
 `airunner-source` pins the repository of the runner setup: `repository`,
 `commit` and an optional `maintainer-key`, with the patterns of a connector
 source. `kk air source` changes it; see

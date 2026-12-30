@@ -15,6 +15,7 @@
       - air_candidate_bootstrap_dns | length == 2
       - air_candidate_git_user is match('^[a-z][a-z0-9-]{0,30}$')
       - air_candidate_harness is match('^[a-z]+$')
+      - air_candidate_retention_days is integer and air_candidate_retention_days in range(1, 366)
     fail_msg: the runner render request is invalid; start a new update
 
 # Development permits direct controller use by the runner agent. The verified
@@ -55,7 +56,7 @@
 
 # The Claude Code settings. Alpine's musl build uses the image ripgrep.
 # The classic renderer keeps answers in tmux history for copy-mode scrolling.
-# Claude Code deletes its own transcripts after the Platform log retention period
+# Claude Code deletes its own transcripts after the declared runner retention
 # (ansible/ansible.md#log-retention).
 # The session hooks write the live workspace record that returns after an
 # unplanned stop (doc/airunner.md#unplanned-stop).
@@ -63,7 +64,7 @@
   ansible.builtin.set_fact:
     air_candidate_claude: >-
       {{ {'etc/claude-code/managed-settings.json':
-            ({'cleanupPeriodDays': 14,
+            ({'cleanupPeriodDays': air_candidate_retention_days | int,
               'env': {'CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN': '1',
                       'DISABLE_AUTOUPDATER': '1',
                       'USE_BUILTIN_RIPGREP': '0'},

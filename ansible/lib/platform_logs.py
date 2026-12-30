@@ -46,6 +46,11 @@ def platform_machines():
             if log_retention.role_of(name) != 'ops' and machine_status.box_of(name) in owned]
 
 
+def runner_days():
+    import platform_source
+    return log_retention.runner_days(platform_source.snapshot()['instance'])
+
+
 def outside(machine):
     """Explain why a machine is not in the platform scope of this controller."""
     return (machine + ' is not a declared machine of the boxes that ' + local_machine() +
@@ -57,6 +62,7 @@ def playbook(action, machines, log, path=None):
     output = tempfile.mkdtemp(prefix='platform-logs.')
     try:
         variables = {'logs_action': action, 'logs_output': output}
+        variables['logs_discussion_days'] = runner_days()
         if path is not None: variables['logs_path'] = path
         argv = ['ansible-playbook', '-vv', '-i', str(REPO / 'ansible/execution-inventory/hosts'), str(PLAYBOOK),
                 '--limit', ','.join(sorted(machines)), '-e', json.dumps(variables)]
@@ -149,5 +155,5 @@ def nightly():
 def summary_line(value):
     deleted = value.get('deleted', {})
     return {'machine': value['machine'], 'state': value['state'], 'deleted': deleted.get('files', 0),
-            'sessions': deleted.get('sessions', 0),
+            'sessions': deleted.get('sessions', 0), 'prompts': deleted.get('prompts', 0),
             'errors': len(value.get('errors', [])), **({'error': value['error']} if 'error' in value else {})}

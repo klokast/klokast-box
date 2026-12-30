@@ -175,12 +175,12 @@ def listing(instance, machine, expired):
 
 def clean(instance, apply):
     machines, errors, logs = collect(instance, 'clean', ['--apply'] if apply else [])
-    rows = [('MACHINE', 'STATE', 'EXPIRED', 'SIZE', 'DELETED', 'SESSIONS', 'ERRORS')]
+    rows = [('MACHINE', 'STATE', 'EXPIRED', 'SIZE', 'DELETED', 'SESSIONS', 'OLD PROMPTS', 'ERRORS')]
     for value in machines:
         totals, deleted = value.get('totals'), value.get('deleted', {})
         rows.append((value['machine'], value['state'], str(totals['expire']) if totals else '-',
                      size(totals['expire_bytes']) if totals else '-', str(deleted.get('files', 0)),
-                     str(deleted.get('sessions', 0)),
+                     str(deleted.get('sessions', 0)), str(totals.get('expire_prompts', 0)) if totals else '-',
                      str(len(value.get('errors', []))) if totals else value.get('error', '')))
         errors += [value['machine'] + ': ' + e for e in value.get('errors', [])]
     client.table(rows)
