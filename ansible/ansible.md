@@ -126,7 +126,8 @@ pattern matches its name.
 | --- | --- |
 | `runs` | Keep every file of the newest 10 children of the root. In the other children, delete the files that are older than 14 days. |
 | `age` | Delete the files that are older than 14 days. |
-| `codex` | Delete the Codex sessions that are older than 14 days with `codex delete --force`, as `agent`. |
+| `codex` | Delete the Codex sessions that are older than the runner retention with `codex delete --force`, as `agent`. |
+| `history` | Delete the prompts that are older than the runner retention from the prompt history of the harness. |
 | `audit` | Report only. Journal entries, the update history, recovery records, router templates and `/var/log` use this rule. |
 
 Most rules select log files: regular files named `*.log`, `*.stdout` or
@@ -143,14 +144,26 @@ deletion empties. A log file that no rule owns is `unregistered`: retention
 keeps it and `kk log files` reports it. A file larger than 16 MiB is reported as
 `large`.
 
-A Codex session stays when it changed in the last 14 days, when a live writer
+The Instance field
+[`airunner-retention-days`](../doc/klokast-instance-specification.md#ai-runner-placement)
+is the runner retention: the age limit of the discussions and the prompts on
+each runner. It does not change the other rules. The controller gives it to
+this program at each run, and the image of the runner holds it for Claude Code.
+
+A Codex session stays when it changed in this period, when a live writer
 holds its native lock, or when a fork or an attachment links it to a session
 that stays. If the first record of any session is unreadable, no session is
 deleted. `codex delete` removes the database row and the file together; do not
-delete a session file directly. Claude Code deletes its own transcripts after
-14 days: the runner image sets `cleanupPeriodDays` in
+delete a session file directly. Claude Code deletes its own transcripts: the
+runner image sets `cleanupPeriodDays` in
 `/etc/claude-code/managed-settings.json`. An older discussion cannot be resumed,
 handed off or moved.
+
+No harness deletes its prompt history (`history.jsonl`) by age. The `history`
+rule rewrites this file under the lock that the harness itself uses, so a
+running session loses no prompt: the directory `history.jsonl.lock` for Claude
+Code, and an advisory lock on the file for Codex. When a line has no time in a
+known format, no prompt is deleted and the run reports an error.
 
 Apply these rules to new code:
 
@@ -183,6 +196,32 @@ Run the policy tests on any checkout:
 ```sh
 python3 -m unittest discover -s ansible/tests -p 'test_log_retention.py' -v
 ```
+
+# Change checks
+
+Unit tests do not show these faults. Check them before the push:
+
+- **Install paths.** When one installed file calls new code in another file,
+  list each path that installs them: creation, update, rollback and recovery.
+  Each path must install both. In November 2026 one path installed only the
+  first file; the VM recovery of a box failed and all its guests stopped.
+- **Installed library.** On a controller, some commands of `ansible/bin`, for
+  example `platform-instance`, import `/usr/local/lib/klokast` of the ops
+  image, not the checkout. The replacement of the controller deploys a change
+  of these modules; a checkout update does not.
+- **New check.** An update runs the health check, and reads the receipt of the
+  installed image, before it changes the machine. A check that fails on the old
+  state blocks the update that removes it. Let the check warn until the new
+  state is in effect.
+- **Live records.** A push deploys at the next controller run. Do not remove the
+  reader of an old record or field until no machine has it.
+- **Removal.** Search each removed name in all file types: tasks, `group_vars`,
+  templates, playbooks and shell wrappers. The tests do not run these.
+- **Account change.** Before code runs a command as another account, read the
+  mode of each parent directory of its paths on the real machine. In the
+  finalizer guest, only root can read `/srv/retained/state`.
+- **Image packages.** A package list names only the packages that the image uses
+  itself, not their dependencies. Check a running guest before you remove one.
 
 # Automation flow
 

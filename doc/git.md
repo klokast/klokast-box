@@ -1,4 +1,4 @@
-# Git rules for Codex
+# Git rules
 
 ## Required invariant
 
@@ -21,9 +21,17 @@
 
 ## Required command sequence
 
+- Before you read the code for a design, a review or an answer, run
+  `git pull --ff-only`. Other sessions push often.
 - Before committing, run `git pull --ff-only` and `git status --short --branch`.
 - Commit frequently.
 - Stage only files authored or intentionally modified by the agent.
+- Several sessions can share one checkout. Commit with
+  `git commit -- PATH...`, so that you do not commit the staged files of
+  another session. Do not unstage or reset their files.
+- Run the full test suite on the commit in a clean clone, not only in the
+  checkout: some tests read the tracked files, so a new file that is not
+  added yet hides a failure. Run it before the push.
 - After each commit, run `git push`.
 - After pushing, run `git status --short --branch`; the branch must not show
   `[ahead N]`.

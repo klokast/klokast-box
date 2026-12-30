@@ -1,6 +1,6 @@
 ---
 name: publish-article
-description: Create, revise, format, and publish sourced long-form static HTML articles. Use when Codex is asked to write an article or essay, turn transcripts or research into a narrative article, generate or place a banner visual, match Klokast-style daylight static-page formatting, publish under a versioned static URL such as /article-slug/, or upload article output to Nextcloud/WebDAV/static-site storage.
+description: Create, revise, format, and publish sourced long-form static HTML articles. Use when you are asked to write an article or essay, turn transcripts or research into a narrative article, generate or place a banner visual, match Klokast-style daylight static-page formatting, publish under a versioned static URL such as /article-slug/, or upload article output to Nextcloud/WebDAV/static-site storage.
 ---
 
 # Publish Article

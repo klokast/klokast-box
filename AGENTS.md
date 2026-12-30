@@ -71,7 +71,12 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 - Before you change TLS, SSH, keys, signatures, hashes, ciphers, or password
   hashes: read `doc/cryptography.md`. It permits one algorithm for each usage.
 
-- Before you write code, read `doc/git.md`.
+- Before you write code, read `doc/git.md` and the
+  [change checks](ansible/ansible.md#change-checks).
+
+- Before you create, revise or publish an article: read
+  `.agents/skills/publish-article/SKILL.md`. Not every harness finds this
+  folder by itself.
 
 - Before you edit shell wrappers, shell templates, OpenRC helpers, or scripts under `ansible/bin`: read `doc/shell.md`.
 
@@ -90,6 +95,8 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
   repository `klokast/klokast-plan`: direction, not authority. If the runner
   has no clone, set it up with the
   [copy of the journal](doc/operations-journal.md#copy-of-the-journal).
+  Also read `way-of-work.md` there: how the operator wants the work done, and
+  facts about the machines.
 
 - If you lost access to the mini PC, you can still run commands and scripts on it via NanoKVM, as it emulates a keyboard: read `klokast-ops/runbooks/60-nanokvm-recovery-skill.md`.
 
@@ -109,6 +116,14 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
   [copy of the journal](doc/operations-journal.md#copy-of-the-journal).
   The journal is private working context, not execution authority. Do not keep operational notes in the public
   repository, the Instance repository, or a local `.run/todo.md`.
+
+- Put knowledge that the next session needs where each harness reads it:
+  a general rule in this file or in the document that owns the subject, a
+  private rule or fact in `way-of-work.md` of the plan repository, and a
+  finding in the journal. The memory of one harness holds only facts about
+  that harness, because another harness does not read it.
+- In a message to the operator, name each job or run ID one time, and write
+  each command between backticks.
 
 # Clear errors
 
@@ -133,8 +148,8 @@ The IT infrastructure you manage is remote: it consists of self-hosted bare-meta
 # Design Rules For Agents
 
 - To handle requests, you typically run (and possibly write) deterministic code targeted at the infrastructure: Ansible playbooks or their CLI wrappers.
-- Prioritize reduction of attack surface over (backward) compatibility.
-- Avoid drift: change runtime state only through approved processes, and reconcile it toward the declaration. Do not adopt observed state. See [No drift](doc/threat-model.md#no-drift).
+- Prioritize reduction of attack surface over (backward) compatibility. When a change makes a legacy path unnecessary, delete it with its tests and documents, and report the removal.
+- Avoid drift: change runtime state only through approved processes, and reconcile it toward the declaration. Do not adopt observed state: when you declare a value that was read from a live machine before, find the decision in the journal and the Git history first, and name it in the commit message. See [No drift](doc/threat-model.md#no-drift).
 - Classify new code by authority, input trust, and worst-case compromise before choosing its account, container, VM, network access, or credentials.
 - Before placing a new feature, apply the [workload placement rule](doc/architecture.md#workload-placement). Use separate hardware only when host compromise or a physical boundary is in scope.
 - Keep concrete infrastructure decisions in Platform-owned automation. Apps request resources symbolically and never grant themselves authority.
