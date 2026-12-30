@@ -102,7 +102,7 @@ def check_files(repository, source, spec):
               'role': '', 'peer': '', 'devices': {}, 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': '', 'features': spec.get('features', {}), 'containers': spec['image'].get('containers', []),
               'operations': [], 'tailnet_ports': [], 'lan_ports': [],
-              'operation_program': spec['image'].get('operation_program')}
+              'operation_program': spec['image']['operation_program']}
     platform_files = app_image.base_files(config, appliance_build.FILES)
     for entry, content in zip(entries, contents):
         app_image.refuse_platform_target(entry['target'], platform_files)

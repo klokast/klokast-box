@@ -20,8 +20,9 @@ class ResourceModelTest(ResourceTestCase):
 
     def test_dedicated_app_cannot_recreate_fixed_usr_name(self):
         manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr',
-                                             'hostname_suffix': 'usr', 'guest_os': 'alpine', 'lv_size': model.IMAGE_LV_SIZE,
-                                             'image': {'packages': [], 'files': [], 'service': 'demo'}}]}}
+                                             'hostname_suffix': 'usr', 'lv_size': model.IMAGE_LV_SIZE,
+                                             'image': {'packages': [], 'service': 'demo', 'files': [{'source': 'vm/operation', 'target': '/usr/local/libexec/demo/operation', 'mode': '0755'}],
+                                              'operations': [{'id': 'health', 'input': 'none', 'rationale': 'State.'}], 'operation_program': {'path': '/usr/local/libexec/demo/operation', 'user': 'nobody'}}}]}}
         entry = {'enabled': True, 'source': {'repository': 'https://github.com/klokast/demo', 'commit': '0' * 40}, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.20'}}}}
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):

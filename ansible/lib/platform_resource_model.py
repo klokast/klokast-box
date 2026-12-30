@@ -3,7 +3,6 @@ import hashlib
 import ipaddress
 import re
 import sys
-from datetime import datetime, timezone
 import yaml
 
 
@@ -78,8 +77,6 @@ TCB_CONTROL_FIELDS = {
 MANIFEST_TOP_LEVEL_FIELDS = {
     "schema_version",
     "app",
-    "risk_class",
-    "default_isolation",
     "placement_mode",
     "datasets",
     "features",
@@ -119,10 +116,7 @@ COMPUTE_COMMON_FIELDS = {
     "id",
     "type",
     "zone",
-    "privilege",
-    "lifecycle",
     "rationale",
-    "isolation",
     "cleanup_required",
     "access",
     "requires_capability",
@@ -139,14 +133,11 @@ COMPUTE_FIELDS_BY_TYPE = {
     | {
         "hostname_suffix",
         "hostname_default",
-        "management_tag_default",
     },
     "app_vm": COMPUTE_COMMON_FIELDS
     | {
         "hostname_suffix",
         "tailnet_tag_default",
-        "guest_os",
-        "container_runtime",
         "memory_mb",
         "vcpus",
         "lv_size",
@@ -159,7 +150,6 @@ NETWORK_COMMON_FIELDS = {
     "id",
     "type",
     "required",
-    "enabled_by_default",
     "exclusive",
     "rationale",
     "access",
@@ -181,7 +171,6 @@ NETWORK_FIELDS_BY_TYPE = {
 TAILNET_RESOURCE_FIELDS = {
     "id",
     "required",
-    "enabled_by_default",
     "hostname_default",
     "hostname",
     "hostname_pattern",
@@ -756,12 +745,12 @@ def resource_access_allowed_for_any_box(resource, box_configs, boxes):
 
 
 def app_manifest(app_name, *, repo_root, source=None):
-    """Read the manifest of the connector copy that SOURCE pins, else of apps/."""
+    """Read the manifest of the connector copy that SOURCE pins, else of apps/; the manifest schema applies to both."""
+    import connector_source
+    import klokast_instance
+
     validate_app_id(app_name)
     if source is not None:
-        import connector_source
-        import klokast_instance
-
         try:
             text = connector_source.copy_text(app_name, source)
             manifest = klokast_instance.connector_manifest(app_name, text, source["commit"])
@@ -773,14 +762,10 @@ def app_manifest(app_name, *, repo_root, source=None):
     if not manifest_path.exists():
         die(f"missing platform resource manifest: {manifest_path}")
 
-    manifest = load_yaml(manifest_path)
-    if manifest.get("schema_version") != 1:
-        die(f"{manifest_path} must use schema_version: 1")
-    if manifest.get("app") != app_name:
-        die(f"{manifest_path} app field must equal {app_name}")
-    resources = manifest.get("resources") or {}
-    if not isinstance(resources, dict):
-        die(f"{manifest_path} resources must be a mapping")
+    try:
+        manifest = klokast_instance.connector_manifest(app_name, manifest_path.read_text(encoding="utf-8"), str(manifest_path))
+    except klokast_instance.InstanceError as error:
+        die(f"apps.{app_name}: {error}")
     manifest["_manifest_path"] = str(manifest_path)
     return manifest
 
@@ -955,22 +940,6 @@ def bootstrap_dns(config):
     return list(value)
 
 
-def validate_manifest_schema(app_name, manifest):
-    """An enabled app needs a manifest that the connector manifest schema v1 accepts."""
-    import klokast_instance
-
-    value = {k: v for k, v in manifest.items() if k != "_manifest_path"}
-    try:
-        locations = klokast_instance.schema_errors(value, klokast_instance.MANIFEST_SCHEMA)
-    except klokast_instance.InstanceError as error:
-        die(f"apps.{app_name}: {error}")
-    if locations:
-        die(
-            f"{manifest['_manifest_path']}: {klokast_instance.MANIFEST_SCHEMA} refuses "
-            + ", ".join(locations)
-        )
-
-
 def refuse_shared_vm_compute(app_name, manifest):
     """An enabled app cannot run in the removed shared zone VMs."""
     for resource in (manifest.get("resources") or {}).get("compute") or []:
@@ -993,7 +962,6 @@ def resource_enabled(resource, entry):
     resource_id = resource.get("id")
     return bool(
         resource.get("required")
-        or resource.get("enabled_by_default")
         or resource_flags.get(resource_id)
     )
 
@@ -1056,11 +1024,6 @@ def validate_compute_resource_shape(app_name, resource, topology):
                 resource.get("hostname_default"),
                 f"{app_name}.{resource_id}.hostname_default",
             )
-        if resource.get("management_tag_default"):
-            validate_app_tailnet_tag(
-                resource.get("management_tag_default"),
-                f"{app_name}.{resource_id}.management_tag_default",
-            )
     if resource_type == "app_vm":
         if not resource.get("zone"):
             die(f"{app_name}.{resource_id}.zone is required for app_vm")
@@ -1074,12 +1037,6 @@ def validate_compute_resource_shape(app_name, resource, topology):
                 resource.get("tailnet_tag_default"),
                 f"{app_name}.{resource_id}.tailnet_tag_default",
             )
-        guest_os = str(resource.get("guest_os") or "alpine")
-        if guest_os != "alpine":
-            die(f"{app_name}.{resource_id}.guest_os must be alpine for app_vm")
-        container_runtime = str(resource.get("container_runtime") or "none")
-        if container_runtime != "none":
-            die(f"{app_name}.{resource_id}.container_runtime must be none for app_vm")
 
 
 def validate_network_resource_shape(app_name, resource, topology):
@@ -1380,8 +1337,6 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']}.image.containers: each container image needs its own name")
     if containers and int(resource.get("lv_size", IMAGE_LV_SIZE).removesuffix("G")) not in CONTAINER_LV_GIB:
         die(f"{app_name}.{resource['id']}.lv_size must be from {CONTAINER_LV_GIB[0]}G to {CONTAINER_LV_GIB[-1]}G for a VM with container images")
-    if containers and "container_runtime" in resource:
-        die(f"{app_name}.{resource['id']}: leave out container_runtime; image.containers gives the VM rootless Podman")
     if not containers and resource.get("lv_size", IMAGE_LV_SIZE) != IMAGE_LV_SIZE:
         die(f"{app_name}.{resource['id']}.lv_size must be {IMAGE_LV_SIZE}, the size of the sealed image; a dataset with vm and size gives a data disk")
     name = resource.get("hostname_suffix") or resource["id"]
@@ -1389,21 +1344,18 @@ def app_vm_image(app_name, entry, resource):
         die(f"{app_name}.{resource['id']} cannot use the name of a Platform guest")
     if "-" in name:
         die(f"{app_name}.{resource['id']}: the VM name {name} must have no dash, so that BOX-NAME has one meaning")
-    operations = [operation["id"] for operation in image.get("operations") or ()]
+    operations = [operation["id"] for operation in image["operations"]]
     if len(set(operations)) != len(operations):
         die(f"{app_name}.{resource['id']}.image.operations: each operation needs its own id")
-    if any(operation["id"] == HEALTH_OPERATION and operation["input"] != "none" for operation in image.get("operations") or ()):
-        die(f"{app_name}.{resource['id']}.image.operations: the health check runs the operation {HEALTH_OPERATION} without an input")
+    if not any(operation["id"] == HEALTH_OPERATION and operation["input"] == "none" for operation in image["operations"]):
+        die(f"{app_name}.{resource['id']}.image.operations: the health check needs an operation {HEALTH_OPERATION} with `input: none`")
     accounts = image.get("accounts") or ()
     for field in ("name", "number"):
         if len({account[field] for account in accounts}) != len(accounts):
             die(f"{app_name}.{resource['id']}.image.accounts: each account needs its own {field}")
-    program = image.get("operation_program")
-    if program:
-        if not operations:
-            die(f"{app_name}.{resource['id']}.image.operation_program needs operations")
-        if not any(entry["target"] == program["path"] and entry["mode"] == "0755" for entry in image.get("files") or ()):
-            die(f"{app_name}.{resource['id']}.image.operation_program: no entry of files has the target {program['path']} and the mode 0755")
+    program = image["operation_program"]
+    if not any(entry["target"] == program["path"] and entry["mode"] == "0755" for entry in image.get("files") or ()):
+        die(f"{app_name}.{resource['id']}.image.operation_program: no entry of files has the target {program['path']} and the mode 0755")
     return image
 
 
@@ -1475,40 +1427,3 @@ def registry_app_vms(entry):
     if not isinstance(app_vms, dict):
         die("app app_vms must be a mapping")
     return app_vms
-
-
-def validate_privileged_runtime(app_name, manifest, entry):
-    if not bool(entry.get("enabled")):
-        return
-    compute = (manifest.get("resources") or {}).get("compute") or []
-    if not isinstance(compute, list):
-        die(f"{manifest['_manifest_path']} resources.compute must be a list")
-    privileged = []
-    for resource in compute:
-        if not isinstance(resource, dict):
-            die(f"{manifest['_manifest_path']} compute resources must be mappings")
-        resource_id = resource.get("id")
-        validate_id(resource_id, f"{app_name}.compute.id")
-        privilege = str(resource.get("privilege") or "")
-        rtype = str(resource.get("type") or "")
-        if privilege in ("privileged", "privileged_rootful_podman") or rtype == "ephemeral_privileged_builder":
-            privileged.append(resource_id)
-    if not privileged:
-        return
-    controls = entry.get("ephemeral") or entry.get("controls") or {}
-    if not isinstance(controls, dict):
-        die(f"apps.{app_name}.ephemeral/controls must be a mapping")
-    if not bool(controls.get("privileged_approval")):
-        die(f"apps.{app_name} enables privileged resources without privileged_approval")
-    expires_at = controls.get("expires_at")
-    if not isinstance(expires_at, str) or not expires_at:
-        die(f"apps.{app_name} privileged resources require expires_at")
-    normalized = expires_at.replace("Z", "+00:00")
-    try:
-        expires = datetime.fromisoformat(normalized)
-    except ValueError:
-        die(f"apps.{app_name}.expires_at must be ISO-8601 UTC")
-    if expires.tzinfo is None:
-        die(f"apps.{app_name}.expires_at must include timezone")
-    if expires.astimezone(timezone.utc) <= datetime.now(timezone.utc):
-        die(f"apps.{app_name} privileged resource approval expired at {expires_at}")

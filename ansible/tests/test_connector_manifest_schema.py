@@ -30,7 +30,7 @@ class ManifestSchema(unittest.TestCase):
             '$.resources.network.0': lambda m: m['resources']['network'][0].update(ip='10.0.0.1'),
             '$.resources.compute.0': lambda m: m['resources']['compute'][0].update(type='podman_workload'),
             '$.resources.network.0.tcp_ports.0': lambda m: m['resources']['network'][0].update(tcp_ports=[0]),
-            '$.resources.tailnet.0.tag_default': lambda m: m['resources']['tailnet'][0].update(tag_default='ops'),
+            '$.resources.tailnet.0': lambda m: m['resources']['tailnet'][0].update(tag='tag:app-exit-node'),
             '$.schema_version': lambda m: m.update(schema_version=2),
         }
         for location, change in cases.items():
@@ -135,11 +135,10 @@ class ManifestSchema(unittest.TestCase):
             manifest['resources']['compute'][0]['image']['containers'] = [{'name': 'server', 'image': image}]
             with self.subTest(image=image):
                 self.assertEqual(errors(manifest) == [], valid)
-        vm = {k: v for k, v in yaml.safe_load(EXIT_MANIFEST)['resources']['compute'][0].items() if k != 'container_runtime'}
+        vm = self.pilot()['resources']['compute'][0]
         images = [{'name': 'server', 'image': good}]
         for change, containers, message in (({'lv_size': '12G'}, images, None), ({'lv_size': '65G'}, images, 'from 4G to 64G'),
-                                            ({'lv_size': '12G'}, [], 'lv_size must be 4G'), ({}, images * 2, 'its own name'),
-                                            ({'container_runtime': 'none'}, images, 'leave out container_runtime')):
+                                            ({'lv_size': '12G'}, [], 'lv_size must be 4G'), ({}, images * 2, 'its own name')):
             resource = dict(vm, **change, image=dict(vm['image'], **({'containers': containers} if containers else {})))
             with self.subTest(change=change, count=len(containers)):
                 if message is None:
@@ -161,15 +160,34 @@ class ManifestSchema(unittest.TestCase):
                 model.app_vm_image('exit-node', entry, dict(vm, **change))
             self.assertIn(message, stderr.getvalue())
 
-    def test_the_compiler_refuses_an_enabled_manifest_that_the_schema_refuses(self):
-        manifest = dict(yaml.safe_load(EXIT_MANIFEST), _manifest_path='copy/platform-resources.yml')
-        model.validate_manifest_schema('exit-node', manifest)
-        manifest['resources']['compute'][0]['shell'] = '/bin/sh'
+    def test_a_field_that_the_platform_derives_is_refused(self):
+        # The end of CONNECTOR-8: version 1 names nothing that has no effect or that the Platform derives.
+        import klokast_instance
+        fields = {(): ('risk_class', 'default_isolation'),
+                  ('compute', 0): ('privilege', 'lifecycle', 'isolation', 'guest_os', 'container_runtime', 'tailnet_tag_default'),
+                  ('network', 0): ('required', 'enabled_by_default', 'from_zone'), ('network', 1): ('required', 'enabled_by_default'),
+                  ('tailnet', 0): ('required', 'enabled_by_default', 'hostname_pattern', 'tag', 'tag_default', 'tag_pattern')}
+        for place, names in fields.items():
+            for name in names:
+                manifest = self.pilot()
+                (manifest['resources'][place[0]][place[1]] if place else manifest)[name] = 'x'
+                with self.subTest(name=name, place=place), self.assertRaisesRegex(
+                        klokast_instance.InstanceError, "'" + name + "' was unexpected"):
+                    klokast_instance.connector_manifest('exit-node', yaml.safe_dump(manifest), 'a' * 40)
+
+    def test_each_vm_answers_the_health_check(self):
+        for change, message in ((lambda image: image.pop('operations'), "'operations' is a required property"),
+                                (lambda image: image.pop('operation_program'), "'operation_program' is a required property")):
+            manifest = self.pilot(); change(manifest['resources']['compute'][0]['image'])
+            import klokast_instance
+            with self.subTest(message=message), self.assertRaisesRegex(klokast_instance.InstanceError, message):
+                klokast_instance.connector_manifest('exit-node', yaml.safe_dump(manifest), 'a' * 40)
+        vm = self.pilot()['resources']['compute'][0]
+        vm['image']['operations'][0]['id'] = 'status'
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
-            model.validate_manifest_schema('exit-node', manifest)
-        self.assertIn('refuses $.resources.compute.0', stderr.getvalue())
-        self.assertIn('copy/platform-resources.yml', stderr.getvalue())
+            model.app_vm_image('exit-node', {'source': {}}, vm)
+        self.assertIn('the health check needs an operation health with `input: none`', stderr.getvalue())
 
 
 if __name__ == '__main__':

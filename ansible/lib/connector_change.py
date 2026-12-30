@@ -100,7 +100,7 @@ def capabilities(manifest):
         for entry in resources.get(section, ()):
             if entry.get('requires_capability'):
                 lines.append('%s needs the box capability %s' % (entry['id'], entry['requires_capability']))
-            if entry.get('required') is False and not entry.get('enabled_by_default'):
+            if entry.get('required') is False:
                 lines.append(entry['id'] + ' is optional; a feature enables it')
     for entry in manifest.get('datasets', ()):
         size = entry['size'][:-1] if 'size' in entry else 'the parameter %s in' % entry.get('size_feature')

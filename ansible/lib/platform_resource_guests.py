@@ -41,8 +41,8 @@ def selected_managed_iot_devices(app_name, manifest, entry, boxes, topology, box
                 or f"{box}-{resource.get('hostname_suffix', resource_id)}"
             )
             model.validate_hostname(hostname, f"apps.{app_name}.devices.{resource_id}.{box}.hostname")
-            # A LAN device has no Tailnet identity unless its in-tree manifest declares one.
-            tag = config.get("tailnet_tag") or resource.get("management_tag_default") or ""
+            # A LAN device has no Tailnet identity unless the registry declares one.
+            tag = config.get("tailnet_tag") or ""
             if tag:
                 model.validate_app_tailnet_tag(tag, f"apps.{app_name}.devices.{resource_id}.{box}.tailnet_tag")
             devices.append(

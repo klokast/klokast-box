@@ -23,6 +23,7 @@ class ConnectorCheckTest(unittest.TestCase):
         (self.root / 'vm').mkdir(exist_ok=True)
         (self.root / 'platform-resources.yml').write_text(manifest)
         (self.root / 'vm/notes.openrc').write_text(script)
+        (self.root / 'vm/operation').write_text('#!/bin/sh\necho ok\n')
         git(self.root, 'add', '.')
         git(self.root, 'commit', '-q', '--allow-empty', '-m', 'x')
 
@@ -40,10 +41,24 @@ class ConnectorCheckTest(unittest.TestCase):
         self.assertFalse([line for line in lines if 'Leave out' in line or 'working tree' in line])
 
     def test_it_names_the_fields_to_leave_out_and_uncommitted_changes(self):
-        self.commit(EXAMPLE.replace('      zone: dmz\n', '      zone: dmz\n      privilege: none\n').replace('    - id: web\n', '    - id: web\n      required: true\n'))
-        (self.root / 'later').write_text('x')
-        lines = connector_check.check(self.root)
-        self.assertIn('Leave out these fields; a later release refuses them: privilege, required', lines)
+        # Version 1 has no deprecated field now: mark one, as a later change of the interface does.
+        import json
+        import klokast_instance
+        from unittest.mock import patch
+        schema = json.loads((REPO_ROOT / klokast_instance.MANIFEST_SCHEMA).read_text())
+        schema['$defs']['app_vm']['properties']['rationale']['deprecated'] = True
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / klokast_instance.MANIFEST_SCHEMA
+            path.parent.mkdir(); path.write_text(json.dumps(schema))
+            self.commit()
+            (self.root / 'later').write_text('x')
+            fields = connector_check.fields_to_leave_out
+            def marked(value):
+                with patch.object(connector_check, 'REPO', Path(directory)):
+                    return fields(value)
+            with patch.object(connector_check, 'fields_to_leave_out', marked):
+                lines = connector_check.check(self.root)
+        self.assertIn('Leave out these fields; a later release refuses them: rationale', lines)
         self.assertIn('The working tree has changes that are not in this commit.', lines)
 
     def test_it_names_the_files_that_delete_the_filter_of_the_platform(self):
@@ -63,26 +78,21 @@ class ConnectorCheckTest(unittest.TestCase):
         self.commit(EXAMPLE.replace('resources:\n', feature + 'resources:\n').replace('tcp_ports: [80]', 'tcp_ports: [7700]'))
         self.refused('with the parameters door=true: platform-resources: ')
 
-    RECIPE = '''        service: notes
-        accounts: [{name: notes, number: 2001}, {name: web, number: 2002}]
-        operations: [{id: health, input: none, rationale: The state.}]
-        operation_program: {path: /etc/init.d/notes, user: notes}
-'''
-
     def test_the_recipe_names_the_accounts_and_the_program_of_the_operations(self):
-        manifest = EXAMPLE.replace('        service: notes\n', self.RECIPE).replace('/etc/init.d/notes', '/usr/local/libexec/notes')
+        manifest = EXAMPLE.replace('        service: notes\n', '        service: notes\n        accounts: [{name: notes, number: 2001}, {name: web, number: 2002}]\n')
         self.commit(manifest)
         self.assertIn('  VM server: the operation health (kk app notes health) sends no input to the VM; the controllers reach it '
                       'on TCP 7700 through the Tailnet', connector_check.check(self.root))
         for old, new, message in (
-                ('path: /usr/local/libexec/notes', 'path: /usr/local/libexec/other', 'no entry of files has the target /usr/local/libexec/other'),
-                ('mode: "0755"', 'mode: "0644"', 'and the mode 0755'),
-                ('        operations: [{id: health, input: none, rationale: The state.}]\n', '', 'operation_program needs operations'),
-                ('user: notes', 'user: root', "operation_program.user: 'root' does not match"),
+                ('path: /usr/local/libexec/notes/operation', 'path: /usr/local/libexec/other', 'no entry of files has the target /usr/local/libexec/other'),
+                ('notes/operation, mode: "0755"', 'notes/operation, mode: "0644"', 'and the mode 0755'),
+                ('id: health', 'id: status', 'the health check needs an operation health with `input: none`'),
+                ('user: nobody', 'user: root', "operation_program.user: 'root' does not match"),
                 ('number: 2002', 'number: 2001', 'each account needs its own number'),
                 ('name: web', 'name: notes', 'each account needs its own name'),
                 ('number: 2002', 'number: 105', '105 is less than the minimum of 2000')):
             with self.subTest(new=new):
+                self.assertIn(old, manifest)
                 self.commit(manifest.replace(old, new))
                 self.refused(message)
 

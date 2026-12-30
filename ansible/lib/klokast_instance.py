@@ -231,13 +231,13 @@ def connector_manifest(app_id, text, commit):
         raise InstanceError('connector manifest ' + where + ': ' + MANIFEST_SCHEMA + ' refuses ' + '; '.join(faults))
     if labelled:
         _label_names(app_id, labelled[1], value)
-    _derive_tags(app_id, value, where)
+    _derive_tags(app_id, value)
     _complete(value, 'connector manifest ' + where)
     return value
 
 
 def _complete(value, where):
-    """Write what the Platform derives from the one VM of a connector, and refuse a manifest that says otherwise.
+    """Write what the Platform derives from the one VM of a connector; the schema lets no manifest name it.
 
     So the report, the router rules and the Tailnet policy read one name, one zone and one state of
     each resource (doc/connectors.md#manifest).
@@ -246,24 +246,20 @@ def _complete(value, where):
     vms = [entry for entry in resources.get('compute') or () if entry['type'] == 'app_vm']
     if len(vms) > 1:
         raise InstanceError(where + ' has the VMs ' + ', '.join(entry['id'] for entry in vms) + '; a connector has one app_vm')
-    derived = {}
-    if vms:
-        derived = {'from_zone': vms[0]['zone'], 'hostname_pattern': '{box}-' + vms[0].get('hostname_suffix', vms[0]['id'])}
     optional = {name for feature in value.get('features') or () for names in (feature.get('resource_bindings') or {}).values()
                 for name in names}
-    for section, field in (('network', 'from_zone'), ('tailnet', 'hostname_pattern')):
+    for section in ('network', 'tailnet'):
         for entry in resources.get(section) or ():
             # A feature enables an optional resource; each other resource is active.
-            if entry.setdefault('required', entry['id'] not in optional) and entry['id'] in optional:
-                raise InstanceError(where + ': a feature binds ' + entry['id'] + ', so it cannot be required')
+            entry['required'] = entry['id'] not in optional
             if section == 'network' and entry['type'] not in ('wan_egress', 'zone_to_device_tcp'):
                 continue
             if not vms:
-                if field not in entry:
-                    raise InstanceError(where + ': ' + entry['id'] + ' needs an app_vm')
-            elif entry.setdefault(field, derived[field]) != derived[field]:
-                raise InstanceError(where + ': ' + entry['id'] + ' has the ' + field + ' ' + entry[field] + ', and the VM ' +
-                                    vms[0]['id'] + ' has ' + derived[field] + '; leave out ' + field)
+                raise InstanceError(where + ': ' + entry['id'] + ' needs an app_vm')
+            if section == 'network':
+                entry['from_zone'] = vms[0]['zone']
+            else:
+                entry['hostname_pattern'] = '{box}-' + vms[0].get('hostname_suffix', vms[0]['id'])
 
 
 def _label_names(app_id, label, value):
@@ -272,33 +268,18 @@ def _label_names(app_id, label, value):
     The Platform derives each other name (tag, disk, router rule, controller record) from the application name.
     """
     value['app'] = app_id
-    resources = value.get('resources') or {}
-    for entry in resources.get('compute') or ():
+    for entry in value['resources'].get('compute') or ():
         # No dash: BOX-NAME of a VM has one meaning.
         entry['hostname_suffix'] = entry.get('hostname_suffix', entry['id']) + label
-    for section in ('compute', 'tailnet'):
-        for entry in resources.get(section) or ():
-            for field in ('hostname_default', 'hostname', 'hostname_pattern'):
-                if field in entry:
-                    entry[field] += label
 
 
-TAG_FIELDS = ('tailnet_tag_default', 'management_tag_default', 'tag', 'tag_default', 'tag_pattern')
-
-
-def _derive_tags(app_id, value, where):
-    """Give the application its Tailnet tag; a connector that names a tag could take another identity."""
-    resources = value.get('resources') or {}
-    for section in ('compute', 'tailnet'):
-        for entry in resources.get(section) or ():
-            named = [field for field in TAG_FIELDS if field in entry]
-            if named:
-                raise InstanceError('connector manifest ' + where + ': ' + section + ' ' + entry['id'] + ' names a Tailnet tag in ' +
-                                    ', '.join(named) + '; the Platform derives tag:app-' + app_id)
-            if section == 'tailnet':
-                entry['tag'] = 'tag:app-' + app_id
-            elif entry['type'] == 'app_vm':
-                entry['tailnet_tag_default'] = 'tag:app-' + app_id
+def _derive_tags(app_id, value):
+    """Give the application its Tailnet tag; a connector that could name a tag could take another identity."""
+    for entry in value['resources'].get('tailnet') or ():
+        entry['tag'] = 'tag:app-' + app_id
+    for entry in value['resources'].get('compute') or ():
+        if entry['type'] == 'app_vm':
+            entry['tailnet_tag_default'] = 'tag:app-' + app_id
 
 
 def catalog(instance):
@@ -366,8 +347,7 @@ def _summary(value):
                 capability = access.get('capability') if isinstance(access, dict) else ''
             kind = entry.get('type')
             manifest['resources'][entry['id']] = {
-                'required': (entry.get('required') is True or entry.get('enabled_by_default') is True or
-                             section == 'compute'),
+                'required': entry.get('required') is True or section == 'compute',
                 'capability': capability if isinstance(capability, str) else '',
                 'managed_device': section == 'compute' and kind == 'managed_iot_device',
                 'app_vm': section == 'compute' and kind == 'app_vm'}
