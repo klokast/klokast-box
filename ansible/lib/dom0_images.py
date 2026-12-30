@@ -114,7 +114,7 @@ def prepare(box, inputs_only=False):
         frozen = inputs.freeze_local(work / 'inputs', selected, branch, revision,
                                      expected_profile=PROFILE, apk_network_timeout=10, cache_root=CACHE,
                                      component_resolver=lambda directory: router_tailscale.freeze(
-                                         directory, REPO, openrc=router_tailscale.COMMON_OPENRC))
+                                         directory, REPO, openrc=router_tailscale.COMMON_OPENRC, cache_root=CACHE))
         write(result / 'inputs.json', frozen)
         summary = {'box': box, 'operation_id': operation, 'profile': PROFILE,
                    'branch': branch, 'result_directory': str(result), 'state': 'inputs-prepared',

@@ -5,10 +5,13 @@ installation authority. APK packages and this upstream component stay separate.
 """
 
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 import time
 import urllib.request
@@ -149,7 +152,67 @@ def inspect_archive(path, version):
     return binaries
 
 
-def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
+class KeptArchive(io.FileIO):
+    """An open kept archive, with the length header that the verifier reads from a server."""
+
+    def __init__(self, path):
+        super().__init__(path, 'rb')
+        self.headers = {'Content-Length': str(os.fstat(self.fileno()).st_size)}
+
+
+def fetch_archive(name, components, kept, download):
+    """Put the verified archive NAME in COMPONENTS, from the KEPT copy of an earlier build if there is one.
+
+    The verifier gets the kept bytes in place of the answer of the server. The signing keys and the signature
+    still come from upstream, thus a kept copy is data, not trusted input. A copy that does not pass is
+    deleted, and the archive is downloaded.
+    """
+    import tailscale_distsign
+    if kept is not None and kept.is_file() and not kept.is_symlink():
+        network = tailscale_distsign.opener()
+        url = tailscale_distsign.SERVER + 'stable/' + name
+        used = []
+
+        def open_url(asked, timeout):
+            if asked != url:
+                return network(asked, timeout=timeout)
+            used.append(asked)
+            return archive
+        with KeptArchive(kept) as archive:
+            try:
+                proof = download(name, components, limit=MAX_ARCHIVE, open_url=open_url)
+                print('tailscale: ' + name + ' comes from the kept copy; its upstream signature is valid',
+                      file=sys.stderr, flush=True)
+                return proof
+            except tailscale_distsign.DistsignError as error:
+                if not used:
+                    raise  # The signing keys failed; the kept copy was not read.
+                print('tailscale: the kept copy ' + str(kept) + ' is deleted and ' + name + ' is downloaded: ' +
+                      str(error), file=sys.stderr, flush=True)
+        kept.unlink(missing_ok=True)
+    return download(name, components, limit=MAX_ARCHIVE)
+
+
+def keep_archive(path, kept):
+    """Keep only this verified archive for the later builds of the box."""
+    try:
+        if kept.parent.is_symlink():
+            raise UpdateError('the directory of the kept Tailscale archive is a symlink: ' + str(kept.parent))
+        kept.parent.mkdir(mode=0o700, exist_ok=True)
+        try:
+            # The build directories are in the cache too, on the same volume. Nothing writes to a frozen input.
+            os.link(path, kept)
+        except FileExistsError:
+            pass  # The copy that this build used, or the copy of a build that ran at the same time.
+        for other in kept.parent.glob('*.tgz'):
+            if other != kept:
+                other.unlink(missing_ok=True)
+    except OSError as error:
+        raise UpdateError('cannot keep the Tailscale archive for later builds: ' + exception(error)) from error
+
+
+def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None, cache_root=None):
+    """Freeze the latest stable archive. CACHE_ROOT keeps its last version between the builds of a box."""
     import tailscale_distsign
     download = download or tailscale_distsign.download
     directory = Path(directory)
@@ -161,6 +224,7 @@ def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
             archive_name != 'tailscale_' + version + '_amd64.tgz' or
             not isinstance(metadata_sha512, str) or not HASH.fullmatch(metadata_sha512)):
         raise UpdateError('Tailscale stable selection has an invalid identity')
+    kept = Path(cache_root) / 'tailscale' / archive_name if cache_root is not None else None
     components = directory / 'components'
     try:
         components.mkdir(mode=0o700)
@@ -168,11 +232,13 @@ def freeze(directory, repo, *, metadata=None, openrc=OPENRC, download=None):
         raise UpdateError('Tailscale source requires a new empty component directory: ' + exception(error)) from error
     try:
         # The verifier's own reason: a network failure, a timeout, and a bad signature need different actions.
-        proof = download(archive_name, components, limit=MAX_ARCHIVE)
+        proof = fetch_archive(archive_name, components, kept, download)
     except tailscale_distsign.DistsignError as error:
         raise UpdateError('Tailscale archive signature verification failed: ' + str(error)) from error
     path = components / archive_name
     binaries = inspect_archive(path, version)
+    if kept is not None:
+        keep_archive(path, kept)
     service = directory / OPENRC_FILE
     if (openrc not in (OPENRC, COMMON_OPENRC) or openrc.is_symlink() or not openrc.is_file() or
             not 0 < openrc.stat().st_size <= 4096):

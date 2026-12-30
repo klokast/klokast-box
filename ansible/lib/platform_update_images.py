@@ -318,7 +318,8 @@ def prepare(box, profile_name, inputs_only=False, harness=None):
         openrc = router_tailscale.OPENRC if profile_name == 'router-alpine-v3' else router_tailscale.COMMON_OPENRC
         inputs = vm_template_inputs.freeze_local(work / "inputs", profile, branch, commit,
                                           expected_profile=profile_name, apk_network_timeout=10, cache_root=CACHE,
-                                          component_resolver=lambda directory: router_tailscale.freeze(directory, REPO, openrc=openrc))
+                                          component_resolver=lambda directory: router_tailscale.freeze(
+                                              directory, REPO, openrc=openrc, cache_root=CACHE))
         write(result / 'inputs.json', inputs)
         if not inputs_only:
             reused = reusable_template(box, inputs, result)

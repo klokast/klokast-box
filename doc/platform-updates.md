@@ -22,6 +22,13 @@ and downloads only the packages that are absent or changed. Thus a copy that
 an earlier root wrote is data, not trusted input. The image cleanup removes the
 inputs of each retired image.
 
+The builds of a box, connector VMs and dom0 included, also keep one copy of the
+upstream Tailscale archive in `cache/tailscale/`, until a build resolves a newer
+version. Each build still reads the latest version, the signing keys and the
+signature of the archive from `pkgs.tailscale.com`, and
+[verifies](#golden-image-builds-and-isolated-tests) the copy as a new download.
+A copy that does not pass is deleted, and the build downloads the archive.
+
 AIR input resolution and release freshness checks require the owning
 controller's [public GitHub metadata token](../klokast-dev/runbooks/27-github-metadata.md).
 

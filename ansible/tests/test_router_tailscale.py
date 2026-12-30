@@ -169,5 +169,93 @@ class TailscaleSourceTests(unittest.TestCase):
             self.assertEqual(source.verify(temporary, record), record)
 
 
+class KeptArchiveTests(unittest.TestCase):
+    """Builds with the real verifier, test keys and a fake server that records each request."""
+
+    def setUp(self):
+        from test_tailscale_distsign import NAME, Server
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root, self.name = Path(temporary.name), NAME
+        self.cache = self.root / 'cache'
+        self.cache.mkdir()
+        self.server, self.requests, self.builds = Server(), [], 0
+        archive(self.root / 'upstream.tgz')
+        self.server.archive = (self.root / 'upstream.tgz').read_bytes()
+        self.server.refresh()
+
+        def open_url(url, timeout):
+            path = url.removeprefix(tailscale_distsign.SERVER)
+            self.requests.append(path)
+            return self.server.open('https://pkgs.example/' + path, timeout)
+        for change in (patch.object(source, 'verifier_identity', return_value=('a' * 40, 'b' * 128)),
+                       patch.object(tailscale_distsign, 'opener', return_value=open_url)):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def build(self):
+        """Return the record, the number of archive downloads, and the messages of one build."""
+        self.builds += 1
+        directory = self.root / str(self.builds)
+        directory.mkdir()
+        self.requests.clear()
+
+        def download(name, components, **arguments):
+            return tailscale_distsign.download(name, components, roots=self.server.roots(), **arguments)
+        with patch('sys.stderr', new_callable=io.StringIO) as shown:
+            record = source.freeze(directory, directory, download=download, cache_root=self.cache,
+                                   metadata=('1.102.4', self.name, 'c' * 128))
+        source.verify(directory, record)
+        return record, self.requests.count('stable/' + self.name), shown.getvalue()
+
+    def kept(self):
+        return sorted(p.name for p in (self.cache / 'tailscale').iterdir())
+
+    def test_the_second_build_downloads_the_signature_but_not_the_archive(self):
+        first, downloads, _ = self.build()
+        self.assertEqual((downloads, self.kept()), (1, [self.name]))
+        second, downloads, shown = self.build()
+        self.assertEqual((second, downloads), (first, 0))
+        self.assertEqual(self.requests, ['distsign.pub', 'distsign.pub.sig', 'stable/' + self.name + '.sig'])
+        self.assertIn('comes from the kept copy', shown)
+
+    def test_a_changed_copy_never_enters_an_image(self):
+        first = self.build()[0]
+        kept = self.cache / 'tailscale' / self.name
+        for change in (b'X' + self.server.archive[1:], self.server.archive[:-1], b''):
+            with self.subTest(size=len(change)):
+                kept.write_bytes(change)
+                record, downloads, shown = self.build()
+                self.assertEqual((record, downloads), (first, 1))
+                self.assertIn('is deleted', shown)
+                self.assertEqual(kept.read_bytes(), self.server.archive)
+
+    def test_a_kept_copy_does_not_replace_the_upstream_signature(self):
+        self.build()
+        self.server.files['stable/' + self.name + '.sig'] = b'0' * 64
+        with self.assertRaisesRegex(UpdateError, 'does not validate the archive'):
+            self.build()
+        self.assertEqual(self.kept(), [])
+
+    def test_failed_signing_keys_keep_the_copy_and_stop_the_build(self):
+        self.build()
+        del self.server.files['distsign.pub']
+        with self.assertRaisesRegex(UpdateError, 'distsign.pub: .*404'):
+            self.build()
+        self.assertEqual((self.kept(), self.requests), ([self.name], ['distsign.pub']))
+
+    def test_a_new_version_replaces_the_old_copy(self):
+        (self.cache / 'tailscale').mkdir()
+        (self.cache / 'tailscale/tailscale_1.102.3_amd64.tgz').write_bytes(b'old')
+        self.assertEqual(self.build()[1], 1)
+        self.assertEqual(self.kept(), [self.name])
+
+    def test_each_image_build_uses_the_kept_copy(self):
+        library = Path(source.__file__).parent
+        for name in ('platform_update_images.py', 'dom0_images.py', 'appliance_build.py'):
+            with self.subTest(name):
+                self.assertRegex((library / name).read_text(), r'(?s)router_tailscale\.freeze\(.{0,160}cache_root=')
+
+
 if __name__ == '__main__':
     unittest.main()

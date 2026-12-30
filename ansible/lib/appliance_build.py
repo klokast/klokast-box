@@ -150,7 +150,8 @@ def build(kind,box,config,spec,tag,files,vm=None,packages=()):
                 (evidence/'containers.json').write_text(json.dumps(config['containers'],indent=2)+'\n')
             inputs=vm_template_inputs.freeze_local(work/'inputs',profile,branch,implementation['commit'],expected_profile=profile_name,
                                                    apk_network_timeout=10,cache_root=cache(),
-                                                   component_resolver=lambda directory:router_tailscale.freeze(directory,REPO,openrc=router_tailscale.COMMON_OPENRC))
+                                                   component_resolver=lambda directory:router_tailscale.freeze(
+                                                       directory,REPO,openrc=router_tailscale.COMMON_OPENRC,cache_root=cache()))
             (evidence/'inputs.json').write_text(json.dumps(inputs,indent=2)+'\n')
             playbook(kind,box,operation,work,evidence,'retire',inventory,vm)
             revoke(config['hostname'],tag)
