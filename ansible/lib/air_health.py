@@ -17,10 +17,11 @@ TAG = 'tag:airunner'
 WEB = (('GitHub API', 'https://api.github.com/rate_limit', 200),
        ('Google', 'https://www.google.com/generate_204', 204))
 DISK_WARNING = 85  # percent used
-# Sequential requests. Arguments are fixed public URLs; a failed request prints 000.
+# Sequential requests. Arguments are fixed public URLs. curl prints one line for each
+# request, also for a failed one: the code 000 and its error text.
 PROBE = r'''df -Pk / /srv/retained | awk 'NR > 1 {print "disk", $6, $5}'
 for url in "$@"; do
-    curl -sS -o /dev/null --max-time 20 -w 'web %{http_code} %{time_total}\n' "$url" 2>/dev/null || echo 'web 000 0'
+    curl -sS -o /dev/null --max-time 20 -w 'web %{http_code} %{time_total} %{errormsg}\n' "$url" 2>/dev/null || :
 done
 '''
 
@@ -48,10 +49,11 @@ def probe_checks(output, path):
         result.append(check('Disk ' + fields[1], 'warning' if used >= DISK_WARNING else 'ok', '%d%% used' % used))
     answers = [f for f in lines if f[:1] == ['web']]
     if len(answers) != len(WEB): raise RuntimeError('the runner returned an incomplete web check')
-    for (name, _url, expected), (_web, code, seconds) in zip(WEB, answers):
+    for (name, _url, expected), (_web, code, seconds, *error) in zip(WEB, answers):
         ok = int(code) == expected
         result.append(check('Web traffic: ' + name, 'ok' if ok else 'failed',
-                            ('HTTP %s in %.1f s' % (code, float(seconds)) if code != '000' else 'no answer') + ' ' + path))
+                            ('HTTP %s in %.1f s' % (code, float(seconds)) if code != '000' else 'no answer') + ' ' + path +
+                            (': ' + ' '.join(error) if error else '')))
     return result
 
 

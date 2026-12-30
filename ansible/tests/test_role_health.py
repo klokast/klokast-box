@@ -56,7 +56,7 @@ class Dom0(unittest.TestCase):
 class Runner(unittest.TestCase):
     STATUS={'available':True,'readiness_errors':[],'maintenance':False,'reservation':None,'workspace':True,
             'sessions':[{'name':'main','attached':1,'activity':0}],'attached':1,'busy_pids':[12],'codex_threads':[]}
-    OUTPUT='disk / 4%\ndisk /srv/retained 91%\nweb 200 1.33\nweb 000 0\n'
+    OUTPUT='disk / 4%\ndisk /srv/retained 91%\nweb 200 1.33 \nweb 000 0.2 Could not resolve host: www.google.com\n'
 
     def test_workspace_state(self):
         self.assertEqual(states(air_health.workspace_checks(self.STATUS)),
@@ -70,12 +70,12 @@ class Runner(unittest.TestCase):
         found=air_health.probe_checks(self.OUTPUT,'through k001-vpn-egress')
         self.assertEqual(states(found),{'Disk /':'ok','Disk /srv/retained':'warning','Web traffic: GitHub API':'ok','Web traffic: Google':'failed'})
         self.assertEqual(found[2]['detail'],'HTTP 200 in 1.3 s through k001-vpn-egress')
-        self.assertEqual(found[3]['detail'],'no answer through k001-vpn-egress')
+        self.assertEqual(found[3]['detail'],'no answer through k001-vpn-egress: Could not resolve host: www.google.com')
         with self.assertRaises(RuntimeError):air_health.probe_checks('disk / 4%\nweb 200 1\n','direct')
 
     def test_report_names_the_web_path_and_continues_after_a_failed_read(self):
         registry={'airunners':['k001-air'],'boxes':{'k001':{'vpn_egress':{'clients':['k001-air']}},'k002':{}}}
-        run=subprocess.CompletedProcess([],0,self.OUTPUT.replace('000 0','204 2.1'),'')
+        run=subprocess.CompletedProcess([],0,self.OUTPUT.replace('000 0.2 Could not resolve host: www.google.com','204 2.1'),'')
         with patch.object(air_health.air_maintenance,'remote',side_effect=RuntimeError('runner maintenance failed')), \
                 patch.object(air_health,'tailnet_devices',return_value=[DEVICE]), \
                 patch.object(air_health.subprocess,'run',return_value=run) as called:
