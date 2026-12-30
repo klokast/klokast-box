@@ -504,14 +504,12 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
     app_enabled = bool(entry.get("enabled"))
     manifest = _app_manifest(app_name, app_enabled, repo_root, plan["manifest_paths"], entry.get("source"))
     model.validate_manifest_resources(app_name, manifest, topology)
-    model.validate_privileged_runtime(app_name, manifest, entry)
     app_boxes = model.selected_boxes(app_name, manifest, entry)
     model.validate_selected_resource_capabilities(
         app_name, manifest, entry, app_boxes, box_configs
     )
     if app_enabled:
         model.refuse_shared_vm_compute(app_name, manifest)
-        model.validate_manifest_schema(app_name, manifest)
     app_box_vms = (
         guests.selected_app_vms(app_name, manifest, entry, app_boxes, topology, box_configs)
         if app_enabled
@@ -555,7 +553,7 @@ def _compile_app(app_name, entry, *, repo_root, box_configs, topology, plan):
         "placement": placement,
         "resources": app_network_resource_ids,
         "tailnet_resources": app_tailnet_resource_ids,
-        "isolation": entry.get("isolation", manifest.get("default_isolation", "")),
+        "isolation": entry.get("isolation", ""),
         "resource_flags": entry.get("resources") or {},
         "controls": entry.get("controls") or entry.get("ephemeral") or {},
         "app_vms": sorted({spec["resource"] for spec in app_box_vms}),
@@ -756,7 +754,6 @@ def compile_box_registry_plan(registry_path, *, registry_input=None, repo_root):
         model.validate_manifest_resources(app_name, manifest, topology)
         model.selected_boxes(app_name, manifest, entry)
         model.refuse_shared_vm_compute(app_name, manifest)
-        model.validate_manifest_schema(app_name, manifest)
     return {
         **_plan_metadata(registry_path, registry_input),
         "apps": {},

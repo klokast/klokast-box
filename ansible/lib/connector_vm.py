@@ -66,8 +66,8 @@ def context(app, box):
               'tag': spec['tailnet_tag'], 'exit_node': spec['exit_node'], 'service': spec['image']['service'],
               'data_dir': spec['data']['mount'] if spec.get('data') else '',
               'features': spec.get('features', {}),
-              'operations': [operation['id'] for operation in spec['image'].get('operations', ())],
-              'operation_program': spec['image'].get('operation_program'),
+              'operations': [operation['id'] for operation in spec['image']['operations']],
+              'operation_program': spec['image']['operation_program'],
               'accounts': spec['image'].get('accounts', []),
               **guest_values(app, box, spec['node_hostname'], compiled),
               **site(declared.get('placement') or {}, box, compiled['app_vm_specs'], app),
@@ -204,9 +204,7 @@ def wait_enrolled(app, box, hostname, tag):
 
 
 def application_health(spec):
-    """The answer of the VM to its operation `health` (doc/connectors.md#health); an application without it has no check."""
-    if not any(operation['id'] == HEALTH_OPERATION for operation in spec['image'].get('operations') or ()):
-        return []
+    """The answer of the VM to its operation `health` (doc/connectors.md#health)."""
     try:
         address = connector_operation.peer_address(spec['node_hostname'], spec['tailnet_tag'], connector_operation.tailnet_status())
         good, text = connector_operation.answer_text(

@@ -155,14 +155,12 @@ class ResourceRuntimeTest(ResourceTestCase):
     def test_alpine_app_vms_outside_the_appliance_workflow_are_refused(self):
         # The Podman template clone that built these VMs is retired.
         manifest = {"schema_version": 1, "app": "demo", "placement_mode": "single_box", "_manifest_path": "test://demo",
-                    "resources": {"compute": [{"id": "vm", "type": "app_vm", "zone": "dmz", "guest_os": "alpine",
-                                               "privilege": "unprivileged", "lifecycle": "steady"}]}}
+                    "resources": {"compute": [{"id": "vm", "type": "app_vm", "zone": "dmz"}]}}
         path = self.write_registry({"schema_version": 1, "apps": {"demo": {
             "enabled": True, "placement": {"active_master": "boxb"},
             "app_vms": {"vm": {"boxb": {"vm_ipv4_address": "192.168.200.30"}}}}}})
         error = io.StringIO()
         with patch.object(compiler.model, "app_manifest", return_value=manifest), \
-                patch.object(compiler.model, "validate_manifest_schema"), \
                 redirect_stderr(error), self.assertRaises(SystemExit):
             compiler.compile_registry(path, ["demo"], repo_root=REPO_ROOT)
         self.assertIn("apps.demo: its Alpine app VM ", error.getvalue())

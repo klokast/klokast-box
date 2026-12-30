@@ -55,9 +55,9 @@ class ConnectorVmRecordTest(unittest.TestCase):
             self.assertEqual(connector_vm.site(other, 'boxa', specs, 'demo'), {'role': '', 'peer': ''})
 
     def test_the_health_check_shows_the_answer_of_the_operation_health(self):
-        spec = {'node_hostname': 'boxa-demo', 'tailnet_tag': 'tag:app-demo', 'image': {'operations': [{'id': 'health', 'input': 'none'}]}}
+        spec = {'node_hostname': 'boxa-demo', 'tailnet_tag': 'tag:app-demo', 'image': {}}
         peer = {'HostName': 'boxa-demo', 'Tags': ['tag:app-demo'], 'Online': True, 'TailscaleIPs': ['100.64.0.7']}
-        def shown(answer, status={'Peer': {'x': peer}}, spec=spec):
+        def shown(answer, status={'Peer': {'x': peer}}):
             sent = []
             def exchange(address, port, request):
                 sent.append((address, port, request))
@@ -71,14 +71,12 @@ class ConnectorVmRecordTest(unittest.TestCase):
         found, sent = shown(b'ok\n', status={'Peer': {}})
         self.assertEqual((found[0][1], sent), ('failed', []))
         self.assertIn('no answer to the operation health: the controller sees 0 Tailnet machines named boxa-demo', found[0][2])
-        # An application without this operation has no such check.
-        self.assertEqual(shown(b'ok\n', spec=dict(spec, image={'operations': [{'id': 'publish', 'input': 'none'}]})), ([], []))
 
     def test_the_driver_gets_the_data_disk_and_the_guest_its_directory(self):
         guest = {'guest_name': 'node', 'memory_mb': 4096, 'vcpus': 2, 'installed': {'required_lvs': [
                  '/dev/vg0/lv_demo_node', '/dev/vg0/lv_data.demo.chain']},
                  'network_interfaces': 'iface eth0 inet static\n    gateway 192.168.200.1\n'}
-        spec = {'app': 'demo', 'node': 'boxa', 'image': {'service': 'demo', 'packages': []}, 'guest_spec': guest,
+        spec = {'app': 'demo', 'node': 'boxa', 'image': {'service': 'demo', 'packages': [], 'operations': [{'id': 'health'}], 'operation_program': {}}, 'guest_spec': guest,
                 'node_hostname': 'boxa-node', 'tailnet_tag': 'tag:app-demo', 'exit_node': False, 'tailscale_port': 42002,
                 'data': {'dataset': 'chain', 'lv': 'lv_data.demo.chain', 'size': '40G', 'mount': '/var/lib/data/chain'}}
 

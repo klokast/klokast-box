@@ -79,8 +79,9 @@ class RunnerResourcesTests(ResourceTestCase):
                 compiler.compile_airunners({'boxes': {'boxa': {}}, 'airunners': runners}, topology)
 
     def test_reserved_runner_address_cannot_be_an_app_vm(self):
-        manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr', 'guest_os': 'alpine',
-                                               'image': {'packages': [], 'files': [], 'service': 'demo'}}]}}
+        manifest = {'resources': {'compute': [{'id': 'runtime', 'type': 'app_vm', 'zone': 'usr',
+                                               'image': {'packages': [], 'service': 'demo', 'files': [{'source': 'vm/operation', 'target': '/usr/local/libexec/demo/operation', 'mode': '0755'}],
+                                              'operations': [{'id': 'health', 'input': 'none', 'rationale': 'State.'}], 'operation_program': {'path': '/usr/local/libexec/demo/operation', 'user': 'nobody'}}}]}}
         entry = {'enabled': True, 'source': {'repository': 'https://github.com/klokast/demo', 'commit': '0' * 40}, 'app_vms': {'runtime': {'boxa': {'vm_ipv4_address': '192.168.175.11'}}}}
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):

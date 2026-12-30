@@ -51,9 +51,8 @@ def app_conf(config):
               ('ROLE', config['role']), ('PEER', config['peer'])]
     values += [('DEVICE_'+name.upper().replace('-', '_'), address) for name, address in sorted(config['devices'].items())]
     program = config['operation_program']
-    if program:
-        values += [('OPERATIONS', "'%s'" % ' '.join(config['operations'])), ('OPERATION_PROGRAM', program['path']),
-                   ('OPERATION_USER', program['user'])]
+    values += [('OPERATIONS', "'%s'" % ' '.join(config['operations'])), ('OPERATION_PROGRAM', program['path']),
+               ('OPERATION_USER', program['user'])]
     lines = ''.join('KLOKAST_%s=%s\n' % value for value in values)
     # A text parameter can hold $ or =: single quotes keep it literal when the service sources this file.
     for name, value in sorted(config.get('features', {}).items()):
@@ -71,13 +70,12 @@ def filter_rules(config):
     """
     def tcp(match, ports):
         return [match+' tcp dport { '+', '.join(str(port) for port in ports)+' } accept'] if ports else []
-    operations = [OPERATION_PORT] if config['operations'] else []
     rules = ['type filter hook input priority 0; policy drop;',
              # Another account of the VM cannot send an operation.
-             *(['iifname "lo" tcp dport %d drop' % port for port in operations]), 'iifname "lo" accept',
+             'iifname "lo" tcp dport %d drop' % OPERATION_PORT, 'iifname "lo" accept',
              'ct state established,related accept', 'ct state invalid drop', 'ip protocol icmp accept', 'meta l4proto ipv6-icmp accept',
              'iifname "eth0" udp dport %d accept' % config['tailscale_port'],
-             *tcp('iifname "tailscale0"', [*config['tailnet_ports'], *operations]),
+             *tcp('iifname "tailscale0"', [*config['tailnet_ports'], OPERATION_PORT]),
              *tcp('iifname "eth0" ip saddr '+config['lan_subnet'], config['lan_ports'])]
     chains = {'input': rules, 'forward': ['type filter hook forward priority 0; policy drop;']}
     if config['exit_node']:
@@ -109,9 +107,9 @@ def base_files(config, inputs):
         'usr/local/libexec/klokast-storage': (text('klokast-storage'), 0o755),
         'usr/local/libexec/klokast-network': (text('klokast-network'), 0o755),
         'usr/local/libexec/app-selftest': (text('app-selftest'), 0o755),
-        **(container_files(text) if config['containers'] else {}),
-        **({'etc/init.d/klokast-operations': (text('klokast-operations.openrc'), 0o755),
-            'usr/local/libexec/klokast-operation': (text('klokast-operation'), 0o755)} if config['operation_program'] else {})}
+        'etc/init.d/klokast-operations': (text('klokast-operations.openrc'), 0o755),
+        'usr/local/libexec/klokast-operation': (text('klokast-operation'), 0o755),
+        **(container_files(text) if config['containers'] else {})}
 
 
 def container_files(text):
@@ -182,10 +180,9 @@ def configure(root, manifest, config, inputs):
         put(root, name, content, mode)
     if not (root/'etc/init.d'/config['service']).is_file():
         raise RuntimeError('no package or connector file installs /etc/init.d/'+config['service'])
-    if config['operation_program']:
-        user = config['operation_program']['user']
-        if not any(line.startswith(user+':') for line in (root/'etc/passwd').read_text().splitlines()):
-            raise RuntimeError('operation_program: no package makes the account '+user)
+    user = config['operation_program']['user']
+    if not any(line.startswith(user+':') for line in (root/'etc/passwd').read_text().splitlines()):
+        raise RuntimeError('operation_program: no package makes the account '+user)
     for directory in (root/'etc/runlevels').glob('*'):
         if directory.is_dir():
             for path in directory.iterdir():

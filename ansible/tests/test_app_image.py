@@ -12,9 +12,10 @@ CONFIG=dict(hostname='boxb-exit',gateway='192.168.200.1',tailscale_port=42002,ne
 class ConnectorImageTest(unittest.TestCase):
     CONFIG=dict(CONFIG,tag='tag:app-demo',exit_node=True,service='demo',packages=['nftables'],dns_name='boxb-exit.example.ts.net',
                 devices={'printer':'192.168.150.78','scan-unit':'192.168.150.79'},lan_subnet='192.168.1.0/24',data_dir='/var/lib/data/chain',role='passive',peer='boxa-exit',features={'prune-mib':10000,'rpcauth':'u:s$h','lan-rpc':False},
-                containers=[],accounts=[],operations=[],operation_program=None,tailnet_ports=[80,8332],lan_ports=[631],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
+                containers=[],accounts=[],operations=['put-secret','status'],
+                operation_program=dict(path='/usr/local/libexec/demo/operation',user='demo'),tailnet_ports=[80,8332],lan_ports=[631],files=[dict(name='connector-file-0',target='/etc/init.d/demo',mode='0755')])
 
-    def configure(self,services=(),accounts='root:x:0:0::/:/bin/sh\n',**change):
+    def configure(self,services=(),accounts='root:x:0:0::/:/bin/sh\ndemo:x:101:101::/:/sbin/nologin\n',**change):
         import app_image,json,shutil,tempfile
         directory=tempfile.TemporaryDirectory();self.addCleanup(directory.cleanup)
         root,inputs=Path(directory.name)/'root',Path(directory.name)/'inputs';inputs.mkdir()
@@ -32,13 +33,14 @@ class ConnectorImageTest(unittest.TestCase):
 
     def test_the_platform_owns_the_boot_and_starts_one_connector_service(self):
         root=self.configure()
-        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','demo'})
+        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','klokast-operations','demo'})
         self.assertEqual((root/'etc/klokast-app.conf').read_text().splitlines(),['KLOKAST_HOSTNAME=boxb-exit',
                          'KLOKAST_DNS_NAME=boxb-exit.example.ts.net','KLOKAST_TAG=tag:app-demo','KLOKAST_GATEWAY=192.168.200.1',
                          'KLOKAST_TAILSCALE_PORT=42002',
                          'KLOKAST_EXIT_NODE=1','KLOKAST_SERVICE=demo','KLOKAST_LAN_SUBNET=192.168.1.0/24','KLOKAST_DATA_DIR=/var/lib/data/chain',
                          'KLOKAST_ROLE=passive','KLOKAST_PEER=boxa-exit',
                          'KLOKAST_DEVICE_PRINTER=192.168.150.78','KLOKAST_DEVICE_SCAN_UNIT=192.168.150.79',
+                         "KLOKAST_OPERATIONS='put-secret status'",'KLOKAST_OPERATION_PROGRAM=/usr/local/libexec/demo/operation','KLOKAST_OPERATION_USER=demo',
                          "KLOKAST_FEATURE_LAN_RPC='false'","KLOKAST_FEATURE_PRUNE_MIB='10000'","KLOKAST_FEATURE_RPCAUTH='u:s$h'"])
         self.assertEqual((root/'etc/init.d/demo').stat().st_mode&0o777,0o755)
         for target in ('/etc/init.d/klokast-network','/usr/local/libexec/app-selftest','/etc/runlevels/default/x'):
@@ -82,7 +84,7 @@ class ConnectorImageTest(unittest.TestCase):
         images=[dict(name='server',image='ghcr.io/team/app@sha256:'+'a'*64,manifest='b'*64)]
         root=self.configure(containers=images)
         self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},
-                         {'klokast-storage','klokast-containers','klokast-network','demo'})
+                         {'klokast-storage','klokast-containers','klokast-network','klokast-operations','demo'})
         # The VM runs only the images of its sealed root.
         self.assertEqual((root/'etc/containers/policy.json').read_text(),'{"default":[{"type":"reject"}]}\n')
         self.assertIn('additionalimagestores = ["/'+app_image.STORE+'"]',(root/'etc/containers/storage.conf').read_text())
@@ -103,21 +105,12 @@ class ConnectorImageTest(unittest.TestCase):
         self.assertIn('--reuid=1000 --regid=1000 --clear-groups',(FILES/'klokast-podman').read_text())
         self.assertIn('chown 1000:1000',(FILES/'klokast-containers').read_text())
 
-    PROGRAM=dict(operations=['put-secret','status'],operation_program=dict(path='/usr/local/libexec/demo/operation',user='demo'))
-
     def test_the_platform_runs_the_listener_as_the_account_of_the_connector(self):
-        root=self.configure()
-        self.assertFalse((root/'etc/init.d/klokast-operations').exists())
-        self.assertNotIn('OPERATION',(root/'etc/klokast-app.conf').read_text())
         with self.assertRaisesRegex(RuntimeError,'operation_program: no package makes the account demo'):
-            self.configure(accounts='root:x:0:0::/:/bin/sh\ndemonstration:x:9:9::/:/sbin/nologin\n',**self.PROGRAM)
-        root=self.configure(accounts='demo:x:101:101::/:/sbin/nologin\n',**self.PROGRAM)
-        self.assertEqual({p.name for p in (root/'etc/runlevels/default').iterdir()},{'klokast-storage','klokast-network','klokast-operations','demo'})
-        self.assertEqual([line for line in (root/'etc/klokast-app.conf').read_text().splitlines() if 'OPERATION' in line],
-                         ["KLOKAST_OPERATIONS='put-secret status'",'KLOKAST_OPERATION_PROGRAM=/usr/local/libexec/demo/operation','KLOKAST_OPERATION_USER=demo'])
+            self.configure(accounts='root:x:0:0::/:/bin/sh\ndemonstration:x:9:9::/:/sbin/nologin\n')
         for target in ('/usr/local/libexec/klokast-operation','/etc/init.d/klokast-operations'):
             with self.subTest(target=target),self.assertRaisesRegex(RuntimeError,'belongs to the Platform'):
-                self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')],**self.PROGRAM)
+                self.configure(files=[dict(name='connector-file-0',target=target,mode='0755')])
 
     def answer(self,request,program):
         """The answer of the listener to one connection, as the controller reads it."""
@@ -147,20 +140,20 @@ class ConnectorImageTest(unittest.TestCase):
         def rules(**change):return app_image.filter_rules(dict(self.CONFIG,**change))
         node=rules(exit_node=False)
         self.assertEqual([line.strip() for line in node.splitlines() if 'dport' in line],
-                         ['iifname "eth0" udp dport 42002 accept','iifname "tailscale0" tcp dport { 80, 8332 } accept',
+                         ['iifname "lo" tcp dport 7700 drop','iifname "eth0" udp dport 42002 accept',
+                          'iifname "tailscale0" tcp dport { 80, 8332, 7700 } accept',
                           'iifname "eth0" ip saddr 192.168.1.0/24 tcp dport { 631 } accept'])
         self.assertEqual(node.count('policy drop;'),2)
         # Only the forwarding of an exit node is the task of the connector.
         self.assertNotIn('chain forward',rules(exit_node=True))
         self.assertIn('iifname "tailscale0" tcp dport 1024-65535 accept',rules(exit_node=True))
-        operations=rules(exit_node=False,operations=['status'])
-        self.assertIn('iifname "tailscale0" tcp dport { 80, 8332, 7700 } accept',operations)
-        self.assertLess(operations.index('iifname "lo" tcp dport 7700 drop'),operations.index('iifname "lo" accept'))
+        self.assertLess(node.index('iifname "lo" tcp dport 7700 drop'),node.index('iifname "lo" accept'))
         closed=rules(exit_node=False,tailnet_ports=[],lan_ports=[],lan_subnet='')
-        self.assertFalse([line for line in closed.splitlines() if 'tcp dport' in line])
+        self.assertEqual([line.strip() for line in closed.splitlines() if 'tcp dport' in line],
+                         ['iifname "lo" tcp dport 7700 drop','iifname "tailscale0" tcp dport { 7700 } accept'])
         # A connector filter that starts with `flush ruleset` still loads after this one, or before it.
         if shutil.which('nft') and subprocess.run(['unshare','-rn','true'],capture_output=True).returncode==0:
-            for text in (node,operations,closed,rules(exit_node=True)):
+            for text in (node,closed,rules(exit_node=True)):
                 checked=subprocess.run(['unshare','-rn','nft','--check','--file','-'],input=text,text=True,capture_output=True)
                 self.assertEqual((checked.returncode,checked.stderr),(0,''))
         network=(FILES/'klokast-network').read_text().splitlines()

@@ -71,7 +71,11 @@ resources:
         packages: [darkhttpd]
         files:
           - {source: vm/notes.openrc, target: /etc/init.d/notes, mode: "0755"}
+          - {source: vm/operation, target: /usr/local/libexec/notes/operation, mode: "0755"}
         service: notes
+        operations:
+          - {id: health, input: none, rationale: Show if the server answers.}
+        operation_program: {path: /usr/local/libexec/notes/operation, user: nobody}
   tailnet:
     - id: web
       grants:
@@ -95,11 +99,8 @@ resources:
 - No text has a control or format character, because the family admin reads it
   on a terminal: write a long text with `>-`.
 
-These fields have no effect, or repeat what the Platform derives. A later
-release refuses them, so leave them out: `risk_class`, `default_isolation`,
-`privilege`, `lifecycle`, `isolation`, `guest_os`, `container_runtime`,
-`required`, `enabled_by_default`, `from_zone` and `hostname_pattern`. Today, the
-Platform refuses a value that contradicts the VM.
+The Platform derives the Tailnet tag, the machine names, the zone of each flow
+and the isolation of the VM. The manifest cannot name them.
 
 ### Check a connector
 
@@ -309,8 +310,7 @@ The digest names an image, or an index that has exactly one image for
 `linux/amd64`. The registries are `ghcr.io` and `docker.io`. A VM has at most
 8 images, at most 2 GiB together in compressed form. `lv_size` is the root
 disk, from `4G` to `64G`: it must hold the images, and during the build also
-the compressed layers and one decompressed layer. Leave out
-`container_runtime`.
+the compressed layers and one decompressed layer.
 
 The maintainer chooses each digest, and the signature of the connector covers
 it. Klokast does not check the content of an image: `kk connector add` and
@@ -475,6 +475,7 @@ image:
   packages: [darkhttpd]
   service: static-site
   operations:
+    - {id: health, input: none, rationale: Show if the site and its tunnel work.}
     - {id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token of the Cloudflare Tunnel.}
   operation_program: {path: /usr/local/libexec/static-site/operation, user: cloudflared}
 ```
@@ -491,9 +492,6 @@ image:
   stdout and stderr. Two connections can run the program at the same time. The
   listener starts after the connector service, and also when that service
   fails.
-
-A connector without `operation_program` has its own listener, as the first
-connectors do. A later release refuses it.
 
 The path of a request:
 
@@ -518,17 +516,16 @@ The event log of the platform owner records the start and the result of each
 operation with the name of the VM, without the input and without the answer
 (`kk log BOX-NAME`).
 
-The Tailnet policy lets `tag:ops` reach TCP 7700 of each VM that declares
-operations, and no other source: a connector grant cannot name that port, and
-the policy tests deny it to the other sources. A VM without operations has no
-listener.
+The Tailnet policy lets `tag:ops` reach TCP 7700 of each connector VM, and no
+other source: a connector grant cannot name that port, and the policy tests
+deny it to the other sources.
 
 A secret that must stay after a rebuild goes on the [data disk](#data-disk). A
 text parameter is not a secret store.
 
 <a id="health"></a>
-The operation ID `health` is reserved for the health check of the application,
-with `input: none`. `platform-connector-vm health`, and thus `kk status
+Each VM has the operation `health` with `input: none`, the health check of the
+application. `platform-connector-vm health`, and thus `kk status
 BOX-NAME`, sends it to the VM and shows the answer as the check `Application`:
 `ok` when the last line is `ok`, else `failed`. Use it for a fault that nobody
 sees from outside, for example a copy that stopped. It must only read state.
@@ -551,7 +548,7 @@ connector that follows this convention:
 
 ## Interface version
 
-This release accepts the interface version 1 (`schema_version: 1`). The version
+The interface version is 1 (`schema_version: 1`), and it is stable. The version
 covers the [manifest schema](../schemas/klokast-connector-manifest-v1.schema.json),
 the order of the start, the variables of `/etc/klokast-app.conf`, the operation
 program and the mount of the data disk. A change follows these rules:

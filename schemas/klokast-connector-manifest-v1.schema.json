@@ -8,11 +8,6 @@
       "type": "string",
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
     },
-    "word": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-      "description": "A descriptive class name without effect. Leave it out: a later release refuses it (doc/connectors.md#interface-version)."
-    },
     "rationale": {
       "type": "string",
       "minLength": 1,
@@ -57,10 +52,6 @@
         ]
       }
     },
-    "app-tag": {
-      "type": "string",
-      "pattern": "^tag:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
-    },
     "capability": {
       "enum": [
         "ap-uplink",
@@ -88,20 +79,8 @@
         "zone": {
           "$ref": "#/$defs/zone"
         },
-        "privilege": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
-        },
-        "lifecycle": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "isolation": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -111,17 +90,6 @@
         },
         "hostname_suffix": {
           "$ref": "#/$defs/id"
-        },
-        "tailnet_tag_default": {
-          "$ref": "#/$defs/app-tag"
-        },
-        "guest_os": {
-          "const": "alpine",
-          "deprecated": true
-        },
-        "container_runtime": {
-          "const": "none",
-          "deprecated": true
         },
         "memory_mb": {
           "type": "integer",
@@ -146,6 +114,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "operation_program",
+        "operations",
         "packages",
         "service"
       ],
@@ -226,7 +196,7 @@
           "items": {
             "$ref": "#/$defs/operation"
           },
-          "description": "The operations that the entry point of this VM takes from kk app NAME OPERATION."
+          "description": "The operations that kk app NAME OPERATION starts in this VM. One is health (doc/connectors.md#health)."
         },
         "operation_program": {
           "type": "object",
@@ -337,20 +307,8 @@
         "zone": {
           "const": "iot"
         },
-        "privilege": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
-        },
-        "lifecycle": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
-        },
-        "isolation": {
-          "$ref": "#/$defs/word",
-          "deprecated": true
         },
         "requires_capability": {
           "$ref": "#/$defs/capability"
@@ -360,9 +318,6 @@
         },
         "hostname_suffix": {
           "$ref": "#/$defs/id"
-        },
-        "management_tag_default": {
-          "$ref": "#/$defs/app-tag"
         }
       }
     },
@@ -381,15 +336,6 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -442,15 +388,6 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
@@ -459,11 +396,6 @@
         },
         "type": {
           "const": "wan_egress"
-        },
-        "from_zone": {
-          "$ref": "#/$defs/zone",
-          "description": "Leave it out: it is the zone of the VM.",
-          "deprecated": true
         },
         "tcp_ports": {
           "$ref": "#/$defs/port-ranges"
@@ -485,15 +417,6 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
@@ -502,11 +425,6 @@
         },
         "type": {
           "const": "zone_to_device_tcp"
-        },
-        "from_zone": {
-          "$ref": "#/$defs/zone",
-          "description": "Leave it out: it is the zone of the VM.",
-          "deprecated": true
         },
         "device": {
           "$ref": "#/$defs/id"
@@ -530,15 +448,6 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
         },
         "rationale": {
           "$ref": "#/$defs/rationale"
@@ -572,15 +481,6 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
@@ -604,31 +504,6 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
-        },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
-        },
-        "hostname_pattern": {
-          "type": "string",
-          "pattern": "^\\{box\\}-[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$",
-          "description": "Leave it out: it is {box}- and the name of the VM.",
-          "deprecated": true
-        },
-        "tag_default": {
-          "$ref": "#/$defs/app-tag"
-        },
-        "tag": {
-          "$ref": "#/$defs/app-tag"
-        },
-        "tag_pattern": {
-          "type": "string",
-          "pattern": "^tag:[a-z0-9{}-]{1,63}$"
         },
         "grants": {
           "type": "array",
@@ -684,15 +559,6 @@
         "id": {
           "$ref": "#/$defs/id"
         },
-        "required": {
-          "type": "boolean",
-          "description": "Default: true, or false when a feature binds this resource.",
-          "deprecated": true
-        },
-        "enabled_by_default": {
-          "type": "boolean",
-          "deprecated": true
-        },
         "rationale": {
           "$ref": "#/$defs/rationale"
         },
@@ -721,14 +587,6 @@
     },
     "app": {
       "$ref": "#/$defs/id"
-    },
-    "risk_class": {
-      "$ref": "#/$defs/word",
-      "deprecated": true
-    },
-    "default_isolation": {
-      "$ref": "#/$defs/word",
-      "deprecated": true
     },
     "placement_mode": {
       "enum": [

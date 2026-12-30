@@ -37,7 +37,7 @@ class ResourceCompilerTest(ResourceTestCase):
         self.assertEqual(set(compiled['lan_print_router_files']), {'boxa', 'boxb'})
         self.assertNotIn('etc/avahi/services/klokast-printer.service', compiled['lan_print_router_files']['boxb'])
         self.assertEqual(compiled['tailnet_resources'][0]['hostname'], 'boxa-print')
-        transport = [c for c in compiled['app_resource_claims'] if c['resource'] == 'print-transport']
+        transport = [c for c in compiled['app_resource_claims'] if c['resource'] == 'tailscale' and ':' not in c['normalized']['source']]
         self.assertTrue(transport)
         for claim in transport:
             self.assertIn('192.168.0.0/16', claim['normalized']['destination_exclusions'])
@@ -126,7 +126,7 @@ class ResourceCompilerTest(ResourceTestCase):
             ["print-server"],
         )
         self.assertEqual(compiled["apps"]["print-server"]["boxes"], ["boxb"])
-        self.assertEqual(compiled["apps"]["print-server"]["resources"], ["print-transport", "printer-ipp"])
+        self.assertEqual(compiled["apps"]["print-server"]["resources"], ["printer-ipp"])
         self.assertEqual(
             compiled["apps"]["print-server"]["tailnet_resources"],
             ["print-ingress"],
@@ -187,7 +187,7 @@ class ResourceCompilerTest(ResourceTestCase):
         claims = [claim for claim in compiled["app_resource_claims"]
                   if claim["app"] == "exit-node" and claim["resource"] == "exit-egress"]
         self.assertEqual(sorted((c["normalized"]["protocol"], tuple(c["normalized"]["ports"])) for c in claims),
-                         [("tcp", (80, 443)), ("udp", (443, 3478, 41641))])
+                         [("tcp", (80, 443)), ("udp", (443,))])
         for claim in claims:
             self.assertEqual(claim["normalized"]["source"], "192.168.200.50")
             self.assertEqual(claim["normalized"]["destination_exclusions"],
@@ -222,7 +222,6 @@ class ResourceCompilerTest(ResourceTestCase):
                                               "phy:/dev/vg0/lv_data.exit-node.chain,xvdb,w"])
         renamed = yaml.safe_load(yaml.safe_dump(manifest))
         renamed["resources"]["compute"][0]["hostname_suffix"] = "node"
-        renamed["resources"]["tailnet"][0]["hostname_pattern"] = "{box}-node"
         spec = next(s for s in compiled_with(renamed)["app_vm_specs"] if s["app"] == "exit-node")
         self.assertEqual((spec["guest_spec"]["guest_name"], spec["data"]["lv"]), ("node", "lv_data.exit-node.chain"))
         without = yaml.safe_load(EXIT_MANIFEST)
@@ -286,7 +285,7 @@ class ResourceCompilerTest(ResourceTestCase):
         import connector_source
         from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
         manifest = yaml.safe_load(EXIT_MANIFEST)
-        manifest["resources"]["network"].append({"id": "rpc-lan", "type": "rg_lan_tcp", "port": 8332, "required": False,
+        manifest["resources"]["network"].append({"id": "rpc-lan", "type": "rg_lan_tcp", "port": 8332,
                                                  "requires_capability": "rg-lan", "rationale": "Wallets on the home LAN."})
         manifest["features"] = [{"id": "lan-rpc", "type": "boolean", "default": False,
                                  "resource_bindings": {"true": ["rpc-lan"]}}]
@@ -365,8 +364,7 @@ class ResourceCompilerTest(ResourceTestCase):
         import connector_source
         from connector_fixture import EXIT_COMMIT, EXIT_MANIFEST
         manifest = yaml.safe_load(EXIT_MANIFEST)
-        manifest["resources"] = {"compute": [{"id": "web", "type": "podman_workload", "zone": "dmz",
-                                              "privilege": "rootless", "lifecycle": "steady"}]}
+        manifest["resources"] = {"compute": [{"id": "web", "type": "podman_workload", "zone": "dmz"}]}
         entry = {"enabled": True, "placement": {"boxes": ["boxb"]},
                  "source": {"repository": "git@github.com:klokast/klokast-exit.git", "commit": EXIT_COMMIT}}
         registry = {"registry": {"schema_version": 1, "boxes": {"boxb": {}}, "apps": {"exit-node": entry}},
@@ -461,7 +459,7 @@ class ResourceCompilerTest(ResourceTestCase):
 class DeclaredContainersTest(unittest.TestCase):
     def test_a_workload_lists_distinct_container_names_in_its_zone(self):
         topology = model.load_topology(repo_root=REPO_ROOT)
-        base = {"id": "web", "type": "podman_workload", "zone": "dmz", "privilege": "rootless", "lifecycle": "steady"}
+        base = {"id": "web", "type": "podman_workload", "zone": "dmz"}
         model.validate_compute_resource_shape("demo", dict(base, containers=["demo-web", "demo-db"]), topology)
         for containers in (["demo-web", "demo-web"], ["Demo_web"], "demo-web", ["demo web"]):
             with self.subTest(containers=containers), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

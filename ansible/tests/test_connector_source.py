@@ -23,21 +23,28 @@ ENV = {**{k: v for k, v in os.environ.items() if not k.startswith('GIT_')}, 'GIT
        'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_AUTHOR_NAME': 'm', 'GIT_AUTHOR_EMAIL': 'm@example.test',
        'GIT_COMMITTER_NAME': 'm', 'GIT_COMMITTER_EMAIL': 'm@example.test'}
 URL = 'https://example.com/maintainer/demo'
+VM = """  compute:
+    - id: demo
+      type: app_vm
+      zone: dmz
+      memory_mb: 512
+      rationale: The demonstration.
+      image:
+        packages: [darkhttpd]
+        files:
+          - {source: vm/demo, target: /etc/init.d/demo, mode: "0755"}
+          - {source: vm/demo, target: /usr/local/libexec/demo/operation, mode: "0755"}
+        service: demo
+        operations: [{id: health, input: none, rationale: The state.}]
+        operation_program: {path: /usr/local/libexec/demo/operation, user: nobody}
+"""
+NODE = "  tailnet:\n    - {id: node}\n"
 FLOW = """    - id: web
       type: wan_egress
-      required: false
-      from_zone: dmz
       tcp_ports: [443]
       rationale: Updates.
 """
-MANIFEST = """schema_version: 1
-app: demo
-risk_class: demo
-default_isolation: demo
-placement_mode: single_box
-resources:
-  network:
-""" + FLOW
+MANIFEST = "schema_version: 1\napp: demo\nplacement_mode: single_box\nresources:\n" + VM + "  network:\n" + FLOW
 
 
 def git(root, *arguments):
@@ -70,6 +77,7 @@ class Case(unittest.TestCase):
 
     def release(self, signer='maintainer', manifest=MANIFEST):
         (self.upstream / connector.MANIFEST).write_text(manifest)
+        (self.upstream / 'vm').mkdir(exist_ok=True); (self.upstream / 'vm/demo').write_text('#!/sbin/openrc-run\n')
         git(self.upstream, 'add', '-A')
         sign = ['-c', 'gpg.format=ssh', '-c', 'user.signingkey=' + str(self.private / signer)] if signer else []
         git(self.upstream, *sign, 'commit', '-q', '--allow-empty', *(['-S'] if signer else []), '-m', 'release')
@@ -144,15 +152,14 @@ class SourceTests(Case):
             connector.copy_text('demo', source)
 
     def test_only_a_regular_file_of_the_commit_enters_an_image(self):
-        (self.upstream / 'vm').mkdir(); (self.upstream / 'vm/start').write_bytes(b'\x00start\n')
+        (self.upstream / 'vm').mkdir(exist_ok=True); (self.upstream / 'vm/start').write_bytes(b'\x00start\n')
         (self.upstream / 'vm/link').symlink_to('/etc/passwd')
         source = self.source(self.release()); path = connector.ensure('demo', source)
         self.assertEqual(connector.file_bytes(path, source, 'vm/start'), b'\x00start\n')
         for name, message in (('vm/link', '120000 blob'), ('vm', '040000 tree'), ('vm/none', 'does not exist')):
             with self.subTest(name=name), self.assertRaisesRegex(connector.ConnectorError, message):
                 connector.file_bytes(path, source, name)
-        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, image: '
-                           '{packages: [nftables], service: demo, files: [{source: vm/none, target: /etc/init.d/demo, mode: "0755"}]}}\n')
+        text = MANIFEST.replace('source: vm/demo, target: /etc', 'source: vm/none, target: /etc')
         value = self.source(self.release(manifest=text))
         with self.assertRaisesRegex(connector.ConnectorError, 'does not exist'):
             change.prepare({'action': 'add', 'name': 'demo', 'boxes': ['boxa'], **value}, self.instance_root())
@@ -225,12 +232,12 @@ class ChangeTests(Case):
         first = self.release()
         report, result = self.run_change(self.request('add', first))
         self.assertTrue(report['confirm'] and report['new_key'])
-        self.assertEqual(report['added'], ['Network web: the VM connects to the Internet, TCP 443', 'web is optional; a feature enables it'])
+        self.assertIn('Network web: the VM connects to the Internet, TCP 443', report['added'])
         self.assertEqual(self.document()['apps']['demo'], {'desired-state': 'present', 'source': self.source(first),
-                                                           'placement': {'mode': 'single-box', 'box': self.box}})
+                                                           'placement': {'mode': 'single-box', 'box': self.box},
+                                                           'app-vms': {'demo': {self.box: {'vm-ipv4-address': '192.168.200.2'}}}})
         self.assertEqual(git(self.origin, 'rev-parse', 'main'), result['commit'])
-        # The connector of this test declares no VM, so no box owner builds one.
-        self.assertEqual(result['vm_boxes'], [])
+        self.assertEqual(result['vm_boxes'], [self.box])
         self.assertTrue(instance.check(self.live)['valid'], instance.check(self.live))
         registry = instance.registry(self.live)['projection']['registry']['apps']['demo']
         self.assertEqual(registry['source']['commit'], first)
@@ -243,7 +250,7 @@ class ChangeTests(Case):
         wider = self.release(manifest=MANIFEST + FLOW.replace('id: web', 'id: dns').replace('tcp_ports: [443]', 'udp_ports: [53]'))
         report = change.prepare(self.request('update', wider, key=None), self.live)[0]
         self.assertTrue(report['confirm'])
-        self.assertEqual(report['added'], ['Network dns: the VM connects to the Internet, UDP 53', 'dns is optional; a feature enables it'])
+        self.assertEqual(report['added'], ['Network dns: the VM connects to the Internet, UDP 53'])
         rotated = self.release('other')
         self.assertTrue(change.prepare(self.request('update', rotated, key='other'), self.live)[0]['new_key'])
         with self.assertRaisesRegex(connector.ConnectorError, 'no valid signature'):
@@ -338,8 +345,7 @@ class ChangeTests(Case):
         request = self.request('add', self.release())
         with self.assertRaisesRegex(change.ChangeError, 'changed after the confirmation'):
             change.publish(request, self.live, 'f' * 128, REPO_ROOT)
-        granted = MANIFEST + ("  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo', "
-                              "grants: [{src: 'tag:ops', tcp_ports: [443]}]}\n")
+        granted = MANIFEST + "  tailnet:\n    - {id: node, grants: [{src: 'tag:ops', tcp_ports: [443]}]}\n"
         request = self.request('add', self.release(manifest=granted))
         report = change.prepare(request, self.live)[0]
         # A connector cannot grant a machine tag access to its VM, so the compiler refuses the candidate.
@@ -350,9 +356,7 @@ class ChangeTests(Case):
         self.assertEqual(git(self.live, 'rev-parse', 'HEAD'), before)
 
     def test_an_added_vm_gets_a_free_address_of_its_zone(self):
-        vm = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
-                         'image: {packages: [nftables], files: [], service: demo}}\n')
-        request = self.request('add', self.release(manifest=vm))
+        request = self.request('add', self.release())
         report, result = self.run_change(request)
         # 192.168.200.1 is the router of the zone dmz; the new declaration compiles and is published.
         self.assertEqual(self.document()['apps']['demo']['app-vms'], {'demo': {self.box: {'vm-ipv4-address': '192.168.200.2'}}})
@@ -376,10 +380,7 @@ class ChangeTests(Case):
         self.assertNotIn('app-vms', after)
 
     def test_a_vm_and_its_exit_node_compile_with_the_derived_identity(self):
-        text = MANIFEST + ('    - {id: approval, type: tailnet_exit_node, required: true, tailnet: node}\n'
-                           '  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
-                           'memory_mb: 512, image: {packages: [nftables], service: demo}}\n'
-                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        text = MANIFEST + '    - {id: approval, type: tailnet_exit_node, tailnet: node}\n' + NODE
         entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {},
                  'app_vms': {'demo': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
         def compiled(manifest=text):
@@ -391,9 +392,9 @@ class ChangeTests(Case):
                          ('tag:app-demo', ['tag:app-demo'], True, 'demo'))
         self.assertEqual((spec['guest_spec']['lv_size'], spec['guest_spec']['memory_mb'], spec['user']['system_user']), ('4G', 512, ''))
         for bad, message in ((text.replace('tailnet: node', 'tailnet: other'), 'unknown Tailnet resource'),
-                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'tag:ops', tcp_ports: [443]}]}"),
+                             (text.replace('{id: node}', "{id: node, grants: [{src: 'tag:ops', tcp_ports: [443]}]}"),
                               'a connector grant comes only from group:family or group:operators'),
-                             (text.replace("'{box}-demo'}", "'{box}-demo', grants: [{src: 'group:family', udp_ports: [443]}]}"),
+                             (text.replace('{id: node}', "{id: node, grants: [{src: 'group:family', udp_ports: [443]}]}"),
                               'a connector grant reaches only its own VM, on TCP ports')):
             stderr = io.StringIO()
             with self.subTest(message=message), redirect_stderr(stderr), self.assertRaises(SystemExit):
@@ -402,11 +403,9 @@ class ChangeTests(Case):
 
     def test_a_connector_flow_needs_the_capability_of_each_box(self):
         # A Cloudflare Tunnel connector: the flow to the edge needs edge-tunnel-ingress on the box.
-        text = MANIFEST + ('    - {id: tunnel, type: wan_egress, required: true, from_zone: dmz, requires_capability: edge-ingress, '
-                           'tcp_ports: [7844], udp_ports: [7844], rationale: Tunnel.}\n'
-                           '  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
-                           'memory_mb: 512, image: {packages: [darkhttpd, cloudflared@testing], service: demo}}\n'
-                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        text = MANIFEST.replace('[darkhttpd]', '[darkhttpd, cloudflared@testing]') + (
+            '    - {id: tunnel, type: wan_egress, requires_capability: edge-ingress, '
+            'tcp_ports: [7844], udp_ports: [7844], rationale: Tunnel.}\n') + NODE
         entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {},
                  'app_vms': {'demo': {self.box: {'vm_ipv4_address': '192.168.200.60'}}}}
         # The confirmation names the package without security support.
@@ -429,12 +428,8 @@ class ChangeTests(Case):
         self.assertIn('resource tunnel requires enabled capability edge-ingress on placement box ' + self.box, stderr.getvalue())
 
     def test_an_operation_is_compiled_for_its_vm_and_opens_only_the_controller_port(self):
-        image = ('image: {packages: [darkhttpd], service: demo, operations: '
-                 '[{id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token.}, '
-                 '{id: republish, input: none, rationale: Publish again.}]}')
-        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, zone: dmz, privilege: none, lifecycle: disposable, '
-                           'memory_mb: 512, ' + image + '}\n'
-                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-demo'}\n")
+        text = MANIFEST.replace('operations: [', 'operations: [{id: tunnel-token, input: secret, max_bytes: 4096, rationale: Set the token.}, '
+                                '{id: republish, input: none, rationale: Publish again.}, ') + NODE
         lines = change.capabilities(instance.connector_manifest('demo', text, 'a' * 40))
         self.assertIn('VM demo: the operation tunnel-token (kk app demo tunnel-token) sends a secret of at most 4096 '
                       'bytes from the family admin to the VM; the controllers reach it on TCP 7700 through the Tailnet', lines)
@@ -454,21 +449,18 @@ class ChangeTests(Case):
             with patch.object(connector, 'copy_text', return_value=manifest):
                 return platform_resource_compiler.compile_registry(Path('x'), [], repo_root=REPO_ROOT, registry_input=registry)
         spec = compiled(text)['app_vm_specs'][0]
-        self.assertEqual([operation['id'] for operation in spec['image']['operations']], ['tunnel-token', 'republish'])
-        # The health check of the VM has no input to give.
-        health = text.replace('{id: republish, input: none', '{id: health, input: none')
-        self.assertEqual([operation['id'] for operation in compiled(health)['app_vm_specs'][0]['image']['operations']], ['tunnel-token', 'health'])
-        own = text.replace("hostname_pattern: '{box}-demo'}", "hostname_pattern: '{box}-demo', grants: [{src: self, tcp_ports: [8730]}]}")
+        self.assertEqual([operation['id'] for operation in spec['image']['operations']], ['tunnel-token', 'republish', 'health'])
+        own = text.replace('{id: node}', '{id: node, grants: [{src: self, tcp_ports: [8730]}]}')
         self.assertEqual(compiled(own)['tailnet_resources'][0]['grants'], [{'src': 'self', 'tcp_ports': [8730]}])
         self.assertIn('Tailnet machine {box}-demo: access from the VMs of this application on the other boxes to {box}-demo, TCP 8730',
                       change.capabilities(instance.connector_manifest('demo', own, 'a' * 40)))
-        refused = {'a health check with an input': (text.replace('id: tunnel-token', 'id: health'), 'runs the operation health without an input'),
+        refused = {'a health check with an input': (text.replace('id: health', 'id: state').replace('id: tunnel-token', 'id: health'), 'needs an operation health with `input: none`'),
+                   'no health check': (text.replace('id: health', 'id: state'), 'needs an operation health with `input: none`'),
                    'the operation port between the VMs': (own.replace('[8730]', '[7700]'), 'only the controllers reach it'),
                    'another application': (own.replace('src: self', 'src: tag:app-other'), 'a connector grant comes only from'),
                    'the same id twice': (text.replace('id: republish', 'id: tunnel-token'), 'each operation needs its own id'),
-                   'a group grant on the port': (text.replace("hostname_pattern: '{box}-demo'}",
-                                                              "hostname_pattern: '{box}-demo', grants: [{src: group:family, "
-                                                              "tcp_ports: [7700]}]}"), 'only the controllers reach it')}
+                   'a group grant on the port': (own.replace('src: self, tcp_ports: [8730]', 'src: group:family, tcp_ports: [7700]'),
+                                                 'only the controllers reach it')}
         for case, (manifest, message) in refused.items():
             stderr = io.StringIO()
             with self.subTest(case=case), redirect_stderr(stderr), self.assertRaises(SystemExit):
@@ -489,13 +481,12 @@ class ChangeTests(Case):
 
     def test_the_platform_derives_the_tag_and_a_connector_cannot_name_one(self):
         def manifest(tag=''):
-            return (MANIFEST + "  compute:\n    - {id: vm, type: app_vm, hostname_suffix: demo, zone: dmz}\n"
-                    "  tailnet:\n    - {id: node, hostname_pattern: '{box}-demo'" + tag + '}\n')
+            return MANIFEST + NODE.replace('}', tag + '}')
         value = instance.connector_manifest('demo', manifest(), 'a' * 40)['resources']
         self.assertEqual((value['compute'][0]['tailnet_tag_default'], value['tailnet'][0]['tag']), ('tag:app-demo',) * 2)
-        self.assertIn('Tailnet machine {box}-demo with tag:app-demo', '\n'.join(change.capabilities({'resources': value})))
+        self.assertIn('Tailnet machine {box}-demo with tag:app-demo', '\n'.join(change.capabilities({'app': 'demo', 'resources': value})))
         for tag in ('tag:app-demo', 'tag:nextcloud'):
-            with self.subTest(tag=tag), self.assertRaisesRegex(instance.InstanceError, 'derives tag:app-demo'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(instance.InstanceError, "'tag' was unexpected"):
                 instance.connector_manifest('demo', manifest(", tag: '" + tag + "'"), 'a' * 40)
 
     SHORT = """schema_version: 1
@@ -505,7 +496,10 @@ features:
   - {id: door, type: boolean, resource_bindings: {"true": [web-door]}}
 resources:
   compute:
-    - {id: vm, type: app_vm, hostname_suffix: web, zone: dmz, memory_mb: 512, image: {packages: [darkhttpd], service: demo}}
+    - {id: vm, type: app_vm, hostname_suffix: web, zone: dmz, memory_mb: 512, image: {packages: [darkhttpd], service: demo,
+       files: [{source: vm/demo, target: /usr/local/libexec/demo/operation, mode: "0755"}],
+       operations: [{id: health, input: none, rationale: The state.}],
+       operation_program: {path: /usr/local/libexec/demo/operation, user: nobody}}}
   network:
     - {id: source, type: wan_egress, tcp_ports: [8443], rationale: Updates.}
   tailnet:
@@ -559,24 +553,12 @@ resources:
         ipv6 = [rule for rule in rules if ':' in rule['source']]
         self.assertEqual([(rule['source_port'], rule['ports']) for rule in ipv6], [(42002, [3478, '41641-41651', 42006])])
 
-    def test_a_manifest_cannot_contradict_its_vm(self):
-        accepted = self.SHORT.replace('type: wan_egress,', 'type: wan_egress, from_zone: dmz, required: true,').replace(
-            '{id: web-door,', "{id: web-door, required: false, hostname_pattern: '{box}-web',")
-        self.assertEqual(self.compile_short(accepted)['app_resource_claims'], self.compile_short(self.SHORT)['app_resource_claims'])
-        second = '    - {id: other, type: app_vm, zone: dmz}\n  network:'
+    def test_a_connector_has_one_vm_that_each_flow_belongs_to(self):
         for old, new, message in (
-                ('type: wan_egress,', 'type: wan_egress, from_zone: bak,', 'source has the from_zone bak, and the VM vm has dmz'),
-                ('{id: web-door,', "{id: web-door, hostname_pattern: '{box}-other',", 'web-door has the hostname_pattern {box}-other, and the VM vm has {box}-web'),
-                ('{id: web-door,', '{id: web-door, required: true,', 'a feature binds web-door, so it cannot be required'),
-                ('  network:', second, 'has the VMs vm, other; a connector has one app_vm')):
-            with self.subTest(new=new), self.assertRaises(instance.InstanceError) as caught:
-                instance.connector_manifest('demo', self.SHORT.replace(old, new, 1), 'a' * 40)
-            self.assertIn(message, str(caught.exception))
-
-    def test_the_report_repeats_no_claim_of_the_maintainer_about_accounts(self):
-        # `privilege` is free text without effect: the family admin must not read it as a fact.
-        text = self.SHORT.replace('zone: dmz,', 'zone: dmz, privilege: unprivileged_daemons, lifecycle: disposable,')
-        self.assertNotIn('unprivileged', '\n'.join(change.capabilities(instance.connector_manifest('demo', text, 'a' * 40))))
+                ('  network:', '    - {id: other, type: app_vm, zone: dmz}\n  network:', 'has the VMs demo, other; a connector has one app_vm'),
+                (VM, '', 'web needs an app_vm')):
+            with self.subTest(message=message), self.assertRaisesRegex(instance.InstanceError, message):
+                instance.connector_manifest('demo', MANIFEST.replace(old, new, 1), 'a' * 40)
 
     def test_one_free_address_on_two_boxes_is_no_conflict(self):
         text = self.SHORT.replace('single_box', 'multi_box')
@@ -589,10 +571,8 @@ resources:
         self.assertEqual(len({spec['guest_spec']['vifs'][0]['mac'] for spec in compiled['app_vm_specs']}), 2)
 
     def test_one_connector_has_several_installations_that_share_no_name(self):
-        text = MANIFEST + ('  compute:\n    - {id: demo, type: app_vm, hostname_suffix: web, zone: dmz, privilege: none, '
-                           'lifecycle: disposable, memory_mb: 512, image: {packages: [darkhttpd], service: demo}}\n'
-                           "  tailnet:\n    - {id: node, required: true, hostname_pattern: '{box}-web'}\n"
-                           'datasets:\n  - {id: site, type: durable_user_data, vm: demo, size: 1G, rationale: The site.}\n')
+        text = MANIFEST.replace('      zone: dmz\n', '      zone: dmz\n      hostname_suffix: web\n') + (
+                           NODE + 'datasets:\n  - {id: site, type: durable_user_data, vm: demo, size: 1G, rationale: The site.}\n')
         entry = {'enabled': True, 'source': self.source('a' * 40), 'placement': {'active_master': self.box}, 'resources': {}}
         apps = {name: dict(entry, app_vms={'demo': {self.box: {'vm_ipv4_address': address}}})
                 for name, address in (('demo', '192.168.200.60'), ('demo-shop', '192.168.200.61'))}
