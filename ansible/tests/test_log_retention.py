@@ -220,14 +220,19 @@ class CodexSessionTests(unittest.TestCase):
         self.assertIn('codex delete kept the session file', result['errors'][0])
 
 
-class PromptHistoryTests(unittest.TestCase):
-    """The prompt history has no native age limit: retention rewrites it under the lock of the harness."""
-    FORMATS = (('.claude', lambda when: {'display': 'x', 'timestamp': when * 1000}),
-               ('.codex', lambda when: {'session_id': 's', 'ts': when, 'text': 'x'}))
-
+class RunnerTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         self.prefix = os.path.realpath(directory.name)
+
+    def clean(self, apply=True, days=retention.DAYS):
+        return retention.clean('boxa-air', apply, self.prefix, NOW, days)
+
+
+class PromptHistoryTests(RunnerTests):
+    """The prompt history has no native age limit: retention rewrites it under the lock of the harness."""
+    FORMATS = (('.claude', lambda when: {'display': 'x', 'timestamp': when * 1000}),
+               ('.codex', lambda when: {'session_id': 's', 'ts': when, 'text': 'x'}))
 
     def history(self, home, lines):
         path = Path(self.prefix + retention.AGENT, home, 'history.jsonl')
@@ -235,9 +240,6 @@ class PromptHistoryTests(unittest.TestCase):
         path.write_text(''.join((line if isinstance(line, str) else json.dumps(line)) + '\n' for line in lines))
         path.chmod(0o600)
         return path
-
-    def clean(self, apply=True, days=retention.DAYS):
-        return retention.clean('boxa-air', apply, self.prefix, NOW, days)
 
     def test_old_prompts_go_and_new_prompts_stay(self):
         for home, entry in self.FORMATS:
@@ -297,6 +299,35 @@ class PromptHistoryTests(unittest.TestCase):
         schema = json.loads((ROOT / 'schemas/klokast-instance-v1.schema.json').read_text())
         self.assertIn(retention.FIELD, schema['properties'])
         self.assertIn('%d without this field' % retention.DAYS, schema['properties'][retention.FIELD]['description'])
+
+
+class OpenDiscussionTests(RunnerTests):
+    """Claude Code deletes an old transcript also while its session is open (k002-air, 2026-12-31)."""
+    OPEN, CLOSED = '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'
+
+    def file(self, path, text):
+        target = Path(self.prefix + retention.AGENT, path)
+        target.parent.mkdir(parents=True, exist_ok=True); target.write_text(text); os.utime(target, (OLD, OLD))
+        return target
+
+    def test_the_transcript_of_an_open_discussion_gets_the_current_time(self):
+        transcripts = [self.file('.claude/projects/-home-agent/%s.jsonl' % s, '{}\n') for s in (self.OPEN, self.CLOSED)]
+        self.file(retention.LIVE + '/boot.json', json.dumps({'workspace': {'claude': [self.OPEN, '../' + self.CLOSED]}}))
+        self.file(retention.LIVE + '/shells.json', json.dumps({'workspace': {}}))
+        self.clean(apply=False)
+        self.assertEqual([p.stat().st_mtime for p in transcripts], [OLD, OLD])
+        result = self.clean()
+        self.assertEqual([p.stat().st_mtime for p in transcripts], [NOW, OLD])
+        self.assertEqual((result['open_discussions'], result['errors']), (1, []))
+        # A message after the start of this run is newer than the run.
+        os.utime(transcripts[0], (NOW + 5, NOW + 5)); self.clean()
+        self.assertEqual(transcripts[0].stat().st_mtime, NOW + 5)
+
+    def test_an_unreadable_record_is_an_error(self):
+        for text in ('{', '[]', '{"workspace": {"claude": 1}}'):
+            with self.subTest(text=text):
+                path = self.file(retention.LIVE + '/boot.json', text)
+                self.assertIn(str(path) + ': cannot renew the open discussions: ', self.clean()['errors'][0])
 
 
 class RunnerAccountTests(unittest.TestCase):

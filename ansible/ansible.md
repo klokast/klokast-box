@@ -159,6 +159,14 @@ runner image sets `cleanupPeriodDays` in
 `/etc/claude-code/managed-settings.json`. An older discussion cannot be resumed,
 handed off or moved.
 
+Claude Code measures the age of a discussion by the modification time of its
+transcript, and also deletes an old transcript while its session is open. Thus
+the nightly run gives the transcript of each discussion that is open in tmux the
+current time. It reads them from the
+[live record](../doc/airunner.md#unplanned-stop) of the runner. A discussion in
+no tmux pane has no such protection. The protection ends when no nightly run
+succeeds for the full runner retention.
+
 No harness deletes its prompt history (`history.jsonl`) by age. The `history`
 rule rewrites this file under the lock that the harness itself uses, so a
 running session loses no prompt: the directory `history.jsonl.lock` for Claude

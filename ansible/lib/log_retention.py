@@ -40,6 +40,7 @@ SMITH = '/home/smith/private/klokast'
 AGENT = '/home/agent'
 JOURNAL = '/var/lib/klokast/operations-journal'
 CODEX = '/usr/local/bin/codex'
+LIVE = '.local/state/klokast/handoffs/live'  # below AGENT: the record of the open tmux workspace
 
 Rule = collections.namedtuple('Rule', 'roles root rule pattern purpose')
 # A root can contain glob characters. The deepest present root that contains a file owns it.
@@ -50,6 +51,7 @@ Rule = collections.namedtuple('Rule', 'roles root rule pattern purpose')
 #        sessions and sessions linked by a fork or an attachment to a session that stays.
 # history: delete the prompts older than the runner retention from this file; keep the file.
 # audit: report only.
+# Before Claude Code deletes old conversations, keep_open_discussions renews those open in tmux.
 POLICY = (
     Rule(('ops',), '/var/lib/klokast/*', 'runs', LOG, 'controller operation records'),
     Rule(('ops',), '/var/lib/klokast/updates/discovery', 'runs', LOG, 'ad-hoc discovery runs'),
@@ -328,6 +330,27 @@ def expire_prompts(found, cutoff, apply):
     return expired, deleted, errors
 
 
+def keep_open_discussions(prefix, now):
+    """Give each Claude Code transcript that is open in tmux the time NOW. Return their number and the errors.
+
+    Claude Code deletes a transcript by its modification time, also while its session is open.
+    The runner setup records the sessions of the panes (doc/airunner.md#unplanned-stop).
+    """
+    home, count, errors = prefix + AGENT, 0, []
+    for path in sorted(glob.glob(glob.escape(os.path.join(home, LIVE)) + '/*.json')):
+        try:
+            with open(path, 'rb') as stream: sessions = json.load(stream)['workspace'].get('claude', [])
+            for session in sessions:
+                if not re.fullmatch(UUID, session): continue
+                for transcript in glob.glob(glob.escape(home) + '/.claude/projects/*/' + session + '.jsonl'):
+                    when = max(now, os.lstat(transcript).st_mtime)
+                    os.utime(transcript, (when, when), follow_symlinks=False)
+                    count += 1
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            errors.append(path + ': cannot renew the open discussions: ' + str(error))
+    return count, errors
+
+
 def scan(machine, prefix='', now=None, days=DAYS):
     """Classify every log file of this machine. Return the file records and the expired units.
 
@@ -427,12 +450,15 @@ def remove_empty_parents(root, path):
 
 def clean(machine, apply=False, prefix='', now=None, days=DAYS):
     now = time.time() if now is None else now
-    _, found, rows, units = scan(machine, prefix, now, days)
+    role, found, rows, units = scan(machine, prefix, now, days)
     result = summary(machine, found, rows)
     prompts, gone, errors = expire_prompts(found, now - days * 86400, apply)
     result['totals']['expire_prompts'] = prompts
     deleted = {'files': 0, 'bytes': 0, 'sessions': 0, 'prompts': gone}
     if apply:
+        if role == 'air':
+            result['open_discussions'], failed = keep_open_discussions(prefix, now)
+            errors += failed
         for unit in units:
             try: gone = remove(unit, rows, prefix)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
