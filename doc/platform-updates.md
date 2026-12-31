@@ -496,7 +496,8 @@ a time. A health check reads state only and reports; it never stops or starts
 a VM. The run record keeps, for each machine, the failed checks, the warnings
 and the errors. A failure there needs attention but does not change the update
 result. In the `kk status` Summary, a failed check is an item that needs
-attention.
+attention. A `kk update` job also
+[checks its machine](controller.md#checks-after-an-update).
 
 The health check of a dom0 reads the CPU package temperature from Xen with
 `xenpm get-core-temp`. It fails at `CPU_TEMPERATURE_LIMIT` or more

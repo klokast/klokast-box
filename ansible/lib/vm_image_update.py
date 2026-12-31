@@ -478,6 +478,15 @@ def guardian_idle(box):
     return 'The guardian of '+box+' does not work on '+box+': OK'
 
 
+def checked(box,role,result):
+    """Check the machine of a requested job that is done. Return RESULT with each problem as a warning, which is also an event."""
+    import update_checks
+    problems=update_checks.after_update(box,role)
+    if not problems:return result
+    for problem in problems:events.record(box+'-'+role,'Warning: '+problem)
+    return dict(result,warnings=[*result.get('warnings',[]),*problems])
+
+
 def dom0_worker(box,operation,path,record):
     """Run the recorded dom0 host update. Its runner check refuses instead of waiting."""
     import dom0_updates
@@ -501,7 +510,7 @@ def dom0_worker(box,operation,path,record):
             # The client adds the image from the result.
             elif result['state']=='complete':reason=kind(reboot)+' of '+target+' is complete'
             else:raise RuntimeError(target+' update is '+str(result['state'])+': '+str(result.get('reason') or 'no detail'))
-            record.update(state='complete',reason=reason,result=result);save(path,record)
+            record.update(state='complete',reason=reason,result=checked(box,'dom0',result));save(path,record)
         except Cancelled:
             record.update(state='cancelled',reason='cancelled on request before the '+kind(reboot)+' changed the host');save(path,record)
             (path.parent/CANCEL).unlink(missing_ok=True)
@@ -570,6 +579,8 @@ def perform(box,role,operation,path,record,control):
                 raise RuntimeError(target+' update is '+str(result['state'])+': '+str(result.get('reason') or 'resume after other work finishes'))
             reason='update of '+target+' is complete' if result.get('replaced',True) else 'image and configuration unchanged; health checks passed'
             if 'workspace' in result:reason+='; tmux workspace '+result['workspace']
+            # A nightly run checks the box after all its updates; see doc/controller.md#checks-after-an-update.
+            if not control.frozen:result=checked(box,role,result)
             record.update(state='complete',reason=reason,result=result);save(path,record)
             return dict(result,reason=reason)
         except Cancelled as request:

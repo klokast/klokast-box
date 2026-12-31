@@ -424,6 +424,13 @@ def health_summary(row):
     return value
 
 
+def health_check(target):
+    """Run the health check of one machine. Return its problems and its warnings, also when the check fails."""
+    try: return health_summary(report(target))
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        return {'target': target, 'state': 'unknown', 'failed': [], 'warnings': [], 'error': str(error)[-300:]}
+
+
 def nightly(boxes):
     """Run the health check of each machine that has one on BOXES that this controller owns.
 
@@ -436,9 +443,7 @@ def nightly(boxes):
     results = []
     for target in [t for t in health_targets(view['instance'], resource_plan()) if box_of(t) in owned]:
         events.record(target, 'health check started')
-        try: results.append(health_summary(report(target)))
-        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-            results.append({'target': target, 'state': 'unknown', 'failed': [], 'warnings': [], 'error': str(error)[-300:]})
+        results.append(health_check(target))
     return {'state': 'complete', 'machines': results}
 
 

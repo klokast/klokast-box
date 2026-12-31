@@ -822,6 +822,10 @@ class NightlyJobs(unittest.TestCase):
         # The guardian of the box does this work, so the job does not ask it.
         self.mock_guardian_work.assert_not_called()
 
+    def test_the_run_and_not_the_job_checks_the_machine(self):
+        with patch('update_checks.after_update') as check:self.assertEqual(self.do()['state'],'complete')
+        check.assert_not_called()
+
     def test_the_run_and_not_the_job_records_the_end_event(self):
         with patch.object(self.job.events,'record') as event:
             self.do()
@@ -940,6 +944,8 @@ class PendingImageJob(unittest.TestCase):
         # The worker names its progress file in its own environment.
         context=patch.dict(os.environ);context.start();self.addCleanup(context.stop)
         import vm_image_update as job
+        import update_checks
+        context=patch.object(update_checks,'after_update',return_value=[]);self.after_update=context.start();self.addCleanup(context.stop)
         # The controller checkout is already at upstream main unless a test moves it.
         for name in ('revision','update_checkout'):
             context=patch.object(job.inputs,name,return_value='c'*40);context.start();self.addCleanup(context.stop)
@@ -1124,6 +1130,32 @@ class PendingImageJob(unittest.TestCase):
                     patch.object(job.cycle,'step',return_value={'state':'complete'}):
                 job.worker('boxa','b'*24,'ops')
         self.assertEqual(reasons,['waiting until boxa-ops has no nightly run and no update operation; '+holder])
+
+    def test_a_requested_job_checks_its_machine_before_it_ends(self):
+        import vm_image_update as job
+        import signal
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/('b'*24)/'image-job.json';path.parent.mkdir()
+            path.write_text(json.dumps(dict(state='waiting',operation='b'*24,box='boxa',role='vpn-egress',created_at=time.time())))
+            locked=[];states=[]
+            @contextlib.contextmanager
+            def lock(**_):
+                locked.append(1);yield
+                locked.pop()
+            def check(box,role):
+                states.append((box,role,json.loads(path.read_text())['state'],len(locked)));return ['Health check: Service: stopped']
+            self.after_update.side_effect=check
+            with patch.object(job.cycle,'ROOT',Path(d)),patch.object(job.cycle.source,'require_controller'), \
+                    patch.object(signal,'signal'),patch.object(signal,'alarm'), \
+                    patch.object(job.cycle.runtime,'vm_update_installation_lock',side_effect=lock), \
+                    patch.object(job.events,'record') as event, \
+                    patch.object(job.cycle,'step',return_value={'state':'complete','warnings':['old kernel']}):
+                job.worker('boxa','b'*24,'vpn-egress')
+            saved=json.loads(path.read_text())
+        # The client stops at the state complete, and the check does not hold the shared update lock.
+        self.assertEqual(states,[('boxa','vpn-egress','updating',0)])
+        self.assertEqual((saved['state'],saved['result']['warnings']),('complete',['old kernel','Health check: Service: stopped']))
+        self.assertIn(('boxa-vpn-egress','Warning: Health check: Service: stopped'),[c.args for c in event.call_args_list])
 
     def test_fenced_runner_needs_no_idle_check_or_migration(self):
         import vm_image_update as job

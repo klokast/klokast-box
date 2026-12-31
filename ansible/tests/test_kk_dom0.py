@@ -396,6 +396,7 @@ class Dom0Job(unittest.TestCase):
                     patch.object(dom0_updates, 'execute', side_effect=execute), \
                     patch.object(vm_image_update.cycle.source, 'snapshot', return_value=view), \
                     patch('guardian_locks.hold', side_effect=hold), \
+                    patch('update_checks.after_update', return_value=['Path check: no reply']), \
                     patch.dict('os.environ', {}, clear=False):
                 try:vm_image_update.worker('boxa', OPERATION, 'dom0')
                 except RuntimeError:pass
@@ -405,6 +406,7 @@ class Dom0Job(unittest.TestCase):
         calls, record = self.worker({'state': 'complete', 'image': 'b' * 24, 'operation': OPERATION})
         self.assertEqual(calls, [('boxa', {'operation': OPERATION, 'manual': True, 'lock_held': True, 'before_change': ANY})])
         self.assertEqual((record['state'], record['reason']), ('complete', 'update of boxa-dom0 is complete'))
+        self.assertEqual(record['result']['warnings'], ['Path check: no reply'])
         self.assertEqual(record['checks'], ['No other update work is ongoing: OK'])
 
     def test_the_job_holds_the_locks_of_the_guarded_controller_around_the_dom0_update(self):

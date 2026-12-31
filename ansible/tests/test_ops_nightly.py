@@ -691,57 +691,6 @@ class NightlyHealthTests(NightlyFixture):
         self.mock_health_check.assert_not_called(); self.mock_relay_check.assert_not_called()
 
 
-class NightlyPathCheckTests(unittest.TestCase):
-    def setUp(self):
-        self.m = load('ops_nightly_path_test', ROOT / 'ansible/bin/ops-controller-nightly')
-
-    def run_check(self, returncode, stdout='', stderr=''):
-        done = self.m.subprocess.CompletedProcess([], returncode, stdout, stderr)
-        with patch.object(self.m.subprocess, 'run', return_value=done) as run:
-            return self.m.path_check('boxb'), run.call_args.args[0]
-
-    def test_via_derp_and_failed_paths_are_kept_apart(self):
-        paths = [{'host': 'boxb-dom0', 'from': 'boxa-ops', 'path': 'not-via-DERP', 'detail': '[2001:db8::1]:41641 250ms'},
-                 {'host': 'boxb-router', 'from': 'boxa-ops', 'path': 'via-DERP', 'detail': 'DERP(fra) 300ms'},
-                 {'host': 'boxb-ops', 'from': 'boxa-ops', 'path': 'failed', 'detail': 'timed out'},
-                 {'host': 'boxb-air', 'from': 'boxb-ops', 'path': 'offline', 'detail': 'skipped'}]
-        result, argv = self.run_check(1, json.dumps({'box': 'boxb', 'paths': paths, 'problems': 2}))
-        self.assertEqual(argv[1:], ['--box', 'boxb', '--json'])
-        self.assertEqual(result, {'state': 'complete', 'box': 'boxb', 'via_derp': ['boxa-ops -> boxb-router: DERP(fra) 300ms'],
-                                  'failed': ['boxa-ops -> boxb-ops: timed out']})
-
-    def test_a_check_that_cannot_run_keeps_its_native_error(self):
-        with self.assertRaisesRegex(RuntimeError, 'exit status 2: platform-tailnet-paths: no Tailnet machine of box boxb'):
-            self.run_check(2, stderr='platform-tailnet-paths: no Tailnet machine of box boxb is in the network map\n')
-
-
-class NightlyRelayCheckTests(unittest.TestCase):
-    def setUp(self):
-        self.m = load('ops_nightly_relay_test', ROOT / 'ansible/bin/ops-controller-nightly')
-
-    def test_the_gateway_of_the_owned_box_of_the_run_is_checked_and_a_failure_is_recorded(self):
-        boxes = {'boxa': {'vpn-egress': {'clients': ['boxa-ops']}}, 'boxb': {'vpn-egress': {'clients': []}},
-                 'boxc': {'vpn-egress': {'clients': []}}}
-        snapshot = {'instance': {'boxes': boxes},
-                    'controllers': {'local': 'boxa', 'owners': {'boxa': 'boxa', 'boxb': 'boxb', 'boxc': 'boxa'}}}
-        calls = []
-        def command(argv, **kwargs):
-            calls.append([str(v) for v in argv])
-            if argv[-1] == 'boxc': raise RuntimeError('nightly command failed')
-            return ''
-        with tempfile.TemporaryDirectory() as directory, patch.object(self.m.events, 'PATH', Path(directory) / 'events.log'), \
-                patch.object(self.m.platform_source, 'snapshot', return_value=snapshot), \
-                patch.object(self.m, 'command', side_effect=command):
-            results = {box: self.m.relay_check(box)['gateways'] for box in ('boxa', 'boxb', 'boxc')}
-            events = [line.split(' ', 2)[2] for line in (Path(directory) / 'events.log').read_text().splitlines()]
-        self.assertEqual(events, ['boxa-vpn-egress: relay check started', 'boxc-vpn-egress: relay check started'])
-        # boxb belongs to boxb-ops, which checks its own gateway.
-        self.assertEqual([c[1:] for c in calls], [['check', '--box', 'boxa'], ['check', '--box', 'boxc']])
-        self.assertTrue(all(c[0].endswith('ansible/bin/platform-vpn-egress') for c in calls))
-        self.assertEqual({box: [(r['box'], r['state']) for r in value] for box, value in results.items()},
-                         {'boxa': [('boxa', 'complete')], 'boxb': [], 'boxc': [('boxc', 'failed')]})
-
-
 class NightlyLogRetentionTests(NightlyFixture):
     def test_retention_runs_also_after_a_failed_update(self):
         self.mock_authority.side_effect = RuntimeError('update failed')

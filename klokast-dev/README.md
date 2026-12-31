@@ -211,6 +211,11 @@ The completion line of a job gives its duration, for example `took 12min`:
 the time from the start, or the last restart, of the job to its end, with its
 waits.
 
+At its end, the job checks the updated machine with the
+[checks of the nightly run](../doc/controller.md#checks-after-an-update). Each
+problem is a `Warning:` line after the completion line. It does not change the
+result of the update.
+
 `kk update BOX-ROLE` retries a job after a failure without a second job. After
 an uncertain SSH delivery, a new request names the job that runs.
 To follow a job again after Ctrl-C, use `kk log -f BOX-ROLE`: it never

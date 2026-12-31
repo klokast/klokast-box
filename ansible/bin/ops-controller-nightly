@@ -33,6 +33,7 @@ import ops_replacement_inputs as inputs
 import platform_events as events
 import platform_resource_runtime as runtime
 import platform_source
+from update_checks import path_check, relay_check
 import vm_lifecycle_roles as vm_roles
 
 STATE = nightly_runs.STATE
@@ -506,43 +507,6 @@ def boot_check():
     """Record the machine boots before an update replaces a root; see doc/platform-updates.md#boot-history."""
     import boot_history
     return boot_history.nightly()
-
-
-def relay_check(box):
-    """Check the relay in use of the declared VPN gateway of BOX.
-
-    The check also renews a relay list that is due; see doc/vpn-egress.md#relay-check.
-    A gateway without this nightly check keeps its list until a start or a failed download.
-    """
-    view = platform_source.snapshot()
-    results = []
-    for box in [box] if box in platform_source.owned_boxes(view) else []:
-        if not view['instance']['boxes'][box].get('vpn-egress'): continue
-        events.record(box + '-vpn-egress', 'relay check started')
-        try:
-            command([REPO / 'ansible/bin/platform-vpn-egress', 'check', '--box', box], timeout=900)
-            results.append({'box': box, 'state': 'complete'})
-        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-            results.append({'box': box, 'state': 'failed', 'error': describe(error)})
-    return {'state': 'complete', 'gateways': results}
-
-
-def path_check(box):
-    """Report the Tailnet paths from this controller to BOX that are not not-via-DERP.
-
-    The owner run checks its own box and the guardian run the box it guards, after their updates: a
-    replaced router or ops VM can lose a not-via-DERP path. See doc/architecture.md#overlay-management-plane.
-    """
-    argv = [str(REPO / 'ansible/bin/platform-tailnet-paths'), '--box', box, '--json']
-    result = subprocess.run(argv, text=True, capture_output=True, timeout=600, cwd=REPO)
-    # Exit status 1 reports via-DERP or failed paths; 2 is a check that could not run.
-    if result.returncode not in (0, 1):
-        raise RuntimeError('platform-tailnet-paths --box ' + box + ' failed with exit status ' + str(result.returncode) +
-                           ': ' + (result.stderr.strip() or result.stdout.strip())[-500:])
-    paths = json.loads(result.stdout)['paths']
-    found = lambda kind: [item['from'] + ' -> ' + item['host'] + ': ' + item['detail'] for item in paths if item['path'] == kind]
-    # A via-DERP path works but is slow; a failed path has no reply.
-    return {'state': 'complete', 'box': box, 'via_derp': found('via-DERP'), 'failed': found('failed')}
 
 
 def health_check(box):
