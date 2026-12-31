@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ansible/lib'))
 import log_retention as retention
+import platform_logs
 
 NOW = 2_000_000_000
 OLD = NOW - 30 * 86400
@@ -319,6 +320,9 @@ class OpenDiscussionTests(RunnerTests):
         result = self.clean()
         self.assertEqual([p.stat().st_mtime for p in transcripts], [NOW, OLD])
         self.assertEqual((result['open_discussions'], result['errors']), (1, []))
+        # The nightly record shows the number, and only for a runner.
+        self.assertEqual(platform_logs.summary_line(result)['open_discussions'], 1)
+        self.assertNotIn('open_discussions', platform_logs.summary_line({'machine': 'boxa-dom0', 'state': 'reachable'}))
         # A message after the start of this run is newer than the run.
         os.utime(transcripts[0], (NOW + 5, NOW + 5)); self.clean()
         self.assertEqual(transcripts[0].stat().st_mtime, NOW + 5)
