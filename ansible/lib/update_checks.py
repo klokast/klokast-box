@@ -1,4 +1,4 @@
-"""Read-only checks of a box or a machine after its update.
+"""Checks of a box or a machine after its update.
 
 The nightly runs check the box after all its updates (ops-controller-nightly). A job of
 kk update checks only the machine that it updated. See doc/controller.md#checks-after-an-update.
@@ -61,10 +61,6 @@ def path_check(box):
     return {'state': 'complete', 'box': box, 'via_derp': found('via-DERP'), 'failed': found('failed')}
 
 
-def relay_problems(box, role):
-    return ['VPN relay check: ' + value['error'] for value in relay_check(box)['gateways'] if value['state'] == 'failed']
-
-
 def health_problems(box, role):
     # As in the nightly run, only a failed check needs attention, not a check with a warning.
     value = machine_status.health_check(box + '-' + role)
@@ -81,12 +77,11 @@ def path_problems(box, role):
 def after_update(box, role):
     """Check the machine BOX-ROLE after its kk update job. Return the problems.
 
-    The relay check needs the owner of the box, which updates the gateway. The guardian updates the
-    router, the ops VM and the dom0, which carry the paths of the box, and checks these paths. A
-    problem does not change the result of the update, as in a nightly run.
+    The guardian updates the router, the ops VM and the dom0, which carry the paths of the box, and
+    checks these paths. The update of a gateway already includes the relay check, which can take
+    minutes. A problem does not change the result of the update, as in a nightly run.
     """
-    checks = [('relay', relay_problems)] if role == 'vpn-egress' else []
-    if machine_status.has_health(role): checks.append(('health', health_problems))
+    checks = [('health', health_problems)] if machine_status.has_health(role) else []
     if role in platform_source.GUARDED_ROLES: checks.append(('Tailnet path', path_problems))
     found = []
     for name, check in checks:

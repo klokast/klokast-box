@@ -64,15 +64,16 @@ class RelayCheckTests(unittest.TestCase):
 class AfterUpdateTests(unittest.TestCase):
     """A requested job checks only the machine that it updated."""
     def setUp(self):
-        for name, target, value in (('relay', 'relay_check', {'state': 'complete', 'gateways': [{'box': 'boxa', 'state': 'complete'}]}),
-                                    ('path', 'path_check', {'state': 'complete', 'box': 'boxa', 'via_derp': [], 'failed': []})):
-            mock = patch.object(checks, target, return_value=value); setattr(self, name, mock.start()); self.addCleanup(mock.stop)
+        mock = patch.object(checks, 'path_check', return_value={'via_derp': [], 'failed': []})
+        self.path = mock.start(); self.addCleanup(mock.stop)
+        # The acceptance of a gateway already includes the relay check.
+        mock = patch.object(checks, 'relay_check', side_effect=AssertionError); mock.start(); self.addCleanup(mock.stop)
         mock = patch.object(checks.machine_status, 'health_check', return_value={'failed': [], 'warnings': ['Disk /: 91% used']})
         self.health = mock.start(); self.addCleanup(mock.stop)
         mock = patch.object(checks, 'progress'); self.progress = mock.start(); self.addCleanup(mock.stop)
 
     def test_each_role_gets_the_checks_that_its_update_can_break(self):
-        for role, expected in (('air', ['health']), ('air-dev', ['health']), ('vpn-egress', ['relay', 'health']),
+        for role, expected in (('air', ['health']), ('air-dev', ['health']), ('vpn-egress', ['health']),
                                ('router', ['Tailnet path']), ('ops', ['Tailnet path']), ('dom0', ['health', 'Tailnet path'])):
             with self.subTest(role=role):
                 self.progress.reset_mock()
@@ -82,19 +83,18 @@ class AfterUpdateTests(unittest.TestCase):
         self.health.assert_called_with('boxa-dom0'); self.path.assert_called_with('boxa')
 
     def test_each_problem_is_named(self):
-        self.relay.return_value = {'gateways': [{'box': 'boxa', 'state': 'failed', 'error': 'RuntimeError: no relay'}]}
         self.health.return_value = {'failed': ['Service: stopped'], 'warnings': [], 'health_error': 'no answer'}
         self.assertEqual(checks.after_update('boxa', 'vpn-egress'),
-                         ['VPN relay check: RuntimeError: no relay', 'Health check: Service: stopped', 'Health check: no answer'])
+                         ['Health check: Service: stopped', 'Health check: no answer'])
         self.path.return_value = {'via_derp': ['boxb-ops -> boxa-router: DERP(fra)'], 'failed': ['boxb-ops -> boxa-ops: timed out']}
         self.assertEqual(checks.after_update('boxa', 'ops'), ['Path check: no reply on boxb-ops -> boxa-ops: timed out',
                          'Path check: via-DERP, expected not-via-DERP, boxb-ops -> boxa-router: DERP(fra)'])
 
     def test_a_check_that_cannot_run_does_not_stop_the_next_check(self):
-        self.relay.side_effect = OSError('no program')
-        self.health.return_value = {'failed': ['Service: stopped'], 'warnings': []}
-        self.assertEqual(checks.after_update('boxa', 'vpn-egress'),
-                         ['the relay check after the update failed: OSError: no program', 'Health check: Service: stopped'])
+        self.health.side_effect = OSError('no program')
+        self.path.return_value = {'via_derp': [], 'failed': ['boxb-ops -> boxa-ops: timed out']}
+        self.assertEqual(checks.after_update('boxa', 'dom0'), ['the health check after the update failed: OSError: no program',
+                         'Path check: no reply on boxb-ops -> boxa-ops: timed out'])
 
 
 if __name__ == '__main__':

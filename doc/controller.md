@@ -407,19 +407,20 @@ continues an interrupted or failed job of a run in the same way.
 
 ### Checks after an update
 
-`ansible/lib/update_checks.py` and `machine_status.py` hold the read-only checks
-that follow an update. A nightly run checks its box once, after all its updates.
+`ansible/lib/update_checks.py` and `machine_status.py` hold the checks that
+follow an update. A nightly run checks its box once, after all its updates.
 A `kk update`, `kk reboot` or `air-update` job checks only its own machine, at
 its end, after it releases the shared update lock:
 
 | Machine | Checks at the end of the job |
 | --- | --- |
-| `air` | [Role health](platform-updates.md#role-health-checks) |
-| `vpn-egress` | [VPN relay](vpn-egress.md#relay-check), role health |
+| `air`, `vpn-egress` | [Role health](platform-updates.md#role-health-checks) |
 | `router`, `ops` | [Tailnet paths](architecture.md#via-derp) of the box |
 | `dom0` | Role health, Tailnet paths of the box |
 
-A job does the same checks when the image and the configuration did not change.
+The verification of a new gateway already includes the
+[relay check](vpn-egress.md#relay-check), which can take minutes, so the job does
+not repeat it. A job does the same checks when the image and the configuration did not change.
 A problem is a warning of the job and an event. It does not change the result
 of the update. Log retention belongs only to the nightly owner run, because it
 deletes files on the controller and on each machine of the box.
